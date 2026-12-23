@@ -1,0 +1,10 @@
+# never commit the friend's documents or anything derived from them
+/corpus/
+/private/
+*.sqlite
+.claude/
+.env*
+/target/
+node_modules/
+dist/
+__pycache__/

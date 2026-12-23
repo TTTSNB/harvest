@@ -1,0 +1,182 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T22:00:00Z"
+ },
+ "title": "HARVEST app redesign",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [
+  {
+   "id": "screens",
+   "name": "Screens"
+  },
+  {
+   "id": "parts",
+   "name": "Shared parts"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1100,
+   "title": "01 Overview",
+   "expand": "fill",
+   "is_interactive": true,
+   "page": "screens"
+  },
+  "AppBar.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 44,
+   "title": "Application bar",
+   "page": "parts"
+  },
+  "Nav.dc.html": {
+   "x": 0,
+   "y": 164,
+   "w": 224,
+   "h": 420,
+   "title": "Navigation",
+   "page": "parts"
+  },
+  "StatusBar.dc.html": {
+   "x": 304,
+   "y": 164,
+   "w": 1136,
+   "h": 26,
+   "title": "Status bar",
+   "page": "parts"
+  },
+  "Review.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "03 Needs review",
+   "expand": "fill",
+   "is_interactive": true,
+   "page": "screens"
+  },
+  "Documents.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "02 Documents",
+   "expand": "fill",
+   "is_interactive": true,
+   "page": "screens"
+  },
+  "Transactions.dc.html": {
+   "x": 4560,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "04 Transactions",
+   "expand": "fill",
+   "is_interactive": true,
+   "page": "screens"
+  },
+  "Detail.dc.html": {
+   "x": 6080,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "05 Transaction detail",
+   "expand": "fill",
+   "is_interactive": true,
+   "page": "screens"
+  },
+  "TaxForms.dc.html": {
+   "x": 0,
+   "y": 1200,
+   "w": 1440,
+   "h": 900,
+   "title": "06 Tax forms",
+   "expand": "fill",
+   "is_interactive": true,
+   "page": "screens"
+  },
+  "Reports.dc.html": {
+   "x": 1520,
+   "y": 1200,
+   "w": 1440,
+   "h": 900,
+   "title": "07 Reports",
+   "expand": "fill",
+   "is_interactive": true,
+   "page": "screens"
+  },
+  "Export.dc.html": {
+   "x": 3040,
+   "y": 1200,
+   "w": 1440,
+   "h": 900,
+   "title": "08 Export for accountant",
+   "expand": "fill",
+   "is_interactive": true,
+   "page": "screens"
+  },
+  "Settings.dc.html": {
+   "x": 4560,
+   "y": 1200,
+   "w": 1440,
+   "h": 900,
+   "title": "09 Settings",
+   "expand": "fill",
+   "is_interactive": true,
+   "page": "screens"
+  },
+  "Setup.dc.html": {
+   "x": 6080,
+   "y": 1200,
+   "w": 1440,
+   "h": 900,
+   "title": "10 First-time setup",
+   "expand": "fill",
+   "is_interactive": true,
+   "page": "screens"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Documents.dc.html",
+  "Review.dc.html",
+  "Transactions.dc.html",
+  "Detail.dc.html",
+  "TaxForms.dc.html",
+  "Reports.dc.html",
+  "Export.dc.html",
+  "Settings.dc.html",
+  "Setup.dc.html",
+  "AppBar.dc.html",
+  "Nav.dc.html",
+  "StatusBar.dc.html"
+ ],
+ "notes": {
+  "title": {
+   "x": 0,
+   "y": -330,
+   "text": "HARVEST app redesign: tax year 2025, invented sample data",
+   "kind": "title1",
+   "maxW": 7520,
+   "page": "screens"
+  },
+  "how": {
+   "x": -540,
+   "y": 0,
+   "w": 440,
+   "size": "m",
+   "fill": "gray",
+   "page": "screens",
+   "text": "Linked prototype. Open any screen and press Play. The left navigation and the main buttons move between screens; tables, filters, dialogs and confirmations work within each screen. Each screen keeps its own state, so an answer given on one screen does not change the figures on another. If the canvas toolbar covers the application bar at the top of a screen, use the full-window button at the top right."
+  }
+ },
+ "designSystems": []
+}
