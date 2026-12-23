@@ -1,6 +1,6 @@
 name: app
 on:
-  push: { branches: [main, w0/windows] }
+  push: { branches: [main] }
   pull_request:
 permissions: { contents: read }
 concurrency: { group: "app-${{ github.ref }}", cancel-in-progress: true }
