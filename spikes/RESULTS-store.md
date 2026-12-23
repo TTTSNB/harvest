@@ -29,7 +29,17 @@ Y with all five years open peaks at 734 MB on Windows. On the Mac, Y with all fi
 
 First full run, `results/s1-mac-first.json` (50,000 lines per snapshot block, no Y): median / worst peak: graph 2494 ms / **1001 MB**; J0 5060 / 955; J1 3753 / **1044**; S 3644 / **1298**; S tail first 3512 / **1299**. So J1 and S both missed in both runs, which is the condition for building Y. S peaks are spread widely (939 to 1011 MB in the second run): they sit on the line.
 
-**S1 decision at 2 million triples: Y.** It is the only layout that passes on both machines, with margin.
+**S1 decision: J1**, by the owner on 2026-12-22. At 2 million triples (47,000 transactions) only Y passes on both machines. The records this app is for are far smaller, so the target became 500,000 live triples, about 12,000 transactions. Every statement still sits in its tax year's graph, so Y can be added later without changing the journal.
+
+Windows at 500,000 triples, `results/s1-500k-windows.json`:
+
+| Layout | Median ms | Slowest ms | Under 5 s | Worst peak MB | Worst adjusted ms |
+|---|---|---|---|---|---|
+| J1 | 1919 | 1946 | 9/9 | 216 | 1994 |
+| S | 1729 | 1840 | 9/9 | 201 | 1922 |
+| Y | 538 | 570 | 9/9 | 82 | 627 |
+
+J1 comes before S in the spec's order, and S gains 0.2 seconds, so v0.1 has no snapshot.
 
 ## S4, option C (`shacl-rust`), `results/s4-mac.json`
 | Kind | Sets | Changed triples, median | p95 ms | Median ms | Slowest ms | First 50 | Last 50 | Wrong | Mac | Windows |
@@ -58,6 +68,6 @@ Windows, `results/s4-windows.json`: 95th percentile 0.66 ms for an answer, 19.89
 - Make the sealing helpers and `Change` encoding reachable, compress payloads, and give `Records` a way to check a transaction before the row is appended. Commit that transaction rather than apply twice.
 
 Plan:
-- Section 3: one graph and one snapshot per tax year, plus a shared one. Keep snapshot blocks at about 10,000 lines.
+- If Y is added later: one snapshot per tax year plus a shared one, in blocks of about 10,000 lines.
 - Screens that need more than one year: Overview and Tax forms (forms expected from last year), Needs review ("filed 7 times in 2024", "no history in 2023 or 2024"), Documents (learning from a prior workbook), and the year selector on any screen. Duplicate, transfer and balance-chain checks also cross the year end. Keep history counts and expected forms in the shared graph, so that no screen needs all years open at once.
 - Y still reads and checks the whole journal before showing a year, so its start grows with history.
