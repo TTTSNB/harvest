@@ -699,6 +699,24 @@ impl Backup {
 }
 
 #[cfg(test)]
+/// Makes a file or folder unreadable, or readable again. Moving it stays possible, as in life.
+pub(crate) fn shut(path: &Path, closed: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = match (closed, path.is_dir()) { (true, _) => 0o000, (_, true) => 0o700, _ => 0o600 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        // Everyone, by number: the name depends on the language of Windows.
+        let rule: &[&str] = if closed { &["/deny", "*S-1-1-0:(RD)"] } else { &["/remove:d", "*S-1-1-0"] };
+        let done = std::process::Command::new("icacls").arg(path).args(rule).output().unwrap();
+        assert!(done.status.success(), "icacls: {}", String::from_utf8_lossy(&done.stdout));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     //! B3: each step of `make` is made to fail, as if the program had stopped there.
     use super::*;
@@ -933,10 +951,8 @@ mod tests {
     }
 
     /// The good copy cannot be written here: the unreadable file keeps its name.
-    #[cfg(unix)]
     #[test]
     fn a_document_that_cannot_be_replaced_stays_unread_under_its_name() {
-        use std::os::unix::fs::PermissionsExt;
         let home = home(None);
         home.add(b"the first invented picture", "1.jpg", "image/jpeg");
         let target = tempfile::tempdir().unwrap();
@@ -944,7 +960,7 @@ mod tests {
         let sha = home.live.documents()[0];
         let folder = home.dir.path().join("documents");
         let here = folder.join(format!("{}.sealed", hex32(&home.docs.name(&sha))));
-        fs::set_permissions(&here, fs::Permissions::from_mode(0o000)).unwrap();
+        shut(&here, true);
         let mut backup = Backup::at(target.path(), &home.id);
         backup.steps.files.wait = |_| {};
         // No room for a document; the records can still be copied here to be checked.
