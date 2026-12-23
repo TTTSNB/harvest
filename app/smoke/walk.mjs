@@ -11,6 +11,9 @@ import { chromium } from 'playwright-core';
 const exe = process.argv[2];
 const data = join(process.env.LOCALAPPDATA, 'io.github.tttsnb.harvest');
 const OWN = ['http://tauri.localhost', 'http://ipc.localhost'];
+// The web view's loader reads this for a program that runs as administrator, as a hosted runner's
+// does, and there ignores the environment variable.
+const POLICY = ['HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments', '/v', 'harvest.exe'];
 const SCREENS = ['Documents', 'Needs review', 'Transactions', 'Tax forms', 'Reports', 'Export for accountant', 'Settings', 'Overview'];
 // A valid code from the specification, so never this run's.
 const OTHER = 'abandon amount liar amount expire adjust cage coach';
@@ -51,14 +54,21 @@ const webViews = () => Number(powershell(
 const state = (child, port) => [
   `port ${port}; app exit code ${child.exitCode}; app processes ${appProcesses()}`,
   powershell('(Get-Process harvest -ErrorAction SilentlyContinue | ForEach-Object { "window: $($_.MainWindowTitle)" }) -join "; "'),
-  powershell("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object CommandLine -notlike '*--type=*' | ForEach-Object CommandLine"),
+  webViewCommand(),
 ].join('\n');
+
+// The web view's main process, not its helpers.
+const webViewCommand = () => powershell(
+  "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -like '*io.github.tttsnb.harvest*' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object CommandLine");
+const forgetPort = () => spawnSync('reg', ['delete', ...POLICY, '/f']);
 
 const start = (env) => spawn(exe, [], { env: { ...process.env, ...env }, stdio: 'ignore' });
 
 async function launch() {
   const port = await freePort();
-  const child = start({ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` });
+  const flag = `--remote-debugging-port=${port}`;
+  execFileSync('reg', ['add', ...POLICY, '/d', flag, '/f']);
+  const child = start({ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: flag });
   const exited = new Promise((resolve) => child.once('exit', resolve));
   const browser = await until('the debugging port', () => chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null))
     .catch((error) => {
@@ -67,6 +77,7 @@ async function launch() {
     });
   const page = await until('the page', () => browser.contexts()[0].pages().find((p) => p.url().startsWith(OWN[0])));
   page.setDefaultTimeout(60_000);
+  forgetPort();
   app = { child, exited, browser, page };
   return app;
 }
@@ -124,6 +135,10 @@ function credentials() {
 async function firstRun() {
   const { page } = await launch();
   await heading(page, 'Print your recovery sheet');
+  const command = webViewCommand();
+  assert.ok(command.includes(`--user-data-dir="${join(data, 'EBWebView')}"`), 'the web view does not keep its data in the app folder');
+  assert.ok(command.includes('--edge-webview-disable-crash-reporting=1'), 'the web view still sends its own crash reports');
+  step('the web view uses the app folder and its crash reporting is off');
 
   // Loaded once more, so that every request the page makes is seen.
   const requests = [];
@@ -248,6 +263,7 @@ try {
   for (const word of secrets) text = text.replace(new RegExp(word, 'gi'), '***');
   console.error(text);
   app?.child.kill();
+  forgetPort();
   process.exit(1);
 }
 process.exit(0);
