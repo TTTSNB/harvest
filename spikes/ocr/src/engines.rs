@@ -186,7 +186,7 @@ mod tess {
 #[cfg(feature = "paddle")]
 mod paddle {
     use super::*;
-    use oar_ocr::core::config::onnx::OrtSessionConfig;
+    use oar_ocr::core::config::onnx::{OrtExecutionProvider, OrtSessionConfig};
     use oar_ocr::oarocr::{OAROCRBuilder, OAROCR};
     use oar_ocr::predictors::{DocumentOrientationPredictor, TextDetectionConfig};
     use oar_ocr::processors::LimitType;
@@ -242,7 +242,9 @@ mod paddle {
     impl Paddle {
         pub fn open(key: &str, setting: u32, models: &Path, threads: usize, turning: bool) -> Result<Box<dyn Engine>, String> {
             environment()?;
-            let session = OrtSessionConfig::new().with_intra_threads(threads);
+            // Named, because on a Mac the runtime otherwise picks CoreML: other arithmetic than on
+            // Windows, and compiled models left in the temp folder.
+            let session = OrtSessionConfig::new().with_intra_threads(threads).with_execution_providers(vec![OrtExecutionProvider::CPU]);
             let [det, rec, dict] = files(key).map(|f| models.join(f));
             for file in [&det, &rec, &dict] {
                 if !file.is_file() {
