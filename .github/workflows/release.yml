@@ -1,0 +1,45 @@
+# Builds the installer of a release from its tag. It makes no release and holds no key: the
+# maintainer takes the artifact, tries it, and signs on their own computer (tools/release.py).
+name: release
+on:
+  push: { tags: ['v*'] }
+permissions: { contents: read }
+concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: false }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - run: rustup toolchain install
+      - name: The tag and Cargo.toml agree
+        run: |
+          $packages = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages
+          $version = ($packages | Where-Object name -eq 'harvest-app').version
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "tag $env:GITHUB_REF_NAME, Cargo.toml $version" }
+      # No cache: a release is built from the source and the lock files alone.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 24, package-manager-cache: false }
+      - run: npm --prefix app ci
+      - run: npm --prefix app run build
+      - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
+      - run: cargo test --locked -p harvest-app -- --include-ignored
+      - run: npm --prefix app run tauri -- build --bundles nsis
+      - name: Smoke test the installed app
+        timeout-minutes: 15
+        run: ./app/smoke/windows.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
+      - name: Name the installer and write its checksum
+        run: |
+          $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
+          if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
+          New-Item -ItemType Directory upload | Out-Null
+          Copy-Item $built[0] upload/HARVEST-setup.exe
+          $hash = (Get-FileHash upload/HARVEST-setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  HARVEST-setup.exe`n" | Set-Content -NoNewline upload/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: harvest-windows-release
+          path: upload
+          if-no-files-found: error
+          retention-days: 14
