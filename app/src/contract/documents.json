@@ -171,5 +171,98 @@
     "period": null,
     "lines": 0,
     "account": null
+  },
+  {
+    "id": "urn:harvest:document/20",
+    "name": "invented 0.csv",
+    "added": 1900000000,
+    "kind": "text/csv",
+    "code": "export",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/21",
+    "name": "invented 1.csv",
+    "added": 1900000000,
+    "kind": "text/csv",
+    "code": "resaved",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/22",
+    "name": "invented 2.csv",
+    "added": 1900000000,
+    "kind": "text/csv",
+    "code": "cut_short",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/23",
+    "name": "invented 3.csv",
+    "added": 1900000000,
+    "kind": "text/csv",
+    "code": "bad_row",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "row": 14
+  },
+  {
+    "id": "urn:harvest:document/24",
+    "name": "invented 4.csv",
+    "added": 1900000000,
+    "kind": "text/csv",
+    "code": "unknown_word",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "row": 14
+  },
+  {
+    "id": "urn:harvest:document/25",
+    "name": "invented 5.csv",
+    "added": 1900000000,
+    "kind": "text/csv",
+    "code": "table_sum",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "row": 14
+  },
+  {
+    "id": "urn:harvest:document/26",
+    "name": "invented 6.csv",
+    "added": 1900000000,
+    "kind": "text/csv",
+    "code": "no_rows",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/27",
+    "name": "invented 7.csv",
+    "added": 1900000000,
+    "kind": "text/csv",
+    "code": "table_too_large",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/28",
+    "name": "invented 8.csv",
+    "added": 1900000000,
+    "kind": "text/csv",
+    "code": "not_proven",
+    "period": null,
+    "lines": 0,
+    "account": null
   }
 ]

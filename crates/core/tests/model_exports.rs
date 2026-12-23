@@ -744,6 +744,19 @@ fn check_a_year_list() {
     add(&mut w, &year_rows(2025, 200..300, 0), Account::New);
     let charges: usize = (2021..=2025).map(|y| w.rows(y).len()).sum();
     assert!(charges >= 12_000, "{charges}");
+    // Comparing the accounts, and the longest time one part of it holds the records.
+    let start = std::time::Instant::now();
+    let mut scan = w.model.scan().expect("begins");
+    let mut longest = start.elapsed();
+    loop {
+        let step = std::time::Instant::now();
+        let done = w.model.scan_on(&mut scan, std::time::Duration::from_millis(20)).expect("reads");
+        longest = longest.max(step.elapsed());
+        if done { break; }
+    }
+    let read = start.elapsed();
+    let found = scan.twins().len();
+    println!("look-alikes: read {read:?}, longest part {longest:?}, all {:?}, {found} found", start.elapsed());
 
     let list = year_rows(2025, 0..700, 0);
     let file = File { sha256: [255; 32], name: "year", bytes: 1, media_type: "text/csv", pages: None };
@@ -1181,5 +1194,171 @@ fn he_joins_a_hold_and_its_payment() {
     w.settle();
     w.undo(&joined);
     assert_eq!(charges(&w), apart);
+    w.settle();
+}
+
+// ---- E19, E20: two accounts that look like one ----
+
+fn every_account(w: &World) -> Vec<AccountId> {
+    w.model.documents().into_iter().filter_map(|d| d.account).collect()
+}
+
+fn alikes(w: &World) -> Vec<LookAlike> {
+    w.model.look_alikes(&every_account(w)).expect("compares")
+}
+
+fn twins(w: &World) -> Vec<Twin> {
+    let mut scan = w.model.scan().expect("begins");
+    while !w.model.scan_on(&mut scan, std::time::Duration::from_millis(10)).expect("reads") {}
+    scan.twins()
+}
+
+/// Files a list under an account of its own, as he does when he says "A new one".
+fn apart(w: &mut World, n: u8, reading: &Reading) {
+    try_file(w, n, reading, Account::New, true, &[]).expect("files");
+}
+
+/// The files of a twin moved to its other account, with the readings by file number.
+fn move_them(w: &mut World, twin: &Twin, readings: &[(u8, &Reading)]) -> ClickId {
+    let chosen: Vec<&(u8, &Reading)> = readings.iter().filter(|(n, _)| twin.moves.contains(&doc(*n))).collect();
+    assert_eq!(chosen.len(), twin.moves.len());
+    let names: Vec<String> = chosen.iter().map(|(n, _)| format!("file-{n}")).collect();
+    let files: Vec<Intake> = chosen.iter().zip(&names)
+        .map(|((n, reading), name)| Intake { file: file(*n, name), reading, account: Account::ByRule, pairs: &[], accepted: None, click: None })
+        .collect();
+    let built = move_change(&w.model, &files, &twin.to, &mut Context { now: NOW, mint: &mut w.mint }).expect("moves");
+    let click = built.click().cloned().expect("a click");
+    w.commit(built);
+    click
+}
+
+fn take_back(w: &mut World, click: &ClickId) {
+    let built = w.try_undo(Undo::Click(click)).expect("undoes");
+    w.commit(built);
+}
+
+fn statement_of_june() -> Reading {
+    june(&[on(1_250, (2025, 6, 2)), on(700, (2025, 6, 9)), on(3_015, (2025, 6, 12))])
+}
+
+fn list_of_june() -> Reading {
+    card_list(&[((6, 2), 1_250), ((6, 9), 700), ((6, 12), 3_015), ((6, 28), 999)])
+}
+
+#[test]
+fn one_account_twice_is_asked_and_yes_counts_once() {
+    let (statement, list) = (statement_of_june(), list_of_june());
+    let mut w = World::new();
+    filed(&mut w, 1, &statement);
+    apart(&mut w, 2, &list);
+    let found = alikes(&w);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].file.clone(), found[0].same, found[0].lines), (doc(2), 3, [3, 3]));
+    assert_eq!((found[0].accounts.clone(), found[0].examples.len()), ([accounts(&w, 2), accounts(&w, 1)], 3));
+    let twin = twins(&w).pop().expect("one");
+    assert_eq!((twin.from.clone(), twin.to.clone(), twin.moves.clone()), (accounts(&w, 2), accounts(&w, 1), vec![doc(2)]));
+    assert_eq!(charges(&w).len(), 7);
+    let click = move_them(&mut w, &twin, &[(2, &list)]);
+    assert_eq!(charges(&w).len(), 4);
+    assert!(alikes(&w).is_empty());
+    w.settle();
+    take_back(&mut w, &click);
+    assert_eq!((charges(&w).len(), alikes(&w).len()), (7, 1));
+}
+
+#[test]
+fn no_is_about_that_file_and_a_later_wrong_one_is_still_asked_about() {
+    let (statement, list) = (statement_of_june(), list_of_june());
+    let mut w = World::new();
+    filed(&mut w, 1, &statement);
+    apart(&mut w, 2, &list);
+    let other = accounts(&w, 1);
+    let no = w.answers(&[Answer { decision: Decision::NotAccount(doc(2), other), reason: None }]);
+    assert!(alikes(&w).is_empty() && twins(&w).is_empty());
+    w.undo(&no);
+    assert_eq!(alikes(&w).len(), 1);
+}
+
+#[test]
+fn two_overlapping_lists_move_together_and_hold_nothing() {
+    let statement = statement_of_june();
+    let (a, b) = (card_list(&[((6, 2), 1_250), ((6, 9), 700), ((6, 12), 3_015)]), card_list(&[((6, 9), 700), ((6, 12), 3_015)]));
+    let mut w = World::new();
+    filed(&mut w, 1, &statement);
+    apart(&mut w, 2, &a);
+    let wrong = accounts(&w, 2);
+    try_file(&mut w, 3, &b, Account::Existing(wrong), true, &[]).expect("files");
+    let found = twins(&w);
+    assert_eq!(found.len(), 1);
+    // The statement's account has fewer papers, but none of them can be asked about twice over.
+    assert_eq!(found[0].moves.len(), if found[0].from == accounts(&w, 1) { 1 } else { 2 });
+    move_them(&mut w, &found[0], &[(1, &statement), (2, &a), (3, &b)]);
+    assert!(w.model.not_answered().is_empty());
+    assert_eq!(charges(&w).len(), 3);
+    w.settle();
+}
+
+#[test]
+fn accounts_that_differ_are_left_alone() {
+    // An app fed by a card: every payment is on both, and the money coming in is on the app.
+    let app = running(&[paid((6, 2), 1_250, "A1"), paid((6, 9), 700, "A2"), paid((6, 12), -1_250, "A3"), paid((6, 20), -700, "A4")]);
+    let mut w = World::new();
+    filed(&mut w, 1, &statement_of_june());
+    apart(&mut w, 2, &app);
+    assert!(alikes(&w).is_empty());
+    // One round amount among many is nothing.
+    let many = bank_list(&[((6, 2), 1_250), ((6, 3), 101), ((6, 4), 102), ((6, 5), 103), ((6, 12), 104)]);
+    let mut w = World::new();
+    filed(&mut w, 1, &statement_of_june());
+    apart(&mut w, 2, &many);
+    assert!(alikes(&w).is_empty());
+    // One line on each side, equal, is all there is: asked.
+    let mut w = World::new();
+    filed(&mut w, 1, &card_list(&[((6, 2), 1_000)]));
+    apart(&mut w, 2, &bank_list(&[((6, 2), 1_000)]));
+    assert_eq!(alikes(&w).len(), 2, "each file looks like the other account");
+    assert_eq!(twins(&w).len(), 1);
+    assert_eq!(twins(&w)[0].from, accounts(&w, 2), "equal papers: the later account moves");
+}
+
+// ---- the pending row that comes after its final one ----
+
+#[test]
+fn a_pending_row_that_comes_after_its_final_row_is_offered() {
+    let mut w = World::new();
+    filed(&mut w, 1, &running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_000, "A2"), paid((3, 9), 800, "A3")]));
+    let early = running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_500, "A2").pending(), paid((3, 9), 800, "A3")]);
+    let same = Account::Existing(accounts(&w, 1));
+    let asked = match try_file(&mut w, 2, &early, same.clone(), true, &[]) {
+        Err(BuildError::ReportDisagrees(asked)) => asked,
+        other => panic!("asked: {other:?}"),
+    };
+    let held: Vec<&TransactionId> = asked.iter().filter_map(|a| if let Which::Held(t) = &a.0 { Some(t) } else { None }).collect();
+    assert_eq!(held.len(), 1, "{asked:?}");
+    let offered = asked.iter().find(|a| a.0 == Which::Line(2)).expect("the pending row is offered");
+    assert_eq!(offered.1, [held[0].clone()]);
+    let pairs = [(Which::Line(2), Pair::With(held[0].clone()))];
+    assert!(try_file(&mut w, 2, &early, same, true, &pairs).expect("files"));
+    assert_eq!(charges(&w).iter().map(|c| c.1).collect::<Vec<_>>(), [700, 4_000, 800]);
+    w.settle();
+}
+
+#[test]
+fn a_list_on_the_wrong_one_of_two_cards_moves_alone() {
+    let right = statement_of_june();
+    let wrong = card("2222", Some((2025, 5, 21)), (2025, 6, 20), &[on(5_500, (2025, 6, 5)), on(6_600, (2025, 6, 15))]);
+    let list = card_list(&[((6, 2), 1_250), ((6, 9), 700), ((6, 12), 3_015)]);
+    let mut w = World::new();
+    filed(&mut w, 1, &right);
+    try_file(&mut w, 2, &wrong, Account::New, false, &[]).expect("files");
+    let other = accounts(&w, 2);
+    try_file(&mut w, 3, &list, Account::Existing(other.clone()), true, &[]).expect("files");
+    let found = twins(&w);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].from.clone(), found[0].to.clone(), found[0].moves.clone()), (other.clone(), accounts(&w, 1), vec![doc(3)]));
+    move_them(&mut w, &found[0], &[(3, &list)]);
+    assert_eq!((accounts(&w, 2), accounts(&w, 3)), (other, accounts(&w, 1)));
+    assert_eq!(charges(&w).len(), 5);
+    assert!(w.model.not_answered().is_empty() && alikes(&w).is_empty());
     w.settle();
 }

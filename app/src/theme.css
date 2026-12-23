@@ -309,6 +309,10 @@ progress { display: block; width: 100%; height: 6px; margin: 2px 0 4px; accent-c
 .note.warn { color: var(--rust); font-weight: 600; }
 .save { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .choice .note { display: block; }
+.question legend .choice { padding: 0; }
+.question fieldset p { margin: 2px 0 4px; }
+.alike { border-collapse: collapse; }
+.alike th, .alike td { text-align: left; padding: 2px 12px 2px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
 .details-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; align-self: stretch; }
 .search input:disabled, .year select:disabled { cursor: not-allowed; }
 @media (max-width: 800px) {

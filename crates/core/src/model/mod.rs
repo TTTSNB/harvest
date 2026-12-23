@@ -14,6 +14,7 @@ pub mod lit;
 mod oracle;
 pub mod probe;
 mod query;
+mod same;
 mod shapes;
 mod state;
 mod view;
@@ -23,6 +24,7 @@ mod work;
 pub use build::*;
 pub use files::*;
 pub use query::{Current, Fact, Held, QueryError, Row, Slot, Source, State};
+pub use same::{LookAlike, Scan, Twin};
 
 use crate::{graph::{Change, CommitError, Records}, journal, read};
 use oxigraph::model::{GraphName, NamedNode, Quad, Term};

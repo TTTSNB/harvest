@@ -4,7 +4,6 @@
 use super::{locked, write, Code, Failure, Shared};
 use harvest_core::{
     docs::{DocError, Small},
-    kind,
     model::{self, BuildError, Model, Refused, State},
     pdf::{Engine, Page, PdfError},
     read::{self, Reading},
@@ -15,7 +14,7 @@ use std::{collections::{HashMap, HashSet, VecDeque}, panic::{catch_unwind, Asser
 /// A read that lasts longer counts as both starts.
 pub const LONGEST: i64 = 60;
 /// The refusals that ask him something; each is tried again once something has changed.
-pub const QUESTIONS: [&str; 5] = ["which-account", "may-repeat", "report-disagrees", "replaces-statement", "overlaps-statement"];
+pub const QUESTIONS: [&str; 6] = ["not-proven", "which-account", "may-repeat", "report-disagrees", "replaces-statement", "overlaps-statement"];
 
 pub trait Pages {
     fn pages(&self, pdf: &[u8]) -> Result<Vec<Page>, PdfError>;
@@ -39,10 +38,21 @@ impl Pages for Engine {
 
 /// What reads a kind of file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum With { Pdf }
+pub enum With { Pdf, Table }
 /// The one place that says which reader takes a stored file; a new reader is added here.
 pub fn reader_for(media_type: &str) -> Option<With> {
-    (media_type == "application/pdf").then_some(With::Pdf)
+    match media_type {
+        "application/pdf" => Some(With::Pdf),
+        "text/csv" => Some(With::Table),
+        _ => None,
+    }
+}
+
+/// The pages of a PDF, counted, and what its reader made of them; a table has none.
+type Outcome = Result<(Option<u32>, Result<Reading, read::Refusal>), PdfError>;
+pub(super) fn read_of(pages: &dyn Pages, media_type: &str, bytes: &[u8]) -> Outcome {
+    if reader_for(media_type) == Some(With::Table) { return Ok((None, read::read_table(bytes))); }
+    pages.pages(bytes).map(|p| (u32::try_from(p.len()).ok(), read::read(&p)))
 }
 
 /// The read in hand.
@@ -106,10 +116,11 @@ fn asking(m: &Model) -> Vec<[u8; 32]> {
 }
 
 /// The question, or the fault, that a change that could not be built stands for.
-fn refusal_of(failure: Failure) -> Result<Refused, Failure> {
+pub(super) fn refusal_of(failure: Failure) -> Result<Refused, Failure> {
     Ok(match failure {
         Failure::Asked(e) => match e {
             BuildError::WhichAccount(_) => Refused::WhichAccount,
+            BuildError::NotProven(_) => Refused::NotProven,
             BuildError::MayRepeat(_) => Refused::MayRepeat,
             BuildError::ReportDisagrees(_) => Refused::ReportDisagrees,
             BuildError::Replaces(other) => Refused::Replaces(other),
@@ -145,7 +156,7 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
         let why = match end {
             End::Refused(why) => why,
             End::Reading(reading) => {
-                let intake = model::Intake { file, reading: &reading, account: model::Account::ByRule, pairs: &[] };
+                let intake = model::Intake { file, reading: &reading, account: model::Account::ByRule, pairs: &[], accepted: None, click: None };
                 match write(m, now, commit, |m, cx| model::statement_change(m, &intake, cx)) {
                     Ok(new) => return Ok(new.is_some()),
                     Err(failure) => refusal_of(failure)?,
@@ -199,7 +210,8 @@ impl Reader {
         };
         let bytes = sealed.bytes;
         *locked(&shared.in_hand) = Some(sealed.name.clone());
-        let stored = Stored { sha256: document, name: sealed.name, bytes: bytes.len() as u64, media_type: kind::of(&bytes).media_type };
+        let stored_name = sealed.name.clone();
+        let stored = Stored { sha256: document, name: sealed.name, bytes: bytes.len() as u64, media_type: super::take::media_type(&stored_name, &bytes) };
         let starts = mark(shared).filter(|m| m.document == document && m.version == self.version).map_or(0, |m| m.starts);
         let (count, end) = if starts >= 2 {
             (None, End::Refused(Refused::Stopped))
@@ -211,9 +223,7 @@ impl Reader {
                 return false;
             }
             *locked(&shared.reading) = Some(InHand { document, version: self.version, since: shared.now(), stuck: false });
-            let read = catch_unwind(AssertUnwindSafe(|| {
-                pages.pages(&bytes).map(|p| (u32::try_from(p.len()).ok(), read::read(&p)))
-            }));
+            let read = catch_unwind(AssertUnwindSafe(|| read_of(pages, stored.media_type, &bytes)));
             match read {
                 Err(_) => (None, End::Refused(Refused::Stopped)),
                 Ok(Err(e)) => (None, End::Refused(Refused::Pdf(e))),

@@ -46,6 +46,8 @@ struct Placed {
     on: Option<(NamedNode, &'static str)>,
     /// His answer about it.
     said: Option<Pair>,
+    /// Its own charge, taken along to another account if the file there shows no row for it.
+    keeps: Option<NamedNode>,
 }
 
 /// The file's node name, from its bytes.
@@ -385,11 +387,11 @@ fn of_export(v: View<'_>, filing: &Filing, in_force: &[Paper]) -> Result<(Option
 }
 
 /// One line as two accounts are compared: its day made, day posted and signed amount.
-type Compared = (Option<Date>, Option<Date>, i64);
+pub(super) type Compared = (Option<Date>, Option<Date>, i64);
 
 /// Matches each line with one of the other side: the same amount and a like day equal, made with
 /// made and posted with posted first, else any of one's days with any of the other's.
-fn matches(mine: &[Compared], theirs: &[Compared]) -> usize {
+pub(super) fn matches(mine: &[Compared], theirs: &[Compared]) -> Vec<Option<usize>> {
     let mut by_day: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
     let days = |c: &Compared| [c.0, c.1].into_iter().flatten().map(Date::number).collect::<BTreeSet<_>>();
     for (i, line) in theirs.iter().enumerate() {
@@ -398,10 +400,10 @@ fn matches(mine: &[Compared], theirs: &[Compared]) -> usize {
         }
     }
     let mut taken = vec![false; theirs.len()];
-    let mut done = vec![false; mine.len()];
+    let mut done = vec![None; mine.len()];
     for alike in [true, false] {
         for (line, done) in mine.iter().zip(&mut done) {
-            if *done {
+            if done.is_some() {
                 continue;
             }
             let like = |i: &&usize| {
@@ -411,11 +413,11 @@ fn matches(mine: &[Compared], theirs: &[Compared]) -> usize {
             let found = days(line).into_iter().find_map(|day| by_day.get(&(line.2, day)).and_then(|at| at.iter().find(like)).copied());
             if let Some(i) = found {
                 taken[i] = true;
-                *done = true;
+                *done = Some(i);
             }
         }
     }
-    done.iter().filter(|d| **d).count()
+    done
 }
 
 /// For each account, the lines of the file that have a line of their amount on one of their days
@@ -443,7 +445,7 @@ fn within_reach(v: View<'_>, r: &Reading, in_force: &[Paper], found: &mut Found)
 }
 
 /// Whether `same` of `mine` lines on one side and `theirs` on the other are alike enough.
-fn alike(same: usize, mine: usize, theirs: usize) -> bool {
+pub(super) fn alike(same: usize, mine: usize, theirs: usize) -> bool {
     if mine < 3 || theirs < 3 {
         same == mine && same == theirs
     } else {
@@ -491,7 +493,7 @@ fn looks_like(v: View<'_>, r: &Reading, in_force: &[Paper], account: &NamedNode,
     if theirs.is_empty() {
         return Ok(false);
     }
-    Ok(alike(matches(&mine, &theirs), mine.len(), theirs.len()))
+    Ok(alike(matches(&mine, &theirs).iter().flatten().count(), mine.len(), theirs.len()))
 }
 
 /// Money without a sign that left him and that came in, and the ends of the file.
@@ -866,7 +868,13 @@ fn follow(v: View<'_>, filing: &Filing, against: &Against, old: &[(i64, Line)], 
             continue;
         }
         used.insert(best.id.clone());
-        place.on = Some((best.paired_with.clone(), "follows"));
+        // A file that moves to where another paper has the same charge must be one with it
+        // there, or it counts twice. What he has said of the line goes first.
+        if !filing.moving.is_empty() && place.said.is_none() && best.paper.account != against.account && facts::answered(v, &best.id)?.is_none() {
+            place.keeps = Some(best.paired_with.clone());
+        } else {
+            place.on = Some((best.paired_with.clone(), "follows"));
+        }
         place.follows = Some(best.clone());
     }
     Ok(())
@@ -937,6 +945,9 @@ fn others(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, against: &Agai
     for (place, found) in placed.iter_mut().zip(paired) {
         if let Some((tx, rule)) = found {
             place.on = Some((iri(&tx), rule.name()));
+        }
+        if let (None, Some(own)) = (&place.on, &place.keeps) {
+            place.on = Some((own.clone(), "follows"));
         }
         if place.on.is_none() {
             let tx = work.mint(cx, "t")?;
@@ -1114,6 +1125,25 @@ pub(super) fn copies(v: View<'_>, old: &NamedNode, new: &NamedNode) -> Read<Vec<
     Ok(out)
 }
 
+/// The number of the pending row among `nodes` with the id of `held`, on a charge of its own
+/// that he has said nothing of.
+fn pending_row(v: View<'_>, nodes: &[NamedNode], held: &Line) -> Result<Option<u32>, BuildError> {
+    if !held.kind.asks() || held.reference.is_none() {
+        return Ok(None);
+    }
+    for (at, node) in nodes.iter().enumerate() {
+        let line = facts::line(v, node)?;
+        if line.kind != Kind::Pending || line.reference != held.reference || facts::answered(v, node)?.is_some() {
+            continue;
+        }
+        let tx = facts::membership(v, node)?;
+        if facts::current_lines(v, &tx)?.iter().all(|l| l.id == *node) {
+            return Ok(u32::try_from(at + 1).ok());
+        }
+    }
+    Ok(None)
+}
+
 /// The rule `report-disagrees` for the paper just filed.
 fn report_disagrees(v: View<'_>, papers: &[Paper], document: &NamedNode, nodes: &[NamedNode]) -> Result<(), BuildError> {
     let mut sides = check::Sides::default();
@@ -1124,7 +1154,13 @@ fn report_disagrees(v: View<'_>, papers: &[Paper], document: &NamedNode, nodes: 
     for (first, second) in papers.iter().filter_map(|other| check::meet(mine, other)) {
         for asked in check::disagreements(v, papers, &mut sides, first, second)? {
             if asked.line.document != *document {
-                held.extend(charge_of(v, &asked.line.id)?);
+                let Some(shown) = charge_of(v, &asked.line.id)? else { continue };
+                // A pending row of this file that carries its id may be the same payment at
+                // another figure: without it "its own" would be his only answer.
+                if let Some(n) = pending_row(v, nodes, &asked.line)? {
+                    new.entry(n).or_default().insert(shown.clone());
+                }
+                held.insert(shown);
                 continue;
             }
             // A charge another file also shows can only be called its own where it stands: taken

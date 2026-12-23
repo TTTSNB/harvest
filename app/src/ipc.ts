@@ -1,6 +1,9 @@
 // The typed calls into the app. No answer holds the key, a path or a raw error.
 import { invoke } from '@tauri-apps/api/core';
 export type Code =
+  // Tables that were not read, and what is asked about exports.
+  | 'resaved' | 'cut_short' | 'bad_row' | 'unknown_word' | 'table_sum' | 'no_rows' | 'table_too_large'
+  | 'not_proven' | 'same_account' | 'not_joined'
   // Opening the records, and restore.
   | 'missing' | 'mismatch' | 'unavailable'
   | 'busy' | 'newer' | 'damaged' | 'no_key_possible' | 'io'
@@ -77,6 +80,8 @@ export type DocumentRow = {
   period: [string, string] | null;
   lines: number;
   account: string | null;
+  /** The row of a table that keeps it out. */
+  row?: number;
 };
 export type Charge = { id: string; date: string; amount: string; text?: string };
 /** `text`: the words the paper has for the charge. */
@@ -90,13 +95,31 @@ export type Question = {
   files: number;
   accounts: AccountChoice[] | null;
   lines: Asked[] | null;
+  /** The exports it is about. */
+  batch?: ListFile[];
+  /** The only account of this kind there has been. */
+  preselect?: string;
+  /** Two accounts that look like one. */
+  twin?: Alike;
   /** The question as shown, which goes back with the answer. */
   ask: string;
 };
+type End = { date: string; text: string; amount: string };
+/** The figures and both ends of a list that prints no total. No amount has a sign. */
+export type Complete = { rows: number; out: string; into: string; first: End; last: End };
+export type ListFile = { id: string; name: string; ask: string; complete?: Complete };
+export type Alike = { files: string[]; from: AccountChoice; to: AccountChoice; same: number; rows: number; examples: [Charge, Charge][] };
+export type FileReply = { id: string; ask: string; count: boolean | null };
 /** `kind`: a layout's id, to be worded. `from`, `to`: the days of its papers. */
 export type AccountChoice = { id: string; ending: string | null; kind?: string; name?: string; from?: string; to?: string };
 export type LineReply = { line: number | null; charge: string | null; one: string | null };
-export type Reply = { account: string } | { replace: boolean } | { lines: LineReply[] } | { one: string | null };
+export type Reply =
+  | { account: string }
+  | { replace: boolean }
+  | { lines: LineReply[] }
+  | { one: string | null }
+  | { files: { account: string | null; files: FileReply[] } }
+  | { same: boolean };
 /** With `question`: nothing was written, and this is what is asked now. */
 export type Done = { click: string | null } | { code: Code; question?: Question };
 export type Settings = {

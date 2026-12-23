@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import documents from './contract/documents.json';
 import type { DocumentRow } from './ipc';
-import { CODES } from './messages';
+import { CODES, codeText } from './messages';
 import { STATUS, backend, opened, quiet, start, type Call } from './testing';
 
 const ROWS = documents as unknown as DocumentRow[];
@@ -34,7 +34,7 @@ describe('the table', () => {
     expect(cells.slice(3)).toEqual(['12', 'Read']);
     expect(within(await table()).getAllByRole('row')).toHaveLength(ROWS.length + 1);
     expect(page()).toContain(`${ROWS.length} files`);
-    expect(within(await rowOf('invented 3.pdf')).getAllByRole('cell')[0]).toHaveTextContent('CSV');
+    expect(within(await rowOf('invented 3.pdf')).getAllByRole('cell')[0]).toHaveTextContent('Table');
   });
 
   it('says so when there are none', async () => {
@@ -58,7 +58,8 @@ describe('the table', () => {
       expect(within(panel()).getByRole('heading', { name: row.name })).toHaveFocus();
       expect(panel()).toHaveTextContent('What this status means');
       expect(panel()).toHaveTextContent('What to do');
-      if (!['which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'].includes(row.code)) expect(panel()).toHaveTextContent(CODES[row.code]);
+      const asked = ['not_proven', 'which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'];
+      if (!asked.includes(row.code)) expect(panel()).toHaveTextContent(codeText(row.code, 'windows', { at: row.row }));
       const inForce = row.code === 'filed';
       expect(within(panel()).queryByRole('button', { name: 'Stop counting' }) !== null).toBe(inForce);
     }

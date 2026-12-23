@@ -250,7 +250,7 @@ fn open_account(home: &Home, shared: &Shared, name: &str) {
     let sealed = home.docs.get(&row.id.sha256()).expect("stored");
     let reading = harvest_core::read::read(&engine().pages(&sealed.bytes).expect("pages")).expect("reads");
     let file = model::File { sha256: row.id.sha256(), name: &row.name, bytes: row.bytes, media_type: &row.media_type, pages: None };
-    let intake = model::Intake { file, reading: &reading, account: model::Account::New, pairs: &[] };
+    let intake = model::Intake { file, reading: &reading, account: model::Account::New, pairs: &[], accepted: None, click: None };
     home.look(|m| write(m, 0, Model::commit, |m, cx| model::statement_change(m, &intake, cx))).expect("files");
     shared.changed.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -646,7 +646,7 @@ fn two_readings_that_differ_are_not_trusted() {
 }
 
 #[test]
-fn an_export_is_stored_under_its_own_type_and_waits() {
+fn a_table_is_stored_under_its_own_type_and_read() {
     let home = Home::new();
     let shared = home.shared();
     let made = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/synthetic/card-list-ordinary.csv")).expect("reads");
@@ -654,8 +654,9 @@ fn an_export_is_stored_under_its_own_type_and_waits() {
     put(&home, "note.csv", b"a,b\n1,2\n");
     take_all(&home, &shared);
     let types: Vec<String> = home.look(|m| m.queue().into_iter().map(|d| d.media_type).collect());
-    assert_eq!(types, ["text/csv", "text/plain"]);
-    assert!(!Reader::default().step(&shared, &engine()), "no reader takes it yet");
+    // A table by its headings or by its name.
+    assert_eq!(types, ["text/csv", "text/csv"]);
+    assert!(Reader::default().step(&shared, &engine()), "the table reader takes it");
 }
 
 /// The real check, which only Windows can make.

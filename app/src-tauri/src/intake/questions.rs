@@ -3,8 +3,9 @@
 use super::{engine::Intake, locked, read::{self, QUESTIONS}, write, Code, Failure};
 use harvest_core::{
     docs::DocError,
+    money::Money,
     model::{self, ids::{AccountId, ClickId, DocumentId, TransactionId}, Answer, BuildError, Current, Decision, Fact, Model, Pair, Queued, State, Undo, Which},
-    read::{Date, Reading},
+    read::{Date, Method, Reading},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -63,6 +64,15 @@ pub struct Question {
     pub files: u32,
     pub accounts: Option<Vec<AccountChoice>>,
     pub lines: Option<Vec<Asked>>,
+    /// The exports it is about, each with what he must see to count it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<Vec<ListFile>>,
+    /// The only account of this kind there has been.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preselect: Option<String>,
+    /// For two accounts that look like one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub twin: Option<Box<Alike>>,
     /// Stands for the question as it was shown: an answer sends it back.
     pub ask: String,
     /// The document `other` names.
@@ -70,11 +80,55 @@ pub struct Question {
     pub other_id: Option<String>,
 }
 
+/// What he is shown of two accounts that look like one.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Alike {
+    /// The files asked about, which are on the account `from`.
+    pub files: Vec<String>,
+    pub from: AccountChoice,
+    pub to: AccountChoice,
+    /// Of the file's rows compared, how many are on the other account; for several files, together.
+    pub same: u32,
+    pub rows: u32,
+    pub examples: Vec<[Charge; 2]>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ListFile {
+    pub id: String,
+    pub name: String,
+    pub ask: String,
+    /// Set for a list that prints no total: he says whether it is complete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub complete: Option<Complete>,
+}
+/// The figures and both ends of a list, as he is shown them. No amount has a sign.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Complete {
+    pub rows: u32,
+    pub out: String,
+    pub into: String,
+    pub first: End,
+    pub last: End,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct End {
+    pub date: String,
+    pub text: String,
+    pub amount: String,
+}
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FileReply {
+    pub id: String,
+    pub ask: String,
+    /// For a list without a total: count it, or leave it out. One not sent is left for later.
+    pub count: Option<bool>,
+}
+
 /// What stands for a question: what an answer would act on. The number of files is not part of
 /// it, so that an intake that goes on does not make every answer late.
 fn token(q: &Question) -> String {
-    let said = serde_json::to_vec(&(q.code, &q.id, &q.other_id, &q.ending, &q.accounts, &q.lines)).unwrap_or_default();
-    Sha256::digest(&said).iter().take(8).map(|b| format!("{b:02x}")).collect()
+    let said = serde_json::to_vec(&(q.code, &q.id, &q.other_id, &q.ending, &q.accounts, &q.lines, &q.preselect)).unwrap_or_default();
+    digest(&said)
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -94,6 +148,10 @@ pub enum Reply {
     Lines(Vec<LineReply>),
     /// For a held charge.
     One(Option<String>),
+    /// For exports: the account of those he ticked, where it was asked, and his word on each.
+    Files { account: Option<String>, files: Vec<FileReply> },
+    /// Whether the two accounts are one.
+    Same(bool),
 }
 
 /// What an answer, a removal or an undo gives.
@@ -111,12 +169,28 @@ pub enum Done {
 pub struct Known {
     name: String,
     bytes: u64,
+    media_type: &'static str,
     /// `None`: it cannot be read.
     reading: Option<Arc<Reading>>,
 }
 #[cfg(test)]
 impl Known {
-    pub fn of(name: &str, bytes: u64, reading: Reading) -> Known { Known { name: name.to_owned(), bytes, reading: Some(Arc::new(reading)) } }
+    pub fn of(name: &str, bytes: u64, reading: Reading) -> Known { Known { name: name.to_owned(), bytes, media_type: "application/pdf", reading: Some(Arc::new(reading)) } }
+}
+
+type Chosen = (model::Account, Option<model::Listing>);
+
+/// How long one part of a comparison holds the records.
+const PART: Duration = Duration::from_millis(20);
+/// The name of a question about two accounts.
+const SAME: &str = "same:";
+
+/// One file of his answer about exports.
+struct Job {
+    document: DocumentId,
+    known: Known,
+    count: Option<bool>,
+    was: Chosen,
 }
 
 pub struct Questions {
@@ -129,14 +203,23 @@ pub struct Questions {
     pub(super) patience: Mutex<Duration>,
     /// The reader thread runs. Without it, as in a test of one turn, the caller serves itself.
     pub(super) threaded: AtomicBool,
-    /// The account he chose for a document that then asked something else.
+    /// What he said of a document that then asked something else: its account, and his word.
     pub(super) chosen: Mutex<HashMap<[u8; 32], model::Account>>,
+    /// His word on a list that then asked something else.
+    words: Mutex<HashMap<[u8; 32], model::Listing>>,
+    /// Accounts that look like one, as last compared; not stored.
+    twins: Mutex<Vec<model::Twin>>,
+    /// Something was filed, answered or undone since.
+    pub(super) compare: AtomicBool,
+    /// A comparison under way.
+    scan: Mutex<Option<model::Scan>>,
 }
 impl Default for Questions {
     fn default() -> Self {
         Questions {
             readings: Mutex::default(), wanted: Mutex::default(), served: Condvar::new(),
-            patience: Mutex::new(Duration::from_secs(5)), threaded: AtomicBool::new(false), chosen: Mutex::default(),
+            patience: Mutex::new(Duration::from_secs(5)), threaded: AtomicBool::new(false), chosen: Mutex::default(), words: Mutex::default(),
+            twins: Mutex::default(), compare: AtomicBool::new(true), scan: Mutex::default(),
         }
     }
 }
@@ -145,6 +228,7 @@ fn day(d: Date) -> String { format!("{:04}-{:02}-{:02}", d.year, d.month, d.day)
 fn code_of(name: &str) -> Option<Code> {
     Some(match name {
         "which-account" => Code::WhichAccount,
+        "not-proven" => Code::NotProven,
         "may-repeat" => Code::MayRepeat,
         "report-disagrees" => Code::ReportDisagrees,
         "replaces-statement" => Code::Replaces,
@@ -161,6 +245,98 @@ fn asks(state: &State) -> Option<(Code, Option<&DocumentId>)> {
         State::Refused { name, against } if QUESTIONS.contains(&name.as_str()) => code_of(name).map(|c| (c, against.as_ref())),
         _ => None,
     }
+}
+
+/// What stands in the way of filing a stored file as `account`.
+fn dry_run(m: &Model, now: i64, sha256: [u8; 32], known: &Known, account: model::Account, accepted: Option<model::Listing>) -> Option<Option<BuildError>> {
+    let reading = known.reading.as_deref()?;
+    let file = model::File { sha256, name: &known.name, bytes: known.bytes, media_type: known.media_type, pages: None };
+    let intake = model::Intake { file, reading, account, pairs: &[], accepted, click: None };
+    let mut mint = model::Random;
+    Some(model::statement_change(m, &intake, &mut model::Context { now: model::lit::Time(now), mint: &mut mint }).err())
+}
+
+/// Files or leaves out each, in one job so that the reader comes between none of them. A file
+/// that then asks something else is noted, with what he said of it.
+fn file_all(
+    m: &mut Model, now: i64, commit: super::Commit, account: Option<model::Account>, jobs: Vec<Job>,
+) -> (Result<Option<ClickId>, Failure>, Vec<([u8; 32], Chosen)>) {
+    let mut click: Option<ClickId> = None;
+    let mut created: Option<AccountId> = None;
+    let mut kept: Vec<([u8; 32], Chosen)> = Vec::new();
+    for Job { document, known, count, was } in jobs {
+        let sha256 = document.sha256();
+        let account = match (&account, &created) {
+            (Some(model::Account::New), Some(made)) => model::Account::Existing(made.clone()),
+            (Some(chosen), _) => chosen.clone(),
+            (None, _) => was.0,
+        };
+        let mut accepted = was.1;
+        let done = if count == Some(false) {
+            write(m, now, commit, |m, cx| model::leave_out_change_in(m, &document, click.as_ref(), cx).map(Some))
+        } else {
+            if count == Some(true) {
+                if let Some(Some(BuildError::NotProven(shown))) = dry_run(m, now, sha256, &known, account.clone(), None) {
+                    accepted = Some(shown);
+                }
+            }
+            let Some(reading) = known.reading.as_deref() else { continue };
+            write(m, now, commit, |m, cx| {
+                let file = model::File { sha256, name: &known.name, bytes: known.bytes, media_type: known.media_type, pages: None };
+                let intake = model::Intake { file, reading, account: account.clone(), pairs: &[], accepted, click: click.as_ref() };
+                model::statement_change(m, &intake, cx)
+            })
+        };
+        match done {
+            Ok(made) => {
+                click = click.or(made.flatten());
+                if count != Some(false) && account == model::Account::New {
+                    created = m.rows_of(std::slice::from_ref(&document)).into_iter().next().and_then(|r| r.account);
+                }
+            }
+            Err(failure) => {
+                // Full or broken: what is in stays in, and can be undone.
+                let why = match read::refusal_of(failure) {
+                    Ok(why) => why,
+                    Err(failure) => return (click.map(Some).ok_or(failure), kept),
+                };
+                kept.push((sha256, (account, accepted)));
+                let noted = write(m, now, commit, |m, cx| {
+                    let file = model::File { sha256, name: &known.name, bytes: known.bytes, media_type: known.media_type, pages: None };
+                    model::refused_change(m, &file, why.clone(), cx)
+                });
+                if let Err(failure) = noted { return (Err(failure), kept); }
+            }
+        }
+    }
+    if let Some(made) = created {
+        for (_, chosen) in &mut kept {
+            if chosen.0 == model::Account::New { chosen.0 = model::Account::Existing(made.clone()); }
+        }
+    }
+    (Ok(click), kept)
+}
+
+fn list_file(row: &Queued, reading: &Reading, shown: Option<model::Listing>) -> ListFile {
+    let end = |n: u32| {
+        let line = reading.lines().get((n as usize).checked_sub(1)?)?;
+        let date = line.made.as_ref().or(line.posted.as_ref()).map(|d| day(d.value)).unwrap_or_default();
+        let text = line.description.iter().map(|d| d.value.as_str()).collect::<Vec<_>>().join(" ");
+        Some(End { date, text, amount: unsigned(line.amount.value) })
+    };
+    let complete = shown.and_then(|l| {
+        Some(Complete { rows: l.rows, out: unsigned(l.out), into: unsigned(l.into), first: end(l.ends[0])?, last: end(l.ends[1])? })
+    });
+    let said = serde_json::to_vec(&(&row.id.as_str(), complete.as_ref().map(|c| (c.rows, &c.out, &c.into, &c.first.date, &c.last.date)))).unwrap_or_default();
+    ListFile { id: row.id.as_str().to_owned(), name: row.name.clone(), ask: digest(&said), complete }
+}
+
+fn unsigned(m: Money) -> String {
+    m.to_string().trim_start_matches('-').to_owned()
+}
+
+fn digest(said: &[u8]) -> String {
+    Sha256::digest(said).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 /// How many questions there are: one for each layout and ending that asks for its account.
@@ -212,18 +388,19 @@ impl Intake {
                 return true;
             }
         };
+        let media_type = super::take::media_type(&sealed.name, &sealed.bytes);
         let reading = if self.pages.works() {
             // A read that hangs is seen as any other.
             *locked(&self.shared.reading) = Some(read::InHand::begun(sha256, self.shared.now()));
             let reading = catch_unwind(AssertUnwindSafe(|| {
-                self.pages.pages(&sealed.bytes).ok().and_then(|p| harvest_core::read::read(&p).ok())
+                read::read_of(&*self.pages, media_type, &sealed.bytes).ok().and_then(|r| r.1.ok())
             })).ok().flatten().map(Arc::new);
             *locked(&self.shared.reading) = None;
             reading
         } else {
             None
         };
-        let known = Known { name: sealed.name, bytes: sealed.bytes.len() as u64, reading };
+        let known = Known { name: sealed.name, bytes: sealed.bytes.len() as u64, media_type, reading };
         locked(&self.questions.readings).insert(sha256, known);
         self.questions.served.notify_all();
         true
@@ -231,16 +408,19 @@ impl Intake {
 
     fn known(&self, sha256: &[u8; 32]) -> Option<Known> { locked(&self.questions.readings).get(sha256).cloned() }
 
+    fn chosen(&self, sha256: &[u8; 32]) -> Chosen {
+        let account = locked(&self.questions.chosen).get(sha256).cloned().unwrap_or(model::Account::ByRule);
+        (account, locked(&self.questions.words).get(sha256).copied())
+    }
+    fn remember(&self, sha256: [u8; 32], (account, accepted): Chosen) {
+        if account != model::Account::ByRule { locked(&self.questions.chosen).insert(sha256, account); }
+        if let Some(word) = accepted { locked(&self.questions.words).insert(sha256, word); }
+    }
+
     /// Builds the filing of a document, writes nothing, and gives what stands in the way.
-    fn stands_against(&self, sha256: [u8; 32], known: &Known) -> Option<Option<BuildError>> {
-        let account = locked(&self.questions.chosen).get(&sha256).cloned().unwrap_or(model::Account::ByRule);
-        let (name, bytes, reading, now) = (known.name.clone(), known.bytes, Arc::clone(known.reading.as_ref()?), self.shared.now());
-        self.shared.desk.his(move |m| {
-            let file = model::File { sha256, name: &name, bytes, media_type: "application/pdf", pages: None };
-            let intake = model::Intake { file, reading: &reading, account, pairs: &[] };
-            let mut mint = model::Random;
-            model::statement_change(m, &intake, &mut model::Context { now: model::lit::Time(now), mint: &mut mint }).err()
-        })
+    fn stands_against(&self, sha256: [u8; 32], known: &Known, (account, accepted): Chosen) -> Option<Option<BuildError>> {
+        let (known, now) = (known.clone(), self.shared.now());
+        self.shared.desk.his(move |m| dry_run(m, now, sha256, &known, account, accepted)).flatten()
     }
 
     /// Counts the questions again.
@@ -248,7 +428,7 @@ impl Intake {
         let found = self.shared.desk.his(|m| {
             let asking = m.queue().iter().filter(|d| asks(&d.state).is_some()).count();
             asking + m.not_answered().len()
-        });
+        }).map(|n| n + locked(&self.questions.twins).len());
         if let Some(found) = found {
             locked(&self.counts).questions = u32::try_from(found).unwrap_or(u32::MAX);
         }
@@ -259,7 +439,7 @@ impl Intake {
         let (code, against) = asks(&row.state)?;
         let mut question = Question {
             id: row.id.as_str().to_owned(), code, name: row.name.clone(), ending: None, files: 1, accounts: None, lines: None,
-            other: None, other_id: None, ask: String::new(),
+            other: None, other_id: None, batch: None, preselect: None, twin: None, ask: String::new(),
         };
         let mut other = against.cloned();
         let sha256 = row.id.sha256();
@@ -267,7 +447,18 @@ impl Intake {
             None if !locked(&self.shared.missing).contains(&sha256) => question.code = Code::StillReading,
             Some(known) => {
                 question.ending = known.reading.as_ref().and_then(|r| r.account()).map(|a| a.value.clone());
-                match (self.stands_against(sha256, &known), known.reading.as_ref()) {
+                let export = known.reading.as_ref().is_some_and(|r| r.method() == Method::Table);
+                match (self.stands_against(sha256, &known, self.chosen(&sha256)), known.reading.as_ref()) {
+                    (Some(Some(BuildError::WhichAccount(accounts))), Some(reading)) if export => {
+                        question.code = Code::WhichAccount;
+                        question.accounts = Some(self.choices(accounts));
+                        question.preselect = question.accounts.as_deref().and_then(|a| match a { [one] => Some(one.id.clone()), _ => None });
+                        question.batch = Some(vec![self.list_file(row, &known, reading)]);
+                    }
+                    (Some(Some(BuildError::NotProven(shown))), Some(reading)) => {
+                        question.code = Code::NotProven;
+                        question.batch = Some(vec![list_file(row, reading, Some(shown))]);
+                    }
                     (Some(Some(BuildError::WhichAccount(accounts))), _) => question.accounts = Some(self.choices(accounts)),
                     (Some(Some(BuildError::MayRepeat(lines))), Some(reading)) => {
                         let lines = lines.into_iter().map(|(n, t)| (Which::Line(n), vec![t])).collect();
@@ -277,7 +468,11 @@ impl Intake {
                     // What it stands against now, which is what "replace" would act on.
                     (Some(Some(BuildError::Replaces(d) | BuildError::Overlaps(d) | BuildError::WouldConflict(d))), _) => other = Some(d),
                     // Nothing stands in the way now: the next round files it.
-                    (Some(None), _) => self.shared.changed.store(true, Ordering::Relaxed),
+                    (Some(None), _) => {
+                        self.shared.changed.store(true, Ordering::Relaxed);
+                        // An export with nothing in its way has nothing to ask.
+                        if export { return None; }
+                    }
                     _ => {}
                 }
             }
@@ -303,7 +498,7 @@ impl Intake {
         }).flatten()?;
         let mut question = Question {
             id: t.as_str().to_owned(), code: Code::MayRepeat, name, other: None, ending: None, files: 1, accounts: None,
-            lines: Some(vec![line]), ask: String::new(), other_id: None,
+            lines: Some(vec![line]), ask: String::new(), other_id: None, batch: None, preselect: None, twin: None,
         };
         question.ask = token(&question);
         Some(question)
@@ -317,6 +512,8 @@ impl Intake {
         let mut out: Vec<Question> = Vec::new();
         // One question for each layout and printed ending, put with the oldest document.
         let mut cards: BTreeMap<(&'static str, String), usize> = BTreeMap::new();
+        // One question for the exports of one layout that print no name.
+        let mut exports: BTreeMap<&'static str, usize> = BTreeMap::new();
         for row in &rows {
             if let Some((Code::WhichAccount, _)) = asks(&row.state) {
                 let card = self.known(&row.id.sha256()).and_then(|k| k.reading)
@@ -329,11 +526,25 @@ impl Intake {
                     cards.insert(card, out.len());
                 }
             }
-            if let Some(question) = self.question_of(row, &names) { out.push(question); }
+            let Some(mut question) = self.question_of(row, &names) else { continue };
+            let layout = self.known(&row.id.sha256()).and_then(|k| k.reading)
+                .filter(|r| question.code == Code::WhichAccount && question.batch.is_some() && r.holder().is_none())
+                .map(|r| r.layout());
+            if let Some(layout) = layout {
+                if let Some(at) = exports.get(layout) {
+                    out[*at].files += 1;
+                    out[*at].batch.get_or_insert_default().extend(question.batch.take().unwrap_or_default());
+                    continue;
+                }
+                exports.insert(layout, out.len());
+            }
+            out.push(question);
         }
         for (t, name) in held {
             if let Some(question) = self.held_question(&t, name) { out.push(question); }
         }
+        let twins = locked(&self.questions.twins).clone();
+        out.extend(twins.iter().filter_map(|t| self.twin_question(t, &names)));
         out
     }
 
@@ -387,9 +598,7 @@ impl Intake {
     ) -> Result<Option<ClickId>, Failure> {
         let (commit, now) = (self.shared.commit, self.shared.now());
         let done = self.shared.desk.his(move |m| write(m, now, commit, build)).unwrap_or(Err(Failure::Broken))?;
-        self.shared.changed.store(true, Ordering::Relaxed);
-        self.recount();
-        self.nudge();
+        self.after_his_change();
         Ok(done.flatten())
     }
     fn finished(&self, done: Result<Option<ClickId>, Failure>) -> Done {
@@ -417,6 +626,7 @@ impl Intake {
     pub fn answer(&self, id: &str, ask: &str, reply: Reply) -> Done {
         let wrong = Done::Refused { code: Code::WrongState };
         let changed = |question: Question| Done::Changed { code: Code::QuestionChanged, question: Box::new(question) };
+        if id.starts_with(SAME) { return self.answer_twin(id, ask, &reply); }
         if let Some(held) = TransactionId::parse(id) {
             let t = held.clone();
             let asked = self.shared.desk.his(move |m| m.not_answered().contains(&t)) == Some(true);
@@ -433,6 +643,7 @@ impl Intake {
             });
             return self.finished(done);
         }
+        if let Reply::Files { account, files } = reply { return self.answer_files(id, ask, account, files); }
         let Some(document) = DocumentId::parse(id) else { return wrong };
         let sha256 = document.sha256();
         let Some(rows) = self.shared.desk.his(|m| m.queue()) else { return wrong };
@@ -454,7 +665,7 @@ impl Intake {
         );
         if !fits { return wrong; }
         let was = row.state.clone();
-        let Some(Known { name, bytes, reading }) = self.known(&sha256) else { return wrong };
+        let Some(Known { name, bytes, media_type, reading }) = self.known(&sha256) else { return wrong };
         if reply == Reply::Replace(false) {
             let done = self.his_change(move |m, cx| {
                 if m.document(&document).ok().as_ref() != Some(&was) { return Err(BuildError::Unknown); }
@@ -463,7 +674,7 @@ impl Intake {
             return self.finished(done);
         }
         let Some(reading) = reading else { return wrong };
-        let mut account = locked(&self.questions.chosen).get(&sha256).cloned().unwrap_or(model::Account::ByRule);
+        let (mut account, accepted) = self.chosen(&sha256);
         let mut pairs = Vec::new();
         let mut other = None;
         match reply {
@@ -492,14 +703,14 @@ impl Intake {
                 let joined: Vec<TransactionId> = pairs.iter().filter_map(|p| match &p.1 { Pair::With(t) => Some(t.clone()), Pair::Own => None }).collect();
                 pairs.retain(|p| !matches!(&p.0, Which::Held(t) if joined.contains(t)));
             }
-            Reply::One(_) => return wrong,
+            Reply::One(_) | Reply::Files { .. } | Reply::Same(_) => return wrong,
         }
         let chosen = account.clone();
         let done = self.his_change(move |m, cx| {
             // Checked again where nothing can come between.
             if m.document(&document).ok().as_ref() != Some(&was) { return Err(BuildError::Unknown); }
-            let file = model::File { sha256, name: &name, bytes, media_type: "application/pdf", pages: None };
-            let intake = model::Intake { file, reading: &reading, account: account.clone(), pairs: &pairs };
+            let file = model::File { sha256, name: &name, bytes, media_type, pages: None };
+            let intake = model::Intake { file, reading: &reading, account: account.clone(), pairs: &pairs, accepted, click: None };
             match &other {
                 Some(old) => model::replace_change(m, old, &intake, None, cx).map(Some),
                 None => model::statement_change(m, &intake, cx),
@@ -509,12 +720,161 @@ impl Intake {
             Ok(_) => { locked(&self.questions.chosen).remove(&sha256); }
             // His account stands; the file now asks something else, and the records say what.
             Err(Failure::Asked(e)) => {
-                if chosen != model::Account::ByRule { locked(&self.questions.chosen).insert(sha256, chosen); }
+                self.remember(sha256, (chosen, accepted));
                 self.ask_instead(sha256, e);
             }
             Err(_) => {}
         }
         self.finished(done)
+    }
+
+    /// His one answer about several exports: the account, where it was asked, and his word on
+    /// each file he ticked. All of it is one click.
+    fn answer_files(&self, id: &str, ask: &str, account: Option<String>, files: Vec<FileReply>) -> Done {
+        let wrong = Done::Refused { code: Code::WrongState };
+        let changed = |question: Question| Done::Changed { code: Code::QuestionChanged, question: Box::new(question) };
+        let asked = self.questions().into_iter().find(|q| q.batch.iter().flatten().any(|f| f.id == id));
+        let Some(question) = asked else { return wrong };
+        if question.ask != ask { return changed(question); }
+        if account.is_some() != (question.code == Code::WhichAccount) || files.is_empty() { return wrong; }
+        let account = match account.as_deref() {
+            None => None,
+            Some("new") => Some(model::Account::New),
+            Some(a) => match AccountId::parse(a) {
+                Some(a) => Some(model::Account::Existing(a)),
+                None => return wrong,
+            },
+        };
+        let mut jobs = Vec::new();
+        for reply in files {
+            let Some(shown) = question.batch.iter().flatten().find(|f| f.id == reply.id) else { return changed(question) };
+            if shown.ask != reply.ask { return changed(question); }
+            if shown.complete.is_some() != reply.count.is_some() { return wrong; }
+            let Some(document) = DocumentId::parse(&reply.id) else { return wrong };
+            let sha256 = document.sha256();
+            let Some(known) = self.known(&sha256) else { return wrong };
+            jobs.push(Job { document, known, count: reply.count, was: self.chosen(&sha256) });
+        }
+        let (commit, now) = (self.shared.commit, self.shared.now());
+        let Some((done, kept)) = self.shared.desk.his(move |m| file_all(m, now, commit, account, jobs)) else {
+            return self.finished(Err(Failure::Broken));
+        };
+        for (sha256, chosen) in kept { self.remember(sha256, chosen); }
+        self.after_his_change();
+        self.finished(done)
+    }
+
+    fn list_file(&self, row: &Queued, known: &Known, reading: &Reading) -> ListFile {
+        // What a list has to be shown with, asked as for an account of its own.
+        let shown = match self.stands_against(row.id.sha256(), known, (model::Account::New, None)) {
+            Some(Some(BuildError::NotProven(shown))) => Some(shown),
+            _ => None,
+        };
+        list_file(row, reading, shown)
+    }
+
+    fn after_his_change(&self) {
+        self.shared.changed.store(true, Ordering::Relaxed);
+        // What was compared no longer holds.
+        locked(&self.questions.twins).clear();
+        self.questions.compare.store(true, Ordering::SeqCst);
+        self.recount();
+        self.nudge();
+    }
+
+    /// One part of a comparison of the accounts, which the reader thread makes when there is
+    /// nothing to read. `false`: there was nothing to compare.
+    pub(super) fn compare_step(&self) -> bool {
+        let under_way = locked(&self.questions.scan).take();
+        let scan = if self.questions.compare.swap(false, Ordering::SeqCst) {
+            // Its papers in a job of their own, so that no job does both.
+            let begun = self.shared.desk.ask(|m| m.scan().ok()).flatten();
+            let Some(begun) = begun else { return false };
+            *locked(&self.questions.scan) = Some(begun);
+            return true;
+        } else {
+            under_way
+        };
+        let Some(mut scan) = scan else { return false };
+        let read = self.shared.desk.ask(move |m| m.scan_on(&mut scan, PART).map(|done| (scan, done)).ok()).flatten();
+        let Some((scan, done)) = read else { return false };
+        if done {
+            // Compared outside the worker.
+            *locked(&self.questions.twins) = scan.twins();
+            self.recount();
+        } else {
+            *locked(&self.questions.scan) = Some(scan);
+        }
+        true
+    }
+
+    fn twin_question(&self, twin: &model::Twin, names: &HashMap<DocumentId, String>) -> Option<Question> {
+        let name = |d: &DocumentId| names.get(d).cloned().unwrap_or_default();
+        let from = self.choices(vec![twin.from.clone()]).into_iter().next()?;
+        let to = self.choices(vec![twin.to.clone()]).into_iter().next()?;
+        let pairs: Vec<[TransactionId; 2]> = twin.files.iter().flat_map(|f| f.examples.clone()).take(5).collect();
+        let examples = self.shared.desk.his(move |m| {
+            pairs.iter().filter_map(|[a, b]| Some([charge(m, a)?, charge(m, b)?])).collect::<Vec<_>>()
+        })?;
+        let alike = Alike {
+            files: twin.files.iter().map(|f| name(&f.file)).collect(),
+            from, to, examples,
+            same: twin.files.iter().map(|f| f.same).sum(),
+            rows: twin.files.iter().map(|f| f.lines[0]).sum(),
+        };
+        let mut question = Question {
+            id: format!("{SAME}{} {}", twin.from.as_str(), twin.to.as_str()), code: Code::SameAccount,
+            name: alike.files.first().cloned().unwrap_or_default(), other: None, ending: None,
+            files: u32::try_from(alike.files.len()).unwrap_or(u32::MAX), accounts: None, lines: None, other_id: None,
+            batch: None, preselect: None, ask: String::new(), twin: None,
+        };
+        let said: Vec<&str> = twin.files.iter().map(|f| f.file.as_str()).chain(twin.moves.iter().map(DocumentId::as_str)).collect();
+        question.ask = digest(&serde_json::to_vec(&(&question.id, said, alike.same, alike.rows)).unwrap_or_default());
+        question.twin = Some(Box::new(alike));
+        Some(question)
+    }
+
+    /// "Yes" files the other account's papers again under this one; "No" says of each file asked
+    /// about that it is not from there. Either is one click.
+    fn answer_twin(&self, id: &str, ask: &str, reply: &Reply) -> Done {
+        let wrong = Done::Refused { code: Code::WrongState };
+        let Reply::Same(same) = reply else { return wrong };
+        // Compared again, so that the answer is to what the records say now.
+        self.questions.compare.store(true, Ordering::SeqCst);
+        while self.compare_step() {}
+        let Some(rows) = self.shared.desk.his(|m| m.queue()) else { return wrong };
+        let names: HashMap<DocumentId, String> = rows.iter().map(|r| (r.id.clone(), r.name.clone())).collect();
+        let twins = locked(&self.questions.twins).clone();
+        let found = twins.iter().filter_map(|t| Some((t, self.twin_question(t, &names)?))).find(|q| q.1.id == id);
+        let Some((twin, question)) = found else { return wrong };
+        if question.ask != ask { return Done::Changed { code: Code::QuestionChanged, question: Box::new(question) }; }
+        let to = twin.to.clone();
+        if !*same {
+            let answers: Vec<Answer> = twin.not_from.iter()
+                .map(|(file, account)| Answer { decision: Decision::NotAccount(file.clone(), account.clone()), reason: None })
+                .collect();
+            let done = self.his_change(move |m, cx| model::answer_change(m, &answers, cx).map(Some));
+            return self.finished(done);
+        }
+        let wanted: Vec<[u8; 32]> = twin.moves.iter().map(DocumentId::sha256).collect();
+        self.fetch(&wanted);
+        let files: Vec<([u8; 32], Known)> = wanted.iter().filter_map(|d| Some((*d, self.known(d)?))).collect();
+        if files.len() != wanted.len() || files.iter().any(|f| f.1.reading.is_none()) {
+            return Done::Refused { code: Code::StillReading };
+        }
+        let done = self.his_change(move |m, cx| {
+            let intakes: Vec<model::Intake> = files.iter().filter_map(|(sha256, k)| {
+                let file = model::File { sha256: *sha256, name: &k.name, bytes: k.bytes, media_type: k.media_type, pages: None };
+                let reading = k.reading.as_deref()?;
+                Some(model::Intake { file, reading, account: model::Account::ByRule, pairs: &[], accepted: None, click: None })
+            }).collect();
+            model::move_change(m, &intakes, &to, cx).map(Some).map_err(|e| e.1)
+        });
+        match done {
+            // The two papers disagree somewhere: nothing was written.
+            Err(Failure::Asked(_) | Failure::Rejected(_)) => Done::Refused { code: Code::NotJoined },
+            done => self.finished(done),
+        }
     }
 
     fn ask_instead(&self, sha256: [u8; 32], error: &BuildError) {
@@ -528,7 +888,7 @@ impl Intake {
         };
         let Some(known) = self.known(&sha256) else { return };
         let _ = self.his_change(move |m, cx| {
-            let file = model::File { sha256, name: &known.name, bytes: known.bytes, media_type: "application/pdf", pages: None };
+            let file = model::File { sha256, name: &known.name, bytes: known.bytes, media_type: known.media_type, pages: None };
             model::refused_change(m, &file, why.clone(), cx)
         });
     }
@@ -553,7 +913,7 @@ impl Intake {
             let name = |id: &DocumentId| rows.iter().find(|r| r.id == *id).map(|r| r.name.clone()).unwrap_or_default();
             let mut question = Question {
                 id: id.to_owned(), code: Code::Replaces, name: name(&document), other: Some(name(other)), ending: None, files: 1,
-                accounts: None, lines: None, ask: String::new(), other_id: Some(other.as_str().to_owned()),
+                accounts: None, lines: None, ask: String::new(), other_id: Some(other.as_str().to_owned()), batch: None, preselect: None, twin: None,
             };
             question.ask = token(&question);
             if ask != Some(question.ask.as_str()) {

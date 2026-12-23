@@ -21,6 +21,9 @@ pub struct DocumentRow {
     pub period: Option<[String; 2]>,
     pub lines: u32,
     pub account: Option<String>,
+    /// The row of a table that keeps it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<u32>,
 }
 
 fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
@@ -29,9 +32,12 @@ fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
         State::In(_) => Code::Filed,
         State::Out(_) => Code::Out,
         State::Waiting if read::reader_for(&row.media_type).is_some() => Code::ToRead,
-        State::Waiting if row.media_type == "text/csv" => Code::Export,
         State::Waiting => Code::Later,
+        State::Refused { name, .. } if row.media_type == "text/csv" && of_a_table(name).is_some() => {
+            of_a_table(name).unwrap_or(Code::NotReadable)
+        }
         State::Refused { name, .. } => match name.as_str() {
+            "not-proven" => Code::NotProven,
             "which-account" => Code::WhichAccount,
             "may-repeat" => Code::MayRepeat,
             "report-disagrees" => Code::ReportDisagrees,
@@ -45,6 +51,21 @@ fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
             _ => Code::NotReadable,
         },
     }
+}
+
+/// The words for why a table was not read; `None`: the words of any file.
+fn of_a_table(name: &str) -> Option<Code> {
+    Some(match name {
+        "unknown-layout" | "ambiguous-layout" => Code::Export,
+        "resaved" | "bad-date" => Code::Resaved,
+        "cut-short" => Code::CutShort,
+        "bad-table" | "bad-amount" | "unread-row" | "missing-label" => Code::BadRow,
+        "unknown-word" => Code::UnknownWord,
+        "row-sum" | "broken-chain" | "balance" => Code::TableSum,
+        "no-rows" => Code::NoRows,
+        "too-large" => Code::TableTooLarge,
+        _ => return None,
+    })
 }
 
 impl Intake {
@@ -66,6 +87,7 @@ impl Intake {
             period: row.period.map(|[from, to]| [day(from), day(to)]),
             lines: row.lines,
             account: row.account.map(|a| a.as_str().to_owned()),
+            row: row.at,
         }).collect()
     }
 }
@@ -81,6 +103,7 @@ mod tests {
             id: DocumentId::of(&[1; 32]), name: String::new(), added: harvest_core::model::lit::Time(0), bytes: 1,
             media_type: "application/pdf".to_owned(), state: State::Refused { name: name.to_owned(), against: None },
             period: None, lines: 0, account: None, read_by: None,
+            known: None, aside: 0, pending: None, method: None, proof: None, at: None,
         };
         for (name, code) in [
             ("which-account", Code::WhichAccount), ("may-repeat", Code::MayRepeat), ("report-disagrees", Code::ReportDisagrees),

@@ -618,8 +618,12 @@ impl Intake {
             counts.to_read = pending;
             if read { counts.read += 1; }
         }
-        if read { self.recount(); }
-        read
+        if read {
+            self.questions.compare.store(true, Ordering::SeqCst);
+            self.recount();
+        }
+        // The accounts are compared when the queue is empty.
+        read || (pending == 0 && self.may_work() && self.compare_step())
     }
 
     /// What passes with time: a read that lasts too long is marked.
