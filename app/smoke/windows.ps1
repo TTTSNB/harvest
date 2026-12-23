@@ -106,20 +106,47 @@ Run-Silent $Installer @('/S')
 
 # A start that cannot work says so in a box: here the web view's folder cannot be made.
 Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices; using System.Text;
-public static class Dialog {
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetDlgItemText(IntPtr dialog, int item, StringBuilder text, int max);
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class Windows {
+  delegate bool Each(IntPtr window, IntPtr extra);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr extra);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Each each, IntPtr extra);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int max);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
+  static string Describe(IntPtr window) {
+    var name = new StringBuilder(256); var text = new StringBuilder(512);
+    GetClassName(window, name, 256); GetWindowText(window, text, 512);
+    return name + ": " + text;
+  }
+  // Every visible window of one process, with the text of what is in it.
+  public static string[] Of(int id) {
+    var lines = new List<string>();
+    EnumWindows((window, _) => {
+      uint owner; GetWindowThreadProcessId(window, out owner);
+      if (owner == id && IsWindowVisible(window)) {
+        lines.Add(Describe(window));
+        EnumChildWindows(window, (child, __) => { lines.Add("  " + Describe(child)); return true; }, IntPtr.Zero);
+      }
+      return true;
+    }, IntPtr.Zero);
+    return lines.ToArray();
+  }
 }
 '@
 Remove-Item -Recurse -Force $identifier
 New-Item -ItemType File $identifier | Out-Null
 $broken = Start-Process $exe -PassThru
 try {
-  Wait-Until 'the message box' { $broken.Refresh(); $broken.MainWindowHandle -ne 0 } 60
-  $text = [Text.StringBuilder]::new(512)
-  # 0xFFFF is the text of a message box.
-  [void][Dialog]::GetDlgItemText($broken.MainWindowHandle, 0xFFFF, $text, 512)
-  Assert ($text.ToString() -eq 'HARVEST could not start. Restart the computer and try again. Nothing has been deleted.') "the box says: $text"
+  $message = 'HARVEST could not start. Restart the computer and try again. Nothing has been deleted.'
+  try {
+    Wait-Until 'the message box' { @([Windows]::Of($broken.Id)) -contains "  Static: $message" } 60
+  } catch {
+    Write-Host "app ended: $($broken.HasExited)"
+    [Windows]::Of($broken.Id) | Write-Host
+    throw
+  }
 } finally {
   Stop-Process -Id $broken.Id -Force -ErrorAction SilentlyContinue
   $broken.WaitForExit()
