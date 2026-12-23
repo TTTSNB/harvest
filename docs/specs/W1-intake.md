@@ -284,8 +284,7 @@ pub fn head_at(&self, length: i64) -> Option<[u8; 32]>;    pub fn mend_slot(&mut
 **Changes and restarts**
 - **A changed file** has another hash, so it is a new document and the old one stays in force. If they collide, the question above names both; if not, both count. If the earlier content was never in force (a half-finished download), nothing is asked. **A copy** such as `name (1).pdf`, and a **renamed or moved** file, is known by its hash if equal; if not, the same rule holds. **A removed** file changes nothing; its `seen` entry goes only after a sweep in which the whole folder could be listed.
 - **After an update** nothing here writes to the records until the update is proved (`W1-updater`, section 5): no orphan is adopted, nothing is taken in, read or backed up. So an update that never shows a screen can be taken back.
-
-**Restart.** `Docs::look`, adopt orphans, then the queue as worked out from the records. Nothing asks him anything.
+- **Restart.** `Docs::look`, adopt orphans, then the queue as worked out from the records. Nothing asks him anything.
 - **For the updater:** `Intake::rest()` takes nothing new, ends the file in hand, and answers when all threads are quiet.
 - **Failures.** Disk full: intake pauses, `disk_full`, tried each minute. `Stale`: build again, once. `Rejected`: `refused_change` with the rule. `Broken` or a journal error: intake stops and the problem screen `io` appears.
 
