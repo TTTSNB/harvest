@@ -41,7 +41,7 @@ Branch `spike/updater-windows`, never merged. Its own copy of `app.yml` runs on 
 | 2 | the same on a file held open with `share_mode(FILE_SHARE_READ)`; meanwhile try to write, rename and delete it | it starts; the three attempts fail | the handle is closed just before the start; section 5 then names the gap |
 | 4 | `0.0.1` over `0.0.2` with `/P /UPDATE`; then opened by hand, every page of the wizard written down | the older version runs; records, credential and shortcuts are as before | going back first runs the uninstaller with `/S /UPDATE`. If that fails too: no message box and no button; a bad update then means a call to the maintainer, and he decides whether that is acceptable |
 
-The numbers 3, 5 and 6 are later trials (section 13). The builder writes what was seen, with the run's address, under this table, and corrects this file before Part A starts.
+The numbers 3, 5 and 6 are later trials (section 13). **Done 2026-12-22:** 0a, 0b, 1, 2 and 4 passed, and no fallback is used; see `docs/measurements/updater-on-windows.md`. This file is corrected by what was seen.
 
 # Part A: engine and release
 
@@ -69,7 +69,7 @@ rustls schannel surf tauri-plugin-http tauri-plugin-updater tungstenite ureq
 ```
 and fails unless the result is **exactly** `native-tls schannel ureq` for `harvest-app`, and nothing for `harvest-core`. Until Part B is merged, `harvest-app` must also give nothing: the expected line is in the script, and Part B changes it.
 
-- **TLS** is Windows' own, with `RootCerts::PlatformVerifier`. A virus scanner that inspects traffic puts its certificate in the Windows store; a built-in list would refuse it and he would never get an update. The signature protects him either way.
+- **TLS** is Windows' own, with `RootCerts::PlatformVerifier`, set on the agent explicitly: with `native-tls-no-default` the default is a root list that is not compiled in, and `ureq` panics. A virus scanner that inspects traffic puts its certificate in the Windows store; a built-in list would refuse it and he would never get an update. The signature protects him either way.
 - **One request** is a GET with `User-Agent: HARVEST`, no cookies, no version, no identifier. Redirects are followed by our own loop, at most 5, and each address is checked before anything connects. 10 seconds to connect, 30 seconds without a byte, 30 minutes in all.
 - **Rules of an address** are one value, `Rules { scheme, hosts, port }`. `Web::new()` always has `GITHUB`: `https`, `github.com` or a name ending in `.githubusercontent.com`, port 443. The cargo feature `loopback`, which only the test build of section 12 turns on, adds `Web::loopback(port)`.
 
@@ -106,7 +106,7 @@ Every GitHub release has exactly three files: `HARVEST-setup.exe`, `update.json`
 | running version below `from` | `by_hand` |
 | otherwise | ready |
 
-**The installer** goes to a `.part` file; reading stops at `size` bytes plus one. Length and SHA-256 must both fit; then it is flushed and renamed. Anything else is deleted and fetched from the start next time. Before it is started it is hashed again and stays held (trial 2), so it cannot be changed in between.
+**The installer** goes to a `.part` file; reading stops at `size` bytes plus one. Length and SHA-256 must both fit; then it is flushed and renamed. Anything else is deleted and fetched from the start next time. Before it is started it is hashed again and held until the app exits, so it cannot be changed in between. After that the running installer itself refuses writing and deleting; renaming is still possible.
 
 | Attack | What stops it |
 |---|---|
@@ -312,7 +312,7 @@ The update thread leads; whatever touches the records in steps 3 to 6 is a job o
 | 4. Backup | `Backup::make`, or the plain copy, below | `backup_needed` |
 | 5. Mark | `Pending` and the notes, written and flushed; then both installers get their names | `disk_full` |
 | 6. Close | the worker drops the records, then the lock | |
-| 7. Hand over | the held installer is started with `/P /UPDATE /R`; if that worked the app exits at once | `installer_blocked` |
+| 7. Hand over | the installer is held (only now, under its final name: a held file cannot be renamed, not even by HARVEST) and started with `/P /UPDATE /R`; if that worked the app exits at once | `installer_blocked` |
 
 After a failure in steps 3 to 7 the records are opened again if they were closed, the names and `Pending` are put back, and intake goes on. From step 3 to the exit, commands that change something answer `wrong_state`, and the page shows "Installing. HARVEST will close and open again by itself." A page with text typed and not saved registers with `unsaved()` in `ipc.ts`; "Update now" then first says "You have not finished {screen}. Finish it first, or update and type it again." Closing the window during steps 1 to 4 stops the update.
 
@@ -327,11 +327,11 @@ After a failure in steps 3 to 7 the records are opened again if they were closed
 
 **The plain copy.** The worker first closes the records and keeps the lock; only then `records.harvest` and, if present, `-wal` are copied to `internal/before <version>`, flushed, and read back by size and hash. A file copied while the records are open could be torn. The newest two are kept.
 
-**What the installer does** (Tauri's NSIS template, `tauri-bundler` 2.11.1): `/P` shows a progress bar and no questions, `/UPDATE` keeps the shortcuts, `/R` starts the app after success, only then, as the normal user. It writes over the program file in place, so stopping in the middle can leave no working program.
+**What the installer does** (Tauri's NSIS template, `tauri-bundler` 2.11.1): `/P` shows a progress bar and no questions, `/UPDATE` keeps the shortcuts, `/R` starts the app after success, only then, as the normal user. It writes over the program file in place. Seen: an installer ended while writing leaves `harvest.exe` empty or half written, and the registry still names the old version; running either kept installer again repairs it.
 
 | After the hand-over | What he sees, and the way back |
 |---|---|
-| A file is held by a virus scanner | the installer's own question, with "Retry" (trial 5) |
+| A file is held by a virus scanner | not known yet (trial 5). In its template the installer, with `/P`, ends programs that hold `harvest.exe` without asking, and stops with a message if it cannot |
 | The installer is stopped before writing | HARVEST does not open by itself. He opens it: the old version, with `not_installed` |
 | Power fails while it writes; the new program is blocked or removed | HARVEST does not open: by hand |
 | The new app draws nothing, or the records no longer open | section 6: the message box, or the button |
@@ -339,11 +339,11 @@ After a failure in steps 3 to 7 the records are opened again if they were closed
 **By hand.** These words are in the getting-started email, which he is asked to print and keep with his recovery sheet, and on the download page:
 > If HARVEST does not open after an update, your records are safe. They are kept in another place.
 > 1. Press the Windows key and R together. Type `%LOCALAPPDATA%\HARVEST Updates` and press Enter.
-> 2. Open the file whose name **begins with "HARVEST"**. If it asks how to install, choose "Do not uninstall", then "Next", and go on to the end. Open HARVEST.
-> 3. If HARVEST still does not open, do the same with the file that **begins with "Go back"**. Windows will say that a newer version is installed and advise against it. That is expected: choose "Do not uninstall", then "Next".
+> 2. Open the file whose name **begins with "HARVEST"**. Press the button that is already marked each time (Next, and if asked Uninstall and Close). Change nothing and tick nothing. Press Finish at the end. HARVEST then opens.
+> 3. If HARVEST still does not open, do the same with the file that **begins with "Go back"**. It may say that a newer version is installed and advise against it, or that this version is already installed. Both are expected. Never choose "Uninstall HARVEST".
 > 4. If that does not help, call the person who looks after HARVEST. Do not download it again without them.
 
-Step 2 comes first because after a power cut the new version is whole and only its installation is not. The wizard's words are those of `tauri-bundler` 2.11.1; trial 4 corrects them, and says what "Add/Reinstall components" needs when the version is the same.
+Step 2 comes first because the new version is the one he should have. After a cut the program file may be empty or half written; either installer writes it again. The words were seen in trial 4. Every choice that is already marked installed the right version and kept records, key and shortcuts; when the version is the same, "Add/Reinstall components" is marked and needs nothing more.
 
 ## 11. What he sees
 - **Status bar:** "Updates: none waiting", "Update ready" (a button to Settings), or "Updates: last checked {date}" when `late`. With `off`: "Updates: off".
@@ -420,11 +420,11 @@ It never advises switching off a protection. The maintainer compares `Get-FileHa
 | Claim | How |
 |---|---|
 | The pinned `tauri signer` and `minisign-verify` 0.3.2 fit together; the comment reads `file:release.json`, `version:0.0.2`; a changed byte and another key are refused | small program, throwaway keys |
-| `ureq` 3.6.0: `https` only, no automatic redirects, body limit, system certificates | the same program, against a real GitHub release. **Not compiled for Windows** (trial 0) |
+| `ureq` 3.6.0: `https` only, no automatic redirects, body limit, system certificates | the same program, against a real GitHub release. Compiled and run on Windows (trials 0a, 0b) |
 | The newest address leads through two redirects to `release-assets.githubusercontent.com`; GitHub offers cookies on the way | `curl` and the same program |
 | The crate check gives `native-tls schannel ureq` for that program's Windows tree; nothing for the app and core of `e5d859a` | run |
 | With `gh` 2.62: run, commit, event and result can be read, and the downloaded archive has the SHA-256 GitHub states; the immutable-releases setting can be read (off today) | run, on this repository |
-| The plugin table; the installer's switches and the wizard's words; the version taken from the configuration | source of `tauri-plugin-updater` 2.14.1, `tauri-bundler` 2.11.1, `tauri-codegen` 2.8.1 |
+| The plugin table; the installer's switches (also seen, trials 1 and 4); the version taken from the configuration | source of `tauri-plugin-updater` 2.14.1, `tauri-bundler` 2.11.1, `tauri-codegen` 2.8.1 |
 | Immutable releases: draft first, then publish, then locked | GitHub's documentation, through search |
 
 **Risks**
