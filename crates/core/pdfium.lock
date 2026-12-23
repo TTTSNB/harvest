@@ -1,0 +1,2 @@
+x86_64-pc-windows-msvc https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8179/pdfium-win-x64.tgz 836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6 bin/pdfium.dll b9324fe77556753e24443b8ff1d03b39a3aa01ccd6e56e7debb82922438e8965
+aarch64-apple-darwin https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8179/pdfium-mac-arm64.tgz 44b7c6f55dd33454d0909728bd0adf6c86a8e141b36f07a6b6f50e228e1dfb46 lib/libpdfium.dylib fa68216ccec6dbdd3b9f46d7a8c921ebfdf942dd542c8f816738b87fcd0018b8

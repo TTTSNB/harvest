@@ -2,3 +2,4 @@
 pub mod graph;
 pub mod journal;
 pub mod money;
+pub mod pdf;

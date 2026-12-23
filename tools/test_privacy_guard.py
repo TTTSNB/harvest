@@ -1,5 +1,5 @@
 """Each planted item must be caught, and ordinary project text must not be."""
-import importlib.util, io, pathlib, re, unittest, zipfile, zlib
+import hashlib, importlib.util, io, pathlib, re, unittest, unittest.mock, zipfile, zlib
 
 spec = importlib.util.spec_from_file_location("guard", pathlib.Path(__file__).with_name("privacy_guard.py"))
 guard = importlib.util.module_from_spec(spec); spec.loader.exec_module(guard)
@@ -29,5 +29,12 @@ class Guard(unittest.TestCase):
     def test_ordinary_text_passes(self):
         self.assertFalse(why("a.md", "2025-12-05 1,234.56 v0.10.9 seq 000-12-3456 me@users.noreply.github.com"))
         self.assertFalse(why("a.md", "noreply" + "@" + "vendor.com")); self.assertTrue(why("a.md", "pat.noreply" + "@" + "vendor.com"))
+    def test_a_published_word_list_is_exempt_only_while_unchanged(self):
+        data = b"zoo\nzebulon quill\n"
+        self.assertTrue(why("list.txt", data))
+        with unittest.mock.patch.dict(guard.PUBLISHED, {hashlib.sha256(data).hexdigest(): "invented list"}):
+            self.assertFalse(why("list.txt", data))
+            self.assertTrue(why("list.txt", data + b"\n"))
+            self.assertTrue(why("Zebulon Quill.txt", data))
 
 if __name__ == "__main__": unittest.main()
