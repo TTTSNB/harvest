@@ -1,0 +1,71 @@
+# Test shapes for the W0 spike. Invented; the real ontology is a separate task.
+# Every shape and property shape has its own IRI. All targets are sh:targetClass.
+# h:reads is ours: the paths the sh:sparql rule reads, for the affected set.
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix h: <https://example.org/harvest/spike#> .
+@prefix s: <https://example.org/harvest/spike/shape#> .
+
+s:Transaction a sh:NodeShape ;
+    sh:targetClass h:Transaction ;
+    sh:property s:TxDate, s:TxAmount, s:TxAccount, s:TxDirection, s:TxReference, s:TxFiling .
+
+# counts and datatype
+s:TxDate a sh:PropertyShape ; sh:path h:date ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:date .
+s:TxAmount a sh:PropertyShape ; sh:path h:amount ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:decimal .
+# class and node kind
+s:TxAccount a sh:PropertyShape ; sh:path h:account ; sh:minCount 1 ; sh:maxCount 1 ;
+    sh:nodeKind sh:IRI ; sh:class h:Account .
+# allowed values
+s:TxDirection a sh:PropertyShape ; sh:path h:direction ; sh:minCount 1 ; sh:in ( "debit" "credit" ) .
+# pattern
+s:TxReference a sh:PropertyShape ; sh:path h:bankReference ; sh:minCount 1 ; sh:pattern "^[A-Z0-9]{12}$" .
+# nested shape
+s:TxFiling a sh:PropertyShape ; sh:path h:filing ; sh:maxCount 1 ; sh:node s:Filed .
+s:Filed a sh:NodeShape ; sh:property s:FiledCategory .
+s:FiledCategory a sh:PropertyShape ; sh:path h:category ; sh:minCount 1 .
+
+s:Value a sh:NodeShape ;
+    sh:targetClass h:Value ;
+    sh:property s:ValueConfidence, s:ValueAt .
+# range
+s:ValueConfidence a sh:PropertyShape ; sh:path h:confidence ; sh:minCount 1 ;
+    sh:minInclusive 0.0 ; sh:maxInclusive 1.0 .
+# sh:or
+s:ValueAt a sh:PropertyShape ; sh:path h:at ; sh:minCount 1 ; sh:or ( s:AtTime s:AtDay ) .
+s:AtTime a sh:NodeShape ; sh:datatype xsd:dateTime .
+s:AtDay a sh:NodeShape ; sh:datatype xsd:date .
+
+s:Filing a sh:NodeShape ;
+    sh:targetClass h:Filing ;
+    sh:property s:FilingCategory .
+# sh:not (with a count and a class)
+s:FilingCategory a sh:PropertyShape ; sh:path h:category ; sh:minCount 1 ; sh:maxCount 1 ;
+    sh:class h:Category ; sh:not s:Retired .
+s:Retired a sh:NodeShape ; sh:class h:RetiredCategory .
+
+# closed shape
+s:Part a sh:NodeShape ;
+    sh:targetClass h:Part ;
+    sh:closed true ;
+    sh:ignoredProperties ( rdf:type h:category h:partOf ) ;
+    sh:property s:PartAmount .
+s:PartAmount a sh:PropertyShape ; sh:path h:amount ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:decimal .
+
+s:Split a sh:NodeShape ;
+    sh:targetClass h:Split ;
+    sh:property s:SplitParts, s:SplitWholeFiled ;
+    sh:sparql s:SplitSum .
+# inverse path: from the whole to its parts
+s:SplitParts a sh:PropertyShape ; sh:path [ sh:inversePath h:partOf ] ; sh:minCount 2 .
+s:SplitWholeFiled a sh:PropertyShape ; sh:path ( h:splitOf h:filing h:category ) ; sh:minCount 1 .
+# the parts of a split sum to the whole
+s:SplitSum
+    sh:select """SELECT $this WHERE {
+        $this <https://example.org/harvest/spike#splitOf> ?whole .
+        ?whole <https://example.org/harvest/spike#amount> ?total .
+        ?part <https://example.org/harvest/spike#partOf> $this .
+        ?part <https://example.org/harvest/spike#amount> ?amount .
+    } GROUP BY $this ?total HAVING (SUM(?amount) != ?total)""" ;
+    h:reads ( h:splitOf h:amount ), ( [ sh:inversePath h:partOf ] h:amount ) .

@@ -1,0 +1,4 @@
+<urn:uuid:00000000-0000-4000-8000-000000000007> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://example.org/harvest/spike#Part> <https://example.org/harvest/spike/year/2025> .
+<urn:uuid:00000000-0000-4000-8000-000000000007> <https://example.org/harvest/spike#partOf> <urn:uuid:00000000-0000-4000-8000-000000000004> <https://example.org/harvest/spike/year/2025> .
+<urn:uuid:00000000-0000-4000-8000-000000000007> <https://example.org/harvest/spike#amount> "4"^^<http://www.w3.org/2001/XMLSchema#decimal> <https://example.org/harvest/spike/year/2025> .
+<urn:uuid:00000000-0000-4000-8000-000000000007> <https://example.org/harvest/spike#category> <urn:uuid:00000000-0000-4000-8000-000000000102> <https://example.org/harvest/spike/year/2025> .

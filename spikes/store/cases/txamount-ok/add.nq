@@ -1,0 +1,1 @@
+<urn:uuid:00000000-0000-4000-8000-000000000001> <https://example.org/harvest/spike#amount> "-3.5"^^<http://www.w3.org/2001/XMLSchema#decimal> <https://example.org/harvest/spike/year/2025> .
