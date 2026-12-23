@@ -15,9 +15,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.98.1 --profile minimal
       - run: cargo test --release --locked -p store
-      - run: cargo run --release --locked -p store -- make --seed 1 --triples 2000000 --out out/s1
-      - run: cargo run --release --locked -p store -- open --data out/s1 --layout all --runs 9 --json results/s1-windows.json
-      - run: cargo run --release --locked -p store -- check --data out/s1 --option c --sets 200 --json results/s4-windows.json
+      - run: cargo run --release --locked -p store -- make --seed 1 --triples 500000 --out out/s1
+      - run: cargo run --release --locked -p store -- open --data out/s1 --layout all --runs 9 --json results/s1-500k-windows.json
+      - run: cargo run --release --locked -p store -- check --data out/s1 --option c --sets 200 --json results/s4-500k-windows.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
