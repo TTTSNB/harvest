@@ -2,12 +2,12 @@
 //! from the path that was hashed; system folders are never searched.
 use crate::rows::Region;
 use pdfium_render::prelude::{
-    PdfDocument, PdfMatrix, PdfPage, PdfPageObject, PdfPageObjectCommon, PdfPageObjectsCommon, PdfPageRenderRotation,
+    PdfColor, PdfDocument, PdfMatrix, PdfPage, PdfPageObject, PdfPageObjectCommon, PdfPageObjectsCommon, PdfPageRenderRotation,
     PdfPageText, PdfPageTextChar, PdfPageTextRenderMode, PdfPoints, Pdfium, PdfiumError, PdfiumInternalError,
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::HashSet,
     path::Path,
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
 };
@@ -24,6 +24,10 @@ const MAX_PAGES: i32 = 500;
 const MAX_CHARACTERS: usize = 2_000_000;
 /// Forms inside forms beyond this are not walked.
 const MAX_DEPTH: usize = 32;
+/// Every character of a page is tried against every image on it.
+const MAX_COVER_TESTS: usize = 50_000_000;
+/// Hundredths of a point. PDF's own largest page is under a fiftieth of this.
+const MAX_COORDINATE: f32 = 10_000_000.0;
 
 /// PDFium binds once per process, so the first library loaded serves every later engine.
 static PDFIUM: OnceLock<Pdfium> = OnceLock::new();
@@ -161,13 +165,10 @@ impl Shown {
             PdfPageRenderRotation::Degrees180 => 180,
             PdfPageRenderRotation::Degrees270 => 270,
         };
-        Ok(Shown {
-            left: bounds.left().value,
-            bottom: bounds.bottom().value,
-            right: bounds.right().value,
-            top: bounds.top().value,
-            rotate,
-        })
+        let [left, bottom, right, top] =
+            [bounds.left().value, bounds.bottom().value, bounds.right().value, bounds.top().value];
+        in_range([left, bottom, right, top])?;
+        Ok(Shown { left, bottom, right, top, rotate })
     }
 
     fn point(&self, x: f32, y: f32) -> (i32, i32) {
@@ -192,13 +193,24 @@ impl Shown {
     }
 }
 
+/// Refuses a coordinate, in points, that whole hundredths could not hold without saturating or
+/// wrapping in the sums made of them. Not a number is refused too.
+fn in_range<const N: usize>(points: [f32; N]) -> Result<(), PdfError> {
+    if points.iter().all(|p| (p * 100.0).abs() <= MAX_COORDINATE) {
+        Ok(())
+    } else {
+        Err(PdfError::Damaged)
+    }
+}
+
 /// Where each image is, and at which step of the painting order each character was drawn.
 #[derive(Default)]
 struct Painted {
     step: usize,
     images: Vec<(usize, [i32; 4])>,
-    /// Step of the text object that drew each character, by character index.
-    text: HashMap<usize, usize>,
+    /// The steps that were text objects. Each such object is given its step as its fill colour, so
+    /// that each character says which object drew it: PDFium's copy in memory only, never saved.
+    text: HashSet<usize>,
 }
 
 impl Painted {
@@ -209,14 +221,16 @@ impl Painted {
         objects: impl Iterator<Item = PdfPageObject<'a>>,
         outer: &mut Vec<PdfMatrix>,
         shown: &Shown,
-        text: &PdfPageText,
     ) -> Result<(), PdfError> {
-        for object in objects {
+        for mut object in objects {
             self.step += 1;
-            if let Some(words) = object.as_text_object() {
-                for c in text.chars_for_object(words).map_err(damaged)?.iter() {
-                    self.text.insert(c.index(), self.step);
+            if object.as_text_object().is_some() {
+                let [zero, r, g, b] = u32::try_from(self.step).map_err(damaged)?.to_be_bytes();
+                if zero != 0 {
+                    return Err(PdfError::TooLarge);
                 }
+                object.set_fill_color(PdfColor::new(r, g, b, 255)).map_err(damaged)?;
+                self.text.insert(self.step);
             } else if object.as_image_object().is_some() {
                 let bounds = object.bounds().map_err(damaged)?.to_rect();
                 let corners = [
@@ -237,7 +251,7 @@ impl Painted {
             } else if let Some(form) = object.as_x_object_form_object() {
                 if outer.len() < MAX_DEPTH {
                     outer.push(form.matrix().map_err(damaged)?);
-                    self.walk(form.iter(), outer, shown, text)?;
+                    self.walk(form.iter(), outer, shown)?;
                     outer.pop();
                 }
             }
@@ -246,9 +260,17 @@ impl Painted {
     }
 
     /// Whether an image painted after the character covers this point.
-    fn covers(&self, index: usize, x: i32, y: i32) -> bool {
-        let Some(&drawn) = self.text.get(&index) else { return false };
-        self.images.iter().any(|&(step, [l, t, r, b])| step > drawn && x >= l && x <= r && y >= t && y <= b)
+    fn covers(&self, c: &PdfPageTextChar, x: i32, y: i32) -> Result<bool, PdfError> {
+        if self.images.is_empty() {
+            return Ok(false);
+        }
+        let colour = c.fill_color().map_err(damaged)?;
+        let drawn = u32::from_be_bytes([0, colour.red(), colour.green(), colour.blue()]) as usize;
+        // A character whose object the walk did not meet could be under any image.
+        if !self.text.contains(&drawn) {
+            return Err(PdfError::Damaged);
+        }
+        Ok(self.images.iter().any(|&(step, [l, t, r, b])| step > drawn && x >= l && x <= r && y >= t && y <= b))
     }
 }
 
@@ -277,7 +299,10 @@ fn character(c: &PdfPageTextChar) -> char {
 fn read_page(page: &PdfPage, text: &PdfPageText, shown: &Shown, number: u32) -> Result<Page, PdfError> {
     let mut painted = Painted::default();
     if holds_image(page.objects().iter(), 0) {
-        painted.walk(page.objects().iter(), &mut Vec::new(), shown, text)?;
+        painted.walk(page.objects().iter(), &mut Vec::new(), shown)?;
+    }
+    if painted.images.len().saturating_mul(text.chars().len()) > MAX_COVER_TESTS {
+        return Err(PdfError::TooLarge);
     }
     let (width, height) = shown.size();
     let mut glyphs = Vec::new();
@@ -287,9 +312,10 @@ fn read_page(page: &PdfPage, text: &PdfPageText, shown: &Shown, number: u32) -> 
             continue;
         }
         let bounds = c.loose_bounds().map_err(damaged)?;
-        let [left, top, right, bottom] =
-            shown.area((bounds.left().value, bounds.bottom().value), (bounds.right().value, bounds.top().value));
         let origin = c.origin().map_err(damaged)?;
+        let [low, high] = [(bounds.left(), bounds.bottom()), (bounds.right(), bounds.top())];
+        in_range([low.0.value, low.1.value, high.0.value, high.1.value, origin.0.value, origin.1.value])?;
+        let [left, top, right, bottom] = shown.area((low.0.value, low.1.value), (high.0.value, high.1.value));
         let baseline = shown.point(origin.0.value, origin.1.value).1;
         let turned = c.angle_degrees().ok().map(|angle| (angle + f32::from(shown.rotate)).rem_euclid(360.0));
         let upright = turned.is_some_and(|angle| !(0.5..=359.5).contains(&angle));
@@ -299,7 +325,7 @@ fn read_page(page: &PdfPage, text: &PdfPageText, shown: &Shown, number: u32) -> 
             Ok(PdfPageTextRenderMode::Invisible | PdfPageTextRenderMode::InvisibleClipping)
         );
         let off_page = right <= 0 || bottom <= 0 || left >= width || top >= height;
-        if unpainted || off_page || painted.covers(c.index(), (left + right) / 2, (top + bottom) / 2) {
+        if unpainted || off_page || painted.covers(&c, (left + right) / 2, (top + bottom) / 2)? {
             // Hidden words without a number cannot be a line or a total: some statements lay an image
             // over the notes on the back.
             hidden |= ch.is_ascii_digit() || ch == '\u{FFFD}';

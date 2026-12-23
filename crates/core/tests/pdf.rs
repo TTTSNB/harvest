@@ -232,3 +232,44 @@ fn a_page_with_no_text_or_too_much_is_refused() {
         assert!(!error.to_string().is_empty());
     }
 }
+
+#[test]
+fn a_character_box_out_of_range_is_damaged() {
+    let engine = engine();
+    for content in ["BT /F 30000000 Tf 10 10 Td (A) Tj ET\n", "BT /F 10 Tf 3000000 700 Td (A) Tj ET\n"] {
+        let pdf = page_with(&format!("{content}{}", text(100, 700, "B")), "", "1 0 0 1 0 0");
+        assert_eq!(engine.pages(&pdf).map(|_| ()), Err(PdfError::Damaged), "{content}");
+    }
+}
+
+/// The painting order is found in one pass. Looking through the page once for each of its text
+/// objects took minutes here.
+#[test]
+fn many_text_objects_beside_an_image_are_read_in_one_pass() {
+    let engine = engine();
+    let many: String = (0..30_000).map(|n| text(10 + (n % 190) * 3, 760 - (n / 190) * 4, "1")).collect();
+    let pdf = page_with(&format!("{}{many}", image(580, 770, 10, 10)), "", "1 0 0 1 0 0");
+    let started = std::time::Instant::now();
+    let pages = engine.pages(&pdf).unwrap();
+    assert!(!pages[0].glyphs.is_empty());
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+}
+
+/// Each use of a form is painted at its own step, and an image between two covers only the first.
+#[test]
+fn a_form_used_twice_is_covered_only_where_the_image_is_painted_after_it() {
+    // The same form at two places (at one place PDFium keeps only the first as text), one image over
+    // both, painted between the two.
+    let content = format!("/X Do\n{}q 1 0 0 1 200 0 cm /X Do Q", image(90, 690, 300, 30));
+    let pages = engine().pages(&page_with(&content, &text(100, 700, "A"), "1 0 0 1 0 0")).unwrap();
+    let left: Vec<i32> = pages[0].glyphs.iter().filter(|g| g.ch == 'A').map(|g| g.region.left / 1_000).collect();
+    assert_eq!(left, [30]);
+}
+
+#[test]
+fn too_many_images_for_the_characters_is_too_large() {
+    let images = image(0, 0, 1, 1).repeat(1_700);
+    let many: String = (0..30_000).map(|n| text(10 + (n % 190) * 3, 760 - (n / 190) * 4, "1")).collect();
+    let got = engine().pages(&page_with(&format!("{many}{images}"), "", "1 0 0 1 0 0"));
+    assert_eq!(got.map(|_| ()), Err(PdfError::TooLarge));
+}

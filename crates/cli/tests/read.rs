@@ -277,3 +277,39 @@ fn the_first_library_source_that_is_set_is_the_only_one_tried() {
     std::fs::copy(&library, &beside).unwrap();
     assert_eq!(run_copy().status.code(), Some(0));
 }
+
+/// A PDF too large to take in is refused before it is read, so its copy is not even `repeated`.
+#[test]
+fn a_pdf_over_200_mb_is_unreadable() {
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["a.pdf", "b.pdf"] {
+        let mut file = std::fs::File::create(folder.path().join(name)).unwrap();
+        std::io::Write::write_all(&mut file, b"%PDF-1.4\n").unwrap();
+        file.set_len(200 * 1024 * 1024 + 1).unwrap();
+    }
+    let got = run(folder.path());
+    assert_eq!(out(&got), report(&[("files", 2), ("unreadable", 2)], &[], "fail"));
+}
+
+/// Opening a pipe nobody writes to never returns.
+#[cfg(unix)]
+#[test]
+fn a_pipe_is_unreadable_and_is_never_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let pipe = folder.path().join("pipe.pdf");
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let mut child = command(&["read".as_ref(), pipe.as_os_str(), "--pdfium".as_ref(), library().as_os_str()])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed().as_secs() >= 30 {
+            child.kill().unwrap();
+            panic!("the command waits on the pipe");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let got = child.wait_with_output().unwrap();
+    assert_eq!((out(&got), got.status.code()), (report(&[("files", 1), ("unreadable", 1)], &[], "fail"), Some(1)));
+}

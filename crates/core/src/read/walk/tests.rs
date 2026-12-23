@@ -17,6 +17,7 @@ const LIST: List = List {
     sub_headings: &["Holder"],
     fixed: &["Subtotal"],
     aside: &["POINTS"],
+    aside_header: &["Bonus"],
     code: Some("MCC:"),
     code_rest: "ZIP:",
     indent: 200,
@@ -230,11 +231,11 @@ fn a_block_total_is_the_lines_since_the_last_one_without_charges() {
 fn rows_of_a_table_set_aside_are_kept_and_are_not_lines() {
     let heading: &[(i32, &str)] = &[(WHEN, "POINTS")];
     let end: &[(i32, &str)] = &[(WHEN, "The"), (4_000, "End")];
-    let draft = drafted(&[LINE, heading, LINE, &[(WHAT, "1.00")], end]).unwrap();
+    let draft = drafted(&[LINE, heading, TABLE_LINE, &[(WHAT, "1.00")], end]).unwrap();
     assert_eq!((draft.lines.len(), draft.set_aside.len()), (1, 1));
     assert_eq!(draft.set_aside[0].top, 7_200);
     // It ends with its page: the next one is read again.
-    let mut two = pages(&[LINE, heading, LINE]);
+    let mut two = pages(&[LINE, heading, TABLE_LINE]);
     let mut next = pages(&[LINE]).remove(0);
     next.iter_mut().for_each(|r| r.region.page = 2);
     two.push(next);
@@ -276,4 +277,86 @@ fn a_page_end_closes_the_area_and_the_last_line_goes_on_overleaf() {
     let draft = walk(&LIST, &two).unwrap();
     assert_eq!(draft.lines.len(), 1);
     assert!(draft.lines[0].merchant_code.as_ref().is_some_and(|c| c.region.page == 2));
+}
+
+/// A row of a table set aside: a third number stands right of the amount.
+const TABLE_LINE: &[(i32, &str)] = &[(WHEN, "06/02"), (WHAT, "GIFT"), (SUM, "-9.99"), (60_000, "999")];
+const HEADER: &[(i32, &str)] = &[(WHEN, "When"), (WHAT, "What"), (SUM, "Sum")];
+const END: &[(i32, &str)] = &[(WHEN, "The"), (4_000, "End")];
+
+#[test]
+fn a_table_set_aside_ends_at_a_heading_or_the_column_header() {
+    let table: &[(i32, &str)] = &[(WHEN, "POINTS")];
+    let own: &[(i32, &str)] = &[(WHEN, "When"), (WHAT, "What"), (SUM, "Sum"), (60_000, "Bonus")];
+    let fees: &[(i32, &str)] = &[(WHEN, "FEES")];
+    let zero: &[(i32, &str)] = &[(WHEN, "06/03"), (WHAT, "SHOP"), (SUM, "0.00")];
+    for after in [fees, HEADER] {
+        let draft = drafted(&[LINE, table, own, TABLE_LINE, after, zero]).unwrap();
+        assert_eq!((draft.lines.len(), draft.set_aside.len()), (2, 1));
+    }
+    // Without one, only a row with the third number is the table's.
+    assert_eq!(refused(&[LINE, table, TABLE_LINE, LINE]), "unread-row");
+    let unreadable: &[(i32, &str)] = &[(WHEN, "06/03"), (WHAT, "SHOP"), (SUM, "-5.O0")];
+    assert_eq!(refused(&[table, unreadable]), "unread-row");
+    let no_amount: &[(i32, &str)] = &[(WHEN, "06/03"), (WHAT, "SHOP"), (SUM, "-5.O0"), (60_000, "999")];
+    assert_eq!(refused(&[table, no_amount]), "unread-row");
+}
+
+#[test]
+fn the_account_ending_is_the_first_group_of_four_after_the_mask() {
+    let account = |printed: &str| {
+        let mut words = vec![(WHEN, "Account")];
+        words.extend(printed.split(' ').enumerate().map(|(n, w)| (WHAT + 8_000 * i32::try_from(n).unwrap(), w)));
+        match drafted(&[&words]) {
+            Ok(draft) => Ok(draft.account.map(|a| a.value)),
+            Err(why) => Err(why.name()),
+        }
+    };
+    for printed in ["XXXX XXXX XXXX 1234", "XXXX-1234", "0000 0000 0000 1234", "1234", "**** 1234 06/20/25", "1234 Page 2"] {
+        assert_eq!(account(printed), Ok(Some("1234".to_owned())), "{printed}");
+    }
+    for printed in [
+        "XXXX XXXX XXXX 1234 03755",
+        "XXXX XXXX XXXX 1234 1-800-555-0100",
+        "XXXX-1234 03755",
+        "0000 0000 0000 1234 03755",
+        "1234 03755",
+        "XXXX 12345",
+        "XXXX 12 1234",
+        "0000 1234",
+    ] {
+        assert_eq!(account(printed), Err("bad-amount"), "{printed}");
+    }
+}
+
+#[test]
+fn an_amount_that_cannot_be_read_is_not_passed_over_outside_the_area() {
+    let dated = |text: &'static str| refused(&[LINE, END, &[(WHEN, "06/03"), (WHAT, "PAID"), (SUM, text)]]);
+    for text in ["-50.O0", "50.O0", "1O.00", "50.00\u{FFFD}", "\u{FFFD}50.0O", "50.00CR", "12,50", "$l2.OO"] {
+        assert!(unreadable_amount(text), "{text}");
+        assert_eq!(dated(text), "unread-row", "{text}");
+    }
+    for text in ["1,234", "999", "15.240%", "05,", "e.g.", "2025", "$100", "page", "No.7"] {
+        assert!(!unreadable_amount(text), "{text}");
+        assert_eq!(dated(text), "read", "{text}");
+    }
+}
+
+#[test]
+fn a_card_row_outside_the_area_names_the_card_of_the_lines_below() {
+    let first: &[(i32, &str)] = &[(WHEN, "Card"), (WHAT, "1111")];
+    let second: &[(i32, &str)] = &[(WHEN, "Card"), (WHAT, "2222")];
+    let mut two = pages(&[first, LINE]);
+    two.push([second, HEADER, &[(WHAT, "MORE")], LINE].iter().enumerate()
+        .map(|(n, words)| row(2, 1_000 + 1_400 * i32::try_from(n).unwrap(), words))
+        .collect());
+    let draft = walk(&LIST, &two).unwrap();
+    let cards: Vec<&str> = draft.lines.iter().filter_map(|l| l.card.as_ref()).map(|c| c.value.as_str()).collect();
+    assert_eq!(cards, ["1111", "2222"]);
+    // It ends the line above: nothing continues it.
+    assert_eq!(draft.lines[0].description.len(), 1);
+    assert_eq!(refused(&[END, &[(WHEN, "Card"), (WHAT, "12")]]), "unread-row");
+    // A number behind the masked one, or more than four digits, does not name a card.
+    assert_eq!(refused(&[&[(WHEN, "Card"), (WHAT, "XXXX"), (WHAT + 3_000, "1234"), (WHAT + 6_000, "03755")]]), "unread-row");
+    assert_eq!(refused(&[&[(WHEN, "Card"), (WHAT, "03755")]]), "unread-row");
 }

@@ -82,6 +82,10 @@ pub enum Trait {
     NotesPage,
     /// Report lines made or posted across a year end.
     YearEnds,
+    /// A points table above the purchases, with lines below it on the same page.
+    PointsAbove,
+    /// Each further card starts a page, its heading above the column header.
+    CardAbove,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +117,8 @@ pub enum Flaw {
     NeitherYear,
     /// A page whose only text, a number among it, lies under an image.
     HiddenNotes,
+    /// Another number printed after the account ending.
+    NumberAfterAccount,
 }
 
 #[derive(Debug, Clone)]
@@ -174,6 +180,7 @@ pub fn fits(shape: Shape, flaw: &Flaw) -> bool {
         Flaw::NewBalanceWrong => !report,
         Flaw::BlockTotalWrong => shape != Shape::OneDateCard,
         Flaw::NeitherYear => report,
+        Flaw::NumberAfterAccount => !report,
         Flaw::LabelMissing(p) | Flaw::LabelConflict(p) => !report || *p == Printed::Total,
         _ => true,
     }
@@ -522,8 +529,8 @@ fn entries(plan: &Plan, rng: &mut SplitMix) -> Vec<Entry> {
 
 /// The one-date sections: the two headings each may be printed under, and the kind.
 const SECTIONS: [(&str, &str, &str); 4] = [
-    ("PAYMENTS AND OTHER CREDITS", "RETURNS AND OTHER CREDITS", "PaymentOrCredit"),
-    ("PURCHASE", "PURCHASES AND REDEMPTIONS", "Purchase"),
+    ("PAYMENTS AND OTHER CREDITS", "PAYMENTS AND OTHER CREDITS", "PaymentOrCredit"),
+    ("PURCHASE", "PURCHASES", "Purchase"),
     ("FEES CHARGED", "FEES CHARGED", "Fee"),
     ("INTEREST CHARGED", "INTEREST CHARGED", "Interest"),
 ];
@@ -708,7 +715,11 @@ fn account_line(sheet: &mut Sheet, plan: &Plan, y: i32, ending: &str) -> Option<
     let unknown = plan.flaws.contains(&Flaw::UnknownLayout);
     sheet.put(x, y, if unknown { "Compte" } else { label });
     sheet.put(x + 8_000, y, mask);
-    Some(sheet.put(x + 16_000, y, ending))
+    let drawn = sheet.put(x + 16_000, y, ending);
+    if plan.flaws.contains(&Flaw::NumberAfterAccount) {
+        sheet.put(x + 19_000, y, "03755");
+    }
+    Some(drawn)
 }
 
 /// The label and kind of each total a card statement prints. The two-date payments row is separate.
@@ -1101,15 +1112,21 @@ fn points_table(sheet: &mut Sheet, plan: &Plan) -> Vec<Drawn<String>> {
     column_header(sheet, Shape::OneDateCard, false);
     let y = sheet.y;
     sheet.put(54_000, y, "Rewards");
-    let y = sheet.down(PITCH);
     let day = short(civil(days(plan.closing) - 3));
-    sheet.put(DATE_ONE, y, &day);
-    sheet.put(DESCRIPTION_ONE, y, "INVENTED POINTS ORDER");
-    sheet.amount(plan, amount_right(plan.shape), y, &Money::new(plan.shape, -999, false), -999);
-    let rewards = sheet.put(54_000, y, "999");
-    let [_, top, right, bottom] = rewards.area;
-    let row = format!("{day} points");
-    vec![Drawn { value: row.clone(), text: row, page: sheet.number(), area: [DATE_ONE, top, right, bottom] }]
+    // The table has headings of its own, which are not those of the activity.
+    let rows = [("RETURNS AND OTHER CREDITS", -999, "999"), ("PURCHASES AND REDEMPTIONS", 2_550, "2,550")];
+    rows.map(|(heading, cents, points)| {
+        let y = sheet.down(PITCH);
+        sheet.put(LEFT_ONE, y, heading);
+        let y = sheet.down(PITCH);
+        sheet.put(DATE_ONE, y, &day);
+        sheet.put(DESCRIPTION_ONE, y, "INVENTED POINTS ORDER");
+        sheet.amount(plan, amount_right(plan.shape), y, &Money::new(plan.shape, cents, false), cents);
+        let [_, top, right, bottom] = sheet.put(54_000, y, points).area;
+        let row = format!("{day} points");
+        Drawn { value: row.clone(), text: row, page: sheet.number(), area: [DATE_ONE, top, right, bottom] }
+    })
+    .into()
 }
 
 /// A page with the column header and labels of another shape.
@@ -1237,7 +1254,14 @@ fn draw(plan: &Plan) -> (Vec<Vec<Item>>, Truth) {
     let mut account = None;
     let mut summary = Summary { totals: Vec::new(), previous: None, new: None };
     let mut report_total = None;
-    let activity = |sheet: &mut Sheet, continued: bool| {
+    let card_heading = |sheet: &mut Sheet, ending: Option<&String>| {
+        let y = sheet.down(PITCH);
+        sheet.put(LEFT, y, HOLDER);
+        sheet.put(14_000, y, "Card number:");
+        sheet.put(21_000, y, "XXXX XXXX XXXX");
+        ending.map(|ending| sheet.put(30_000, y, ending))
+    };
+    let activity = |sheet: &mut Sheet, continued: bool, above: Option<&String>| {
         let words = match (two, continued) {
             (true, false) => "Your transactions",
             (true, true) => "Your transactions (continued)",
@@ -1246,7 +1270,9 @@ fn draw(plan: &Plan) -> (Vec<Vec<Item>>, Truth) {
         };
         let y = sheet.down(2_000);
         sheet.put(LEFT, y, if unknown { "Releve" } else { words });
+        let card = above.and_then(|ending| card_heading(sheet, Some(ending)));
         column_header(sheet, shape, unknown);
+        card
     };
     if report {
         report_title(&mut sheet, plan);
@@ -1262,7 +1288,7 @@ fn draw(plan: &Plan) -> (Vec<Vec<Item>>, Truth) {
         if one {
             slip(&mut sheet, plan, &ending, new);
         }
-        activity(&mut sheet, false);
+        activity(&mut sheet, false, None);
     }
 
     let set_aside = std::cell::RefCell::new(Vec::new());
@@ -1271,7 +1297,7 @@ fn draw(plan: &Plan) -> (Vec<Vec<Item>>, Truth) {
             set_aside.borrow_mut().extend(points_table(sheet, plan));
         }
     };
-    let next_page = |sheet: &mut Sheet| {
+    let turn_page = |sheet: &mut Sheet, above: Option<&String>| {
         if two {
             let y = sheet.down(PITCH);
             sheet.put(42_000, y, "(continued on next page)");
@@ -1284,11 +1310,15 @@ fn draw(plan: &Plan) -> (Vec<Vec<Item>>, Truth) {
         if report {
             report_title(sheet, plan);
             column_header(sheet, shape, unknown);
+            None
         } else {
             let y = sheet.y;
             account_line(sheet, plan, y, &ending);
-            activity(sheet, true);
+            activity(sheet, true, above)
         }
+    };
+    let next_page = |sheet: &mut Sheet| {
+        turn_page(sheet, None);
     };
 
     let mut lines = Vec::new();
@@ -1314,15 +1344,15 @@ fn draw(plan: &Plan) -> (Vec<Vec<Item>>, Truth) {
         }
         if starts {
             match shape {
-                Shape::TwoDateCard if e.group > 0 => {
-                    let y = sheet.down(PITCH);
-                    sheet.put(LEFT, y, HOLDER);
-                    sheet.put(14_000, y, "Card number:");
-                    sheet.put(21_000, y, "XXXX XXXX XXXX");
-                    card = e.card.as_ref().map(|ending| sheet.put(30_000, y, ending));
+                Shape::TwoDateCard if e.group > 1 && has(plan, Trait::CardAbove) => {
+                    card = turn_page(&mut sheet, e.card.as_ref());
                 }
+                Shape::TwoDateCard if e.group > 0 => card = card_heading(&mut sheet, e.card.as_ref()),
                 Shape::TwoDateCard => {}
                 Shape::OneDateCard => {
+                    if e.group == 1 && has(plan, Trait::PointsAbove) {
+                        set_aside.borrow_mut().extend(points_table(&mut sheet, plan));
+                    }
                     let y = sheet.down(PITCH);
                     let (first, second, _) = SECTIONS[e.group];
                     sheet.put(DESCRIPTION_ONE, y, if plan.seed.is_multiple_of(2) { first } else { second });

@@ -21,7 +21,7 @@ endobj
 <</Type/Page/Parent 2 0 R/MediaBox[0 0 612.00 792.00]/Rotate 0/Resources<</Font<</F1 3 0 R/F2 4 0 R/F3 5 0 R>>>>/Contents 8 0 R>>
 endobj
 8 0 obj
-<</Length 6170>>
+<</Length 6155>>
 stream
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 36.00 22.00 Tm (SYNTHETIC - INVENTED DATA) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 500.00 22.00 Tm (Page 1) Tj ET Q
@@ -56,7 +56,7 @@ q BT /F1 9.00 Tf 0 Tr 1 0 0 1 28.00 550.00 Tm (Date of) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 28.00 540.00 Tm (Transaction) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 182.00 540.00 Tm (Merchant Name or Transaction Description) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 451.00 540.00 Tm ($ Amount) Tj ET Q
-q BT /F1 9.00 Tf 0 Tr 1 0 0 1 109.00 526.00 Tm (RETURNS AND OTHER CREDITS) Tj ET Q
+q BT /F1 9.00 Tf 0 Tr 1 0 0 1 109.00 526.00 Tm (PAYMENTS AND OTHER CREDITS) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 26.00 512.00 Tm (05/29) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 109.00 512.00 Tm (ONLINE PAYMENT THANK YOU) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 459.01 512.00 Tm (-354.35) Tj ET Q
@@ -67,7 +67,7 @@ q BT /F1 9.00 Tf 0 Tr 1 0 0 1 451.50 487.00 Tm (-2,229.42) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 26.00 473.00 Tm (05/28) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 109.00 473.00 Tm (RETURN NORTHSTAR PAPER GOODS) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 469.01 473.00 Tm (-1.79) Tj ET Q
-q BT /F1 9.00 Tf 0 Tr 1 0 0 1 109.00 459.00 Tm (PURCHASES AND REDEMPTIONS) Tj ET Q
+q BT /F1 9.00 Tf 0 Tr 1 0 0 1 109.00 459.00 Tm (PURCHASES) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 26.00 445.00 Tm (05/29) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 109.00 445.00 Tm (BLUE KETTLE CAFE STORE 40) Tj ET Q
 q BT /F1 9.00 Tf 0 Tr 1 0 0 1 462.00 445.00 Tm (191.53) Tj ET Q
@@ -126,5 +126,5 @@ xref
 trailer
 <</Size 9/Root 1 0 R>>
 startxref
-7493
+7478
 %%EOF

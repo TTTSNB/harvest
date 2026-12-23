@@ -8,12 +8,15 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     ffi::OsString,
+    io::{self, Read},
     panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
 const USAGE: &str = "usage: harvest-cli read <path> [--pdfium <library>]";
+/// A larger PDF is not taken into memory.
+const MAX_BYTES: u64 = 200 * 1024 * 1024;
 
 fn main() -> ExitCode {
     // A panic message may carry text from a document.
@@ -49,6 +52,12 @@ impl Tally {
     fn refuse(&mut self, reason: &'static str) {
         self.refused += 1;
         *self.reasons.entry(reason).or_default() += 1;
+    }
+
+    /// A file or folder that cannot be opened.
+    fn unopened(&mut self) {
+        self.files += 1;
+        self.unreadable += 1;
     }
 
     fn passed(&self) -> bool {
@@ -116,11 +125,7 @@ fn library(given: Option<&OsString>) -> PathBuf {
 /// Every file below `path`, in name order. Links are neither followed nor counted.
 fn folder(engine: &Engine, path: &Path, seen: &mut HashSet<Vec<u8>>, tally: &mut Tally) {
     let entries = std::fs::read_dir(path).and_then(Iterator::collect::<Result<Vec<_>, _>>);
-    let Ok(mut entries) = entries else {
-        tally.files += 1;
-        tally.unreadable += 1;
-        return;
-    };
+    let Ok(mut entries) = entries else { return tally.unopened() };
     entries.sort_by_key(std::fs::DirEntry::file_name);
     for entry in entries {
         match entry.file_type() {
@@ -128,28 +133,44 @@ fn folder(engine: &Engine, path: &Path, seen: &mut HashSet<Vec<u8>>, tally: &mut
             Ok(kind) if kind.is_dir() => folder(engine, &entry.path(), seen, tally),
             // A pipe or a socket would never finish being read.
             Ok(kind) if kind.is_file() => file(engine, &entry.path(), seen, tally),
-            _ => {
-                tally.files += 1;
-                tally.unreadable += 1;
-            }
+            _ => tally.unopened(),
         }
     }
 }
 
+/// The hash of a whole file, and its bytes if it is a PDF. Only a regular file is opened, and only a
+/// PDF of a size that can be read is taken into memory.
+fn contents(path: &Path) -> io::Result<(Vec<u8>, Option<Vec<u8>>)> {
+    // A pipe or a device would never finish being read.
+    let found = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).ok_or(io::ErrorKind::Unsupported)?;
+    let mut file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    (&mut file).take(1_024).read_to_end(&mut bytes)?;
+    let mut hash = Sha256::new();
+    if !bytes.windows(5).any(|w| w == b"%PDF-") {
+        hash.update(&bytes);
+        io::copy(&mut file, &mut hash)?;
+        return Ok((hash.finalize().to_vec(), None));
+    }
+    if found.len() > MAX_BYTES {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    file.take(MAX_BYTES).read_to_end(&mut bytes)?;
+    hash.update(&bytes);
+    Ok((hash.finalize().to_vec(), Some(bytes)))
+}
+
 fn file(engine: &Engine, path: &Path, seen: &mut HashSet<Vec<u8>>, tally: &mut Tally) {
+    let Ok((hash, bytes)) = contents(path) else { return tally.unopened() };
     tally.files += 1;
-    let Ok(bytes) = std::fs::read(path) else {
-        tally.unreadable += 1;
-        return;
-    };
-    if !seen.insert(Sha256::digest(&bytes).to_vec()) {
+    if !seen.insert(hash) {
         tally.repeated += 1;
         return;
     }
-    if !bytes[..bytes.len().min(1_024)].windows(5).any(|w| w == b"%PDF-") {
+    let Some(bytes) = bytes else {
         tally.not_pdf += 1;
         return;
-    }
+    };
     if catch_unwind(AssertUnwindSafe(|| statement(engine, &bytes, tally))).is_err() {
         tally.refuse("internal");
     }

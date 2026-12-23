@@ -564,7 +564,7 @@ fn a_mark_before_the_description_is_dropped() {
 fn a_points_table_is_set_aside_and_hides_nothing_after_it() {
     let (made, reading) = exact(&with(Shape::OneDateCard, 1, 60, &[Trait::Points]));
     let pages = reading.lines().iter().map(|l| l.amount.region.page).max().unwrap();
-    assert!(pages >= 3 && reading.set_aside().len() == pages as usize, "{pages} pages");
+    assert!(pages >= 3 && reading.set_aside().len() == 2 * pages as usize, "{pages} pages");
     assert_eq!(reading.set_aside().len(), made.truth.set_aside.len());
     for (got, drawn) in reading.set_aside().iter().zip(&made.truth.set_aside) {
         assert_eq!(got.page, drawn.page);
@@ -577,6 +577,22 @@ fn a_points_table_is_set_aside_and_hides_nothing_after_it() {
     reprint(&mut wrong, "-9.99", 0, "-7.11");
     let again = outcome(&wrong).expect("the table is not part of the balance");
     assert_eq!(said(&reading), said(&again));
+}
+
+#[test]
+fn a_points_table_ends_at_a_section_heading() {
+    for seed in [1, 2] {
+        let (made, reading) = exact(&with(Shape::OneDateCard, seed, 12, &[Trait::PointsAbove]));
+        assert_eq!(reading.set_aside().len(), made.truth.set_aside.len());
+        assert_eq!(reading.set_aside().len(), 2);
+    }
+}
+
+#[test]
+fn a_card_heading_above_the_column_header_names_the_lines_below() {
+    let (_, reading) = exact(&with(Shape::TwoDateCard, 1, 12, &[Trait::SeveralCards, Trait::CardAbove]));
+    let pages = reading.lines().iter().map(|l| l.amount.region.page).max();
+    assert!(pages >= Some(3), "{pages:?}");
 }
 
 #[test]
@@ -710,6 +726,7 @@ fn flaws() -> Vec<Flaw> {
         Flaw::BlockTotalWrong,
         Flaw::NeitherYear,
         Flaw::HiddenNotes,
+        Flaw::NumberAfterAccount,
     ];
     for p in [Printed::PreviousBalance, Printed::NewBalance, Printed::Closing, Printed::Account, Printed::Total] {
         all.extend([Flaw::LabelMissing(p), Flaw::LabelConflict(p)]);
@@ -769,6 +786,7 @@ fn is_the_expected_refusal(shape: Shape, flaw: Flaw, t: &Truth, got: &Refused) -
             (_, k) => refusal == R::SectionTotal(k),
         },
         Flaw::BlockTotalWrong => refusal == R::Total,
+        Flaw::NumberAfterAccount => matches!(refusal, R::BadAmount(_)),
         Flaw::SectionTotalWrong => refusal == if report { R::Total } else { R::SectionTotal(Kind::Purchase) },
         Flaw::NewBalanceWrong => refusal == R::Balance,
         Flaw::MinusMissing => match shape {

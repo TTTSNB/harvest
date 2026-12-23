@@ -38,6 +38,7 @@ const LIST: List = List {
     sub_headings: &["Your transactions"],
     fixed: &[],
     aside: &[],
+    aside_header: &[],
     code: Some("MCC:"),
     code_rest: "MERCHANT ZIP:",
     indent: 200,

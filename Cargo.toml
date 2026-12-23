@@ -18,3 +18,6 @@ debug = "line-tables-only"
 opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
+# The tests hash the PDF library on every load.
+[profile.dev.package.sha2]
+opt-level = 3

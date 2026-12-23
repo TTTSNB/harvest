@@ -31,6 +31,8 @@ pub(super) struct List {
     /// Tables under one of these headings are not part of the balance. Their rows are set aside, and
     /// the draft says which.
     pub aside: &'static [&'static str],
+    /// A column header row holding one of these is the table's own, and does not end it.
+    pub aside_header: &'static [&'static str],
     /// A row starting with this holds the merchant code of the line above.
     pub code: Option<&'static str>,
     /// What may follow the merchant code on its row.
@@ -241,10 +243,32 @@ fn holds_date_or_money(row: &Row) -> bool {
         || row.words.windows(3).any(|w| written(&w[0].text, &w[1].text, &w[2].text).is_some())
 }
 
-/// Outside every area, a date in the layout's line format beside a money value looks like a line.
+/// Whether a word is shaped like an amount and does not parse: a digit, and after the last point or
+/// comma two characters that could be cents, with at most a short mark behind them.
+fn unreadable_amount(text: &str) -> bool {
+    let Some((_, cents)) = text.rsplit_once(['.', ',']) else { return false };
+    let cents: Vec<char> = cents.chars().collect();
+    money(text).is_none()
+        && !text.contains(['%', '/'])
+        && text.chars().any(|c| c.is_ascii_digit())
+        && (2..=4).contains(&cents.len())
+        && cents[..2].iter().all(|&c| c.is_alphanumeric() || c == '\u{FFFD}')
+        && !cents[2..].iter().any(char::is_ascii_digit)
+}
+
+/// A row of a table set aside: a number of its own stands right of the amount.
+fn third_number(row: &Row) -> bool {
+    let plain = |text: &str| {
+        text.chars().any(|c| c.is_ascii_digit()) && text.chars().all(|c| c.is_ascii_digit() || ",+-".contains(c))
+    };
+    matches!(&row.words[..], [.., amount, last] if money(&amount.text).is_some() && plain(&last.text))
+}
+
+/// Outside every area, a date in the layout's line format beside an amount, read or not, looks like a
+/// line.
 fn looks_like_a_line(dates: Dates, row: &Row) -> bool {
     let words: Vec<&Word> = row.words.iter().collect();
-    (0..words.len()).any(|at| date(dates, &words[at..]).is_some()) && words.iter().any(|w| money(&w.text).is_some())
+    (0..words.len()).any(|at| date(dates, &words[at..]).is_some()) && words.iter().any(|w| money(&w.text).is_some() || unreadable_amount(&w.text))
 }
 
 /// A line whose dates have no year yet.
@@ -284,6 +308,29 @@ struct Walk<'a> {
 fn four_digits(text: &str) -> Option<String> {
     let tail: String = text.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
     (tail.chars().count() == 4 && tail.bytes().all(|b| b.is_ascii_digit())).then_some(tail)
+}
+
+/// The account ending, and which word of the run holds it. `at` is the first word with a digit: the
+/// first after the groups that are only mask.
+fn ending(run: &[&Word], at: usize) -> Option<(String, usize)> {
+    let masked = |text: &str| text.contains(['X', 'x', '*']);
+    let four = |text: &str| text.len() == 4 && text.bytes().all(|b| b.is_ascii_digit());
+    let text = run[at].text.as_str();
+    let groups: Vec<&str> = text.split(|c: char| !c.is_ascii_digit()).filter(|g| !g.is_empty()).collect();
+    if masked(text) {
+        // Mask and ending printed as one word.
+        let only = matches!(groups[..], [group] if four(group) && text.ends_with(group));
+        return only.then(|| (groups[0].to_owned(), at));
+    }
+    if run[..at].iter().any(|w| masked(&w.text)) {
+        return four(text).then(|| (text.to_owned(), at));
+    }
+    // Printed in full: four groups of four, apart or joined. Or the ending alone.
+    if let Some(full) = run.get(at..at + 4).filter(|full| full.iter().all(|w| four(&w.text))) {
+        return Some((full[3].text.clone(), at + 3));
+    }
+    let joined = groups.len() == 4 && groups.iter().all(|g| four(g));
+    (four(text) || joined).then(|| (groups[groups.len() - 1].to_owned(), at))
 }
 
 /// Keeps a label's value; the same label printed with another value is refused.
@@ -336,9 +383,16 @@ impl Walk<'_> {
 
     fn account(&mut self, words: &[&Word]) -> Result<(), Refusal> {
         let masked = |w: &&&Word| w.text.chars().all(|c| c.is_ascii_digit() || "Xx*-".contains(c));
-        let Some(last) = words.iter().take_while(masked).last() else { return Ok(()) };
-        let ending = four_digits(&last.text).ok_or(Refusal::BadAmount(last.region))?;
-        keep(&mut self.draft.account, traced(ending, last), Label::Account)
+        let run: Vec<&Word> = words.iter().take_while(masked).copied().collect();
+        let Some(last) = run.last() else { return Ok(()) };
+        let digits = |w: &&Word| w.text.chars().any(|c| c.is_ascii_digit());
+        let at = run.iter().position(digits).ok_or(Refusal::BadAmount(last.region))?;
+        let (ending, end) = ending(&run, at).ok_or(Refusal::BadAmount(run[at].region))?;
+        // Another number behind it: which of the two ends the account would be a guess.
+        if let Some(more) = run[end + 1..].iter().find(|w| digits(w)) {
+            return Err(Refusal::BadAmount(more.region));
+        }
+        keep(&mut self.draft.account, traced(ending, run[end]), Label::Account)
     }
 
     fn date_value(&mut self, words: &[&Word], found: &LabelAt) -> Result<(), Refusal> {
@@ -545,6 +599,18 @@ impl Walk<'_> {
         true
     }
 
+    /// A row naming the card of the lines below it.
+    fn card_row(&mut self, row: &Row) -> Result<(), Refusal> {
+        let words: Vec<&Word> = row.words.iter().collect();
+        let first = words.iter().position(|w| w.text.chars().any(|c| c.is_ascii_digit()));
+        // The number ends the row: with more behind it, which one names the card would be a guess.
+        let found = first.and_then(|at| ending(&words, at)).filter(|(_, end)| end + 1 == words.len());
+        let (four, end) = found.ok_or(Refusal::UnreadRow(row.region))?;
+        self.card = Some(traced(four, words[end]));
+        self.ends_line();
+        Ok(())
+    }
+
     /// A row inside an activity area.
     fn inside(&mut self, columns: &Columns, row: &Row, below: Option<&Row>) -> Result<(), Refusal> {
         let list = self.list;
@@ -559,10 +625,7 @@ impl Walk<'_> {
             return Ok(());
         }
         if list.card.is_some_and(|words| find(row, words).is_some()) {
-            let ending = row.words.last().and_then(|w| four_digits(&w.text).map(|four| traced(four, w)));
-            self.card = Some(ending.ok_or(Refusal::UnreadRow(row.region))?);
-            self.ends_line();
-            return Ok(());
+            return self.card_row(row);
         }
         if list.sub_headings.iter().any(|words| starts(row, words)) && !holds_date_or_money(row) {
             self.ends_line();
@@ -616,6 +679,9 @@ impl Walk<'_> {
         if list.year.is_some_and(|title| find(row, title).is_some()) {
             return self.year(row);
         }
+        if list.card.is_some_and(|words| find(row, words).is_some()) {
+            self.card_row(row)?;
+        }
         let listed = list.labels.iter().map(|l| l.words).chain(list.fixed.iter().copied());
         let listed = listed.chain(list.recognise.iter().copied()).chain(list.ends.iter().copied());
         if listed.into_iter().any(|words| find(row, words).is_some()) {
@@ -632,20 +698,30 @@ impl Walk<'_> {
             let mut open: Option<Columns> = None;
             let mut had_header = false;
             let mut aside = false;
-            let carried = self.carry.take();
+            let mut carried = self.carry.take();
             self.chain = None;
             for (at, row) in page.iter().enumerate() {
                 let below = page.get(at + 1);
                 if self.list.aside.iter().any(|words| starts(row, words)) {
-                    (open, aside) = (None, true);
+                    aside = true;
                     self.ends_line();
                 }
                 if aside {
-                    aside = !self.list.ends.iter().any(|words| find(row, words).is_some());
-                    if looks_like_a_line(self.list.dates, row) {
-                        self.draft.set_aside.push(row.region);
+                    // The table ends at an end label, a section heading or a column header that is not
+                    // its own, and that row is read as usual.
+                    let holds = |list: &[&str]| list.iter().any(|words| find(row, words).is_some());
+                    aside = !(holds(self.list.ends)
+                        || self.list.headings.iter().any(|(name, _)| says(row, name))
+                        || (columns(self.list, row).is_some() && !holds(self.list.aside_header)));
+                    if aside {
+                        if looks_like_a_line(self.list.dates, row) {
+                            if !third_number(row) {
+                                return Err(Refusal::UnreadRow(row.region));
+                            }
+                            self.draft.set_aside.push(row.region);
+                        }
+                        continue;
                     }
-                    continue;
                 }
                 if let Some(columns) = columns(self.list, row) {
                     // The first rows below this header may continue the last line of the page before.
@@ -670,7 +746,14 @@ impl Walk<'_> {
                 }
                 match &open {
                     Some(columns) => self.inside(columns, row, below)?,
-                    None => self.outside(row, below)?,
+                    None => {
+                        let before = self.card.as_ref().map(|card| card.value.clone());
+                        self.outside(row, below)?;
+                        // Nothing of another card continues the last line of the page before.
+                        if before != self.card.as_ref().map(|card| card.value.clone()) {
+                            carried = None;
+                        }
+                    }
                 }
             }
         }

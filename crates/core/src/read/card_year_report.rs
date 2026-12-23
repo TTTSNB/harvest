@@ -28,6 +28,7 @@ const LIST: List = List {
     sub_headings: &[],
     fixed: &[],
     aside: &[],
+    aside_header: &[],
     code: None,
     code_rest: "",
     indent: 200,

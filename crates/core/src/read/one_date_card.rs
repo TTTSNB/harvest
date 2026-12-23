@@ -33,9 +33,7 @@ const LIST: List = List {
     labels: LABELS,
     headings: &[
         ("PAYMENTS AND OTHER CREDITS", Kind::PaymentOrCredit),
-        ("RETURNS AND OTHER CREDITS", Kind::PaymentOrCredit),
         ("PURCHASE", Kind::Purchase),
-        ("PURCHASES AND REDEMPTIONS", Kind::Purchase),
         ("PURCHASES", Kind::Purchase),
         ("CASH ADVANCES", Kind::CashAdvance),
         ("BALANCE TRANSFERS", Kind::BalanceTransfer),
@@ -48,6 +46,7 @@ const LIST: List = List {
     sub_headings: &["ACCOUNT ACTIVITY"],
     fixed: &["TOTAL FEES FOR THIS PERIOD", "TOTAL INTEREST FOR THIS PERIOD"],
     aside: &["SHOP WITH POINTS ACTIVITY"],
+    aside_header: &["Rewards"],
     code: None,
     code_rest: "",
     indent: 2_500,
