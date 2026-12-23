@@ -90,7 +90,7 @@ Protocol: gates cite a frozen corpus snapshot; rules for a year are learned only
 | S1 store | 500,000 triples, about 12,000 transactions, open to a usable year in under 5 seconds and 1 GB. **Passed 2026-12-22:** 1.9 seconds and 216 MB on Windows (`docs/measurements/store-and-shapes.md`). The first target of 2 million was lowered by D14. Fallback: one snapshot per tax year, older years on demand |
 | S2 PDF | Rows rebuilt from PDFium equal the prototype's on every statement, each amount with a region. Fallback: OCR path and triage for that layout |
 | S3 OCR | Builds on both systems; best at finding the actual total, at all four rotations; Mac and Windows agree on a synthetic set |
-| S4 shapes | Under 50 ms per change set on the S1 graph. **Passed 2026-12-22** with `shacl-rust`, at 2 million triples |
+| S4 shapes | Under 50 ms for one answer or undo, and under 150 ms for a whole statement, which is read in the background, on the S1 graph. **Passed 2026-12-22** with `shacl-rust`, at 2 million triples |
 | S5 skeleton | Installs on Windows, makes a key, reads one synthetic statement, shows a total, exports, updates itself |
 
 ## 7. Waves
