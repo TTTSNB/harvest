@@ -1,6 +1,6 @@
 //! The stored nodes as the rules see them: papers, lines, and what is in force for each.
 use super::{lit, place, state, view::{iri, named, Read, View}, vocab::{self, class}};
-use crate::{money::Money, read::{Date, Kind}, rows::Region};
+use crate::{money::Money, read::{Date, Kind, Proof}, rows::Region};
 use oxigraph::model::{NamedNode, Term};
 use std::collections::{HashMap, HashSet};
 
@@ -11,7 +11,11 @@ pub(crate) struct Paper {
     pub reading: NamedNode,
     pub statement: NamedNode,
     pub account: NamedNode,
-    pub total_only: bool,
+    pub proof: Proof,
+    /// An export: its days are those of its rows, and another may hold the same ones.
+    pub export: bool,
+    /// His name in the app, where the export prints it.
+    pub name: Option<String>,
     pub layout: String,
     pub from: Date,
     pub to: Date,
@@ -22,7 +26,7 @@ pub(crate) struct Paper {
 
 impl Paper {
     pub fn period(&self) -> super::pair::Period {
-        let first = if self.total_only { Some(self.from) } else { self.opening };
+        let first = if self.proof == Proof::TotalOnly || self.export { Some(self.from) } else { self.opening };
         super::pair::Period { first, last: self.to }
     }
 }
@@ -66,7 +70,9 @@ fn read_paper(v: View<'_>, reading: &NamedNode) -> Read<Option<Paper>> {
         document: need(v.node(reading, vocab::PROV_USED)?, "document")?,
         reading: reading.clone(),
         account: need(v.node(&statement, vocab::ACCOUNT)?, "account")?,
-        total_only: proof == "total-only",
+        proof: need(proof_of(&proof), "proof")?,
+        export: v.text(reading, vocab::METHOD)?.as_deref() == Some("table"),
+        name: values.get(vocab::ACCOUNT_NAME).and_then(|x| lit::read_text(&x.1).map(str::to_owned)),
         layout: v.text(reading, vocab::LAYOUT)?.unwrap_or_default(),
         from: need(v.date(&statement, vocab::FROM)?, "first day")?,
         to: need(v.date(&statement, vocab::TO)?, "last day")?,
@@ -152,6 +158,16 @@ pub(crate) struct Line {
     pub paper: Paper,
 }
 
+const PROOFS: [(Proof, &str); 4] =
+    [(Proof::Balanced, "balanced"), (Proof::Running, "running"), (Proof::TotalOnly, "total-only"), (Proof::Listed, "listed")];
+
+pub(crate) fn proof_name(proof: Proof) -> &'static str {
+    PROOFS.iter().find(|p| p.0 == proof).map_or("balanced", |p| p.1)
+}
+fn proof_of(name: &str) -> Option<Proof> {
+    PROOFS.iter().find(|p| p.1 == name).map(|p| p.0)
+}
+
 pub(crate) fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Purchase => "purchase",
@@ -171,8 +187,8 @@ pub(crate) fn kind_name(kind: Kind) -> &'static str {
     }
 }
 fn kind_of(name: &str) -> Option<Kind> {
-    use Kind::{BalanceTransfer, CashAdvance, Credit, Fee, Interest, Payment, PaymentOrCredit, Purchase};
-    [Purchase, CashAdvance, BalanceTransfer, Fee, Interest, Payment, Credit, PaymentOrCredit].into_iter().find(|k| kind_name(*k) == name)
+    use Kind::{BalanceTransfer, CashAdvance, Credit, Fee, Hold, Interest, Other, Paid, Payment, PaymentOrCredit, Pending, Purchase, Received, Transfer};
+    [Purchase, CashAdvance, BalanceTransfer, Fee, Interest, Payment, Credit, PaymentOrCredit, Paid, Received, Transfer, Hold, Pending, Other].into_iter().find(|k| kind_name(*k) == name)
 }
 
 impl Line {
@@ -421,7 +437,8 @@ pub(crate) fn current_lines(v: View<'_>, tx: &NamedNode) -> Read<Vec<Line>> {
 pub(crate) fn shown(line: &Line) -> state::Shown {
     state::Shown {
         id: line.id.as_str().to_owned(),
-        balanced: !line.paper.total_only,
+        asks: line.kind.asks(),
+        proof: line.paper.proof,
         number: line.number,
         place: line.place(),
         unanswered: false,

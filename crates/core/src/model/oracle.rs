@@ -47,7 +47,7 @@ fn slow_table(v: View<'_>, papers: &[Paper], focus: &BTreeSet<String>) -> Read<V
             }
         }
         let same_account = papers.iter().filter(|o| o.account == paper.account && o.document != paper.document);
-        for other in same_account.filter(|o| o.total_only == paper.total_only) {
+        for other in same_account.filter(|o| o.proof == paper.proof && !o.export && !paper.export) {
             let theirs: HashSet<NamedNode> = charges(v, other)?.into_iter().collect();
             let broken = match relation(paper.period(), other.period()) {
                 Relation::Overlapping => true,
@@ -69,7 +69,7 @@ fn sided(v: View<'_>, paper: &Paper) -> Read<Vec<(Line, bool, bool)>> {
         let tx = facts::membership(v, &id)?;
         let (mut alone, mut answered) = (true, false);
         for other in facts::current_lines(v, &tx)? {
-            if other.paper.total_only != paper.total_only {
+            if (other.paper.proof == Proof::TotalOnly) != (paper.proof == Proof::TotalOnly) {
                 alone = false;
             } else {
                 answered |= facts::answered(v, &other.id)?.is_some();
@@ -170,7 +170,7 @@ fn file_one(m: &mut Model, mint: &mut Counted, r: &mut Random, n: u8, reading: &
     let mut pairs: Vec<(Which, Pair)> = vec![];
     for _ in 0..4 {
         let file = File { sha256: [n; 32], name: "x.pdf", bytes: 1, media_type: "application/pdf", pages: None };
-        let intake = Intake { file, reading, account: account.clone(), pairs: &pairs };
+        let intake = Intake { file, reading, account: account.clone(), pairs: &pairs, accepted: true, click: None };
         match statement_change(m, &intake, &mut Context { now: Time(0), mint }) {
             Ok(Some(built)) => {
                 m.commit(built).expect("commits");
@@ -254,4 +254,169 @@ fn the_fast_checks_say_what_the_slow_ones_said_2() {
 #[test]
 fn the_fast_checks_say_what_the_slow_ones_said_3() {
     both_found_something(compare(24..36));
+}
+
+/// The rule for two papers of which one is an export, with every line read afresh and nothing kept.
+fn slow_between(v: View<'_>, a: &Paper, b: &Paper) -> Read<Said> {
+    let lone = |x: &Paper, y: &Paper| -> Read<(Vec<(Line, bool)>, bool)> {
+        let mut out = vec![];
+        let mut made_only = true;
+        let mut ids = facts::lines_of_reading(v, &x.reading)?;
+        ids.sort_by_key(|id| facts::line(v, id).map(|l| l.place()).unwrap_or_default());
+        for id in ids {
+            let line = facts::line(v, &id)?;
+            made_only &= line.posted.is_none();
+            let others = facts::current_lines(v, &facts::membership(v, &id)?)?;
+            if others.iter().any(|o| o.paper.reading == y.reading) {
+                continue;
+            }
+            let mut answered = false;
+            for other in &others {
+                answered |= facts::answered(v, &other.id)?.is_some();
+            }
+            out.push((line, answered));
+        }
+        Ok((out, made_only))
+    };
+    let (left, right) = (lone(a, b)?, lone(b, a)?);
+    let day = |l: &Line| l.posted.or(l.made).unwrap_or(l.paper.to);
+    let mut out = vec![];
+    for (mine, theirs, paper) in [(&left, &right, b), (&right, &left, a)] {
+        let first = match (paper.export, paper.proof == Proof::TotalOnly) {
+            (true, _) => paper.from.number() + 1,
+            (false, true) => paper.from.number(),
+            (false, false) => paper.opening.map_or(paper.to.number() - 27, Date::number),
+        };
+        let mut last = paper.to.number() - i64::from(paper.export);
+        if theirs.1 {
+            last = last.min(paper.to.number() - 10);
+        }
+        let mut used = HashSet::new();
+        for (line, answered) in &mine.0 {
+            if matches!(line.kind, Kind::Hold | Kind::Pending) {
+                continue;
+            }
+            let hold = theirs.0.iter().map(|h| &h.0).find(|h| h.kind == Kind::Hold && h.amount == line.amount && day(h) == day(line) && !used.contains(&h.id));
+            if let Some(hold) = hold {
+                used.insert(hold.id.clone());
+                continue;
+            }
+            if *answered {
+                continue;
+            }
+            let same: Vec<String> = theirs
+                .0
+                .iter()
+                .map(|o| &o.0)
+                .filter(|o| (o.kind == Kind::Transfer) == (line.kind == Kind::Transfer) && (o.kind == Kind::Hold) == (line.kind == Kind::Hold))
+                .filter(|o| line.reference.is_none() || o.reference.is_none() || line.reference == o.reference)
+                .filter(|o| same_day(line, o))
+                .map(|o| o.id.as_str().to_owned())
+                .collect();
+            if (first..=last).contains(&day(line).number()) || !same.is_empty() {
+                out.push((line.id.as_str().to_owned(), same));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A running export or a card's list of a few rows that repeat days and amounts.
+fn export_of(r: &mut Random) -> Reading {
+    let month = 3 + r.below(3);
+    let mut days: Vec<u64> = (0..2 + r.below(5)).map(|_| 1 + r.below(6)).collect();
+    days.sort_unstable();
+    let cents = |r: &mut Random| [500, 999, 1_250][r.below(3) as usize];
+    let money = |c: i64| format!("-{}.{:02}", c / 100, c % 100);
+    let text = if r.below(3) == 0 {
+        let rows: String = days.iter().map(|d| format!("{month:02}/{d:02}/2025,{month:02}/{d:02}/2025,A SHOP,Gas,Sale,{},\n", money(cents(r)))).collect();
+        format!("Transaction Date,Post Date,Description,Category,Type,Amount,Memo\n{rows}")
+    } else {
+        let mut held = 900_000;
+        let ids = r.below(2) == 0;
+        let rows: String = days
+            .iter()
+            .map(|d| {
+                let c = cents(r);
+                held -= c;
+                let (kind, status) = [("General Payment", "Completed"), ("General Payment", "Completed"), ("General Payment", "Pending"), ("Account Hold for Open Authorization", "Completed"), ("General Card Deposit", "Completed")][r.below(5) as usize];
+                let id = if ids { format!("I{}", d * 10 + r.below(3)) } else { String::new() };
+                format!("{month:02}/{d:02}/2025,09:00:00,PST,A shop,{kind},{status},USD,{},{}.{:02},{id}\n", money(c), held / 100, held % 100)
+            })
+            .collect();
+        format!("Date,Time,TimeZone,Name,Type,Status,Currency,Amount,Balance,Transaction ID\n{rows}")
+    };
+    crate::read::read_table(text.as_bytes()).expect("the invented export reads")
+}
+
+/// The same papers filed with candidates found by day and by amount give the same records, and the
+/// kept sides say of every pair with an export what a fresh reading of everything says.
+fn compare_exports(seeds: std::ops::Range<u64>) -> (usize, usize) {
+    let (mut pairs, mut asked) = (0, 0);
+    for seed in seeds {
+        let run = |slow: bool, check_each: &mut dyn FnMut(&Model)| {
+            let dir = tempfile::tempdir().expect("a folder");
+            let journal = Journal::open(&dir.path().join("j"), &DataKey::from_bytes([1; 32])).expect("opens");
+            let mut m = Model::open(Records::load(journal).expect("loads")).expect("a model");
+            if slow {
+                m.pretend_slow_lookups();
+            }
+            let (mut mint, mut r, mut answers) = (Counted(0), Random(seed + 11), vec![]);
+            for n in 1..=8u8 {
+                let reading = if r.below(4) == 0 { paper_of(&mut r) } else { export_of(&mut r) };
+                file_one(&mut m, &mut mint, &mut r, n, &reading);
+                if r.below(2) == 0 {
+                    disturb(&mut m, &mut mint, &mut r, n, &mut answers);
+                }
+                // Take back some of the answers given while filing, so that questions stand open.
+                let said = View(m.records().store(), None).all_of(super::vocab::class::PAIRING).expect("answers");
+                let taken: Vec<_> = said.iter().filter(|_| r.below(2) == 0).filter_map(|a| super::ids::AnswerId::parse(a.as_str())).collect();
+                let mut work = Work::new(&m).expect("a workbench");
+                if !taken.is_empty() && answer::undo(&mut work, &mut Context { now: Time(0), mint: &mut mint }, Undo::Answers(&taken), false).is_ok() {
+                    let built = work.finish();
+                    // A forced undo may give what the shapes refuse; that is not this test's matter.
+                    let _ = m.commit(built);
+                } else {
+                    drop(work);
+                }
+                check_each(&m);
+            }
+            m.records().export().expect("exports")
+        };
+        let slow = run(true, &mut |_| {});
+        let fast = run(false, &mut |m| {
+            let v = View(m.records().store(), None);
+            let papers = facts::papers(v).expect("papers");
+            let mut sides = check::Sides::default();
+            for (x, a) in papers.iter().enumerate() {
+                for b in &papers[x + 1..] {
+                    let Some((a, b)) = check::meet(a, b).filter(|_| a.export || b.export) else { continue };
+                    let fast: Said = check::disagreements(v, &papers, &mut sides, a, b)
+                        .expect("fast")
+                        .iter()
+                        .map(|q| (q.line.id.as_str().to_owned(), q.same_day.iter().map(|l| l.id.as_str().to_owned()).collect()))
+                        .collect();
+                    let mut slow = slow_between(v, a, b).expect("slow");
+                    let mut fast = fast;
+                    fast.iter_mut().chain(&mut slow).for_each(|q| q.1.sort());
+                    fast.sort();
+                    slow.sort();
+                    assert_eq!(fast, slow, "seed {seed}");
+                    pairs += 1;
+                    asked += slow.len();
+                }
+            }
+        });
+        assert!(fast == slow, "seed {seed}: by day and by amount file different records");
+    }
+    (pairs, asked)
+}
+
+#[test]
+fn exports_are_compared_and_found_as_the_slow_ways_would_1() {
+    both_found_something(compare_exports(0..10));
+}
+#[test]
+fn exports_are_compared_and_found_as_the_slow_ways_would_2() {
+    both_found_something(compare_exports(10..20));
 }

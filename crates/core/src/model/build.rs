@@ -14,7 +14,7 @@ use crate::{
     journal,
     money::Money,
     pdf::PdfError,
-    read::{Date, Reading, Refusal},
+    read::{Date, Method, Reading, Refusal},
     rows::Region,
 };
 use std::fmt;
@@ -86,11 +86,31 @@ pub enum Which {
     Held(TransactionId),
 }
 
+#[derive(Clone)]
 pub struct Intake<'a> {
     pub file: File<'a>,
     pub reading: &'a Reading,
     pub account: Account,
     pub pairs: &'a [(Which, Pair)],
+    /// His word that a list without a total is complete.
+    pub accepted: bool,
+    /// One click over several files, each its own change.
+    pub click: Option<&'a ClickId>,
+}
+
+/// What he is shown of a list without a total before he says it is complete.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Listing {
+    pub rows: u32,
+    pub out: Money,
+    pub into: Money,
+    /// The first and last line in the file, the earlier day first.
+    pub ends: [u32; 2],
+}
+impl fmt::Debug for Listing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Listing({} rows)", self.rows)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +125,8 @@ pub enum Refused {
     Rule(&'static str),
     /// The reader did not come back from this file.
     Stopped,
+    /// A list without a total that he has not said is complete.
+    NotProven,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +166,8 @@ pub enum Decision {
     Amount(TransactionId, Money),
     Date(TransactionId, Date),
     Pair(LineId, Pair),
+    /// "This file is not from that account."
+    NotAccount(DocumentId, AccountId),
 }
 
 #[derive(Clone)]
@@ -179,10 +203,10 @@ pub enum BuildError {
     OtherAccount,
     #[error("those are two lines of one file")]
     SameDocument,
-    /// An export of a bank or an app. What it proves is less than a statement does, and the records
-    /// have no words for that yet (`W1-exports`, Part B).
-    #[error("tables cannot be filed yet")]
-    TableNotYet,
+    #[error("a list without a total needs his word that it is complete")]
+    NotProven(Listing),
+    #[error("the file is on that account")]
+    OwnAccount,
     #[error("the amount or date is out of range")]
     TooLarge,
     #[error("nothing was given")]
@@ -222,6 +246,7 @@ impl fmt::Debug for BuildError {
             E::WhichAccount(a) => write!(f, "WhichAccount({})", a.len()),
             E::MayRepeat(l) => write!(f, "MayRepeat({})", l.len()),
             E::ReportDisagrees(l) => write!(f, "ReportDisagrees({l:?})"),
+            E::NotProven(l) => write!(f, "NotProven({l:?})"),
             E::Replaces(_) => f.write_str("Replaces"),
             E::Overlaps(_) => f.write_str("Overlaps"),
             E::WouldConflict(_) => f.write_str("WouldConflict"),
@@ -234,6 +259,41 @@ impl fmt::Debug for BuildError {
 
 fn reason_of(reason: Option<&str>) -> Option<&str> {
     reason.filter(|r| !r.trim().is_empty())
+}
+
+/// Files again under `to`, all in one change set and one click.
+///
+/// # Errors
+/// The file that could not move; nothing is written.
+pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context) -> Result<Built, (usize, BuildError)> {
+    let mut work = Work::new(m).map_err(|e| (0, e))?;
+    if let Some(click) = files.first().and_then(|f| f.click) {
+        work.use_click(click.node());
+    }
+    let moving: Vec<_> = files.iter().map(|f| intake::document_of(&f.file.sha256)).collect();
+    let mut moved = vec![];
+    for (n, (i, document)) in files.iter().zip(&moving).enumerate() {
+        let at = |e: BuildError| (n, e);
+        let paper = facts::in_force(work.view(), document).map_err(|e| at(e.into()))?.ok_or_else(|| at(BuildError::NotIn))?;
+        if paper.account == to.node() {
+            continue;
+        }
+        // A newer reader's reading is never filed over.
+        if paper.version > i64::from(m.reader_version) {
+            return Err(at(BuildError::AlreadyIn));
+        }
+        let intake = Intake { account: Account::Existing(to.clone()), ..*i };
+        let filing = intake::Filing { intake: &intake, document: document.clone(), old: vec![], reason: None, by_amount: m.by_amount(), moving: &moving };
+        moved.push((n, document, intake::file(&mut work, cx, &filing, m.reader_version).map_err(at)?));
+    }
+    if moved.is_empty() {
+        return Err((0, BuildError::Empty));
+    }
+    let papers = facts::papers(work.view()).map_err(|e| (0, e.into()))?;
+    for (n, document, lines) in &moved {
+        intake::agrees(work.view(), &papers, document, lines).map_err(|e| (*n, e))?;
+    }
+    Ok(work.finish())
 }
 
 /// `None`: nothing new. A filed document with another account given is filed again under it.
@@ -258,7 +318,10 @@ pub fn statement_change(m: &Model, i: &Intake, cx: &mut Context) -> Result<Optio
             return Ok(None);
         }
     }
-    let filing = intake::Filing { intake: i, document, old: vec![], reason: None, by_amount: m.by_amount() };
+    if let Some(click) = i.click {
+        work.use_click(click.node());
+    }
+    let filing = intake::Filing { intake: i, document, old: vec![], reason: None, by_amount: m.by_amount(), moving: &[] };
     intake::file(&mut work, cx, &filing, m.reader_version)?;
     Ok(Some(work.finish()))
 }
@@ -282,7 +345,10 @@ pub fn replace_change(m: &Model, old: &DocumentId, i: &Intake, reason: Option<&s
     }
     let mut olds = vec![old.clone()];
     olds.extend(intake::copies(work.view(), &old, &document)?);
-    let filing = intake::Filing { intake: i, document, old: olds, reason: reason_of(reason), by_amount: m.by_amount() };
+    if let Some(click) = i.click {
+        work.use_click(click.node());
+    }
+    let filing = intake::Filing { intake: i, document, old: olds, reason: reason_of(reason), by_amount: m.by_amount(), moving: &[] };
     intake::file(&mut work, cx, &filing, m.reader_version)?;
     Ok(work.finish())
 }
@@ -317,6 +383,7 @@ impl Refused {
             }
             .to_owned(),
             Refused::Stopped => "reader-stopped".to_owned(),
+            Refused::NotProven => "not-proven".to_owned(),
             Refused::WhichAccount => "which-account".to_owned(),
             Refused::MayRepeat => "may-repeat".to_owned(),
             Refused::ReportDisagrees => "report-disagrees".to_owned(),
@@ -333,9 +400,24 @@ impl Refused {
     }
     fn at(&self) -> Option<Region> {
         match self {
-            Refused::Reader(Refusal::BadDate(r) | Refusal::DateOutsidePeriod(r) | Refusal::BadAmount(r) | Refusal::UnreadRow(r)) => Some(*r),
+            Refused::Reader(
+                Refusal::BadDate(r)
+                | Refusal::DateOutsidePeriod(r)
+                | Refusal::BadAmount(r)
+                | Refusal::UnreadRow(r)
+                | Refusal::BadTable(r)
+                | Refusal::UnknownWord(r)
+                | Refusal::RowSum(r)
+                | Refusal::BrokenChain(r),
+            ) => Some(*r),
             _ => None,
         }
+    }
+    /// A refusal that only a table gets.
+    fn of_a_table(&self) -> bool {
+        use Refusal as R;
+        matches!(self, Refused::NotProven)
+            || matches!(self, Refused::Reader(R::NoRows | R::CutShort | R::BadTable(_) | R::Resaved | R::UnknownWord(_) | R::RowSum(_) | R::BrokenChain(_)))
     }
     fn against(&self) -> Option<&DocumentId> {
         match self {
@@ -366,7 +448,8 @@ pub fn refused_change(m: &Model, f: &File, why: Refused, cx: &mut Context) -> Re
         }
     }
     intake::add_document(&mut work, cx, f, &document)?;
-    let id = intake::reading_node(&mut work, cx, &document, m.reader_version, 0)?;
+    let method = if why.of_a_table() || f.media_type == "text/csv" { Method::Table } else { Method::Text };
+    let id = intake::reading_node(&mut work, cx, &document, m.reader_version, 0, method)?;
     work.state(&id, vocab::REFUSAL, lit::text(&name))?;
     if let Some(region) = why.at() {
         work.state(&id, vocab::REFUSED_AT, lit::region(&region))?;
@@ -477,7 +560,7 @@ mod tests {
     fn file_one(m: &mut Model, mint: &mut Counted, n: u8, cents: i64) {
         let reading = statement(cents);
         let file = File { sha256: [n; 32], name: "x.pdf", bytes: 1, media_type: "application/pdf", pages: None };
-        let intake = Intake { file, reading: &reading, account: Account::ByRule, pairs: &[] };
+        let intake = Intake { file, reading: &reading, account: Account::ByRule, pairs: &[], accepted: false, click: None };
         let built = statement_change(m, &intake, &mut Context { now: Time(0), mint }).expect("builds").expect("new");
         m.commit(built).expect("commits");
     }

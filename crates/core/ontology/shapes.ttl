@@ -52,7 +52,7 @@ s:ReadingVersion a sh:PropertyShape ; sh:path h:readerVersion ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ;
     sh:message "A reading needs the version of the reader." .
 s:ReadingMethod a sh:PropertyShape ; sh:path h:method ;
-    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "text" ) ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "text" "table" ) ;
     sh:message "A reading needs to say how the file was read." .
 s:ReadingConfidence a sh:PropertyShape ; sh:path h:confidence ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:decimal ; sh:minInclusive "0"^^xsd:decimal ; sh:maxInclusive "1"^^xsd:decimal ;
@@ -67,7 +67,7 @@ s:ReadingOutcome a sh:NodeShape ;
 s:Proved a sh:NodeShape ;
     sh:property s:ProvedProof, s:ProvedRefusal .
 s:ProvedProof a sh:PropertyShape ; sh:path h:proof ;
-    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "balanced" "total-only" ) ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "balanced" "running" "total-only" "listed" ) ;
     sh:message "A proven reading says how." .
 s:ProvedRefusal a sh:PropertyShape ; sh:path h:refusal ;
     sh:maxCount 0 ;
@@ -107,7 +107,7 @@ s:StatementConfirmed a sh:PropertyShape ; sh:path h:confirmedBy ;
     sh:message "A statement can only be confirmed by a proven reading." .
 s:Line a sh:NodeShape ;
     sh:targetClass h:Line ;
-    sh:property s:LineReading, s:LineConfirmed, s:LineKind, s:LineRule, s:LineRegion, s:LinePairedWith, s:LinePartedFrom, s:LineAmount ;
+    sh:property s:LineReading, s:LineConfirmed, s:LineKind, s:LineRule, s:LineRegion, s:LinePairedWith, s:LinePartedFrom, s:LineThrough, s:LineAmount ;
     sh:message "A line is missing something it needs." .
 s:LineReading a sh:PropertyShape ; sh:path prov:wasGeneratedBy ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:node s:Proven ;
@@ -116,7 +116,7 @@ s:LineConfirmed a sh:PropertyShape ; sh:path h:confirmedBy ;
     sh:node s:Proven ;
     sh:message "A line can only be confirmed by a proven reading." .
 s:LineKind a sh:PropertyShape ; sh:path h:printedKind ;
-    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "purchase" "cash-advance" "balance-transfer" "fee" "interest" "payment" "credit" "payment-or-credit" ) ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "purchase" "cash-advance" "balance-transfer" "fee" "interest" "payment" "credit" "payment-or-credit" "paid" "received" "transfer" "hold" "pending" "other" ) ;
     sh:message "A line needs a known kind." .
 s:LineRule a sh:PropertyShape ; sh:path h:pairedBy ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "follows" "reference" "day" "undated" "new" "parted" ) ;
@@ -130,12 +130,15 @@ s:LinePairedWith a sh:PropertyShape ; sh:path h:pairedWith ;
 s:LinePartedFrom a sh:PropertyShape ; sh:path h:partedFrom ;
     sh:maxCount 1 ; sh:class h:Transaction ;
     sh:message "A line was parted from one charge." .
+s:LineThrough a sh:PropertyShape ; sh:path h:through ;
+    sh:maxCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "A line was paid through one account." .
 s:LineAmount a sh:PropertyShape ; sh:path ( [ sh:inversePath h:of ] h:amount ) ;
     sh:minCount 1 ;
     sh:message "A line needs an amount." .
 s:Value a sh:NodeShape ;
     sh:targetClass h:Value ;
-    sh:property s:ValueOf, s:ValueText, s:ValueRegion, s:ValueEnding, s:ValueAmount, s:ValuePrevious, s:ValueNew, s:ValuePrinted, s:ValueReport, s:ValueMade, s:ValuePosted, s:ValueOpening, s:ValueClosing ;
+    sh:property s:ValueOf, s:ValueText, s:ValueRegion, s:ValueEnding, s:ValueAmount, s:ValuePrevious, s:ValueNew, s:ValuePrinted, s:ValueReport, s:ValueMade, s:ValuePosted, s:ValueOpening, s:ValueClosing, s:ValueFee, s:ValueFirst, s:ValueName ;
     sh:message "A printed value is missing something it needs." .
 s:ValueOf a sh:PropertyShape ; sh:path h:of ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ;
@@ -173,6 +176,15 @@ s:ValueOpening a sh:PropertyShape ; sh:path h:opening ;
 s:ValueClosing a sh:PropertyShape ; sh:path h:closing ;
     sh:datatype xsd:date ;
     sh:message "A printed day is a date." .
+s:ValueFee a sh:PropertyShape ; sh:path h:fee ;
+    sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "A fee is money with at most two decimals." .
+s:ValueFirst a sh:PropertyShape ; sh:path h:firstBalance ;
+    sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "A first balance is money with at most two decimals." .
+s:ValueName a sh:PropertyShape ; sh:path h:accountName ;
+    sh:maxCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "A name is not blank." .
 s:ValueReport a sh:PropertyShape ; sh:path h:reportTotal ;
     sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
     sh:message "A report total is money with at most two decimals." .
@@ -424,3 +436,35 @@ s:UndoUndoes a sh:PropertyShape ; sh:path h:undoes ;
 s:UndoAbout a sh:PropertyShape ; sh:path h:about ;
     sh:maxCount 0 ;
     sh:message "An undo is about nothing but the answer it takes back." .
+s:AcceptedList a sh:NodeShape ;
+    sh:targetClass h:Reading ;
+    sh:sparql s:AcceptedListRule ;
+    sh:message "A list without a total needs his word that it is complete." .
+s:AcceptedListRule sh:select """SELECT $this WHERE { $this <https://github.com/TTTSNB/harvest/ns#proof> "listed" . FILTER NOT EXISTS { $this <https://github.com/TTTSNB/harvest/ns#under> ?a . ?a a <https://github.com/TTTSNB/harvest/ns#Acceptance> } }""" ;
+    h:reads ( h:proof ), ( h:under <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ) .
+s:Acceptance a sh:NodeShape ;
+    sh:targetClass h:Acceptance ;
+    sh:property s:AcceptanceAbout, s:AcceptanceRows, s:AcceptanceOut, s:AcceptanceInto ;
+    sh:message "An acceptance is not in order." .
+s:AcceptanceAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Document ;
+    sh:message "This answer is about one document." .
+s:AcceptanceRows a sh:PropertyShape ; sh:path h:rows ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ;
+    sh:message "An acceptance says how many rows he saw." .
+s:AcceptanceOut a sh:PropertyShape ; sh:path h:out ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:decimal ; sh:pattern "^[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "An acceptance says what he saw paid." .
+s:AcceptanceInto a sh:PropertyShape ; sh:path h:into ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:decimal ; sh:pattern "^[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "An acceptance says what he saw received." .
+s:NotAccount a sh:NodeShape ;
+    sh:targetClass h:NotAccount ;
+    sh:property s:NotAccountAbout, s:NotAccountTo ;
+    sh:message "This answer is not in order." .
+s:NotAccountAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Document ;
+    sh:message "This answer is about one document." .
+s:NotAccountTo a sh:PropertyShape ; sh:path h:to ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Account ;
+    sh:message "This answer names one account." .

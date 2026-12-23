@@ -1,7 +1,7 @@
 //! A file that is stored and not yet read, and the list of all files.
 use super::*;
 use super::work::Work;
-use crate::read::Date;
+use crate::read::{Date, Kind, Method, Proof};
 
 /// The `h:Document` alone, for a file nobody has read. `None`: it is known.
 ///
@@ -45,6 +45,14 @@ pub struct DocRow {
     pub account: Option<ids::AccountId>,
     /// The highest version of the reader that has read it.
     pub read_by: Option<u32>,
+    /// Lines whose charge another paper in force shows.
+    pub known: u32,
+    /// Rows that are set aside.
+    pub aside: u32,
+    /// Charges left pending.
+    pub pending: u32,
+    pub method: Option<Method>,
+    pub proof: Option<Proof>,
 }
 
 impl ids::DocumentId {
@@ -94,7 +102,52 @@ impl Model {
             lines: u32::try_from(lines).unwrap_or(u32::MAX),
             account: paper.as_ref().and_then(|p| ids::AccountId::parse(p.account.as_str())),
             read_by: readings.iter().filter_map(|r| v.int(r, vocab::READER_VERSION).ok().flatten()).max().and_then(|n| u32::try_from(n).ok()),
+            known: paper.as_ref().map_or(0, |p| known(v, p).unwrap_or(0)),
+            aside: paper.as_ref().and_then(|p| v.quads(&p.statement, vocab::SET_ASIDE).ok()).map_or(0, |q| count(q.len())),
+            pending: paper.as_ref().map_or(0, |p| left_pending(v, p).unwrap_or(0)),
+            method: paper.as_ref().map(|p| if p.export { Method::Table } else { Method::Text }),
+            proof: paper.as_ref().map(|p| p.proof),
             id,
         }
     }
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// The lines whose charge another paper in force shows.
+fn known(v: view::View<'_>, paper: &facts::Paper) -> view::Read<u32> {
+    let mut known = 0;
+    for line in facts::lines_of_reading(v, &paper.reading)? {
+        let tx = facts::membership(v, &line)?;
+        known += usize::from(facts::current_lines(v, &tx)?.iter().any(|l| l.document != paper.document));
+    }
+    Ok(count(known))
+}
+
+/// The charges of this paper that are left pending: every current line says the money had not
+/// moved for good, he has not filed it, and no line of the account with the same id asks.
+fn left_pending(v: view::View<'_>, paper: &facts::Paper) -> view::Read<u32> {
+    let mut charges = std::collections::HashSet::new();
+    for line in facts::lines_of_reading(v, &paper.reading)? {
+        charges.insert(facts::membership(v, &line)?);
+    }
+    let mut out = 0;
+    'charges: for tx in charges {
+        let lines = facts::current_lines(v, &tx)?;
+        if lines.iter().any(|l| l.kind != Kind::Pending) || lines.is_empty() || v.node(&tx, vocab::FILING)?.is_some() {
+            continue;
+        }
+        for reference in lines.iter().filter_map(|l| l.reference.as_ref()) {
+            for other in v.subjects(vocab::REFERENCE, oxigraph::model::Term::from(lit::text(reference)).as_ref())? {
+                let other = facts::line(v, &other)?;
+                if other.current && other.paper.account == paper.account && other.kind.asks() {
+                    continue 'charges;
+                }
+            }
+        }
+        out += 1;
+    }
+    Ok(out)
 }

@@ -1,11 +1,12 @@
 //! Facts in force, worked out from what is stored. Pure: the same records give the same facts.
-use crate::{money::Money, read::Date};
+use crate::{money::Money, read::{Date, Proof}};
 
 /// A current line of a charge, as far as the facts need it.
 #[derive(Clone)]
 pub(crate) struct Shown {
     pub id: String,
-    pub balanced: bool,
+    pub asks: bool,
+    pub proof: Proof,
     /// The journal row of the reading that wrote the line, and its place on the page.
     pub number: i64,
     pub place: (u32, i32, i32),
@@ -36,9 +37,10 @@ pub(crate) struct Facts {
     pub held: Option<&'static str>,
 }
 
-/// Balanced statements first, then by number of the reading.
+/// Those whose kind asks first, so that a charge stops being pending as soon as one paper says
+/// so; then by what their paper proves, then by number of the reading.
 pub(crate) fn order(lines: &mut [Shown]) {
-    lines.sort_by(|a, b| (!a.balanced, a.number, a.place, &a.id).cmp(&(!b.balanced, b.number, b.place, &b.id)));
+    lines.sort_by(|a, b| (!a.asks, a.proof, a.number, a.place, &a.id).cmp(&(!b.asks, b.proof, b.number, b.place, &b.id)));
 }
 
 /// The date in force. The only place that decides it: his correction, else the first day made, else
@@ -97,7 +99,8 @@ mod tests {
     }
     fn shown(number: i64, balanced: bool, cents: i64) -> Shown {
         let amount = Money::from_cents(cents);
-        Shown { id: format!("{number}"), balanced, number, place: (1, 1, 1), unanswered: false, made: None, posted: Some(day(3)), amount, end: day(20), account: "a".into() }
+        let proof = if balanced { Proof::Balanced } else { Proof::TotalOnly };
+        Shown { id: format!("{number}"), asks: true, proof, number, place: (1, 1, 1), unanswered: false, made: None, posted: Some(day(3)), amount, end: day(20), account: "a".into() }
     }
 
     #[test]

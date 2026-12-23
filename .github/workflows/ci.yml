@@ -46,6 +46,9 @@ jobs:
       # Release only: how long he waits for the checks, on 12,000 charges.
       - if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture
+      # The same for an export of one year.
+      - if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        run: cargo test --locked --release -p harvest-core --test model_exports check_a_year_list -- --ignored --nocapture
       # A backup for the other system to restore (the restore job).
       - run: cargo test --locked -p harvest-core --test backup ci_make_a_backup -- --ignored --exact
         env: { HARVEST_BACKUP_OUT: "${{ runner.temp }}/harvest-backup" }

@@ -134,6 +134,9 @@ id:l# a h:Line ; prov:wasGeneratedBy id:r# ; h:printedKind "purchase" ; h:paired
 id:v# a h:Value ; h:of id:l# ; h:amount 12.5 ; h:text "12.50" ; h:region "1 1 2 3 4" .
 id:e# a h:Value ; h:of id:s# ; h:accountEnding "1234" ; h:text "1234" ; h:region "1 1 2 3 4" .
 id:a# a h:Account .
+id:li# a h:Reading ; prov:used id:d# ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:number 1 ; h:readerVersion 1 ; h:method "table" ; h:confidence "1"^^xsd:decimal ; h:layout "bank-list" ; h:proof "listed" ; h:under id:ok# .
+id:ok# a h:Answer, h:Acceptance ; h:about id:d# ; h:rows 1 ; h:out 12.5 ; h:into 0.0 ; h:number 3 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:na# a h:Answer, h:NotAccount ; h:about id:d# ; h:to id:a# ; h:number 3 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
 id:c# a h:Category ; h:label "Fuel" ; h:kind "expense" .
 id:t# a h:Transaction ; h:account id:a# ; h:line id:l# ; h:date "2025-06-01"^^xsd:date ; h:amount 12.5 ; h:filing id:f# .
 id:u# a h:Transaction ; h:account id:a# ; h:held "no-source" .
@@ -152,7 +155,8 @@ id:un# a h:Answer, h:Undo ; h:undoes id:rm# ; h:number 4 ; prov:endedAtTime "202
 type Case = (&'static str, &'static str, &'static str, &'static str);
 
 /// One break for every shape of the specification, each reported on one node by one shape.
-const BREAKS: [Case; 27] = [
+const BREAKS: [Case; 28] = [
+    ("li", "AcceptedList", "id:li# h:under id:ok# .", ""),
     ("d", "DocumentName", r#"id:d# h:fileName "a.pdf" ."#, r#"id:d# h:fileName "  " ."#),
     ("c", "CategoryKind", r#"id:c# h:kind "expense" ."#, r#"id:c# h:kind "spend" ."#),
     ("r", "ReadingDocument", "id:r# prov:used id:d# .", "id:r# prov:used id:a# ."),
@@ -183,7 +187,17 @@ const BREAKS: [Case; 27] = [
 ];
 
 /// The other shapes: each is named on its node, whatever else the same break says.
-const MORE: [Case; 47] = [
+const MORE: [Case; 57] = [
+    ("ok", "AcceptanceAbout", r#"id:ok# h:about id:d# ."#, r#"id:ok# h:about id:a# ."#),
+    ("ok", "AcceptanceRows", r#"id:ok# h:rows 1 ."#, r#""#),
+    ("ok", "AcceptanceOut", r#"id:ok# h:out 12.5 ."#, r#"id:ok# h:out -12.5 ."#),
+    ("ok", "AcceptanceInto", r#"id:ok# h:into 0.0 ."#, r#""#),
+    ("na", "NotAccountAbout", r#"id:na# h:about id:d# ."#, r#"id:na# h:about id:a# ."#),
+    ("na", "NotAccountTo", r#"id:na# h:to id:a# ."#, r#"id:na# h:to id:d# ."#),
+    ("l", "LineThrough", r#""#, r#"id:l# h:through " " ."#),
+    ("v", "ValueFee", r#""#, r#"id:v# h:fee 1.005 ."#),
+    ("v", "ValueFirst", r#""#, r#"id:v# h:firstBalance 1.005 ."#),
+    ("v", "ValueName", r#""#, r#"id:v# h:accountName " " ."#),
     ("d", "DocumentAdded", r#"id:d# h:addedAt "2026-01-05T10:00:00Z"^^xsd:dateTime ."#, r#""#),
     ("d", "DocumentSize", r#"id:d# h:byteCount 10 ."#, r#"id:d# h:byteCount "ten" ."#),
     ("d", "DocumentType", r#"id:d# h:mediaType "application/pdf" ."#, r#"id:d# h:mediaType 5 ."#),

@@ -57,7 +57,7 @@ fn file_number(n: usize) -> File<'static> {
 }
 
 fn change(w: &mut World, n: usize, reading: &Reading, account: Account) -> Built {
-    let intake = Intake { file: file_number(n), reading, account, pairs: &[] };
+    let intake = Intake { file: file_number(n), reading, account, pairs: &[], accepted: false, click: None };
     statement_change(&w.model, &intake, &mut Context { now: NOW, mint: &mut w.mint }).expect("builds").expect("new")
 }
 

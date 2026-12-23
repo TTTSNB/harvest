@@ -201,7 +201,7 @@ impl World {
     }
     pub fn build(&mut self, n: u8, reading: &Reading, account: Account, pairs: &Pairs) -> Result<Option<Built>, BuildError> {
         let name = format!("file-{n}.pdf");
-        let intake = Intake { file: file(n, &name), reading, account, pairs };
+        let intake = Intake { file: file(n, &name), reading, account, pairs, accepted: false, click: None };
         statement_change(&self.model, &intake, &mut Context { now: NOW, mint: &mut self.mint })
     }
     pub fn commit(&mut self, built: Built) -> i64 {
@@ -226,7 +226,7 @@ impl World {
     }
     pub fn replace(&mut self, old: u8, n: u8, reading: &Reading) -> Built0 {
         let name = format!("file-{n}.pdf");
-        let intake = Intake { file: file(n, &name), reading, account: Account::ByRule, pairs: &[] };
+        let intake = Intake { file: file(n, &name), reading, account: Account::ByRule, pairs: &[], accepted: false, click: None };
         let built = replace_change(&self.model, &doc(old), &intake, Some("corrected"), &mut Context { now: NOW, mint: &mut self.mint }).expect("replaces");
         let done = Built0 { click: built.click().cloned(), answers: built.answers().to_vec() };
         self.commit(built);

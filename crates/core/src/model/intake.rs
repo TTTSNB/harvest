@@ -1,7 +1,7 @@
 //! One proven statement becomes the nodes of a change set: which account, which charge each line
 //! is, and what has to be asked first.
 use super::{
-    build::{Account, BuildError, Context, File, Intake, Pair, Which},
+    build::{Account, BuildError, Context, File, Intake, Listing, Pair, Which},
     check,
     facts::{self, Line, Paper},
     ids::{to_hex, AccountId, DocumentId, TransactionId},
@@ -31,6 +31,9 @@ pub(super) struct Filing<'a> {
     pub old: Vec<NamedNode>,
     pub reason: Option<&'a str>,
     pub by_amount: bool,
+    /// The documents that move to another account in this change: none parts from another, and
+    /// what two files may not do is asked once all have moved.
+    pub moving: &'a [NamedNode],
 }
 
 /// What a line of the new reading turns out to be.
@@ -73,14 +76,15 @@ pub(super) fn add_document(work: &mut Work<'_>, cx: &Context, file: &File, docum
     Ok(())
 }
 
-pub(super) fn reading_node(work: &mut Work<'_>, cx: &mut Context, document: &NamedNode, version: u32, confidence: i64) -> Result<NamedNode, BuildError> {
+pub(super) fn reading_node(work: &mut Work<'_>, cx: &mut Context, document: &NamedNode, version: u32, confidence: i64, method: Method) -> Result<NamedNode, BuildError> {
     let id = work.mint(cx, "r")?;
     work.typed(&id, class::READING)?;
     work.state(&id, vocab::PROV_USED, document.clone())?;
     work.state(&id, vocab::PROV_ENDED_AT, lit::time(cx.now))?;
     work.state(&id, vocab::NUMBER, lit::int(work.number))?;
     work.state(&id, vocab::READER_VERSION, lit::int(version.into()))?;
-    work.state(&id, vocab::METHOD, lit::text("text"))?;
+    let method = if method == Method::Table { "table" } else { "text" };
+    work.state(&id, vocab::METHOD, lit::text(method))?;
     work.state(&id, vocab::CONFIDENCE, money(Money::from_cents(confidence * 100))?)?;
     Ok(id)
 }
@@ -131,6 +135,12 @@ fn statement_said(id: &NamedNode, r: &Reading, account: &NamedNode) -> Result<Sa
     if let Some(ending) = r.account() {
         value(&mut out, id, "accountEnding", vocab::ACCOUNT_ENDING, ending, lit::text(&ending.value).into());
     }
+    if let Some(balance) = r.first_balance() {
+        value(&mut out, id, "firstBalance", vocab::FIRST_BALANCE, balance, money(balance.value)?);
+    }
+    if let Some(holder) = r.holder() {
+        value(&mut out, id, "accountName", vocab::ACCOUNT_NAME, holder, lit::text(&holder.value).into());
+    }
     Ok(out)
 }
 
@@ -158,6 +168,12 @@ fn line_said(id: &NamedNode, line: &crate::read::Line, charge: &NamedNode) -> Re
         if let Some(text) = text {
             out.push((id.clone(), p, lit::text(&text.value).into()));
         }
+    }
+    if let Some(through) = &line.through {
+        out.push((id.clone(), vocab::THROUGH, lit::text(&through.value).into()));
+    }
+    if let Some(fee) = &line.fee {
+        value(&mut out, id, "fee", vocab::FEE, fee, money(fee.value)?);
     }
     for (name, fact, day) in [("made", vocab::MADE, &line.made), ("posted", vocab::POSTED, &line.posted)] {
         if let Some(day) = day {
@@ -235,11 +251,259 @@ fn by_rule(v: View<'_>, in_force: &[Paper], r: &Reading) -> Result<Option<NamedN
         .iter()
         .filter(|a| ending.is_none() || candidates.contains(a) || !in_force.iter().any(|p| p.account == **a && p.ending.is_some()))
         .collect();
+    // An account that only exports of another kind of paper ever showed cannot be this card, or
+    // each new card would be asked about once an app is in the records.
+    let kin = crate::read::kin(r.layout());
+    let elsewhere = |a: &NamedNode| has(a, &|_| true) && !has(a, &|p| !p.export || kin.contains(&p.layout.as_str()));
+    let could_be: Vec<&NamedNode> = could_be.into_iter().filter(|a| !elsewhere(a)).collect();
     if could_be.is_empty() {
         Ok(None)
     } else {
         Err(ask(&could_be))
     }
+}
+
+fn ask_which<'a>(found: impl IntoIterator<Item = &'a NamedNode>) -> BuildError {
+    BuildError::WhichAccount(found.into_iter().filter_map(|a| AccountId::parse(a.as_str())).collect())
+}
+
+/// The account of an export he has not chosen one for, and whether a rule by pairing chose it.
+/// `None`: a new one.
+fn of_export(v: View<'_>, filing: &Filing, in_force: &[Paper]) -> Result<(Option<NamedNode>, bool), BuildError> {
+    let r = filing.intake.reading;
+    let ever = ever(v)?;
+    let accounts = v.all_of(class::ACCOUNT)?;
+    let ever_of = |layouts: &[&str]| -> Vec<NamedNode> {
+        accounts.iter().filter(|a| ever.iter().any(|p| p.account == **a && layouts.contains(&p.layout.as_str()))).cloned().collect()
+    };
+    if let Some(holder) = r.holder() {
+        let named: Vec<&NamedNode> = accounts
+            .iter()
+            .filter(|a| in_force.iter().any(|p| p.account == **a && p.layout == r.layout() && p.name.as_deref() == Some(holder.value.as_str())))
+            .collect();
+        let known = ever_of(&[r.layout()]);
+        return match named[..] {
+            [one] => Ok((Some(one.clone()), false)),
+            [] if known.is_empty() => Ok((None, false)),
+            [] => Err(ask_which(&known)),
+            _ => Err(ask_which(named)),
+        };
+    }
+    let candidates = ever_of(crate::read::kin(r.layout()));
+    // A rule chose once for this file: it stands, or he took it back and is asked.
+    for answer in v.pointing(vocab::ABOUT, &filing.document)? {
+        if v.is_a(&answer, class::ACCOUNT_CHOICE)? && v.text(&answer, vocab::BY)?.as_deref() == Some("rule") {
+            return match v.node(&answer, vocab::TO)?.filter(|_| v.live(&answer).unwrap_or(false)) {
+                Some(account) => Ok((Some(account), false)),
+                None => Err(ask_which(&candidates)),
+            };
+        }
+    }
+    if candidates.is_empty() {
+        return Ok((None, false));
+    }
+    let mine = pair::Period { first: Some(r.period()[0]), last: r.period()[1] };
+    let mut found = Found::default();
+    let mut paired = vec![];
+    for account in &candidates {
+        let against = Against { account: account.clone(), mine, proof: r.proof(), export: true, in_force, document: &filing.document, old: &filing.old, by_amount: filing.by_amount };
+        let mut open = vec![];
+        for line in r.lines() {
+            let new = side(line, r);
+            let among = against.candidates(v, &new, line.amount.value, &mut found)?;
+            open.push(Some((new, among)));
+        }
+        let pairs: Vec<bool> = pair::pair(&open, &mut HashSet::new()).iter().map(Option::is_some).collect();
+        if pairs.contains(&true) {
+            paired.push((account, pairs));
+        }
+    }
+    let [(account, pairs)] = &paired[..] else { return Err(ask_which(&candidates)) };
+    let covered = |day: Date| in_force.iter().any(|p| p.account == **account && (p.from..=p.to).contains(&day));
+    let (mut on, mut of_those) = (0, 0);
+    for (line, paired) in r.lines().iter().zip(pairs) {
+        if line.made.as_ref().is_some_and(|d| covered(d.value)) {
+            on += 1;
+            of_those += usize::from(*paired);
+        }
+    }
+    let enough = pairs.iter().filter(|p| **p).count() >= 3 && 3 * of_those >= 2 * on;
+    // Nor an account he has said this file is not from.
+    let mut denied = false;
+    for answer in v.answers(&filing.document, class::NOT_ACCOUNT)? {
+        denied |= v.node(&answer, vocab::TO)?.as_ref() == Some(*account);
+    }
+    if !enough || denied {
+        return Err(ask_which(&candidates));
+    }
+    let reach = if filing.by_amount { None } else { Some(within_reach(v, r, in_force, &mut found)?) };
+    for other in accounts.iter().filter(|a| a != account) {
+        let near = reach.as_ref().map(|by_account| by_account.get(other));
+        if looks_like(v, r, in_force, other, near)? {
+            return Err(ask_which(&candidates));
+        }
+    }
+    Ok((Some((*account).clone()), true))
+}
+
+/// One line as two accounts are compared: its day made, day posted and signed amount.
+type Compared = (Option<Date>, Option<Date>, i64);
+
+/// Matches each line with one of the other side: the same amount and a like day equal, made with
+/// made and posted with posted first, else any of one's days with any of the other's.
+fn matches(mine: &[Compared], theirs: &[Compared]) -> usize {
+    let mut by_day: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let days = |c: &Compared| [c.0, c.1].into_iter().flatten().map(Date::number).collect::<BTreeSet<_>>();
+    for (i, line) in theirs.iter().enumerate() {
+        for day in days(line) {
+            by_day.entry((line.2, day)).or_default().push(i);
+        }
+    }
+    let mut taken = vec![false; theirs.len()];
+    let mut done = vec![false; mine.len()];
+    for alike in [true, false] {
+        for (line, done) in mine.iter().zip(&mut done) {
+            if *done {
+                continue;
+            }
+            let like = |i: &&usize| {
+                let other = &theirs[**i];
+                !taken[**i] && (!alike || (line.0.is_some() && line.0 == other.0) || (line.1.is_some() && line.1 == other.1))
+            };
+            let found = days(line).into_iter().find_map(|day| by_day.get(&(line.2, day)).and_then(|at| at.iter().find(like)).copied());
+            if let Some(i) = found {
+                taken[i] = true;
+                *done = true;
+            }
+        }
+    }
+    done.iter().filter(|d| **d).count()
+}
+
+/// For each account, the lines of the file that have a line of their amount on one of their days
+/// there: no more lines than these can match, so most accounts need not be read.
+fn within_reach(v: View<'_>, r: &Reading, in_force: &[Paper], found: &mut Found) -> Result<HashMap<NamedNode, HashSet<usize>>, BuildError> {
+    let accounts: HashMap<&NamedNode, &NamedNode> = in_force.iter().map(|p| (&p.reading, &p.account)).collect();
+    let mut out: HashMap<NamedNode, HashSet<usize>> = HashMap::new();
+    for (n, line) in r.lines().iter().enumerate() {
+        for day in [&line.made, &line.posted].into_iter().flatten() {
+            for fact in [vocab::MADE, vocab::POSTED] {
+                for other in found.day(v, fact, day.value)? {
+                    if found.shows(v, &other)? != Some(line.amount.value) {
+                        continue;
+                    }
+                    for (_, reading) in facts::showing(v, &other)? {
+                        if let Some(account) = accounts.get(&reading) {
+                            out.entry((*account).clone()).or_default().insert(n);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `same` of `mine` lines on one side and `theirs` on the other are alike enough.
+fn alike(same: usize, mine: usize, theirs: usize) -> bool {
+    if mine < 3 || theirs < 3 {
+        same == mine && same == theirs
+    } else {
+        same >= 3 && 3 * same >= 2 * mine && 3 * same >= 2 * theirs
+    }
+}
+
+/// Whether the file looks like the papers of an account on the days both cover: two thirds of the
+/// lines of each side and at least three, or all of them where a side has fewer.
+/// `near`, when it is known, names the lines of the file that can match there at all.
+fn looks_like(v: View<'_>, r: &Reading, in_force: &[Paper], account: &NamedNode, near: Option<Option<&HashSet<usize>>>) -> Read<bool> {
+    let [from, to] = r.period();
+    let papers: Vec<&Paper> = in_force.iter().filter(|p| p.account == *account && p.from <= to && from <= p.to).collect();
+    if papers.is_empty() {
+        return Ok(false);
+    }
+    let covered = |day: Option<Date>| day.is_some_and(|d| (from..=to).contains(&d) && papers.iter().any(|p| (p.from..=p.to).contains(&d)));
+    let left_out = |kind: Kind| matches!(kind, Kind::Hold | Kind::Pending);
+    let (mut mine, mut possible): (Vec<Compared>, usize) = (vec![], 0);
+    for (n, l) in r.lines().iter().enumerate() {
+        let day = |d: &Option<Traced<Date>>| d.as_ref().map(|d| d.value);
+        if left_out(l.kind) || l.through.is_some() || !covered(day(&l.made).or(day(&l.posted))) {
+            continue;
+        }
+        mine.push((day(&l.made), day(&l.posted), l.amount.value.cents()));
+        possible += usize::from(near.is_none_or(|near| near.is_some_and(|set| set.contains(&n))));
+    }
+    // The other side has at least `possible` lines in the best case.
+    if mine.is_empty() || (if mine.len() < 3 { possible < mine.len() } else { possible < 3 || 3 * possible < 2 * mine.len() }) {
+        return Ok(false);
+    }
+    let mut theirs = vec![];
+    let mut seen = HashSet::new();
+    for paper in &papers {
+        for id in facts::lines_of_reading(v, &paper.reading)? {
+            let line = facts::line(v, &id)?;
+            if left_out(line.kind) || !covered(line.made.or(line.posted)) || v.text(&id, vocab::THROUGH)?.is_some() {
+                continue;
+            }
+            if seen.insert(facts::membership(v, &id)?) {
+                theirs.push((line.made, line.posted, line.amount.cents()));
+            }
+        }
+    }
+    if theirs.is_empty() {
+        return Ok(false);
+    }
+    Ok(alike(matches(&mine, &theirs), mine.len(), theirs.len()))
+}
+
+/// Money without a sign that left him and that came in, and the ends of the file.
+fn listing(r: &Reading) -> Result<Listing, BuildError> {
+    let (mut out, mut into) = (0i64, 0i64);
+    for line in r.lines() {
+        let cents = line.amount.value.cents();
+        let sum = if cents > 0 { &mut out } else { &mut into };
+        *sum = cents.checked_abs().and_then(|c| sum.checked_add(c)).ok_or(BuildError::TooLarge)?;
+    }
+    let rows = u32::try_from(r.lines().len()).map_err(|_| BuildError::TooLarge)?;
+    let day = |i: usize| r.lines().get(i).and_then(|l| l.made.as_ref()).map(|d| d.value);
+    let newest_first = day(0) > day(r.lines().len().saturating_sub(1));
+    Ok(Listing { rows, out: Money::from_cents(out), into: Money::from_cents(into), ends: if newest_first { [rows, 1] } else { [1, rows] } })
+}
+
+/// A list without a total is in only on his word about these very figures. It takes the place of
+/// an older one among what the reading holds under.
+fn acceptance(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, under: &mut Vec<NamedNode>) -> Result<(), BuildError> {
+    let shown = listing(filing.intake.reading)?;
+    let v = work.view();
+    let mut found = None;
+    for answer in v.answers(&filing.document, class::ACCEPTANCE)? {
+        let same = v.int(&answer, vocab::ROWS)? == Some(shown.rows.into())
+            && v.money(&answer, vocab::OUT)? == Some(shown.out)
+            && v.money(&answer, vocab::INTO)? == Some(shown.into);
+        if same {
+            found = Some(answer);
+        }
+    }
+    let mut kept = vec![];
+    for answer in under.drain(..) {
+        if !v.is_a(&answer, class::ACCEPTANCE)? {
+            kept.push(answer);
+        }
+    }
+    *under = kept;
+    let answer = match found {
+        Some(answer) => answer,
+        None if !filing.intake.accepted => return Err(BuildError::NotProven(shown)),
+        None => {
+            let answer = work.answer(cx, class::ACCEPTANCE, Some(&filing.document), None)?;
+            work.state(&answer, vocab::ROWS, lit::int(shown.rows.into()))?;
+            work.state(&answer, vocab::OUT, money(shown.out)?)?;
+            work.state(&answer, vocab::INTO, money(shown.into)?)?;
+            answer
+        }
+    };
+    under.push(answer);
+    Ok(())
 }
 
 /// The account of this filing, and the answers its reading holds under.
@@ -258,9 +522,15 @@ fn account(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, current: Opti
             Some(Some(a.node()))
         }
     };
+    let mut by_pairing = false;
     let found = match (&chosen, current) {
         (Some(chosen), _) => chosen.clone(),
         (None, Some(paper)) => Some(paper.account.clone()),
+        (None, None) if filing.intake.reading.method() == Method::Table => {
+            let (found, ruled) = of_export(work.view(), filing, in_force)?;
+            by_pairing = ruled;
+            found
+        }
         (None, None) => by_rule(work.view(), in_force, filing.intake.reading)?,
     };
     let account = match found {
@@ -284,6 +554,12 @@ fn account(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, current: Opti
         work.state(&answer, vocab::TO, account.clone())?;
         under.push(answer);
     }
+    if by_pairing {
+        let answer = work.answer(cx, class::ACCOUNT_CHOICE, Some(&filing.document), None)?;
+        work.answered_by(&answer, "rule")?;
+        work.state(&answer, vocab::TO, account.clone())?;
+        under.push(answer);
+    }
     Ok((account, under))
 }
 
@@ -297,6 +573,7 @@ struct Found {
     shown: HashMap<NamedNode, Option<Money>>,
     days: HashMap<(&'static str, i64), Vec<NamedNode>>,
     fees: Option<Vec<NamedNode>>,
+    posted_only: Option<Vec<NamedNode>>,
     /// The lines of a charge, on other papers.
     charges: HashMap<NamedNode, Vec<Line>>,
 }
@@ -331,6 +608,26 @@ impl Found {
         })
     }
 
+    /// The lines that print a posting day and no day made. A line with only a day made may repeat
+    /// one of them, whatever its day.
+    fn posted_only(&mut self, v: View<'_>) -> Read<Vec<NamedNode>> {
+        if self.posted_only.is_none() {
+            let mut lines = vec![];
+            for value in v.saying(vocab::POSTED)? {
+                let Some(line) = v.node(&value, vocab::OF)? else { continue };
+                let mut made = false;
+                for other in v.pointing(vocab::OF, &line)? {
+                    made |= !v.quads(&other, vocab::MADE)?.is_empty();
+                }
+                if !made {
+                    lines.push(line);
+                }
+            }
+            self.posted_only = Some(lines);
+        }
+        Ok(self.posted_only.clone().unwrap_or_default())
+    }
+
     /// The fees and interest, which may print no day.
     fn undated(&mut self, v: View<'_>) -> Read<Vec<NamedNode>> {
         if self.fees.is_none() {
@@ -357,7 +654,8 @@ fn of_values(v: View<'_>, fact: &str, says: TermRef<'_>) -> Read<HashSet<NamedNo
 struct Against<'a> {
     account: NamedNode,
     mine: pair::Period,
-    total_only: bool,
+    proof: Proof,
+    export: bool,
     in_force: &'a [Paper],
     document: &'a NamedNode,
     old: &'a [NamedNode],
@@ -365,7 +663,7 @@ struct Against<'a> {
 }
 
 fn side_of(line: &Line) -> Side {
-    Side { made: line.made, posted: line.posted, reference: line.reference.clone(), kind: line.kind, from: line.paper.from, to: line.paper.to }
+    Side { made: line.made, posted: line.posted, reference: line.reference.clone(), kind: line.kind, from: line.paper.from, to: line.paper.to, export: line.paper.export }
 }
 
 fn side(line: &crate::read::Line, r: &Reading) -> Side {
@@ -376,6 +674,7 @@ fn side(line: &crate::read::Line, r: &Reading) -> Side {
         kind: line.kind,
         from: r.period()[0],
         to: r.period()[1],
+        export: r.method() == Method::Table,
     }
 }
 
@@ -383,7 +682,11 @@ impl Against<'_> {
     /// A paper of the same kind whose period lies apart from this one: none of its charges is here.
     fn apart(&self, line: &Line) -> bool {
         let paper = &line.paper;
-        !self.old.contains(&paper.document) && paper.total_only == self.total_only && pair::relation(self.mine, paper.period()) == Relation::Apart
+        !self.old.contains(&paper.document)
+            && !self.export
+            && !paper.export
+            && paper.proof == self.proof
+            && pair::relation(self.mine, paper.period()) == Relation::Apart
     }
 
     fn in_force_of_account(&self) -> impl Iterator<Item = &Paper> {
@@ -395,14 +698,20 @@ impl Against<'_> {
     fn candidates(&self, v: View<'_>, new: &Side, amount: Money, found: &mut Found) -> Result<Vec<Candidate>, BuildError> {
         // A line with both days can only pair by a day, a reference, or with an undated fee. So it
         // is looked for by those, which keeps a repeated amount from reading years of records.
-        let by_day = new.made.zip(new.posted).filter(|_| !self.by_amount);
+        // So is a line of an export, which also may repeat a line that prints only a posting day.
+        let by_day = !self.by_amount && (new.export || new.made.zip(new.posted).is_some());
         let mut charges = BTreeSet::new();
         let near: Vec<NamedNode> = match by_day {
-            None => found.amount(v, amount)?.to_vec(),
-            Some((made, posted)) => {
+            false => found.amount(v, amount)?.to_vec(),
+            true => {
                 let mut near = found.undated(v)?;
-                for (fact, day) in [(vocab::MADE, made), (vocab::POSTED, posted)] {
-                    near.extend(found.day(v, fact, day)?);
+                for (fact, day) in [(vocab::MADE, new.made), (vocab::POSTED, new.posted)] {
+                    if let Some(day) = day {
+                        near.extend(found.day(v, fact, day)?);
+                    }
+                }
+                if new.posted.is_none() {
+                    near.extend(found.posted_only(v)?);
                 }
                 if let Some(reference) = &new.reference {
                     let text = Term::from(lit::text(reference));
@@ -460,6 +769,7 @@ impl Against<'_> {
         Ok(Some(Candidate {
             tx: tx.as_str().to_owned(),
             current: has_current,
+            pending: equal.iter().all(|l| l.kind == Kind::Pending),
             date: v.date(tx, vocab::DATE)?.unwrap_or(printed),
             place: (place.page, place.top, place.left),
             lines: equal.iter().map(|l| side_of(l)).collect(),
@@ -506,7 +816,8 @@ fn follow(v: View<'_>, filing: &Filing, against: &Against, old: &[(i64, Line)], 
         let Some((_, best)) = best else { continue };
         let tx = facts::membership(v, &best.id)?;
         // Moving to another account must not take another paper's charge along.
-        if best.paper.account != against.account && facts::current_lines(v, &tx)?.iter().any(|l| l.document != filing.document) {
+        let stays = |l: &Line| l.document != filing.document && !filing.moving.contains(&l.document);
+        if best.paper.account != against.account && facts::current_lines(v, &tx)?.iter().any(stays) {
             place.parted = Some(tx);
             continue;
         }
@@ -607,13 +918,13 @@ fn part(v: View<'_>, filing: &Filing, against: &Against, placed: &mut [Placed]) 
             let tx = facts::membership(v, &id)?;
             let kept = |l: &Line| l.document != filing.document && !filing.old.contains(&l.document);
             if line.paper.account != against.account && facts::current_lines(v, &tx)?.iter().any(kept) {
-                left.insert(line.amount.cents(), tx);
+                left.insert((line.amount.cents(), pair::class(line.kind)), tx);
             }
         }
     }
     for (line, place) in filing.intake.reading.lines().iter().zip(placed) {
         if place.parted.is_none() {
-            place.parted = left.get(&line.amount.value.cents()).cloned();
+            place.parted = left.get(&(line.amount.value.cents(), pair::class(line.kind))).cloned();
         }
         if place.parted.is_some() && place.said.is_none() {
             if let Some((_, rule)) = &mut place.on {
@@ -742,14 +1053,15 @@ fn charge_of(v: View<'_>, line: &NamedNode) -> Read<Option<TransactionId>> {
 /// no charge it does not have.
 pub(super) fn copies(v: View<'_>, old: &NamedNode, new: &NamedNode) -> Read<Vec<NamedNode>> {
     let papers = facts::papers(v)?;
-    let Some(first) = papers.iter().find(|p| p.document == *old) else { return Ok(vec![]) };
+    // Exports may overlap, so another export of the same days is no copy.
+    let Some(first) = papers.iter().find(|p| p.document == *old && !p.export) else { return Ok(vec![]) };
     let charges = |p: &Paper| -> Read<HashSet<NamedNode>> {
         facts::lines_of_reading(v, &p.reading)?.iter().map(|l| facts::membership(v, l)).collect()
     };
     let mine = charges(first)?;
     let mut out = vec![];
     for other in papers.iter().filter(|p| p.document != *old && p.document != *new) {
-        let alike = other.account == first.account && other.total_only == first.total_only;
+        let alike = other.account == first.account && other.proof == first.proof && !other.export;
         if alike && pair::relation(first.period(), other.period()) == Relation::Same {
             let theirs = charges(other)?;
             if !theirs.is_empty() && theirs.is_subset(&mine) {
@@ -767,10 +1079,20 @@ fn report_disagrees(v: View<'_>, papers: &[Paper], document: &NamedNode, nodes: 
     let Some(mine) = papers.iter().find(|p| p.document == *document) else { return Ok(()) };
     let mut new: BTreeMap<u32, BTreeSet<TransactionId>> = BTreeMap::new();
     let mut held: BTreeSet<TransactionId> = BTreeSet::new();
-    for (statement, report) in papers.iter().filter_map(|other| check::meet(mine, other)) {
-        for asked in check::disagreements(v, papers, &mut sides, statement, report)? {
+    let exports: HashSet<&NamedNode> = papers.iter().filter(|p| p.export).map(|p| &p.document).collect();
+    for (first, second) in papers.iter().filter_map(|other| check::meet(mine, other)) {
+        for asked in check::disagreements(v, papers, &mut sides, first, second)? {
             if asked.line.document != *document {
                 held.extend(charge_of(v, &asked.line.id)?);
+                continue;
+            }
+            // A charge another file also shows can only be called its own where it stands: taken
+            // off it, it would count twice.
+            let tx = facts::membership(v, &asked.line.id)?;
+            let elsewhere: Vec<Line> = facts::current_lines(v, &tx)?.into_iter().filter(|l| l.document != *document).collect();
+            let with_export = first.export || second.export || elsewhere.iter().any(|l| exports.contains(&l.document));
+            if with_export && !elsewhere.is_empty() {
+                held.extend(TransactionId::parse(tx.as_str()));
                 continue;
             }
             // Its number in this reading: a line read unchanged keeps an older name.
@@ -795,12 +1117,10 @@ fn same_papers(a: &[Paper], b: &[Paper]) -> bool {
     a.len() == b.len() && a.iter().all(|p| b.contains(p))
 }
 
-/// Adds everything one proven reading brings, then works the facts out again.
-pub(super) fn file(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, version: u32) -> Result<(), BuildError> {
+/// Adds everything one proven reading brings, then works the facts out again. Returns the lines.
+pub(super) fn file(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, version: u32) -> Result<Vec<NamedNode>, BuildError> {
     let reading = filing.intake.reading;
-    if reading.method() == Method::Table {
-        return Err(BuildError::TableNotYet);
-    }
+    let export = reading.method() == Method::Table;
     let document = &filing.document;
     // The statement as the latest proven reading of this document found it, before this one.
     let before = match facts::proven(work.view(), document)?.pop() {
@@ -827,12 +1147,17 @@ pub(super) fn file(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, versi
     }
     let (account, mut under) = account(work, cx, filing, current.as_ref(), &in_force)?;
     under.extend(replacements);
+    if reading.proof() == Proof::Listed {
+        acceptance(work, cx, filing, &mut under)?;
+    }
 
-    let total_only = reading.proof() == Proof::TotalOnly;
-    let first = if total_only { Some(reading.period()[0]) } else { reading.opening().map(|d| d.value) };
+    let proof = reading.proof();
+    let first = if proof == Proof::TotalOnly || export { Some(reading.period()[0]) } else { reading.opening().map(|d| d.value) };
     let mine = pair::Period { first, last: reading.period()[1] };
-    let against = Against { account: account.clone(), mine, total_only, in_force: &in_force, document, old: &filing.old, by_amount: filing.by_amount };
-    let overlapping = against.in_force_of_account().find(|p| p.total_only == total_only && pair::relation(mine, p.period()) == Relation::Overlapping);
+    let against = Against { account: account.clone(), mine, proof, export, in_force: &in_force, document, old: &filing.old, by_amount: filing.by_amount };
+    let overlapping = against
+        .in_force_of_account()
+        .find(|p| !export && !p.export && p.proof == proof && pair::relation(mine, p.period()) == Relation::Overlapping);
     if let Some(d) = overlapping.and_then(|p| DocumentId::parse(p.document.as_str())) {
         return Err(BuildError::Overlaps(d));
     }
@@ -844,9 +1169,9 @@ pub(super) fn file(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, versi
     others(work, cx, filing, &against, &mut placed, &mut taken)?;
     part(work.view(), filing, &against, &mut placed)?;
 
-    let id = reading_node(work, cx, document, version, 1)?;
+    let id = reading_node(work, cx, document, version, 1, reading.method())?;
     work.state(&id, vocab::LAYOUT, lit::text(reading.layout()))?;
-    work.state(&id, vocab::PROOF, lit::text(if total_only { "total-only" } else { "balanced" }))?;
+    work.state(&id, vocab::PROOF, lit::text(facts::proof_name(proof)))?;
     for answer in under {
         work.state(&id, vocab::UNDER, answer)?;
     }
@@ -878,6 +1203,14 @@ pub(super) fn file(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, versi
         now.extend(facts::in_force(work.view(), d)?);
     }
     debug_assert!(same_papers(&now, &facts::papers(work.view())?), "the papers in force differ from the records");
-    contradiction(work.view(), &now, document)?;
-    report_disagrees(work.view(), &now, document, &nodes)
+    if filing.moving.is_empty() {
+        agrees(work.view(), &now, document, &nodes)?;
+    }
+    Ok(nodes)
+}
+
+/// What the files in force may not do, for one just filed.
+pub(super) fn agrees(v: View<'_>, papers: &[Paper], document: &NamedNode, nodes: &[NamedNode]) -> Result<(), BuildError> {
+    contradiction(v, papers, document)?;
+    report_disagrees(v, papers, document, nodes)
 }
