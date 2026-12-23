@@ -3,6 +3,7 @@
 
 mod commands;
 mod os_store;
+mod webview;
 mod worker;
 
 use std::path::PathBuf;
@@ -20,9 +21,9 @@ fn records_folder(local_data: PathBuf) -> PathBuf {
     local_data.join(if cfg!(debug_assertions) { "HARVEST Records (development)" } else { "HARVEST Records" })
 }
 
-fn open_window(app: &App) -> tauri::Result<()> {
+fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     let dev = app.config().build.dev_url.clone().filter(|_| tauri::is_dev());
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("HARVEST")
         .inner_size(1280.0, 800.0)
         .min_inner_size(1024.0, 700.0)
@@ -33,12 +34,36 @@ fn open_window(app: &App) -> tauri::Result<()> {
         .content_protected(true)
         .on_navigation(move |url| own_origin(url, dev.as_ref()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_download(|_, _| false)
-        .build()?;
+        .on_download(|_, _| false);
+    // The web view's own environment would send crash dumps; this one keeps them on this computer.
+    #[cfg(windows)]
+    let window = {
+        let data = app.path().app_local_data_dir()?;
+        webview::remove_dumps(&data);
+        window.with_environment(webview::environment(&data)?)
+    };
+    window.build()?;
     Ok(())
 }
 
+fn start(app: &App) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = records_folder(app.path().local_data_dir()?);
+    app.manage(worker::Worker::spawn(move || worker::Session::new(dir, Box::new(os_store::OsStore), commands::BUILD)));
+    open_window(app)
+}
+
+/// Without a console nothing printed is seen on Windows, so it says so in a message box there.
+fn could_not_start(error: &dyn std::fmt::Display) -> ! {
+    eprintln!("HARVEST could not start: {error}");
+    #[cfg(windows)]
+    webview::show_could_not_start();
+    std::process::exit(1)
+}
+
 fn main() {
+    // Before anything that could crash with a secret in memory.
+    #[cfg(windows)]
+    webview::exclude_from_crash_reports();
     let run = tauri::Builder::default()
         // First, so that a second start only brings the first window forward.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -56,15 +81,15 @@ fn main() {
             commands::recover
         ])
         .setup(|app| {
-            let dir = records_folder(app.path().local_data_dir()?);
-            app.manage(worker::Worker::spawn(move || worker::Session::new(dir, Box::new(os_store::OsStore), commands::BUILD)));
-            open_window(app)?;
+            // An error returned from here panics inside `tauri`, where nothing would be seen.
+            if let Err(e) = start(app) {
+                could_not_start(&e);
+            }
             Ok(())
         })
         .run(tauri::generate_context!());
     if let Err(e) = run {
-        eprintln!("HARVEST could not start: {e}");
-        std::process::exit(1);
+        could_not_start(&e);
     }
 }
 

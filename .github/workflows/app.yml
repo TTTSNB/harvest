@@ -1,0 +1,76 @@
+name: app
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+concurrency: { group: "app-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm --prefix app ci
+      - run: npm --prefix app run check
+      - run: npm --prefix app run build
+      - run: npm --prefix app run test
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: app-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: app-windows-
+      - run: npm --prefix app ci
+      - run: npm --prefix app run build
+      - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
+      - run: cargo test --locked -p harvest-app -- --include-ignored
+      - run: npm --prefix app run tauri -- build --bundles nsis
+      - name: Smoke test the installed app
+        timeout-minutes: 15
+        run: ./app/smoke/windows.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
+      # Only for code from this repository: no installer of a stranger's code is offered here.
+      - name: Gather the installer and its checksum
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          New-Item -ItemType Directory upload | Out-Null
+          Copy-Item target/release/bundle/nsis/*-setup.exe upload
+          $file = Get-Item upload/*-setup.exe
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($file.Name)`n" | Set-Content -NoNewline upload/SHA256SUMS.txt
+      - if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: harvest-windows-installer
+          path: upload
+          if-no-files-found: error
+          retention-days: 14
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: app-macos-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: app-macos-
+      - run: npm --prefix app ci
+      - run: npm --prefix app run build
+      - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
+      - run: cargo test --locked -p harvest-app
+      - run: npm --prefix app run tauri -- build --bundles app

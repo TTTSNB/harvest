@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/core", "app/src-tauri"]
+members = ["crates/core", "crates/synth", "crates/cli", "app/src-tauri"]
 # The app needs its front end built first, so a plain cargo command leaves it out.
-default-members = ["crates/core"]
+default-members = ["crates/core", "crates/synth", "crates/cli"]
 resolver = "2"
 
 [workspace.package]
@@ -17,4 +17,7 @@ debug = "line-tables-only"
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+# The tests hash the PDF library on every load.
+[profile.dev.package.sha2]
 opt-level = 3

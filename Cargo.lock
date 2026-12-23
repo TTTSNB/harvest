@@ -1553,8 +1553,20 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "tempfile",
+ "webview2-com",
+ "windows",
  "windows-native-keyring-store",
  "zeroize",
+]
+
+[[package]]
+name = "harvest-cli"
+version = "0.1.0"
+dependencies = [
+ "harvest-core",
+ "harvest-synth",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
@@ -1564,6 +1576,7 @@ dependencies = [
  "argon2",
  "chacha20poly1305",
  "getrandom 0.3.4",
+ "harvest-synth",
  "oxigraph",
  "pdfium-render",
  "rusqlite",
@@ -1572,6 +1585,10 @@ dependencies = [
  "thiserror 2.0.21",
  "zeroize",
 ]
+
+[[package]]
+name = "harvest-synth"
+version = "0.1.0"
 
 [[package]]
 name = "hashbrown"
