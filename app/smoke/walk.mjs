@@ -194,7 +194,8 @@ async function firstRun() {
   step(`E1 ${requests.length} requests, all to ${origins.join(' and ')}`);
 
   for (const screen of SCREENS) {
-    await button(page, screen).click();
+    // The rail adds what waits for him: "Documents, 1 needs you".
+    await page.getByRole('navigation').getByRole('button', { name: new RegExp(`^${screen}`) }).click();
     await heading(page, screen === 'Overview' ? /^Overview/ : screen);
     await narrow(page, screen);
   }
