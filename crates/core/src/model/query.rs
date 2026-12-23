@@ -113,6 +113,8 @@ pub enum State {
     Refused { name: String, against: Option<DocumentId> },
     /// The removal, replacement or undo that keeps it out.
     Out(AnswerId),
+    /// Stored, with no reading yet.
+    Waiting,
 }
 
 impl From<String> for QueryError {
@@ -405,7 +407,11 @@ impl Model {
         }
         // Else the later of: the undo that took away what a reading held under, and a refusal.
         let mut latest: Option<(i64, State)> = None;
-        for reading in facts::readings(v, &node)? {
+        let readings = facts::readings(v, &node)?;
+        if readings.is_empty() {
+            return Ok(State::Waiting);
+        }
+        for reading in readings {
             if let Some(found) = out_or_refused(v, &reading)? {
                 if latest.as_ref().is_none_or(|l| found.0 >= l.0) {
                     latest = Some(found);

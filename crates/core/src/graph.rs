@@ -1,6 +1,6 @@
 //! The records as an RDF graph, rebuilt in memory from the journal. Each journal row is a small
 //! change set: N-Quads to remove, then N-Quads to add.
-use crate::journal::{self, Error as JournalError, Journal};
+use crate::journal::{self, Error as JournalError, Journal, SlotRow};
 use oxigraph::{io::{RdfFormat, RdfParser, RdfSerializer}, model::Quad, store::{StorageError, Store, Transaction}};
 use std::{collections::{hash_map::RandomState, HashSet}, hash::BuildHasher};
 
@@ -68,6 +68,11 @@ impl Records {
     }
     pub fn len(&self) -> i64 { self.journal.len() }
     pub fn is_empty(&self) -> bool { self.journal.is_empty() }
+    pub fn head_at(&self, length: i64) -> Option<[u8; 32]> { self.journal.head_at(length) }
+    pub fn mend_slot(&mut self, row: &SlotRow) -> Result<(), JournalError> { self.journal.mend_slot(row) }
+    pub(crate) fn writable(&mut self, path: &std::path::Path) -> Result<(), JournalError> { self.journal.writable(path) }
+    /// The journal without the graph, to compare heads without holding the records.
+    pub(crate) fn into_journal(self) -> Journal { self.journal }
     /// `check` runs before and after the change is applied, in one store transaction. The quads
     /// applied are the quads journaled. An error leaves no trace.
     pub(crate) fn commit_with<E>(&mut self, change: &Change, check: impl Check<E>) -> Result<i64, CommitError<E>> {

@@ -56,6 +56,10 @@ fn money(m: Money) -> Result<Term, BuildError> {
 
 pub(super) fn add_document(work: &mut Work<'_>, cx: &Context, file: &File, document: &NamedNode) -> Result<(), BuildError> {
     if work.view().is_a(document, class::DOCUMENT)? {
+        // Stored before anyone could count its pages; its first name and time stay.
+        if let (Some(pages), None) = (file.pages, work.view().int(document, vocab::PAGE_COUNT)?) {
+            work.state(document, vocab::PAGE_COUNT, lit::int(pages.into()))?;
+        }
         return Ok(());
     }
     work.typed(document, class::DOCUMENT)?;

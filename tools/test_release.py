@@ -26,8 +26,9 @@ def sha(data):
 def archive(files):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
+        # Of a fixed time: two archives of the same files are the same bytes.
         for name, data in files.items():
-            z.writestr(name, data)
+            z.writestr(zipfile.ZipInfo(name), data)
     return out.getvalue()
 
 
