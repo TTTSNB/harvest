@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "newest": "0.1.2",
+  "taken_back": "0.1.1",
+  "failed": { "version": "0.1.1", "count": 2 },
+  "proved": "0.1.0",
+  "checked": 1930000000,
+  "check_failed": 1929990000,
+  "own": { "version": "0.1.2", "size": 18, "sha256": "198647eb41b4f2a6f5c682aa01ea3206471b2914a3ee90550a19ae5cdedec61f" },
+  "pending": {
+    "from": "0.1.0",
+    "to": "0.1.2",
+    "back": { "version": "0.1.0", "size": 24, "sha256": "ebfd33b437bcb2ca7f5c6a21e604c49f2cc39b60f3877d24891a3b5e9d66e66a" },
+    "screen": "open",
+    "starts": 1,
+    "going_back": false
+  },
+  "note": { "version": "0.1.2", "notes": ["Statements from a second bank layout are read."] }
+}
