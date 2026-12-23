@@ -1,8 +1,10 @@
-//! `harvest-cli read <path> [--pdfium <library>]` prints counts and pass or fail, and nothing else: no
+//! `harvest-cli read <path> [--pdfium <library>]` reads statements and exports and prints counts and
+//! pass or fail, and nothing else: no
 //! file name, path, date, amount, account or text reaches either stream.
 use harvest_core::{
     pdf::Engine,
-    read::{read, Proof, Refusal},
+    read::{layout_of, read, read_table, Proof, Refusal},
+    table::looks_like_text,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,6 +19,8 @@ use std::{
 const USAGE: &str = "usage: harvest-cli read <path> [--pdfium <library>]";
 /// A larger PDF is not taken into memory.
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
+/// A larger table is refused by the reader, so it is not taken into memory either.
+const MAX_TABLE_BYTES: u64 = 20_000_000;
 
 fn main() -> ExitCode {
     // A panic message may carry text from a document.
@@ -43,6 +47,8 @@ struct Tally {
     not_recognised: usize,
     statements: usize,
     reports: usize,
+    exports: usize,
+    listed: usize,
     refused: usize,
     lines: usize,
     reasons: BTreeMap<&'static str, usize>,
@@ -61,7 +67,7 @@ impl Tally {
     }
 
     fn passed(&self) -> bool {
-        self.statements + self.reports > 0 && self.refused + self.unreadable + self.not_recognised == 0
+        self.statements + self.reports + self.exports + self.listed > 0 && self.refused + self.unreadable + self.not_recognised == 0
     }
 
     fn report(&self) -> String {
@@ -73,6 +79,8 @@ impl Tally {
             ("not-recognised", self.not_recognised),
             ("statements-passed", self.statements),
             ("reports-passed", self.reports),
+            ("exports-passed", self.exports),
+            ("exports-listed", self.listed),
             ("refused", self.refused),
             ("lines", self.lines),
         ];
@@ -138,41 +146,91 @@ fn folder(engine: &Engine, path: &Path, seen: &mut HashSet<Vec<u8>>, tally: &mut
     }
 }
 
-/// The hash of a whole file, and its bytes if it is a PDF. Only a regular file is opened, and only a
-/// PDF of a size that can be read is taken into memory.
-fn contents(path: &Path) -> io::Result<(Vec<u8>, Option<Vec<u8>>)> {
+/// What a file holds, as far as it is taken into memory.
+enum Content {
+    Pdf(Vec<u8>),
+    /// No zero byte and not a PDF: it may be an export.
+    Text(Vec<u8>),
+    /// Text too large to be read as a table, by its first bytes.
+    LargeText(Vec<u8>),
+    Other,
+}
+
+/// The hash of a whole file, and what it holds. Only a regular file is opened.
+fn contents(path: &Path) -> io::Result<(Vec<u8>, Content)> {
     // A pipe or a device would never finish being read.
     let found = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).ok_or(io::ErrorKind::Unsupported)?;
     let mut file = std::fs::File::open(path)?;
     let mut bytes = Vec::new();
     (&mut file).take(1_024).read_to_end(&mut bytes)?;
     let mut hash = Sha256::new();
-    if !bytes.windows(5).any(|w| w == b"%PDF-") {
+    if bytes.windows(5).any(|w| w == b"%PDF-") {
+        if found.len() > MAX_BYTES {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        file.take(MAX_BYTES).read_to_end(&mut bytes)?;
         hash.update(&bytes);
-        io::copy(&mut file, &mut hash)?;
-        return Ok((hash.finalize().to_vec(), None));
+        return Ok((hash.finalize().to_vec(), Content::Pdf(bytes)));
     }
-    if found.len() > MAX_BYTES {
-        return Err(io::ErrorKind::FileTooLarge.into());
-    }
-    file.take(MAX_BYTES).read_to_end(&mut bytes)?;
+    // One byte more than a table may have tells a larger file apart.
+    let rest = (MAX_TABLE_BYTES + 1).saturating_sub(bytes.len() as u64);
+    (&mut file).take(rest).read_to_end(&mut bytes)?;
     hash.update(&bytes);
-    Ok((hash.finalize().to_vec(), Some(bytes)))
+    let mut text = looks_like_text(&bytes);
+    let large = bytes.len() as u64 > MAX_TABLE_BYTES;
+    if large {
+        let mut piece = vec![0; 65_536];
+        loop {
+            let read = file.read(&mut piece)?;
+            if read == 0 {
+                break;
+            }
+            text &= !piece[..read].contains(&0);
+            hash.update(&piece[..read]);
+        }
+        bytes.truncate(65_536);
+    }
+    let content = match (text, large) {
+        (false, _) => Content::Other,
+        (true, false) => Content::Text(bytes),
+        (true, true) => Content::LargeText(bytes),
+    };
+    Ok((hash.finalize().to_vec(), content))
 }
 
 fn file(engine: &Engine, path: &Path, seen: &mut HashSet<Vec<u8>>, tally: &mut Tally) {
-    let Ok((hash, bytes)) = contents(path) else { return tally.unopened() };
+    let Ok((hash, content)) = contents(path) else { return tally.unopened() };
     tally.files += 1;
     if !seen.insert(hash) {
         tally.repeated += 1;
         return;
     }
-    let Some(bytes) = bytes else {
-        tally.not_pdf += 1;
-        return;
-    };
-    if catch_unwind(AssertUnwindSafe(|| statement(engine, &bytes, tally))).is_err() {
+    let read = catch_unwind(AssertUnwindSafe(|| match content {
+        Content::Pdf(bytes) => statement(engine, &bytes, tally),
+        Content::Text(bytes) => export(&bytes, tally),
+        // A large log is no more an export than a small note is.
+        Content::LargeText(head) if layout_of(&head).is_some() => tally.refuse(Refusal::TooLarge.name()),
+        Content::LargeText(_) | Content::Other => tally.not_pdf += 1,
+    }));
+    if read.is_err() {
         tally.refuse("internal");
+    }
+}
+
+fn export(bytes: &[u8], tally: &mut Tally) {
+    #[cfg(debug_assertions)]
+    panic_if_marked(&String::from_utf8_lossy(bytes).lines().map(str::to_owned).collect::<Vec<_>>());
+    match read_table(bytes) {
+        Ok(reading) => {
+            match reading.proof() {
+                Proof::Listed => tally.listed += 1,
+                _ => tally.exports += 1,
+            }
+            tally.lines += reading.lines().len();
+        }
+        // Folders hold many texts.
+        Err(Refusal::UnknownLayout) => tally.not_pdf += 1,
+        Err(refusal) => tally.refuse(refusal.name()),
     }
 }
 
@@ -188,6 +246,7 @@ fn statement(engine: &Engine, bytes: &[u8], tally: &mut Tally) {
             match reading.proof() {
                 Proof::Balanced => tally.statements += 1,
                 Proof::TotalOnly => tally.reports += 1,
+                Proof::Running | Proof::Listed => unreachable!("a proof of tables"),
             }
             tally.lines += reading.lines().len();
         }
@@ -199,11 +258,16 @@ fn statement(engine: &Engine, bytes: &[u8], tally: &mut Tally) {
 /// For the tests: a panic whose message is text from the document.
 #[cfg(debug_assertions)]
 fn panic_if_asked(pages: &[harvest_core::pdf::Page]) {
-    let Ok(marker) = std::env::var("HARVEST_TEST_PANIC") else { return };
     let rows: Vec<String> = pages
         .iter()
         .flat_map(harvest_core::rows::rows)
         .map(|row| row.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "))
         .collect();
+    panic_if_marked(&rows);
+}
+
+#[cfg(debug_assertions)]
+fn panic_if_marked(rows: &[String]) {
+    let Ok(marker) = std::env::var("HARVEST_TEST_PANIC") else { return };
     assert!(!rows.iter().any(|row| row.contains(&marker)), "{}", rows[0]);
 }

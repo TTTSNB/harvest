@@ -64,7 +64,7 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 | `app-list` | `Date`, `Transaction ID`, `Transaction Type`, `Currency`, `Amount`, `Fee`, `Net Amount`, `Status`, `Notes`, `Account` | 14 | `-$40.00`; `2025-03-04 10:15:00 EST` |
 | `bank-list` | `Transaction Date`, `Transaction Description`, `Amount` | 3 | `- $40.5`; `2025-03-04` |
 | `card-list` | `Transaction Date`, `Post Date`, `Description`, `Category`, `Type`, `Amount`, `Memo` | 7 | `-40.00`; `03/04/2025` |
-| `pay-list` | `Date`, `Type`, `Description`, `Amount` | 4 | `-40.000000`; `March 4, 2025` |
+| `pay-list` | `Date`, `Type`, `Description`, `Amount` | 4 | `-40.000000`; `Mar 04, 2025` |
 
 - **Forms are exact for each layout.** Commas may group by three. `bank-list` drops zeros at the end, so there two, one or no decimals are read. `pay-list` must have six decimals, the last four zero. Elsewhere two decimals are required. The `$` is as shown. Balances have a form of their own: in `app-month` `$1,250.00` or `-$40.00`, in `app-running` as the amount. Everything goes through one function, `read::printed(layout, cell, text)`, which `check::all` uses too.
 - **Days** are the printed day. A time zone is never applied.
@@ -95,13 +95,13 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 | Kind | From | Shown as | Asks him? |
 |---|---|---|---|
 | `Paid`, `Received` | app payments, bank rows, `pay-list`; by sign | Paid, Received | yes |
-| `Transfer` | types `Standard Transfer`, `Instant Transfer`, `General Card Deposit`, `Withdrawal`, and those beginning `Bank Deposit to` | Moved between your accounts | no |
+| `Transfer` | types `Standard Transfer`, `Instant Transfer`, `General Card Deposit`, `General Withdrawal`, `Withdrawal`, and those beginning `Bank Deposit to` | Moved between your accounts | no |
 | `Hold` | `Account Hold for Open Authorization`, `Reversal of General Account Hold` | Held and released | no |
 | `Pending` | status `Pending`, unless the type is a transfer or a hold | Not final yet | no |
 | `Other` | a type that is not on the layout's list | HARVEST does not know this kind of row | yes |
 | `Purchase`, `Payment`, `Credit`, `Fee` (exist) | `card-list`: `Sale`, `Payment`, `Return`, `Fee` | as before | as before |
 
-- Payment types: `app-month` `Payment`; `app-running` `Mobile Payment`, `General Payment`, `Express Checkout Payment`, `Website Payment`, `PreApproved Payment Bill User Payment`; `app-list` `P2P` (and `Account Notifications`, whose rows are zero and are set aside); `pay-list` `Payment`.
+- Payment types: `app-month` `Payment`; `app-running` `Mobile Payment`, `General Payment`, `Express Checkout Payment`, `Website Payment`, `PreApproved Payment Bill User Payment`, `Mass Pay Payment`, `Payment Refund`; `app-list` `P2P` (and `Account Notifications`, whose rows are zero and are set aside); `pay-list` `Payment`.
 - **An unknown type** does not refuse the file: the balance or his acceptance covers the amount, and no rule may file `Other`. **An unknown status** does: it says whether money moved at all. Known: `Complete`, `Issued`; `Completed`, `Pending`; `COMPLETE`. Anything else is `UnknownWord`.
 - A bank row is `Paid` or `Received` even if its text looks like a card payment. No name is ever used here; W2 finds the other side.
 - `Kind::asks()` is false for `Transfer`, `Hold` and `Pending`. They have their own slots in `year_totals`, are never in "Needs review", and are never filed by a rule. This is behaviour 2 of the plan.
@@ -137,7 +137,7 @@ A failed step in `Running` is `BrokenChain` at the later row. There is one formu
 | six words of `h:printedKind` | `paid`, `received`, `transfer`, `hold`, `pending`, `other` |
 | `h:fee` | fact of a line: the fee inside an `app-month` total. No total rests on it |
 | `h:through` | on a line, text: the account that paid, as printed |
-| `h:firstBalance` | fact of a statement: the balance printed on the first USD row of a running export. `h:newBalance` is the last one |
+| `h:firstBalance` | fact of a statement: the balance printed on the row of the first line of a running export (a row set aside above it moved nothing). `h:newBalance` is the last one |
 | `h:accountName` | fact of a statement: his name in the app, as printed |
 | `h:Acceptance` | answer about a document: "this file is complete", with the figures he saw: `h:rows`, `h:out`, `h:into` (both money without a sign) |
 | `h:NotAccount` | answer about a document, `h:to` an account: "this file is not from that account" |

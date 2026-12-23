@@ -3,7 +3,7 @@ name = "harvest-cli"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "Reads card statements and prints counts and pass or fail, nothing else"
+description = "Reads statements and exports and prints counts and pass or fail, nothing else"
 
 [dependencies]
 harvest-core = { path = "../core" }

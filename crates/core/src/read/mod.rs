@@ -1,13 +1,21 @@
 //! The reader contract and the choice of layout. A reader is a list of what its layout prints; the
 //! walk over the rows in `walk.rs` is the same for all of them.
 mod card_year_report;
+mod app_list;
+mod app_month;
+mod app_running;
+mod bank_list;
+mod card_list;
 mod dates;
+mod export;
 mod one_date_card;
+mod pay_list;
 mod prove;
 mod two_date_card;
 mod walk;
 
 pub use dates::Date;
+pub use export::{kin, layout_of, printed, read_table, Cell};
 pub use prove::prove;
 
 use crate::{
@@ -16,6 +24,16 @@ use crate::{
     rows::{rows, Region, Row, Traced},
 };
 use std::fmt;
+
+/// How files are read. It goes up whenever a layout may read a file differently.
+pub const VERSION: u32 = 2;
+
+/// What the file is: pages of text, or a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Text,
+    Table,
+}
 
 pub trait Layout: Sync {
     fn id(&self) -> &'static str;
@@ -32,10 +50,13 @@ pub struct Rules {
     pub signed_totals: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// In the order of trust.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Proof {
     Balanced,
+    Running,
     TotalOnly,
+    Listed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,6 +69,20 @@ pub enum Kind {
     Payment,
     Credit,
     PaymentOrCredit,
+    /// The kinds below are those of exports.
+    Paid,
+    Received,
+    Transfer,
+    Hold,
+    Pending,
+    Other,
+}
+
+impl Kind {
+    /// Whether he is asked what a line of this kind was for.
+    pub fn asks(self) -> bool {
+        !matches!(self, Kind::Transfer | Kind::Hold | Kind::Pending)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,6 +106,24 @@ pub struct Line {
     pub reference: Option<Traced<String>>,
     pub merchant_code: Option<Traced<String>>,
     pub card: Option<Traced<String>>,
+    /// The account that paid, where the app's balance did not.
+    pub through: Option<Traced<String>>,
+    /// The fee inside the amount.
+    pub fee: Option<Traced<Money>>,
+}
+
+/// One row of a running export: its balance is the one before plus `net`, as printed.
+#[derive(Clone)]
+pub struct Step {
+    pub currency: String,
+    pub net: Money,
+    pub balance: Traced<Money>,
+}
+
+impl fmt::Debug for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Step({:?})", self.balance.region)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -85,6 +138,10 @@ pub struct Draft {
     pub account: Option<Traced<String>>,
     /// Rows of tables that are not part of the balance, such as purchases paid with points.
     pub set_aside: Vec<Region>,
+    /// His name in the app, as printed.
+    pub holder: Option<Traced<String>>,
+    /// Every row of a running export, not turned.
+    pub steps: Vec<Step>,
 }
 
 /// A statement whose lines reproduce its printed totals. Only [`prove`] makes one.
@@ -93,10 +150,22 @@ pub struct Reading {
     layout: &'static str,
     proof: Proof,
     period: [Date; 2],
+    method: Method,
+    first: Option<Traced<Money>>,
     draft: Draft,
 }
 
 impl Reading {
+    pub fn method(&self) -> Method {
+        self.method
+    }
+    pub fn holder(&self) -> Option<&Traced<String>> {
+        self.draft.holder.as_ref()
+    }
+    /// The balance on the row of the first line of a running export.
+    pub fn first_balance(&self) -> Option<&Traced<Money>> {
+        self.first.as_ref()
+    }
     pub fn layout(&self) -> &'static str {
         self.layout
     }
@@ -149,6 +218,15 @@ pub enum Refusal {
     Total,
     Balance,
     Overflow,
+    /// The refusals below are those of tables.
+    NoRows,
+    CutShort,
+    BadTable(Region),
+    Resaved,
+    TooLarge,
+    UnknownWord(Region),
+    RowSum(Region),
+    BrokenChain(Region),
 }
 
 impl Refusal {
@@ -167,6 +245,14 @@ impl Refusal {
             Refusal::Total => "total",
             Refusal::Balance => "balance",
             Refusal::Overflow => "overflow",
+            Refusal::NoRows => "no-rows",
+            Refusal::CutShort => "cut-short",
+            Refusal::BadTable(_) => "bad-table",
+            Refusal::Resaved => "resaved",
+            Refusal::TooLarge => "too-large",
+            Refusal::UnknownWord(_) => "unknown-word",
+            Refusal::RowSum(_) => "row-sum",
+            Refusal::BrokenChain(_) => "broken-chain",
         }
     }
 }

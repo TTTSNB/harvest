@@ -1,0 +1,18 @@
+Account Statement - (@pat-sample-7) - March 5th 2025,,,,,,,,,,,,,,,,,,,,,
+Account Activity,,,,,,,,,,,,,,,,,,,,,
+,ID,Datetime,Type,Status,Note,From,To,Amount (total),Amount (tip),Amount (tax),Amount (fee),Tax Rate,Tax Exempt,Funding Source,Destination,Beginning Balance,Ending Balance,Statement Period Sample Fees,Terminal Location,Year to Date Sample Fees,Disclaimer
+,,,,,,,,,,,,,,,,"$1,000.00",,,,,
+,4014166926382245641,2025-03-01T08:37:41,Payment,Complete,Order 762,@pat-sample-7,Casey Placeholder,"- $2,312.38",,,- $1.31,,,Sample balance,,,,,,,
+,4012956180332151615,2025-03-01T09:17:16,Payment,Complete,Order 212,NORTHSTAR PAPER GOODS,@pat-sample-7,"+ $1,770.92",,,,,,,Sample balance,,,,,,
+,4658120841593435703,2025-03-01T10:15:03,Payment,Complete,Order 231,@pat-sample-7,NORTHSTAR PAPER GOODS,"- $2,340.06",,,,,,Sample balance,,,,,,,
+,4926257907136778237,2025-03-03T11:03:45,Payment,Complete,Order 792,@pat-sample-7,LANTERN HILL NURSERY,- $905.72,,,,,,Sample balance,,,,,,,
+,4307572434313297663,2025-03-03T12:58:02,Payment,Complete,Order 446,@pat-sample-7,NORTHSTAR PAPER GOODS,"- $1,118.37",,,,,,Sample balance,,,,,,,
+,4455724851474393735,2025-03-03T13:10:08,Payment,Complete,Order 364,Alex Madeup,@pat-sample-7,+ $591.40,,,,,,,Sample balance,,,,,,
+,4641545027369136227,2025-03-05T14:51:37,Payment,Complete,Order 775,@pat-sample-7,Alex Madeup,"- $2,092.01",,,,,,Sample balance,,,,,,,
+,4961337211185120441,2025-03-05T15:01:54,Payment,Complete,Order 652,@pat-sample-7,VELVET ANCHOR HARDWARE,"- $1,943.05",,,,,,Sample balance,,,,,,,
+,4686399358142756533,2025-03-05T16:28:45,Payment,Complete,Order 899,@pat-sample-7,Robin Sample,"- $2,063.22",,,,,,Sample balance,,,,,,,
+,4496518057342253043,2025-03-07T17:40:04,Payment,Complete,Order 620,@pat-sample-7,Robin Sample,"- $2,167.52",,,,,,Invented Credit Union Personal Checking *1234,,,,,,,
+,4473443911185097709,2025-03-07T18:09:44,Standard Transfer,Issued,,,,"- $2,233.10",,,,,,,Sample Savings *0000,,,,,,
+,,,,,,,,,,,,,,,,,"-$11,645.59",$0.00,,,"Invented notice:
+read this
+- and this"
