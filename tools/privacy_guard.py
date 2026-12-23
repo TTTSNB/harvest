@@ -13,7 +13,7 @@ PATTERNS = {
     "social security number": rb"(?<![\d.-])(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?![\d-])",
     "tax id": rb"(?<![\w.-])\d{2}-\d{7}(?![\w-])",
     "card number": rb"(?<![\w.-])(?:4\d{3}|5[1-5]\d{2}|6011)([ -]?)\d{4}\1\d{4}\1\d{4}(?![\w.-])",
-    "email address": rb"(?i)(?<![\w.@/])[a-z0-9][\w.+-]*@(?!users\.noreply\.github\.com|example\.(?:com|org))(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov|io|cloud)\b",
+    "email address": rb"(?i)(?<![\w.@/+-])(?!noreply@)[a-z0-9][\w.+-]*@(?!users\.noreply\.github\.com|example\.(?:com|org))(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov|io|cloud)\b",
     "home folder": rb"/Users/(?!runner\b)[a-z][\w.-]+",
     "private key": rb"-----BEGIN [A-Z ]*PRIVATE KEY-----",
     "drive link": rb"drive\.google\.com/(?:drive/folders|file/d)/[\w-]{15,}",

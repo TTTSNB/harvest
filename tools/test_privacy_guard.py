@@ -28,5 +28,6 @@ class Guard(unittest.TestCase):
         self.assertTrue(why("docs/statement.csv", "a,b")); self.assertFalse(why("fixtures/synthetic/s.csv", "a,b"))
     def test_ordinary_text_passes(self):
         self.assertFalse(why("a.md", "2025-12-05 1,234.56 v0.10.9 seq 000-12-3456 me@users.noreply.github.com"))
+        self.assertFalse(why("a.md", "noreply" + "@" + "vendor.com")); self.assertTrue(why("a.md", "pat.noreply" + "@" + "vendor.com"))
 
 if __name__ == "__main__": unittest.main()
