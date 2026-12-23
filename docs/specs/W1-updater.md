@@ -216,7 +216,7 @@ The files stay in `~/harvest-releases/0.1.2/`. Needed on his Mac: `gh` (2.62 is 
 | all | `gh` is signed in; the working tree is clean; the version is `x.y.z`, 0.1.0 or above |
 | `prepare` | the version is above every tag and release, drafts included; immutable releases and the tag rule are on |
 | `tag` | `HEAD` equals `origin/main`; `ci` and `app` are green for that commit (one that was cancelled by a later merge: `gh run rerun`); `Cargo.toml` and the notes fit; the tag does not exist |
-| `fetch` | the newest run of `release.yml` for that tag has this commit, came from a push of the tag and is green; the downloaded archive has the SHA-256 that GitHub states for that run's artifact; the installer fits `SHA256SUMS.txt`; the privacy scan finds nothing |
+| `fetch` | the newest run of `release.yml` for that tag has this commit, came from a push of the tag and is green; the downloaded archive has the SHA-256 that GitHub states for that run's artifact; the installer fits `SHA256SUMS.txt`; the privacy scan finds nothing (a match under five letters counts only in readable text, because compressed bytes hold every short word by chance) |
 | `draft` | the installer still has the checksum of `fetch`; he types the version he tried; the signing key is one of the two in that commit; `examples/check.rs` accepts the finished files. If there is a draft already: equal files, done; other files, it stops and names the command that removes the draft |
 | `publish` | the draft has exactly the three files; downloaded again, they are byte for byte those of `draft` |
 
