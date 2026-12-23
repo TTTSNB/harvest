@@ -1,0 +1,92 @@
+//! A file that is stored and not yet read, and the list of all files.
+use super::*;
+use super::work::Work;
+use crate::read::Date;
+
+/// The `h:Document` alone, for a file nobody has read. `None`: it is known.
+///
+/// # Errors
+/// The records could not be read.
+pub fn store_change(m: &Model, f: &File, cx: &mut Context) -> Result<Option<Built>, BuildError> {
+    let mut work = Work::new(m)?;
+    let document = intake::document_of(&f.sha256);
+    if work.view().is_a(&document, vocab::class::DOCUMENT)? {
+        return Ok(None);
+    }
+    intake::add_document(&mut work, cx, f, &document)?;
+    Ok(Some(work.finish()))
+}
+
+/// The hash of every file the records name, sound or not.
+pub(crate) fn hashes(records: &crate::graph::Records) -> Vec<[u8; 32]> {
+    let all = view::View(records.store()).all_of(vocab::class::DOCUMENT).unwrap_or_default();
+    all.iter().filter_map(|n| ids::DocumentId::parse(n.as_str())).map(|id| id.sha256()).collect()
+}
+
+/// A file as the list of documents shows it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DocRow {
+    pub id: ids::DocumentId,
+    pub name: String,
+    pub added: lit::Time,
+    pub bytes: u64,
+    pub media_type: String,
+    pub state: State,
+    pub period: Option<[Date; 2]>,
+    pub lines: u32,
+    pub account: Option<ids::AccountId>,
+    /// The highest version of the reader that has read it.
+    pub read_by: Option<u32>,
+}
+
+impl ids::DocumentId {
+    /// The file's hash: the one thing that is read out of an IRI.
+    pub fn sha256(&self) -> [u8; 32] {
+        let hex = self.as_str().rsplit('/').next().unwrap_or_default().as_bytes();
+        std::array::from_fn(|i| {
+            let pair = hex.get(2 * i..2 * i + 2).and_then(|p| std::str::from_utf8(p).ok());
+            pair.and_then(|p| u8::from_str_radix(p, 16).ok()).unwrap_or_default()
+        })
+    }
+}
+
+impl Model {
+    /// Every file, by the time it was added, then its name, then its id. A file whose record is
+    /// damaged is still listed.
+    pub fn documents(&self) -> Vec<DocRow> {
+        let v = view::View(self.records.store());
+        let all = v.all_of(vocab::class::DOCUMENT).unwrap_or_default();
+        let ids = all.iter().filter_map(|n| ids::DocumentId::parse(n.as_str()));
+        let mut out: Vec<DocRow> = ids.map(|id| self.doc_row(v, id)).collect();
+        out.sort_by(|a, b| (a.added.0, &a.name, &a.id).cmp(&(b.added.0, &b.name, &b.id)));
+        out
+    }
+
+    /// The head when the records had `length` rows.
+    pub fn head_at(&self, length: i64) -> Option<[u8; 32]> { self.records.head_at(length) }
+    /// Puts back the key row that a backup still has.
+    ///
+    /// # Errors
+    /// The row is not proven under this key, or could not be written.
+    pub fn mend_slot(&mut self, row: &journal::SlotRow) -> Result<(), journal::Error> { self.records.mend_slot(row) }
+
+    fn doc_row(&self, v: view::View<'_>, id: ids::DocumentId) -> DocRow {
+        let node = id.node();
+        let text = |p| v.text(&node, p).ok().flatten().unwrap_or_default();
+        let paper = facts::in_force(v, &node).ok().flatten();
+        let readings = facts::readings(v, &node).unwrap_or_default();
+        let lines = paper.as_ref().and_then(|p| facts::lines_of_reading(v, &p.reading).ok()).map_or(0, |l| l.len());
+        DocRow {
+            name: text(vocab::FILE_NAME),
+            added: v.object(&node, vocab::ADDED_AT).ok().flatten().and_then(|t| lit::read_time(&t)).unwrap_or(lit::Time(0)),
+            bytes: v.int(&node, vocab::BYTE_COUNT).ok().flatten().and_then(|n| u64::try_from(n).ok()).unwrap_or(0),
+            media_type: text(vocab::MEDIA_TYPE),
+            state: self.document(&id).unwrap_or(State::Waiting),
+            period: paper.as_ref().map(|p| [p.from, p.to]),
+            lines: u32::try_from(lines).unwrap_or(u32::MAX),
+            account: paper.as_ref().and_then(|p| ids::AccountId::parse(p.account.as_str())),
+            read_by: readings.iter().filter_map(|r| v.int(r, vocab::READER_VERSION).ok().flatten()).max().and_then(|n| u32::try_from(n).ok()),
+            id,
+        }
+    }
+}

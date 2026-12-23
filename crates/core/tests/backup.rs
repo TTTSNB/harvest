@@ -1,0 +1,942 @@
+//! Backup and restore. Every value here is invented.
+mod common;
+use common::*;
+use harvest_core::backup::{Backup, BackupError, Found, Good, Live};
+use harvest_core::docs::Docs;
+use harvest_core::graph::{Change, Records};
+use harvest_core::journal::{DataKey, SlotRow};
+use harvest_core::model::{check, ids::DocumentId, lit, Account, CategoryKind, Context, Decision, Filing, Intake, Model, Use, Answer, File};
+use harvest_core::slot::StoreId;
+use harvest_core::vault::{Opened, Restored, SecretStore, Start, StoreError, Vault, VaultError};
+use oxigraph::model::{GraphName, NamedNode, Quad};
+use rusqlite::Connection;
+use sha2::{Digest, Sha256};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+const DB: &str = "records.harvest";
+/// 2026-01-15 12:00 UTC.
+const T0: i64 = 1_768_478_400;
+const DAY: i64 = 86_400;
+
+/// The credential store, in memory.
+#[derive(Default)]
+struct Memory(RefCell<BTreeMap<String, [u8; 32]>>);
+impl SecretStore for Memory {
+    fn load(&self, id: &StoreId) -> Result<Option<DataKey>, StoreError> { Ok(self.0.borrow().get(&id.hex()).map(|k| DataKey::from_bytes(*k))) }
+    fn save(&self, id: &StoreId, key: &DataKey) -> Result<(), StoreError> {
+        self.0.borrow_mut().insert(id.hex(), *key.expose());
+        Ok(())
+    }
+}
+
+fn hash(bytes: &[u8]) -> [u8; 32] { Sha256::digest(bytes).into() }
+
+/// A set-up computer: its records folder, its credential store and the words on the sheet.
+struct Home {
+    dir: tempfile::TempDir,
+    vault: Vault,
+    store: Memory,
+    words: String,
+    id: StoreId,
+    model: RefCell<Model>,
+    docs: Arc<Docs>,
+    mint: RefCell<Counted>,
+}
+
+impl Live for Home {
+    fn head_at(&self, length: i64) -> Option<[u8; 32]> { self.model.borrow().head_at(length) }
+    fn documents(&self) -> Vec<[u8; 32]> { self.model.borrow().documents().iter().map(|d| d.id.sha256()).collect() }
+    fn mend_slot(&self, row: SlotRow) -> bool { self.model.borrow_mut().mend_slot(&row).is_ok() }
+}
+
+/// The sheet number names the backup folder; the id itself is what names the store.
+fn id_of(dir: &Path) -> StoreId {
+    let db = Connection::open(dir.join(DB)).expect("opens");
+    let id: Vec<u8> = db.query_row("SELECT id FROM store", [], |r| r.get(0)).expect("an id");
+    db.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true).expect("set");
+    StoreId::from_bytes(id.try_into().expect("16 bytes"))
+}
+
+impl Home {
+    fn new() -> Home { Home::in_folder(tempfile::tempdir().expect("a folder")) }
+    fn in_folder(dir: tempfile::TempDir) -> Home {
+        let vault = Vault::acquire(dir.path()).expect("lock");
+        let store = Memory::default();
+        let pending = vault.begin().expect("begin");
+        let words = pending.words().join(" ");
+        let opened = vault.finish(&pending, &words, false, &store).expect("finish");
+        let id = id_of(dir.path());
+        Home { dir, vault, store, words, id, model: RefCell::new(Model::open(opened.records).expect("a model")), docs: opened.docs, mint: RefCell::new(Counted::default()) }
+    }
+    fn records(&self) -> PathBuf { self.dir.path().join(DB) }
+    fn export(&self) -> String { self.model.borrow().records().export().expect("exports") }
+    /// A sealed file and its record; returns the hash.
+    fn image(&self, n: u32) -> [u8; 32] {
+        let bytes = format!("an invented picture, number {n:06}").into_bytes();
+        let sha256 = hash(&bytes);
+        let name = format!("picture {n}.jpg");
+        self.docs.put(&sha256, bytes, &name, NOW.0).expect("sealed");
+        let file = File { sha256, name: &name, bytes: 34, media_type: "image/jpeg", pages: None };
+        let built = harvest_core::model::store_change(&self.model.borrow(), &file, &mut Context { now: NOW, mint: &mut *self.mint.borrow_mut() }).expect("builds").expect("new");
+        self.model.borrow_mut().commit(built).expect("commits");
+        sha256
+    }
+    fn statement(&self, n: u8) -> [u8; 32] {
+        let month = 1 + n % 12;
+        let year = 2023 + i32::from(n / 12);
+        let reading = card("1111", Some((year, month, 1)), (year, month, 20), &[on(1_000 + i64::from(n), (year, month, 2))]);
+        let bytes = format!("%PDF-1.4 invented statement {n}").into_bytes();
+        let sha256 = hash(&bytes);
+        let name = format!("statement {n}.pdf");
+        self.docs.put(&sha256, bytes, &name, NOW.0).expect("sealed");
+        let file = File { sha256, name: &name, bytes: 30, media_type: "application/pdf", pages: Some(1) };
+        let intake = Intake { file, reading: &reading, account: Account::ByRule, pairs: &[] };
+        let built = harvest_core::model::statement_change(&self.model.borrow(), &intake, &mut Context { now: NOW, mint: &mut *self.mint.borrow_mut() }).expect("builds").expect("new");
+        self.model.borrow_mut().commit(built).expect("commits");
+        sha256
+    }
+    /// One row that changes what the records say.
+    fn category(&self, label: &str) {
+        let (_, built) = harvest_core::model::category_change(&self.model.borrow(), label, CategoryKind::Expense, &mut Context { now: NOW, mint: &mut *self.mint.borrow_mut() }).expect("builds");
+        self.model.borrow_mut().commit(built).expect("commits");
+    }
+    fn answer_first(&self, count: usize) {
+        let rows: Vec<_> = (2023..2027).flat_map(|y| self.model.borrow().transactions(y).expect("rows")).take(count).collect();
+        assert_eq!(rows.len(), count);
+        for row in rows {
+            let answers = [Answer { decision: Decision::File(row.id, Filing::Whole(Use::Personal)), reason: Some("mine".into()) }];
+            let built = harvest_core::model::answer_change(&self.model.borrow(), &answers, &mut Context { now: NOW, mint: &mut *self.mint.borrow_mut() }).expect("answers");
+            self.model.borrow_mut().commit(built).expect("commits");
+        }
+    }
+    fn backup(&self, place: &Path) -> Backup { Backup::at(place, &self.id) }
+    fn make(&self, place: &Path, now: i64) -> Result<Good, BackupError> {
+        self.backup(place).make(&self.records(), &self.docs, self, "", now, &|| true)
+    }
+    fn good(&self, place: &Path, now: i64) -> Good { self.make(place, now).expect("a good backup") }
+    fn damage_slot(&self) {
+        let db = Connection::open(self.records()).expect("opens");
+        db.execute("UPDATE keyslot SET body=zeroblob(117)", []).expect("damaged");
+    }
+}
+
+/// Another computer, or this one emptied.
+struct Fresh { dir: tempfile::TempDir, vault: Vault, store: Memory }
+impl Fresh {
+    fn new() -> Fresh {
+        let dir = tempfile::tempdir().expect("a folder");
+        let vault = Vault::acquire(dir.path()).expect("lock");
+        Fresh { dir, vault, store: Memory::default() }
+    }
+    fn restore(&self, from: &[Found], words: &str) -> Result<Restored, VaultError> {
+        self.vault.restore(from, words, &self.store, &|_, _| true)
+    }
+}
+
+fn find(place: &Path) -> Vec<Found> { Backup::find(place).expect("finds") }
+fn restored(from: &[Found], words: &str) -> (Fresh, Restored) {
+    let fresh = Fresh::new();
+    let done = fresh.restore(from, words).expect("restores");
+    (fresh, done)
+}
+fn export_of(opened: &Opened) -> String { opened.records.export().expect("exports") }
+
+/// Every file under a folder, with its bytes and time.
+fn tree(dir: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, (Vec<u8>, SystemTime)>) {
+        for entry in std::fs::read_dir(dir).expect("lists") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let name = path.strip_prefix(root).expect("under").to_string_lossy().replace('\\', "/");
+                let time = std::fs::metadata(&path).expect("metadata").modified().expect("a time");
+                out.insert(name, (std::fs::read(&path).expect("reads"), time));
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+fn record_files(place: &Path) -> Vec<String> {
+    tree(place).into_keys().filter(|n| n.ends_with(".harvest")).map(|n| n.rsplit('/').next().unwrap().to_owned()).collect()
+}
+fn sealed_files(place: &Path) -> Vec<PathBuf> {
+    tree(place).into_keys().filter(|n| n.ends_with(".sealed")).map(|n| place.join(n)).collect()
+}
+fn place() -> tempfile::TempDir { tempfile::tempdir().expect("a place") }
+
+#[test]
+fn b1_a_backup_and_the_words_give_everything_back() {
+    let home = Home::new();
+    let mut hashes: Vec<[u8; 32]> = (0..30).map(|n| home.statement(n)).collect();
+    home.answer_first(5);
+    hashes.push(home.image(1));
+    let target = place();
+    let good = home.good(target.path(), T0);
+    assert_eq!((good.at, good.length, good.copied, good.missing), (T0, home.model.borrow().records().len(), 31, 0));
+    assert_eq!(Some(good.head), home.model.borrow().head_at(good.length));
+    // The names say the time, the length and the head, and the sheet number.
+    let files = record_files(target.path());
+    let head: String = good.head[..4].iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(files, [format!("records 2026-01-15 120000 {:08} {head}.harvest", good.length)]);
+    assert!(target.path().join(format!("HARVEST backup {}", home.id.sheet())).join(&files[0]).is_file());
+    for file in sealed_files(target.path()) {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(file.parent().unwrap().file_name().unwrap().to_string_lossy(), name[..2]);
+        assert_eq!(std::fs::read(&file).unwrap(), std::fs::read(home.dir.path().join("documents").join(&name)).unwrap());
+    }
+    assert!(!home.dir.path().join("backup.new").exists());
+
+    let found = find(target.path());
+    assert_eq!((found.len(), found[0].made, found[0].sheet.clone()), (1, T0, home.id.sheet()));
+    assert_eq!(find(&target.path().join(format!("HARVEST backup {}", home.id.sheet()))), found, "the backup folder itself");
+    let steps = RefCell::new(Vec::new());
+    let fresh = Fresh::new();
+    let done = fresh.vault.restore(&found, &home.words, &fresh.store, &|i, n| { steps.borrow_mut().push((i, n)); true }).expect("restores");
+    assert!(!done.kept_live && !done.fault && done.missing == 0 && done.opened.sheet_ok && done.opened.key_saved);
+    assert_eq!(steps.borrow().last(), Some(&(31, 31)));
+    assert_eq!(export_of(&done.opened), home.export());
+    for sha in hashes {
+        assert!(done.opened.docs.get(&sha).expect("there").bytes == home.docs.get(&sha).expect("here").bytes);
+    }
+    assert!(check::all(&Model::open(done.opened.records).expect("opens")).expect("checks").is_empty());
+    assert!(matches!(fresh.vault.start(&fresh.store), Ok(Start::Open(o)) if o.sheet_ok));
+    assert!(fresh.vault.recover(&home.words, &Memory::default()).is_ok());
+}
+
+#[test]
+fn b2_a_second_backup_copies_only_what_is_new() {
+    let home = Home::new();
+    for n in 0..5 { home.image(n); }
+    let target = place();
+    home.good(target.path(), T0);
+    let before = tree(target.path());
+    home.image(5);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let good = home.good(target.path(), T0 + 60);
+    assert_eq!(good.copied, 1);
+    let after = tree(target.path());
+    assert_eq!(after.len(), before.len() + 2);
+    for (name, was) in &before {
+        assert!(after.get(name) == Some(was), "{name} was touched");
+    }
+}
+
+#[test]
+fn b2_a_change_between_any_two_steps_does_no_harm() {
+    let home = Home::new();
+    for n in 0..4 { home.image(n); }
+    let target = place();
+    let seen = RefCell::new(BTreeMap::new());
+    let steps = Cell::new(0);
+    seen.borrow_mut().insert(home.model.borrow().records().len(), home.export());
+    let go_on = || {
+        steps.set(steps.get() + 1);
+        home.category(&format!("made during the backup {}", steps.get()));
+        seen.borrow_mut().insert(home.model.borrow().records().len(), home.export());
+        true
+    };
+    let good = home.backup(target.path()).make(&home.records(), &home.docs, &home, "", T0, &go_on).expect("good");
+    assert!(steps.get() >= 8, "{}", steps.get());
+    let (_fresh, done) = restored(&find(target.path()), &home.words);
+    assert_eq!(done.opened.records.len(), good.length);
+    assert!(seen.borrow()[&good.length] == export_of(&done.opened));
+    assert_eq!(done.missing, 0);
+}
+
+#[test]
+fn a_backup_that_is_stopped_at_any_step_says_so() {
+    let home = Home::new();
+    for n in 0..3 { home.image(n); }
+    for stop in 0u32.. {
+        let target = place();
+        let left = Cell::new(stop);
+        let go_on = || {
+            let go = left.get() > 0;
+            left.set(left.get().saturating_sub(1));
+            go
+        };
+        match home.backup(target.path()).make(&home.records(), &home.docs, &home, "", T0, &go_on) {
+            Ok(_) => {
+                assert!(stop >= 8, "{stop}");
+                break;
+            }
+            Err(e) => assert_eq!(e, BackupError::Stopped),
+        }
+        assert!(record_files(target.path()).is_empty(), "stop {stop}");
+    }
+}
+
+#[test]
+fn b5_a_lost_document_blocks_nothing() {
+    let home = Home::new();
+    let lost = home.image(1);
+    for n in 2..5 { home.image(n); }
+    // Gone here before the backup ever had it.
+    let sealed_here: Vec<PathBuf> = std::fs::read_dir(home.dir.path().join("documents")).unwrap().map(|e| e.unwrap().path()).collect();
+    let target = place();
+    for path in &sealed_here {
+        let bytes = std::fs::read(path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let is_it = home.docs.get(&lost).is_err();
+        if is_it { break; }
+        std::fs::write(path, bytes).unwrap();
+    }
+    let first = home.good(target.path(), T0);
+    assert_eq!((first.copied, first.missing), (3, 1));
+    for n in 1..4 {
+        let good = home.good(target.path(), T0 + n);
+        assert_eq!((good.copied, good.missing), (0, 1));
+    }
+    let (_fresh, done) = restored(&find(target.path()), &home.words);
+    assert_eq!(done.missing, 1);
+    assert_eq!(done.opened.records.len(), first.length);
+}
+
+#[test]
+fn a_document_lost_here_comes_back_from_the_backup() {
+    let home = Home::new();
+    let sha = home.image(1);
+    let target = place();
+    home.good(target.path(), T0);
+    let backup = home.backup(target.path());
+    assert!(backup.holds(&home.docs, &sha) && !backup.holds(&home.docs, &hash(b"never")));
+    let here = std::fs::read_dir(home.dir.path().join("documents")).unwrap().next().unwrap().unwrap().path();
+    // Fetched when asked for.
+    std::fs::write(&here, b"spoiled").unwrap();
+    assert_eq!(backup.fetch(&home.docs, &sha), Ok(true));
+    assert!(home.docs.get(&sha).is_ok());
+    assert_eq!(backup.fetch(&home.docs, &sha), Ok(true), "already good");
+    assert_eq!(backup.fetch(&home.docs, &hash(b"never")), Ok(false));
+    // And by the next backup when the file is gone.
+    std::fs::remove_file(&here).unwrap();
+    assert_eq!(home.good(target.path(), T0 + 1).missing, 0);
+    assert!(home.docs.get(&sha).is_ok());
+    // A damaged one here never replaces a good one there.
+    std::fs::write(&here, b"spoiled, another size").unwrap();
+    let there = sealed_files(target.path()).remove(0);
+    let good_bytes = std::fs::read(&there).unwrap();
+    assert_eq!(home.good(target.path(), T0 + 2).missing, 0);
+    assert_eq!(std::fs::read(&there).unwrap(), good_bytes);
+}
+
+#[test]
+fn b5_the_next_older_file_is_taken_when_the_newest_is_damaged() {
+    let home = Home::new();
+    home.image(1);
+    let target = place();
+    home.good(target.path(), T0);
+    let older = home.export();
+    home.category("Fuel");
+    home.good(target.path(), T0 + DAY);
+    let found = find(target.path());
+    assert!(found.len() == 2 && found[0].made == T0 + DAY);
+    let newest = std::fs::read(found[0].path()).unwrap();
+    for spoiled in [Vec::new(), b"not a database".to_vec(), newest[..newest.len() / 2].to_vec()] {
+        std::fs::write(found[0].path(), spoiled).unwrap();
+        // The order given does not matter: the time in the name does.
+        let back: Vec<Found> = found.iter().rev().cloned().collect();
+        let (_fresh, done) = restored(&back, &home.words);
+        assert!(export_of(&done.opened) == older && !done.fault);
+    }
+    // A damaged journal under good key rows: the words still come from it, the records from the older.
+    std::fs::write(found[0].path(), &newest).unwrap();
+    Connection::open(found[0].path()).unwrap().execute("UPDATE journal SET sealed=zeroblob(length(sealed)) WHERE seq=1", []).unwrap();
+    let (_fresh, done) = restored(&found, &home.words);
+    assert!(export_of(&done.opened) == older);
+}
+
+#[test]
+fn b5_records_that_fail_their_check_are_restored_with_a_word_about_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::acquire(dir.path()).unwrap();
+    let store = Memory::default();
+    let pending = vault.begin().unwrap();
+    let words = pending.words().join(" ");
+    let opened = vault.finish(&pending, &words, false, &store).unwrap();
+    let (mut records, docs) = (opened.records, opened.docs);
+    // A category without a name and a kind.
+    let node = |iri: &str| NamedNode::new(iri).unwrap();
+    let nameless = |n: u8| Quad::new(
+        node(&format!("https://github.com/TTTSNB/harvest/id/c/{}", "a".repeat(31) + &n.to_string())),
+        node("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"),
+        node("https://github.com/TTTSNB/harvest/ns#Category"),
+        GraphName::from(node("https://github.com/TTTSNB/harvest/id/g/shared")),
+    );
+    let version = Quad::new(
+        node("https://github.com/TTTSNB/harvest/id/records"),
+        node("https://github.com/TTTSNB/harvest/ns#modelVersion"),
+        lit::int(1),
+        GraphName::from(node("https://github.com/TTTSNB/harvest/id/g/shared")),
+    );
+    records.commit(&Change { add: vec![version, nameless(1)], ..Default::default() }).unwrap();
+    struct Still<'a>(&'a Records);
+    impl Live for Still<'_> {
+        fn head_at(&self, n: i64) -> Option<[u8; 32]> { self.0.head_at(n) }
+        fn documents(&self) -> Vec<[u8; 32]> { Vec::new() }
+        fn mend_slot(&self, _: SlotRow) -> bool { false }
+    }
+    let target = place();
+    let id = id_of(dir.path());
+    let path = dir.path().join(DB);
+    let backup = Backup::at(target.path(), &id);
+    backup.make(&path, &docs, &Still(&records), "", T0, &|| true).unwrap();
+    records.commit(&Change { add: vec![nameless(2)], ..Default::default() }).unwrap();
+    backup.make(&path, &docs, &Still(&records), "", T0 + 1, &|| true).unwrap();
+    assert!(!backup.check(&path, &docs, &Still(&records), &|| true).unwrap().findings.is_empty());
+    let (_fresh, done) = restored(&find(target.path()), &words);
+    assert!(done.fault);
+    assert_eq!(done.opened.records.len(), 2, "the newest");
+}
+
+#[test]
+fn b5_wrong_words_change_nothing() {
+    let home = Home::new();
+    home.image(1);
+    let target = place();
+    home.good(target.path(), T0);
+    let found = find(target.path());
+    let before = tree(target.path());
+    let other = Home::new();
+    let fresh = Fresh::new();
+    assert_eq!(fresh.restore(&found, &other.words).err(), Some(VaultError::WrongCode));
+    assert!(matches!(fresh.restore(&found, "one two").err(), Some(VaultError::Code(_))));
+    assert_eq!(fresh.restore(&[], &home.words).err(), Some(VaultError::NoBackup));
+    assert!(tree(target.path()) == before);
+    assert_eq!(tree(fresh.dir.path()).into_keys().collect::<Vec<_>>(), ["harvest.lock"]);
+    assert!(fresh.store.0.borrow().is_empty());
+}
+
+#[test]
+fn b6_find_and_restore_change_nothing_and_need_no_right_to_write() {
+    let home = Home::new();
+    for n in 0..3 { home.image(n); }
+    let target = place();
+    home.good(target.path(), T0);
+    let before = tree(target.path());
+    let protect = |read_only: bool| {
+        fn each(dir: &Path, read_only: bool) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() { each(&path, read_only); }
+                let mut p = std::fs::metadata(&path).unwrap().permissions();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    p.set_mode(match (path.is_dir(), read_only) { (true, true) => 0o500, (true, false) => 0o700, (false, true) => 0o400, (false, false) => 0o600 });
+                }
+                #[cfg(not(unix))]
+                p.set_readonly(read_only);
+                std::fs::set_permissions(&path, p).unwrap();
+            }
+        }
+        each(target.path(), read_only);
+    };
+    for read_only in [false, true] {
+        if read_only { protect(true); }
+        let found = find(target.path());
+        let fresh = Fresh::new();
+        let other = Home::new();
+        assert_eq!(fresh.restore(&found, &other.words).err(), Some(VaultError::WrongCode));
+        assert!(fresh.restore(&found, &home.words).is_ok());
+        assert!(tree(target.path()) == before, "read only: {read_only}");
+    }
+    protect(false);
+}
+
+#[test]
+fn b6_a_place_that_is_gone_or_goes_is_named_and_the_records_stay() {
+    let home = Home::new();
+    for n in 0..3 { home.image(n); }
+    let parent = place();
+    let gone = parent.path().join("not plugged in");
+    assert_eq!(home.make(&gone, T0).err(), Some(BackupError::PlaceMissing));
+    assert!(!gone.exists(), "a missing drive is never made on this disk");
+    assert_eq!(Backup::find(&gone).err(), Some(BackupError::PlaceMissing));
+    assert_eq!(home.backup(&gone).check(&home.records(), &home.docs, &home, &|| true).err(), Some(BackupError::PlaceMissing));
+    let before = std::fs::read(home.records()).unwrap();
+    for stop in 1..8u32 {
+        let target = parent.path().join(format!("drive {stop}"));
+        std::fs::create_dir(&target).unwrap();
+        let left = Cell::new(stop);
+        let go_on = || {
+            left.set(left.get().saturating_sub(1));
+            if left.get() == 0 && target.exists() { std::fs::remove_dir_all(&target).unwrap(); }
+            true
+        };
+        let done = home.backup(&target).make(&home.records(), &home.docs, &home, "", T0, &go_on);
+        assert_eq!(done.err(), Some(BackupError::PlaceMissing), "stop {stop}");
+        assert!(!target.exists(), "stop {stop}");
+        assert!(std::fs::read(home.records()).unwrap() == before);
+    }
+}
+
+fn month_of(name: &str) -> String { name["records ".len()..][..7].to_owned() }
+
+#[test]
+fn b7_old_records_files_are_thinned_and_nothing_else() {
+    let home = Home::new();
+    home.image(1);
+    let target = place();
+    let folder = target.path().join(format!("HARVEST backup {}", home.id.sheet()));
+    std::fs::create_dir(&folder).unwrap();
+    let foreign = ["notes.txt", "records.harvest", "records 2020-01-01 000000 00000001 0000000.harvest", "records 2020-01-01 000000 00000001 00000000 (1).harvest", "records 2020-13-01 000000 00000001 00000000.harvest"];
+    for name in foreign {
+        std::fs::write(folder.join(name), b"not ours").unwrap();
+    }
+    let mut all = Vec::new();
+    for i in 0..40 {
+        home.good(target.path(), T0 + i * 11 * DAY);
+        let new: Vec<String> = record_files(target.path()).into_iter().filter(|n| !foreign.contains(&n.as_str()) && !all.contains(n)).collect();
+        assert_eq!(new.len(), 1, "backup {i}");
+        all.extend(new);
+    }
+    all.sort();
+    all.reverse();
+    let mut expected: Vec<String> = all.iter().take(10).cloned().collect();
+    let mut months: Vec<String> = Vec::new();
+    for name in &all {
+        if !months.contains(&month_of(name)) && months.len() < 12 {
+            months.push(month_of(name));
+            if !expected.contains(name) { expected.push(name.clone()); }
+        }
+    }
+    expected.sort();
+    let kept: Vec<String> = record_files(target.path()).into_iter().filter(|n| !foreign.contains(&n.as_str())).collect();
+    assert_eq!(kept, expected);
+    assert!(months.len() == 12 && expected.len() > 12);
+    for name in foreign {
+        assert_eq!(std::fs::read(folder.join(name)).unwrap(), b"not ours", "{name}");
+    }
+    assert_eq!(sealed_files(target.path()).len(), 1);
+    // The clock a year back: the new file is still first, and is kept.
+    let newest = find(target.path())[0].made;
+    let good = home.good(target.path(), T0 - 365 * DAY);
+    assert_eq!(good.at, newest + 1);
+    assert_eq!(find(target.path())[0].made, newest + 1);
+}
+
+#[test]
+fn b8_a_damaged_key_row_is_mended_before_the_copy() {
+    let home = Home::new();
+    home.image(1);
+    let target = place();
+    home.good(target.path(), T0);
+    home.category("Fuel");
+    home.damage_slot();
+    home.good(target.path(), T0 + 1);
+    assert!(home.vault.recover(&home.words, &Memory::default()).expect("the sheet works again").sheet_ok);
+    let newest = find(target.path())[..1].to_vec();
+    let (_fresh, done) = restored(&newest, &home.words);
+    assert!(export_of(&done.opened) == home.export());
+}
+
+#[test]
+fn b8_without_a_good_row_anywhere_no_file_is_written() {
+    let home = Home::new();
+    home.image(1);
+    home.damage_slot();
+    let target = place();
+    assert_eq!(home.make(target.path(), T0).err(), Some(BackupError::NoSheet));
+    assert!(tree(target.path()).is_empty());
+    assert!(!home.dir.path().join("backup.new").exists());
+}
+
+#[test]
+fn b9_a_restored_history_is_not_taken_for_the_old_one() {
+    let home = Home::new();
+    for n in 0..3 { home.category(&format!("first {n}")); }
+    let target = place();
+    let early = home.good(target.path(), T0);
+    for n in 0..3 { home.category(&format!("then {n}")); }
+    let late = home.good(target.path(), T0 + DAY);
+    let found = find(target.path());
+    let (fresh, done) = restored(&found[1..], &home.words);
+    assert_eq!(done.opened.records.len(), early.length);
+    let other = Home { dir: fresh.dir, vault: fresh.vault, store: fresh.store, words: home.words.clone(), id: home.id, model: RefCell::new(Model::open(done.opened.records).unwrap()), docs: done.opened.docs, mint: RefCell::new(Counted(1 << 40)) };
+    for n in 0..3 { other.category(&format!("new {n}")); }
+    assert_eq!(other.model.borrow().records().len(), late.length);
+    assert_ne!(other.model.borrow().head_at(late.length), Some(late.head), "not backed up");
+    // Made with a clock that lags.
+    let new = other.good(target.path(), T0);
+    assert_eq!(other.model.borrow().head_at(new.length), Some(new.head));
+    let found = find(target.path());
+    assert!(found.len() == 3 && found[0].made == new.at && new.at > late.at);
+}
+
+#[test]
+fn b10_lost_keys_alone_cost_nothing_newer() {
+    let home = Home::new();
+    for n in 0..6 { home.statement(n); }
+    let target = place();
+    home.good(target.path(), T0);
+    home.answer_first(5);
+    let newer = home.export();
+    home.damage_slot();
+    home.store.0.borrow_mut().clear();
+    let Home { dir, vault, model, words, docs, .. } = home;
+    drop((model, docs));
+    let store = Memory::default();
+    let done = vault.restore(&find(target.path()), &words, &store, &|_, _| true).expect("restores");
+    assert!(done.kept_live && !done.fault && done.missing == 0 && done.opened.sheet_ok && done.opened.key_saved);
+    assert!(export_of(&done.opened) == newer);
+    drop(done);
+    assert!(matches!(vault.start(&store), Ok(Start::Open(o)) if o.sheet_ok));
+    assert!(vault.recover(&words, &Memory::default()).expect("the sheet").sheet_ok);
+    assert!(!tree(dir.path()).keys().any(|n| n.contains("set aside")));
+}
+
+#[test]
+fn records_of_another_store_are_set_aside_not_lost() {
+    let old = Home::new();
+    old.category("old");
+    let target = place();
+    old.good(target.path(), T0);
+    let here = Home::new();
+    here.category("here");
+    let kept = std::fs::read(here.records()).unwrap();
+    let Home { dir, vault, model, docs, .. } = here;
+    drop((model, docs));
+    let done = vault.restore(&find(target.path()), &old.words, &Memory::default(), &|_, _| true).expect("restores");
+    assert!(!done.kept_live && export_of(&done.opened) == old.export());
+    assert!(std::fs::read(dir.path().join("records.harvest set aside 1")).unwrap() == kept);
+}
+
+#[test]
+fn a_restore_can_be_stopped_and_taken_up_again() {
+    let home = Home::new();
+    for n in 0..3 { home.image(n); }
+    let target = place();
+    home.good(target.path(), T0);
+    let fresh = Fresh::new();
+    let found = find(target.path());
+    let stopped = fresh.vault.restore(&found, &home.words, &fresh.store, &|i, _| i < 2);
+    assert_eq!(stopped.err(), Some(VaultError::Stopped));
+    assert_eq!(fresh.vault.start(&fresh.store).err(), Some(VaultError::RecordsGone));
+    assert_eq!(fresh.vault.begin().err(), Some(VaultError::WrongState));
+    let done = fresh.restore(&found, &home.words).expect("goes on");
+    assert_eq!(done.missing, 0);
+}
+
+#[test]
+fn a_set_aside_file_alone_is_not_a_first_run() {
+    let fresh = Fresh::new();
+    std::fs::write(fresh.dir.path().join("Records.harvest set aside 3"), b"x").unwrap();
+    assert_eq!(fresh.vault.start(&fresh.store).err(), Some(VaultError::RecordsGone));
+    assert_eq!(fresh.vault.begin().err(), Some(VaultError::WrongState));
+    std::fs::remove_file(fresh.dir.path().join("Records.harvest set aside 3")).unwrap();
+    // Copies that a crash left are removed.
+    for name in ["backup.new", "restore.new"] {
+        for ending in ["", "-wal", "-shm", "-journal"] {
+            std::fs::write(fresh.dir.path().join(format!("{name}{ending}")), b"x").unwrap();
+        }
+    }
+    assert!(matches!(fresh.vault.start(&fresh.store), Ok(Start::FirstRun)));
+    assert_eq!(tree(fresh.dir.path()).into_keys().collect::<Vec<_>>(), ["harvest.lock"]);
+}
+
+#[test]
+fn b11_a_bad_document_in_the_backup_is_found_and_mended() {
+    let home = Home::new();
+    for n in 0..45 { home.image(n); }
+    let target = place();
+    let mut good = home.good(target.path(), T0);
+    let spoil = |path: &Path| {
+        let time = std::fs::metadata(path).unwrap().modified().unwrap();
+        let mut bytes = std::fs::read(path).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(path, bytes).unwrap();
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+    };
+    let files = sealed_files(target.path());
+    for bad in [&files[0], &files[22], &files[44]] {
+        let right = std::fs::read(bad).unwrap();
+        spoil(bad);
+        let mut mended = false;
+        for run in 0..45 / 20 + 1 {
+            good = home.backup(target.path()).make(&home.records(), &home.docs, &home, &good.next, T0 + 1 + i64::from(run), &|| true).unwrap();
+            assert_eq!(good.missing, 0);
+            mended |= std::fs::read(bad).unwrap() == right;
+        }
+        assert!(mended, "{}", bad.display());
+        spoil(bad);
+        let checked = home.backup(target.path()).check(&home.records(), &home.docs, &home, &|| true).unwrap();
+        assert_eq!((checked.mended, checked.missing, checked.findings.len()), (1, 0, 0));
+        assert_eq!(std::fs::read(bad).unwrap(), right);
+    }
+    // Lost in both places: the check says so.
+    spoil(&files[3]);
+    let name = files[3].file_name().unwrap();
+    std::fs::remove_file(home.dir.path().join("documents").join(name)).unwrap();
+    let checked = home.backup(target.path()).check(&home.records(), &home.docs, &home, &|| true).unwrap();
+    assert_eq!((checked.mended, checked.missing), (0, 1));
+    let stopped = home.backup(target.path()).check(&home.records(), &home.docs, &home, &|| false);
+    assert_eq!(stopped.err(), Some(BackupError::Stopped));
+}
+
+#[test]
+fn a_document_lost_here_is_fetched_by_the_check() {
+    let home = Home::new();
+    let sha = home.image(1);
+    let target = place();
+    home.good(target.path(), T0);
+    for entry in std::fs::read_dir(home.dir.path().join("documents")).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    let checked = home.backup(target.path()).check(&home.records(), &home.docs, &home, &|| true).unwrap();
+    assert_eq!((checked.mended, checked.missing), (1, 0));
+    assert!(home.docs.get(&sha).is_ok());
+}
+
+#[test]
+fn a_document_that_vanishes_from_the_backup_fails_it() {
+    let home = Home::new();
+    for n in 0..3 { home.image(n); }
+    let target = place();
+    let go_on = || {
+        sealed_files(target.path()).iter().for_each(|f| std::fs::remove_file(f).unwrap());
+        true
+    };
+    let done = home.backup(target.path()).make(&home.records(), &home.docs, &home, "", T0, &go_on);
+    assert_eq!(done.err(), Some(BackupError::Io));
+    assert!(record_files(target.path()).is_empty());
+}
+
+/// The newest records file is changed by `sql`, and restored from with the older one beside it.
+fn restore_with_newest(sql: &str) -> (Home, Result<Restored, VaultError>, Fresh, tempfile::TempDir) {
+    let home = Home::new();
+    home.image(1);
+    let target = place();
+    home.good(target.path(), T0);
+    home.category("Fuel");
+    home.good(target.path(), T0 + DAY);
+    let found = find(target.path());
+    Connection::open(found[0].path()).unwrap().execute_batch(sql).unwrap();
+    let fresh = Fresh::new();
+    let done = fresh.restore(&found, &home.words);
+    (home, done, fresh, target)
+}
+
+#[test]
+fn a_damaged_key_row_in_the_newest_file_costs_nothing() {
+    for sql in [
+        "UPDATE keyslot SET body=zeroblob(117)",
+        "DELETE FROM keyslot",
+        // The row opens nothing, but looks like one that could.
+        "UPDATE keyslot SET body=CAST(substr(body,1,116) || x'00' AS BLOB)",
+        "UPDATE keyslot SET proof=zeroblob(16)",
+    ] {
+        let (home, done, fresh, _target) = restore_with_newest(sql);
+        let done = done.unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        assert!(export_of(&done.opened) == home.export(), "{sql}: the newest records");
+        drop(done);
+        assert!(fresh.vault.recover(&home.words, &Memory::default()).expect("the sheet").sheet_ok, "{sql}");
+    }
+}
+
+#[test]
+fn a_backup_of_a_newer_version_is_not_passed_over() {
+    for sql in ["PRAGMA user_version=7", "UPDATE keyslot SET body=CAST(x'02' || substr(body,2) AS BLOB)"] {
+        let (_home, done, fresh, _target) = restore_with_newest(sql);
+        assert!(matches!(done.err(), Some(VaultError::Newer(_))), "{sql}");
+        assert_eq!(tree(fresh.dir.path()).into_keys().collect::<Vec<_>>(), ["harvest.lock"]);
+    }
+}
+
+#[test]
+fn a_backup_whose_records_are_of_a_newer_version_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::acquire(dir.path()).unwrap();
+    let pending = vault.begin().unwrap();
+    let words = pending.words().join(" ");
+    let opened = vault.finish(&pending, &words, false, &Memory::default()).unwrap();
+    let (mut records, docs) = (opened.records, opened.docs);
+    let node = |iri: &str| NamedNode::new(iri).unwrap();
+    let version = Quad::new(
+        node("https://github.com/TTTSNB/harvest/id/records"),
+        node("https://github.com/TTTSNB/harvest/ns#modelVersion"),
+        lit::int(99),
+        GraphName::from(node("https://github.com/TTTSNB/harvest/id/g/shared")),
+    );
+    records.commit(&Change { add: vec![version], ..Default::default() }).unwrap();
+    struct Still<'a>(&'a Records);
+    impl Live for Still<'_> {
+        fn head_at(&self, n: i64) -> Option<[u8; 32]> { self.0.head_at(n) }
+        fn documents(&self) -> Vec<[u8; 32]> { Vec::new() }
+        fn mend_slot(&self, _: SlotRow) -> bool { false }
+    }
+    let target = place();
+    Backup::at(target.path(), &id_of(dir.path())).make(&dir.path().join(DB), &docs, &Still(&records), "", T0, &|| true).unwrap();
+    assert_eq!(Fresh::new().restore(&find(target.path()), &words).err(), Some(VaultError::Newer(99)));
+}
+
+// ---- the committed backup ----
+
+/// The words of the known answer in `W0-shell` section 8.
+const FIXTURE_WORDS: &str = "abandon amount liar amount expire adjust cage coach";
+fn fixtures() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/backup-1") }
+
+fn summary(opened: &Opened) -> String {
+    let model_export = export_of(opened);
+    let mut lines = vec![format!("graph {}", hex(&hash(model_export.as_bytes())))];
+    let mut documents: Vec<String> = model_export
+        .lines()
+        .filter(|l| l.contains("ns#Document>"))
+        .filter_map(|l| DocumentId::parse(l.strip_prefix('<')?.split_once('>')?.0))
+        .map(|id| {
+            let sealed = opened.docs.get(&id.sha256()).expect("the document opens");
+            format!("document {}", hex(&hash(&sealed.bytes)))
+        })
+        .collect();
+    documents.sort();
+    lines.extend(documents);
+    lines.join("\n") + "\n"
+}
+fn hex(bytes: &[u8]) -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() }
+
+/// B12: no later version may change what is committed; a new form gets `backup-2` beside it.
+#[test]
+fn b12_the_committed_backup_still_opens() {
+    let found = find(&fixtures());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].sheet, "1111-1111");
+    let (_fresh, done) = restored(&found, FIXTURE_WORDS);
+    assert!(done.missing == 0 && !done.fault);
+    let expected = std::fs::read_to_string(fixtures().join("expected.txt")).expect("the hashes");
+    assert_eq!(summary(&done.opened), expected);
+    assert_eq!(expected.lines().count(), 4);
+}
+
+// ---- run by name in CI: across systems, and the first steps on Windows ----
+
+fn from_env(name: &str) -> PathBuf { PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("set {name}"))) }
+
+/// A backup of invented data, with the words and hashes beside it, for the other system to open.
+#[test]
+#[ignore = "run by CI"]
+fn ci_make_a_backup() {
+    let out = from_env("HARVEST_BACKUP_OUT");
+    std::fs::create_dir_all(&out).unwrap();
+    let home = Home::new();
+    for n in 0..6 { home.statement(n); }
+    home.answer_first(3);
+    for n in 0..3 { home.image(n); }
+    home.good(&out, T0);
+    let (_fresh, done) = restored(&find(&out), &home.words);
+    std::fs::write(out.join("words.txt"), &home.words).unwrap();
+    std::fs::write(out.join("expected.txt"), summary(&done.opened)).unwrap();
+}
+
+/// Also run on a write-protected disk: `find` and restore need no right to write there.
+#[test]
+#[ignore = "run by CI"]
+fn ci_restore_a_backup() {
+    let from = from_env("HARVEST_BACKUP_IN");
+    if std::env::var_os("HARVEST_PROTECTED").is_some() {
+        assert!(std::fs::write(from.join("probe"), b"x").is_err(), "the disk is not protected");
+    }
+    let words = std::fs::read_to_string(from.join("words.txt")).expect("the words");
+    let before = tree(&from);
+    let (_fresh, done) = restored(&find(&from), &words);
+    assert!(done.missing == 0 && !done.fault);
+    assert_eq!(summary(&done.opened), std::fs::read_to_string(from.join("expected.txt")).expect("the hashes"));
+    assert!(tree(&from) == before);
+}
+
+fn memory_mb() -> Option<u64> {
+    let id = std::process::id();
+    let (program, args, unit) = if cfg!(windows) {
+        ("powershell", vec!["-NoProfile".to_owned(), "-Command".to_owned(), format!("(Get-Process -Id {id}).PeakWorkingSet64")], 1 << 20)
+    } else {
+        ("ps", vec!["-o".to_owned(), "rss=".to_owned(), "-p".to_owned(), id.to_string()], 1 << 10)
+    };
+    let out = std::process::Command::new(program).args(args).output().ok()?;
+    String::from_utf8(out.stdout).ok()?.trim().parse::<u64>().ok().map(|n| n / unit)
+}
+
+/// One backup at the S1 size while commits go on: time, memory, longest wait of a commit.
+#[test]
+#[ignore = "a measurement, run by hand in CI with --release"]
+fn windows_a_backup_cycle_at_s1_size() {
+    use oxigraph::model::Literal;
+    use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::acquire(dir.path()).unwrap();
+    let pending = vault.begin().unwrap();
+    let words = pending.words().join(" ");
+    let opened = vault.finish(&pending, &words, false, &Memory::default()).unwrap();
+    let (mut records, docs) = (opened.records, opened.docs);
+    let change = |row: u32| Change {
+        add: (0..70u32).map(|n| {
+            // Hashes do not compress, as ids and figures hardly do.
+            let part = |what: u64| hex(&hash(&(u64::from(row) * 70 + u64::from(n) + (what << 32)).to_be_bytes()));
+            let subject = NamedNode::new(format!("https://example.org/{}", part(0))).unwrap();
+            Quad::new(subject, NamedNode::new("https://example.org/says").unwrap(), Literal::from(part(1)), GraphName::DefaultGraph)
+        }).collect(),
+        ..Default::default()
+    };
+    for row in 0..7_143 { records.commit(&change(row)).unwrap(); }
+    struct Shared<'a>(&'a Mutex<Records>);
+    impl Live for Shared<'_> {
+        fn head_at(&self, n: i64) -> Option<[u8; 32]> { self.0.lock().unwrap().head_at(n) }
+        fn documents(&self) -> Vec<[u8; 32]> { Vec::new() }
+        fn mend_slot(&self, _: SlotRow) -> bool { false }
+    }
+    let records = Mutex::new(records);
+    let id = id_of(dir.path());
+    let target = place();
+    let done = AtomicBool::new(false);
+    let size = std::fs::metadata(dir.path().join(DB)).unwrap().len();
+    let (taken, commits, longest) = std::thread::scope(|scope| {
+        let committer = scope.spawn(|| {
+            let (mut commits, mut longest) = (0u32, std::time::Duration::ZERO);
+            while !done.load(Ordering::Relaxed) {
+                let start = Instant::now();
+                records.lock().unwrap().commit(&change(10_000 + commits)).unwrap();
+                longest = longest.max(start.elapsed());
+                commits += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            (commits, longest)
+        });
+        let start = Instant::now();
+        let good = Backup::at(target.path(), &id).make(&dir.path().join(DB), &docs, &Shared(&records), "", T0, &|| true);
+        let taken = start.elapsed();
+        done.store(true, Ordering::Relaxed);
+        let (commits, longest) = committer.join().unwrap();
+        good.expect("a good backup");
+        (taken, commits, longest)
+    });
+    println!("S1 backup: records {} MB, {taken:?}, {commits} commits beside it, longest {longest:?}, memory {:?} MB", size >> 20, memory_mb());
+}
+
+/// A backup to a FAT32 or exFAT disk, with 10,000 sealed files; set-up there without hard links.
+#[test]
+#[ignore = "run by hand in CI on a virtual disk"]
+fn windows_a_disk_without_hard_links() {
+    let disk = from_env("HARVEST_DISK");
+    let probe = disk.join("probe");
+    std::fs::write(&probe, b"x").unwrap();
+    assert!(std::fs::hard_link(&probe, disk.join("probe 2")).is_err(), "this disk has hard links");
+    std::fs::remove_file(&probe).unwrap();
+    let records = disk.join("records");
+    std::fs::create_dir(&records).unwrap();
+    let vault = Vault::acquire(&records).unwrap();
+    let pending = vault.begin().unwrap();
+    vault.finish(&pending, &pending.words().join(" "), false, &Memory::default()).expect("set up without hard links");
+    let home = Home::new();
+    for n in 0..10_000 { home.image(n); }
+    let start = std::time::Instant::now();
+    let good = home.good(&disk, T0);
+    assert_eq!((good.copied, good.missing), (10_000, 0));
+    println!("10,000 documents written in {:?}", start.elapsed());
+    let again = home.good(&disk, T0 + 1);
+    assert_eq!((again.copied, again.missing), (0, 0));
+}

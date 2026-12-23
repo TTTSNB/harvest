@@ -1,4 +1,6 @@
 fixtures/synthetic/** -text
+# A backup is opened byte for byte.
+fixtures/backup-1/** -text
 crates/core/src/bip39-english.txt -text
 # The tests compare these byte for byte.
 app/src/contract/*.json -text

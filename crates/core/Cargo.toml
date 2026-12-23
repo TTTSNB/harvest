@@ -13,7 +13,7 @@ getrandom = "0.3"
 oxigraph = { version = "=0.5.14", default-features = false }
 pdfium-render = { version = "=0.9.8", default-features = false, features = ["pdfium_8179", "thread_safe"] }
 regex = "1"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 shacl-rust = "=0.2.12"
 sha2 = "0.10"
 thiserror = "2"
@@ -24,5 +24,3 @@ zstd = { version = "=0.13.3", default-features = false }
 [dev-dependencies]
 tempfile = "3"
 harvest-synth = { path = "../synth" }
-# Tests take an online backup, as a later backup feature will.
-rusqlite = { version = "0.37", features = ["bundled", "backup"] }

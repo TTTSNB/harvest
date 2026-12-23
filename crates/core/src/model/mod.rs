@@ -3,6 +3,7 @@ mod answer;
 mod build;
 pub mod check;
 mod facts;
+mod files;
 mod guard;
 pub mod ids;
 mod intake;
@@ -18,6 +19,7 @@ pub mod vocab;
 mod work;
 
 pub use build::*;
+pub use files::*;
 pub use query::{Current, Fact, Held, QueryError, Row, Slot, Source, State};
 
 use crate::{graph::{Change, CommitError, Records}, journal, read};
