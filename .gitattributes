@@ -1,3 +1,4 @@
+fixtures/synthetic/** -text
 crates/core/src/bip39-english.txt -text
 # The tests compare these byte for byte.
 app/src/contract/*.json -text

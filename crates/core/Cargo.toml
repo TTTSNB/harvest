@@ -19,5 +19,6 @@ zeroize = "1"
 
 [dev-dependencies]
 tempfile = "3"
+harvest-synth = { path = "../synth" }
 # Tests take an online backup, as a later backup feature will.
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }

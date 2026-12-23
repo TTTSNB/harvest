@@ -34,6 +34,6 @@ jobs:
           key: ${{ matrix.os }}-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/core/pdfium.lock') }}
       - run: ${{ matrix.python }} tools/fetch_pdfium.py
       - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
-      - run: cargo clippy --locked -p harvest-core --all-targets -- -D warnings
-      - run: cargo test --locked -p harvest-core
-      - run: cargo llvm-cov --locked -p harvest-core --ignore-filename-regex 'core.src.(graph|journal|money)\.rs' --fail-under-lines 95 --fail-under-file-lines 95
+      - run: cargo clippy --locked -p harvest-core -p harvest-synth -p harvest-cli --all-targets -- -D warnings
+      - run: cargo test --locked -p harvest-core -p harvest-synth -p harvest-cli
+      - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli --ignore-filename-regex 'core.src.(graph|journal|money)\.rs|crates.synth.' --fail-under-lines 95 --fail-under-file-lines 95

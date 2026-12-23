@@ -1,0 +1,354 @@
+//! The checks a draft must pass. The only maker of a [`Reading`].
+//!
+//! No absolute values, no tolerance, no rounding, and no second try with looser rules.
+use super::{Date, Draft, Kind, Label, Line, Proof, Reading, Refusal, Rules};
+use crate::money::Money;
+
+/// How long before the period a purchase may have been made.
+const MADE_BEFORE: i64 = 60;
+/// The length of a period whose opening date is not printed.
+const PERIOD: i64 = 45;
+
+/// # Errors
+/// The first check that fails, in the order of section 4 of the reader's specification.
+pub fn prove(layout: &'static str, rules: &Rules, draft: Draft) -> Result<Reading, Refusal> {
+    let mut required = rules.required.to_vec();
+    required.sort_unstable();
+    if let Some(label) = required.into_iter().find(|label| !present(&draft, *label)) {
+        return Err(Refusal::MissingLabel(label));
+    }
+    let period = match rules.proof {
+        Proof::Balanced => card_period(&draft)?,
+        Proof::TotalOnly => report_period(&draft)?,
+    };
+    match rules.proof {
+        Proof::Balanced => balances(rules, &draft)?,
+        Proof::TotalOnly => {
+            let total = draft.report_total.as_ref().ok_or(Refusal::MissingLabel(Label::ReportTotal))?;
+            if sum(draft.lines.iter().map(|l| l.amount.value))? != total.value {
+                return Err(Refusal::Total);
+            }
+        }
+    }
+    Ok(Reading { layout, proof: rules.proof, period, draft })
+}
+
+fn present(draft: &Draft, label: Label) -> bool {
+    match label {
+        Label::PreviousBalance => draft.previous.is_some(),
+        Label::NewBalance => draft.new.is_some(),
+        Label::Opening => draft.opening.is_some(),
+        Label::Closing => draft.closing.is_some(),
+        Label::Account => draft.account.is_some(),
+        Label::Total(kind) => draft.totals.iter().any(|t| t.0 == kind),
+        Label::ReportTotal => draft.report_total.is_some(),
+    }
+}
+
+/// Every date of every line lies where it may.
+fn check_dates(lines: &[Line], made: (i64, i64), posted: (i64, i64)) -> Result<(), Refusal> {
+    for line in lines {
+        for (date, (first, last)) in [(&line.made, made), (&line.posted, posted)] {
+            if let Some(date) = date {
+                if !(first..=last).contains(&date.value.number()) {
+                    return Err(Refusal::DateOutsidePeriod(date.region));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn card_period(draft: &Draft) -> Result<[Date; 2], Refusal> {
+    let closing = draft.closing.as_ref().ok_or(Refusal::MissingLabel(Label::Closing))?.value;
+    let opening = match &draft.opening {
+        Some(opening) => opening.value,
+        None => Date::from_number(closing.number() - PERIOD),
+    };
+    let (first, last) = (opening.number(), closing.number());
+    check_dates(&draft.lines, (first - MADE_BEFORE, last), (first, last))?;
+    Ok([opening, closing])
+}
+
+/// The printed range, or the calendar year of the first line.
+fn report_period(draft: &Draft) -> Result<[Date; 2], Refusal> {
+    let range = match (&draft.opening, &draft.closing) {
+        (Some(opening), Some(closing)) => [opening.value, closing.value],
+        _ => {
+            let first = draft.lines.first().and_then(|l| l.made.as_ref().or(l.posted.as_ref()));
+            let year = first.ok_or(Refusal::MissingLabel(Label::Closing))?.value.year;
+            [Date { year, month: 1, day: 1 }, Date { year, month: 12, day: 31 }]
+        }
+    };
+    // A charge made in one year and posted in the next is in the report of either year.
+    let (first, last) = (range[0].number(), range[1].number());
+    check_dates(&draft.lines, (first - MADE_BEFORE, last), (first, last + MADE_BEFORE))?;
+    let inside = |d: &Option<crate::rows::Traced<Date>>| d.as_ref().is_some_and(|d| (first..=last).contains(&d.value.number()));
+    if let Some(line) = draft.lines.iter().find(|l| !inside(&l.made) && !inside(&l.posted)) {
+        return Err(Refusal::DateOutsidePeriod(line.amount.region));
+    }
+    Ok(range)
+}
+
+fn sum(amounts: impl IntoIterator<Item = Money>) -> Result<Money, Refusal> {
+    amounts.into_iter().try_fold(Money::ZERO, Money::checked_add).ok_or(Refusal::Overflow)
+}
+
+/// Each section reproduces its printed total, and the balance equation holds both ways.
+fn balances(rules: &Rules, draft: &Draft) -> Result<(), Refusal> {
+    let mut kinds: Vec<Kind> = draft.lines.iter().map(|l| l.kind).chain(draft.totals.iter().map(|t| t.0)).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    let mut totals = Vec::new();
+    for kind in kinds {
+        let lines = sum(draft.lines.iter().filter(|l| l.kind == kind).map(|l| l.amount.value))?;
+        // A kind without a total has lines, or it would not be in the list.
+        let (_, printed) =
+            draft.totals.iter().find(|t| t.0 == kind).ok_or(Refusal::MissingLabel(Label::Total(kind)))?;
+        let payments = matches!(kind, Kind::Payment | Kind::Credit | Kind::PaymentOrCredit);
+        let total = if payments && !rules.signed_totals {
+            Money::from_cents(printed.value.cents().checked_neg().ok_or(Refusal::Overflow)?)
+        } else {
+            printed.value
+        };
+        if lines != total {
+            return Err(Refusal::SectionTotal(kind));
+        }
+        totals.push(total);
+    }
+    let previous = draft.previous.as_ref().ok_or(Refusal::MissingLabel(Label::PreviousBalance))?.value;
+    let new = draft.new.as_ref().ok_or(Refusal::MissingLabel(Label::NewBalance))?.value;
+    let lines = draft.lines.iter().map(|l| l.amount.value);
+    if sum([previous].into_iter().chain(totals))? != new || sum([previous].into_iter().chain(lines))? != new {
+        return Err(Refusal::Balance);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        money::Money,
+        read::{Date, Kind, Label, Line, Proof},
+        rows::{Region, Traced},
+    };
+
+    fn traced<T>(value: T) -> Traced<T> {
+        Traced { value, text: String::new(), region: Region::default() }
+    }
+
+    fn money(cents: i64) -> Traced<Money> {
+        traced(Money::from_cents(cents))
+    }
+
+    fn date(month: u8, day: u8) -> Traced<Date> {
+        traced(Date { year: 2025, month, day })
+    }
+
+    fn line(kind: Kind, cents: i64) -> Line {
+        Line {
+            kind,
+            made: Some(date(6, 1)),
+            posted: Some(date(6, 2)),
+            description: vec![],
+            amount: money(cents),
+            reference: None,
+            merchant_code: None,
+            card: None,
+        }
+    }
+
+    const REQUIRED: &[Label] = &[
+        Label::PreviousBalance,
+        Label::NewBalance,
+        Label::Closing,
+        Label::Account,
+        Label::Total(Kind::Purchase),
+        Label::Total(Kind::Payment),
+    ];
+
+    fn rules(signed_totals: bool) -> Rules {
+        Rules { proof: Proof::Balanced, required: REQUIRED, signed_totals }
+    }
+
+    /// Previous 100.00, one purchase of 30.00 and one payment of 20.00.
+    fn draft(signed: bool) -> Draft {
+        Draft {
+            lines: vec![line(Kind::Purchase, 3_000), line(Kind::Payment, -2_000)],
+            totals: vec![
+                (Kind::Purchase, money(3_000)),
+                (Kind::Payment, money(if signed { -2_000 } else { 2_000 })),
+            ],
+            previous: Some(money(10_000)),
+            new: Some(money(11_000)),
+            closing: Some(date(6, 20)),
+            account: Some(traced("1234".to_owned())),
+            ..Draft::default()
+        }
+    }
+
+    fn refusal(rules: &Rules, draft: Draft) -> Option<Refusal> {
+        prove("invented", rules, draft).err()
+    }
+
+    #[test]
+    fn a_draft_that_adds_up_is_a_reading() {
+        for signed in [true, false] {
+            let reading = prove("invented", &rules(signed), draft(signed)).expect("it adds up");
+            assert_eq!((reading.layout(), reading.proof(), reading.lines().len()), ("invented", Proof::Balanced, 2));
+            assert_eq!(reading.period(), [Date { year: 2025, month: 5, day: 6 }, date(6, 20).value]);
+        }
+    }
+
+    #[test]
+    fn lost_minus_is_refused() {
+        for signed in [true, false] {
+            let mut lost = draft(signed);
+            lost.lines[1].amount = money(2_000);
+            assert_eq!(refusal(&rules(signed), lost), Some(Refusal::SectionTotal(Kind::Payment)));
+        }
+        // Lost on the line and on its total alike: only the balance can tell.
+        let mut both = draft(true);
+        both.lines[1].amount = money(2_000);
+        both.totals[1].1 = money(2_000);
+        assert_eq!(refusal(&rules(true), both), Some(Refusal::Balance));
+        // The totals agree with the balance but the lines do not.
+        let mut lines = draft(true);
+        lines.totals[0].1 = money(2_999);
+        lines.lines[0].amount = money(2_999);
+        assert_eq!(refusal(&rules(true), lines), Some(Refusal::Balance));
+    }
+
+    #[test]
+    fn swapped_kinds_are_refused() {
+        let required: &[Label] = &[Label::Total(Kind::Payment), Label::Total(Kind::Credit)];
+        for signed in [true, false] {
+            let sign = if signed { 1 } else { -1 };
+            let mut swapped = draft(signed);
+            swapped.lines = vec![line(Kind::Credit, -2_000), line(Kind::Credit, -500)];
+            swapped.totals = vec![(Kind::Payment, money(-2_000 * sign)), (Kind::Credit, money(-500 * sign))];
+            swapped.new = Some(money(7_500));
+            let rules = Rules { proof: Proof::Balanced, required, signed_totals: signed };
+            assert_eq!(refusal(&rules, swapped), Some(Refusal::SectionTotal(Kind::Payment)));
+        }
+    }
+
+    #[test]
+    fn unsigned_totals_are_flipped() {
+        // Printed without a sign, but the layout says totals carry one: refused, never made absolute.
+        assert_eq!(refusal(&rules(true), draft(false)), Some(Refusal::SectionTotal(Kind::Payment)));
+        assert_eq!(refusal(&rules(false), draft(true)), Some(Refusal::SectionTotal(Kind::Payment)));
+    }
+
+    #[test]
+    fn combined_total_is_one_kind() {
+        for signed in [true, false] {
+            let mut combined = draft(signed);
+            combined.lines =
+                vec![line(Kind::Purchase, 3_000), line(Kind::PaymentOrCredit, -1_500), line(Kind::PaymentOrCredit, -500)];
+            combined.totals[1] = (Kind::PaymentOrCredit, money(if signed { -2_000 } else { 2_000 }));
+            let required: &[Label] = &[Label::Total(Kind::PaymentOrCredit)];
+            let rules = Rules { proof: Proof::Balanced, required, signed_totals: signed };
+            assert_eq!(refusal(&rules, combined), None);
+        }
+    }
+
+    #[test]
+    fn required_total_is_missed_without_lines() {
+        let mut empty = draft(true);
+        empty.lines.clear();
+        empty.totals.clear();
+        empty.new = empty.previous.clone();
+        assert_eq!(refusal(&rules(true), empty), Some(Refusal::MissingLabel(Label::Total(Kind::Purchase))));
+        // A kind with lines but no total, where none is required.
+        let mut untotalled = draft(true);
+        untotalled.lines.push(line(Kind::Fee, 100));
+        assert_eq!(refusal(&rules(true), untotalled), Some(Refusal::MissingLabel(Label::Total(Kind::Fee))));
+        // Labels are asked for in the order they are declared.
+        assert_eq!(refusal(&rules(true), Draft::default()), Some(Refusal::MissingLabel(Label::PreviousBalance)));
+        type Removal = (fn(&mut Draft), Label);
+        let removals: [Removal; 3] = [
+            (|d| d.new = None, Label::NewBalance),
+            (|d| d.closing = None, Label::Closing),
+            (|d| d.account = None, Label::Account),
+        ];
+        for (remove, label) in removals {
+            let mut short = draft(true);
+            remove(&mut short);
+            assert_eq!(refusal(&rules(true), short), Some(Refusal::MissingLabel(label)));
+        }
+        let asked: &[Label] = &[Label::ReportTotal, Label::Opening];
+        let rules = Rules { proof: Proof::Balanced, required: asked, signed_totals: true };
+        assert_eq!(refusal(&rules, draft(true)), Some(Refusal::MissingLabel(Label::Opening)));
+    }
+
+    #[test]
+    fn sums_that_overflow_are_refused() {
+        let mut huge = draft(true);
+        huge.lines = vec![line(Kind::Purchase, i64::MAX), line(Kind::Purchase, 1), line(Kind::Payment, -2_000)];
+        assert_eq!(refusal(&rules(true), huge), Some(Refusal::Overflow));
+        let mut balance = draft(true);
+        balance.previous = Some(money(i64::MAX));
+        assert_eq!(refusal(&rules(true), balance), Some(Refusal::Overflow));
+        let mut flipped = draft(false);
+        flipped.totals[1].1 = money(i64::MIN);
+        assert_eq!(refusal(&rules(false), flipped), Some(Refusal::Overflow));
+    }
+
+    #[test]
+    fn dates_are_checked_against_the_period() {
+        let mut posted = draft(true);
+        posted.lines[0].posted = Some(date(6, 21));
+        assert!(matches!(refusal(&rules(true), posted), Some(Refusal::DateOutsidePeriod(_))));
+        let mut made = draft(true);
+        made.lines[0].made = Some(date(3, 6));
+        assert!(matches!(refusal(&rules(true), made), Some(Refusal::DateOutsidePeriod(_))));
+        // 60 days before the period starts is the earliest a purchase may have been made.
+        let mut early = draft(true);
+        early.lines[0].made = Some(date(3, 7));
+        assert_eq!(refusal(&rules(true), early), None);
+    }
+
+    #[test]
+    fn a_report_adds_up_to_its_one_total() {
+        let rules = Rules { proof: Proof::TotalOnly, required: &[Label::ReportTotal], signed_totals: true };
+        let report = |total: i64| Draft {
+            lines: vec![line(Kind::Purchase, 3_000), line(Kind::PaymentOrCredit, -1_000)],
+            report_total: Some(money(total)),
+            ..Draft::default()
+        };
+        let reading = prove("invented", &rules, report(2_000)).expect("it adds up");
+        assert_eq!(reading.period(), [Date { year: 2025, month: 1, day: 1 }, date(12, 31).value]);
+        assert_eq!(refusal(&rules, report(2_001)), Some(Refusal::Total));
+        assert_eq!(refusal(&rules, Draft::default()), Some(Refusal::MissingLabel(Label::ReportTotal)));
+        let nothing = Draft { report_total: Some(money(0)), ..Draft::default() };
+        assert_eq!(refusal(&rules, nothing), Some(Refusal::MissingLabel(Label::Closing)));
+        // The second line's dates, the first giving the year. `None` is a reading.
+        let dated = |made: (i32, u8, u8), posted: (i32, u8, u8)| {
+            let at = |(year, month, day)| Some(traced(Date { year, month, day }));
+            let mut wide = report(2_000);
+            (wide.lines[1].made, wide.lines[1].posted) = (at(made), at(posted));
+            refusal(&rules, wide)
+        };
+        let outside = |got| matches!(got, Some(Refusal::DateOutsidePeriod(_)));
+        // Posted up to 60 days after the year, or made up to 60 days before it.
+        assert_eq!(dated((2025, 12, 31), (2026, 3, 1)), None);
+        assert!(outside(dated((2025, 12, 31), (2026, 3, 2))));
+        assert_eq!(dated((2024, 11, 2), (2025, 1, 1)), None);
+        assert!(outside(dated((2024, 11, 1), (2025, 1, 1))));
+        // One of the two must lie in the year, and a date made never after it.
+        assert!(outside(dated((2024, 12, 20), (2026, 1, 10))));
+        assert!(outside(dated((2026, 1, 1), (2025, 12, 31))));
+        assert!(outside(dated((2024, 12, 20), (2024, 12, 31))));
+        let mut ranged = report(2_000);
+        // A range given by the draft: posted inside it is enough, neither date inside it is not.
+        (ranged.opening, ranged.closing) = (Some(date(6, 2)), Some(date(6, 30)));
+        assert_eq!(refusal(&rules, ranged.clone()), None);
+        ranged.opening = Some(date(6, 3));
+        assert!(matches!(refusal(&rules, ranged), Some(Refusal::DateOutsidePeriod(_))));
+        let mut huge = report(2_000);
+        huge.lines = vec![line(Kind::Purchase, i64::MAX), line(Kind::Purchase, 1)];
+        assert_eq!(refusal(&rules, huge), Some(Refusal::Overflow));
+    }
+}
