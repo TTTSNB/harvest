@@ -121,6 +121,11 @@ pub struct Queued {
     pub read_by: Option<u32>,
 }
 
+/// The number of a replaced card changes, and he knows the one in his hand.
+fn newest_ending(papers: &[facts::Paper]) -> Option<String> {
+    papers.iter().filter(|p| p.ending.is_some()).max_by_key(|p| p.to).and_then(|p| p.ending.clone())
+}
+
 /// Keeps a file that is not in force out: "Leave it out". An undo brings the question back.
 ///
 /// # Errors
@@ -196,7 +201,7 @@ impl Model {
         let newest = own.iter().max_by_key(|p| p.to)?;
         Some(AccountPapers {
             kind: newest.layout.clone(),
-            ending: own.iter().find_map(|p| p.ending.clone()),
+            ending: newest_ending(&own),
             from: own.iter().map(|p| p.from).min()?,
             to: newest.to,
         })
@@ -220,10 +225,10 @@ impl Model {
         None
     }
 
-    /// The ending a statement in force prints for this account.
+    /// The ending that the newest paper in force prints for this account.
     pub fn account_ending(&self, account: &ids::AccountId) -> Option<String> {
         let node = account.node();
         let papers = facts::papers(view::View(self.records.store(), None)).ok()?;
-        papers.into_iter().find(|p| p.account == node && p.ending.is_some()).and_then(|p| p.ending)
+        newest_ending(&papers.into_iter().filter(|p| p.account == node).collect::<Vec<_>>())
     }
 }
