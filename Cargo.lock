@@ -1620,10 +1620,12 @@ version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
  "harvest-core",
+ "harvest-synth",
  "keyring-core",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",

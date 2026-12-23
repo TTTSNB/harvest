@@ -7,7 +7,7 @@ use harvest_core::graph::{Change, Records};
 use harvest_core::journal::{DataKey, SlotRow};
 use harvest_core::model::{check, ids::DocumentId, lit, Account, CategoryKind, Context, Decision, Filing, Intake, Model, Use, Answer, File};
 use harvest_core::slot::StoreId;
-use harvest_core::vault::{Opened, Passed, Restored, SecretStore, Start, StoreError, Vault, VaultError};
+use harvest_core::vault::{Opened, Passed, Restored, SecretStore, Start, StoreError, Side, Vault, VaultError};
 use oxigraph::model::{GraphName, NamedNode, Quad};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -855,6 +855,53 @@ fn records_that_have_gone_different_ways_are_left_for_him_to_choose() {
     assert!(store.0.borrow().is_empty());
     let without_shm = |t: BTreeMap<String, (Vec<u8>, SystemTime)>| t.into_iter().filter(|(n, _)| !n.ends_with("-shm") && !n.ends_with("-wal")).collect::<BTreeMap<_, _>>();
     assert!(without_shm(tree(dir.path())) == without_shm(before));
+}
+
+/// The two histories of the test above: the words, the backup and the folder that has gone its way.
+fn parted() -> (tempfile::TempDir, Vault, String, tempfile::TempDir) {
+    let (home, target, old) = behind_the_backup();
+    let Home { dir, vault, model, words, docs, id, .. } = home;
+    drop((model, docs));
+    put_back(dir.path(), &old);
+    let store = Memory::default();
+    let opened = vault.recover(&words, &store).expect("opens");
+    let other = Home { dir, vault, store, words, id, model: RefCell::new(Model::open(opened.records).unwrap()), docs: opened.docs, mint: RefCell::new(Counted(1 << 40)) };
+    other.category("another way");
+    let Home { dir, vault, model, words, docs, .. } = other;
+    drop((model, docs));
+    (dir, vault, words, target)
+}
+fn without_logs(t: BTreeMap<String, (Vec<u8>, SystemTime)>) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
+    t.into_iter().filter(|(n, _)| !n.ends_with("-shm") && !n.ends_with("-wal")).collect()
+}
+
+#[test]
+fn keeping_what_is_here_changes_nothing() {
+    let (dir, vault, words, target) = parted();
+    let before = without_logs(tree(dir.path()));
+    let store = Memory::default();
+    let done = vault.restore_parted(Side::Here, &find(target.path()), &words, &store, &|_, _| true);
+    assert!(matches!(done, Ok(None)));
+    assert!(store.0.borrow().is_empty());
+    assert!(without_logs(tree(dir.path())) == before);
+}
+
+#[test]
+fn using_the_backup_sets_the_records_here_aside_and_deletes_nothing() {
+    let (dir, vault, words, target) = parted();
+    let live = std::fs::read(dir.path().join(DB)).unwrap();
+    let backup = tree(target.path());
+    let store = Memory::default();
+    let found = find(target.path());
+    let done = vault.restore_parted(Side::Backup, &found, &words, &store, &|_, _| true);
+    let done = done.map(|d| d.expect("restored")).map_err(|e| e.to_string());
+    assert_eq!(done.as_ref().err(), None);
+    let done = done.expect("restores");
+    assert!(!done.kept_live);
+    assert_eq!(done.used.as_ref(), Some(&found[0]));
+    assert_eq!(done.opened.records.len(), 3);
+    assert!(std::fs::read(dir.path().join("records.harvest set aside 1")).unwrap() == live);
+    assert!(tree(target.path()) == backup);
 }
 
 /// Review P3: the same file put by four threads at once.

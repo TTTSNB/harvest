@@ -1,0 +1,257 @@
+//! The reader: one stored document at a time, through `Pages` and `read()`. Nothing else here
+//! opens a PDF. A file that crashes or holds the reader is set aside: a started-mark is kept
+//! while a read is in hand, and a document started twice without an outcome is not started again.
+use super::{locked, write, Code, Failure, Shared};
+use harvest_core::{
+    docs::{DocError, Small},
+    kind,
+    model::{self, BuildError, Model, Refused, State},
+    pdf::{Engine, Page, PdfError},
+    read::{self, Reading},
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::{HashSet, VecDeque}, panic::{catch_unwind, AssertUnwindSafe}, sync::atomic::Ordering};
+
+/// A read that lasts longer counts as both starts.
+pub const LONGEST: i64 = 60;
+/// The refusals that ask him something; each is tried again once something has changed.
+pub const QUESTIONS: [&str; 5] = ["which-account", "may-repeat", "report-disagrees", "replaces-statement", "overlaps-statement"];
+
+pub trait Pages {
+    fn pages(&self, pdf: &[u8]) -> Result<Vec<Page>, PdfError>;
+}
+impl Pages for Engine {
+    fn pages(&self, pdf: &[u8]) -> Result<Vec<Page>, PdfError> { Engine::pages(self, pdf) }
+}
+
+/// What reads a kind of file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum With { Pdf }
+/// The one place that says which reader takes a stored file; a new reader is added here.
+pub fn reader_for(media_type: &str) -> Option<With> {
+    (media_type == "application/pdf").then_some(With::Pdf)
+}
+
+/// The read in hand.
+pub struct InHand {
+    document: [u8; 32],
+    version: u32,
+    since: i64,
+    stuck: bool,
+}
+#[derive(Serialize, Deserialize)]
+struct Mark {
+    document: [u8; 32],
+    version: u32,
+    starts: u8,
+}
+
+/// The queue is not stored: it is worked out from the records when it runs out.
+pub struct Reader {
+    /// The version whose readings count as done.
+    pub version: u32,
+    queue: VecDeque<[u8; 32]>,
+    /// Documents there is nothing more to do with until the next start.
+    passed: HashSet<[u8; 32]>,
+}
+impl Default for Reader {
+    fn default() -> Self { Reader { version: read::VERSION, queue: VecDeque::new(), passed: HashSet::new() } }
+}
+impl Reader {
+    /// One that counts readings by this version as done.
+    pub fn of(version: u32) -> Reader { Reader { version, ..Reader::default() } }
+}
+
+fn mark(shared: &Shared) -> Option<Mark> {
+    // A mark that cannot be made out counts no start.
+    serde_json::from_slice(&shared.docs.kept(Small::Reading).ok()??).ok()?
+}
+fn set_mark(shared: &Shared, mark: Option<&Mark>) -> Result<(), DocError> {
+    shared.docs.keep(Small::Reading, &serde_json::to_vec(&mark).map_err(|_| DocError::Io)?)
+}
+
+/// What still needs reading, oldest first.
+fn unread(m: &Model, version: u32) -> Vec<[u8; 32]> {
+    let wanted = |d: &model::DocRow| {
+        reader_for(&d.media_type).is_some() && !matches!(d.state, State::Out(_)) && d.read_by.is_none_or(|v| v < version)
+    };
+    m.documents().iter().filter(|d| wanted(d)).map(|d| d.id.sha256()).collect()
+}
+/// The documents set aside with a question.
+fn asking(m: &Model) -> Vec<[u8; 32]> {
+    let asks = |s: &State| matches!(s, State::Refused { name, .. } if QUESTIONS.contains(&name.as_str()));
+    m.documents().iter().filter(|d| asks(&d.state)).map(|d| d.id.sha256()).collect()
+}
+
+/// The question, or the fault, that a change that could not be built stands for.
+fn refusal_of(failure: Failure) -> Result<Refused, Failure> {
+    Ok(match failure {
+        Failure::Asked(e) => match e {
+            BuildError::WhichAccount(_) => Refused::WhichAccount,
+            BuildError::MayRepeat(_) => Refused::MayRepeat,
+            BuildError::ReportDisagrees(_) => Refused::ReportDisagrees,
+            BuildError::Replaces(other) => Refused::Replaces(other),
+            // He is asked which of the two counts.
+            BuildError::Overlaps(other) | BuildError::WouldConflict(other) => Refused::Overlaps(other),
+            BuildError::Graph(_) | BuildError::Random => return Err(Failure::Broken),
+            _ => Refused::Rule("NotBuilt"),
+        },
+        Failure::Rejected(rule) => Refused::Rule(rule),
+        other => return Err(other),
+    })
+}
+
+/// How a read ended.
+enum End {
+    Reading(Box<Reading>),
+    Refused(Refused),
+}
+
+/// What the sealed file says of the document. The records keep the name they have.
+struct Stored {
+    sha256: [u8; 32],
+    name: String,
+    bytes: u64,
+    media_type: &'static str,
+}
+
+/// Files the reading, or stores why not. One commit, and no look through the other documents.
+fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Result<bool, Failure> {
+    let (commit, now) = (shared.commit, shared.now());
+    let done = shared.desk.ask(move |m| {
+        let file = model::File { sha256: stored.sha256, name: &stored.name, bytes: stored.bytes, media_type: stored.media_type, pages: count };
+        let why = match end {
+            End::Refused(why) => why,
+            End::Reading(reading) => {
+                let intake = model::Intake { file, reading: &reading, account: model::Account::ByRule, pairs: &[] };
+                match write(m, now, commit, |m, cx| model::statement_change(m, &intake, cx)) {
+                    Ok(true) => return Ok(true),
+                    Ok(false) => return Ok(false),
+                    Err(failure) => refusal_of(failure)?,
+                }
+            }
+        };
+        write(m, now, commit, |m, cx| model::refused_change(m, &file, why.clone(), cx)).map(|_| false)
+    });
+    done.unwrap_or(Err(Failure::Broken))
+}
+
+impl Reader {
+    /// The next document of the queue, filling it first if it has run out.
+    fn next(&mut self, shared: &Shared) -> Option<[u8; 32]> {
+        if self.queue.is_empty() {
+            let version = self.version;
+            let mut found = shared.desk.ask(move |m| unread(m, version))?;
+            found.retain(|d| !self.passed.contains(d) && !locked(&shared.missing).contains(d));
+            // A round without him: something has changed since the questions were asked.
+            if found.is_empty() && shared.changed.swap(false, Ordering::Relaxed) {
+                found = shared.desk.ask(|m| asking(m))?;
+                found.retain(|d| !locked(&shared.missing).contains(d));
+            }
+            self.queue = found.into();
+        }
+        self.queue.pop_front()
+    }
+
+    /// Reads the next document. `false`: there is nothing to do, or nothing can be written.
+    pub fn step(&mut self, shared: &Shared, pages: &dyn Pages) -> bool {
+        if shared.trouble().is_some() {
+            return false;
+        }
+        let Some(document) = self.next(shared) else { return false };
+        // Outside the worker: opening a document takes as long as it is large.
+        let sealed = match shared.docs.get(&document) {
+            Ok(sealed) => sealed,
+            Err(e) => {
+                // A missing one waits until it has been stored again.
+                if matches!(e, DocError::Missing | DocError::Damaged) {
+                    locked(&shared.missing).insert(document);
+                } else {
+                    self.passed.insert(document);
+                }
+                return true;
+            }
+        };
+        let bytes = sealed.bytes;
+        let stored = Stored { sha256: document, name: sealed.name, bytes: bytes.len() as u64, media_type: kind::of(&bytes).media_type };
+        let starts = mark(shared).filter(|m| m.document == document && m.version == self.version).map_or(0, |m| m.starts);
+        let (count, end) = if starts >= 2 {
+            (None, End::Refused(Refused::Stopped))
+        } else {
+            // Before the read: a crash must find it there.
+            if let Err(e) = set_mark(shared, Some(&Mark { document, version: self.version, starts: starts + 1 })) {
+                if e == DocError::Full { shared.set_trouble(Some(Code::DiskFull)); }
+                self.queue.push_front(document);
+                return false;
+            }
+            *locked(&shared.reading) = Some(InHand { document, version: self.version, since: shared.now(), stuck: false });
+            let read = catch_unwind(AssertUnwindSafe(|| {
+                pages.pages(&bytes).map(|p| (u32::try_from(p.len()).ok(), read::read(&p)))
+            }));
+            match read {
+                Err(_) => (None, End::Refused(Refused::Stopped)),
+                Ok(Err(e)) => (None, End::Refused(Refused::Pdf(e))),
+                Ok(Ok((count, Err(e)))) => (count, End::Refused(Refused::Reader(e))),
+                Ok(Ok((count, Ok(reading)))) => (count, End::Reading(Box::new(reading))),
+            }
+        };
+        let done = record(shared, stored, end, count);
+        *locked(&shared.reading) = None;
+        // There is an outcome, so the start does not count, whether it could be written or not.
+        let _ = set_mark(shared, None);
+        match done {
+            Ok(filed) => {
+                if filed { shared.changed.store(true, Ordering::Relaxed); }
+                // Nothing new to say of it: it is not taken up again in this run.
+                self.passed.insert(document);
+                true
+            }
+            Err(failure) => {
+                shared.set_trouble(Some(if failure == Failure::Full { Code::DiskFull } else { Code::Io }));
+                self.queue.push_front(document);
+                false
+            }
+        }
+    }
+}
+
+/// Whether the read in hand has lasted too long; then its mark says so.
+pub fn stuck(shared: &Shared) -> bool {
+    let mut hand = locked(&shared.reading);
+    let Some(hand) = hand.as_mut() else { return false };
+    if !hand.stuck && shared.now() - hand.since > LONGEST {
+        let _ = set_mark(shared, Some(&Mark { document: hand.document, version: hand.version, starts: 2 }));
+        hand.stuck = true;
+    }
+    hand.stuck
+}
+/// An ordinary close: the read in hand does not count, unless it is stuck.
+pub fn close(shared: &Shared) {
+    if locked(&shared.reading).as_ref().is_some_and(|h| !h.stuck) {
+        let _ = set_mark(shared, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::intake::Failure as F;
+    use harvest_core::model::ids::DocumentId;
+
+    #[test]
+    fn what_stops_a_filing_is_the_question_it_asks() {
+        let other = || DocumentId::of(&[1; 32]);
+        let asked = |e| refusal_of(F::Asked(e));
+        assert_eq!(asked(BuildError::WhichAccount(vec![])), Ok(Refused::WhichAccount));
+        assert_eq!(asked(BuildError::MayRepeat(vec![])), Ok(Refused::MayRepeat));
+        assert_eq!(asked(BuildError::ReportDisagrees(vec![])), Ok(Refused::ReportDisagrees));
+        assert_eq!(asked(BuildError::Replaces(other())), Ok(Refused::Replaces(other())));
+        assert_eq!(asked(BuildError::Overlaps(other())), Ok(Refused::Overlaps(other())));
+        assert_eq!(asked(BuildError::WouldConflict(other())), Ok(Refused::Overlaps(other())));
+        assert_eq!(asked(BuildError::TooLarge), Ok(Refused::Rule("NotBuilt")));
+        assert_eq!(asked(BuildError::Graph("x".into())), Err(F::Broken));
+        assert_eq!(asked(BuildError::Random), Err(F::Broken));
+        assert_eq!(refusal_of(F::Rejected("OneFact")), Ok(Refused::Rule("OneFact")));
+        assert_eq!(refusal_of(F::Full), Err(F::Full));
+    }
+}

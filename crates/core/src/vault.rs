@@ -84,6 +84,10 @@ pub enum Passed {
     Faulty,
 }
 
+/// What he chose when the records here and in the backup had gone different ways.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side { Backup, Here }
+
 /// What a restore did.
 pub struct Restored {
     pub opened: Opened,
@@ -521,14 +525,30 @@ impl Vault {
     /// told of each document and can stop. Nothing here is deleted and the backup is not touched.
     /// The caller has dropped any open records of this folder.
     pub fn restore(&self, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
+        self.restore_as(false, from, typed, s, step)
+    }
+    /// `give_way`: the records here are not compared, only set aside.
+    fn restore_as(&self, give_way: bool, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
         let code = RecoveryCode::parse(typed).map_err(VaultError::Code)?;
         let mut from: Vec<&Found> = from.iter().collect();
         from.sort_by(|a, b| (b.made, &b.path).cmp(&(a.made, &a.path)));
         if from.is_empty() { return Err(VaultError::NoBackup); }
         let copy = docs::new_name(&self.dir.join("restore"));
-        let done = self.restoring(&from, &code, &copy, s, step);
+        let done = self.restoring(give_way, &from, &code, &copy, s, step);
         self.discard(&copy);
         done
+    }
+
+    /// His choice after `VaultError::Parted`. `Here` changes nothing. `Backup` restores the backup
+    /// and sets the records here aside; nothing is deleted either way.
+    ///
+    /// # Errors
+    /// As `restore`; `Parted` is not among them.
+    pub fn restore_parted(&self, side: Side, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Option<Restored>, VaultError> {
+        match side {
+            Side::Here => Ok(None),
+            Side::Backup => self.restore_as(true, from, typed, s, step).map(Some),
+        }
     }
 
     /// A records file of the backup as the working copy. `false`: it cannot be read now.
@@ -659,14 +679,14 @@ impl Vault {
         Ok(Choice { loaded, passed, fault: faulty.is_some(), newer })
     }
 
-    fn restoring(&self, from: &[&Found], code: &RecoveryCode, copy: &Path, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
+    fn restoring(&self, give_way: bool, from: &[&Found], code: &RecoveryCode, copy: &Path, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
         let (id, key, body) = self.key_from(from, code, copy)?;
         // The row the words have just opened, with a fresh proof.
         let (nonce, proof) = prove_key(&key, &slot_aad(&body))?;
         let row = SlotRow { body, nonce: nonce.to_vec(), proof };
         let docs = Arc::new(self.docs(&key));
         let path = self.dir.join(DB);
-        let here = if self.has(DB)? { self.sound(&id, &key)? } else { None };
+        let here = if !give_way && self.has(DB)? { self.sound(&id, &key)? } else { None };
         let Choice { loaded, passed, fault, newer } = self.choose(from, &id, &key, copy)?;
         let passed_over: Vec<(Found, Passed)> = passed.iter().map(|(i, why)| (from[*i].clone(), *why)).collect();
 
