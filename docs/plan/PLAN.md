@@ -13,7 +13,7 @@ A Windows app for one non-technical owner of a small rental business. He drops d
 | D3 | v0.1 covers the whole checklist, personal tax forms included. |
 | D4 | Acceptance uses 2023, 2024 and 2025 together. |
 | D5 | Near-certain items are filed at once, marked, and undoable in one click. The rest goes to triage, grouped by merchant. |
-| D6 | Export: workbook in his layout, document packet with source index, and an upload of both to his Google Drive that he starts himself. |
+| D6 | Export: workbook in his layout, document packet with source index, and a copy of both in his Google Drive that he starts himself (see D15). |
 | D7 | Intake: watched inbox folder, plus drag and drop of files and folders. |
 | D8 | Public repo under TTTSNB, synthetic fixtures only. |
 | D9 | Records encrypted, opened by the Windows sign-in, encrypted backups, printed recovery code. |
@@ -22,6 +22,12 @@ A Windows app for one non-technical owner of a small rental business. He drops d
 | D12 | Oxigraph is the RDF library. |
 | D13 | Fable reviews the plan, the findings and the mockups before the maintainer sees settled designs. |
 | D14 | All years load at start. Records are labelled by tax year from day one, so one-year loading can come later. S1 target: 500,000 triples. |
+| D15 | Google Drive works through Google's own Drive app for Windows. HARVEST watches a folder of his choice in it and takes in new files by itself. It only reads there: files are never moved, renamed or deleted. Exports are saved to a second folder. HARVEST has no Google sign-in. |
+| D16 | He starts with a new Drive folder for new files. The years 2023 to 2026 are his first records. |
+| D17 | Updates: HARVEST shows when one is ready and what changed. He clicks, it makes a backup, installs and reopens. The maintainer approves and signs every release. |
+| D18 | "Report a problem" opens an email to the maintainer. He sees exactly what it holds first. No amount, name or file goes in unless he adds it. |
+| D19 | "Start over" in Settings makes a backup, asks him to type a word, then clears his answers. Stored documents stay and are read again. Files in Drive are not touched. |
+| D20 | The installer comes from one simple public download page. The getting-started email goes out when the app works from end to end; the maintainer is there for the first install. |
 
 Notes. D3: every form type is recognised, dated to a tax year and put on the checklist; its boxes are read and proposed beside the page, and a box value counts only after he confirms it. D5: a merchant files itself only after it passes G4 or he has said "always". D6: the layout is the 2024 workbook's; totals are formulas. D10: the form is chosen once in set-up, with "ask your accountant" as the default.
 
@@ -30,7 +36,7 @@ Notes. D3: every form type is recognised, dated to a tax year and put on the che
 - **Graph:** Oxigraph, in memory, for all RDF parsing, queries and RDF export.
 - **Records:** an append-only journal of RDF change sets, one sealed row per change set in a single SQLite file. SQLite supplies atomic commit, crash recovery and online backup. Each payload is compressed N-Quads under an authenticated cipher; the row number and previous row's hash are bound in, so a missing or altered row is detected. The whole journal is checked and loaded at start. Every statement sits in its tax year's named graph or a shared one, so sealed snapshots per year can be added later without changing the journal. Changes are written in the form the graph store gives back (`12.5`, not `12.50`), because removals are matched by line. The file carries format and ontology versions; a migration is an appended change set made after an automatic backup; a build that meets a newer version stops with a plain message. The store lives in the local app folder, never a synced one. One running copy at a time.
 - **Keys:** one random data key. Slot 1 is in Windows Credential Manager. Slot 2 is wrapped by the recovery code and stored in the journal and in every backup. Set-up ends only after he has saved the recovery sheet and typed part of it back.
-- **Documents:** stored unchanged and sealed. An inbox file goes to the Recycle Bin only after it is sealed, committed and backed up. Dragged files are copied and never touched.
+- **Documents:** stored unchanged and sealed. A file in the local inbox goes to the Recycle Bin only after it is sealed, committed and backed up. Dragged files and files in a Drive folder are copied and never touched. A Drive file seen again, renamed or moved is known by its hash; a changed one is a new document that he is asked about; a removed one changes nothing.
 - **Backups:** automatic after any session that changed something. The app shows the last good backup and warns after 7 days.
 - **Model:** PROV-O plus a small HARVEST ontology. Entities, accounts, cardholders, documents and counterparties are first-class. Every extracted value is an assertion with page, region, method, time and confidence. An override supersedes, with a reason; nothing is erased. An amount can be split across categories and between business and personal; the parts must sum. Links from entries to transactions are many-to-one. Categories are versioned. Money is decimal. Time comes from an injected clock.
 - **Shapes:** checked on the nodes a change set touches before commit, and on the whole graph in CI and before backup. A rejected change set sends its document to triage with the rule that failed.
@@ -38,8 +44,8 @@ Notes. D3: every form type is recognised, dated to a tax year and put on the che
 - **OCR:** one bundled engine. An OCR number never enters a total on its own: it pairs exactly with a statement row, or he confirms it beside the page.
 - **Local model:** separate download with a pinned hash, off by default. It proposes, never files. Every gate runs with it off.
 - **Rules:** learned at run time from his own past workbooks and answers. No merchant, person or property is written in code.
-- **Intake:** type is decided by content. A file is read only when it has stopped changing and opens for reading. Cloud-only files show as "waiting to download". Google shortcut files are answered with the steps to download the real file. Archives are unpacked in memory with limits. One scan can be split into several documents.
-- **Network:** the update check, a Drive upload he starts (per-file scope, its own folder), and the opt-in model download. No crash or usage reports.
+- **Intake:** type is decided by content. A file is read only when it has stopped changing and opens for reading. A cloud-only file in a watched Drive folder is downloaded by opening it, a few at a time; while that fails it shows as "waiting for Google Drive". If the folder is gone or Google's app is not running, the app says so in the status bar and tries again. iPhone photos (HEIC) are accepted. Google shortcut files are answered with the steps to download the real file. Archives are unpacked in memory with limits. One scan can be split into several documents.
+- **Network:** the update check and download, and the opt-in model download. Google's own app does all Drive traffic. No crash or usage reports.
 
 ## 4. Behaviours that must hold
 1. A statement that does not add up to its own printed totals, or an export whose layout is not recognised exactly, is never filed silently.
@@ -55,7 +61,7 @@ Notes. D3: every form type is recognised, dated to a tax year and put on the che
 11. An entry may rest on a document with no transaction, such as a rent receipt; it is marked so.
 12. A business share of a mixed bill is entered by him with a reason; the export shows full amount, share and result.
 13. A record is counted once however many views show it. Income lines are sums of rows. Mileage is computed from filed purchases.
-14. W-9s, 1099s and other people's identity documents are marked sensitive and left out of a Drive upload unless he includes them.
+14. W-9s, 1099s and other people's identity documents are marked sensitive and left out of the Drive copy unless he includes them.
 
 ## 5. Gates
 Protocol: gates cite a frozen corpus snapshot; rules for a year are learned only from other years; the local model is off; one command runs everything and gives the same export twice; private targets are written before the run.
@@ -75,7 +81,7 @@ Protocol: gates cite a frozen corpus snapshot; rules for a year are learned only
 | G8 windows | Install without administrator rights, first run, drop, triage, export and update pass on a clean GitHub Windows machine with synthetic files, and on a Windows 11 virtual machine with real ones |
 | G9 design | the maintainer approves the mockups |
 | G10 coverage | 95% on the core, on Windows and Mac |
-| G11 export | Same tabs, columns and total cells as the 2024 workbook; formula results equal computed totals; one real Drive upload |
+| G11 export | Same tabs, columns and total cells as the 2024 workbook; formula results equal computed totals; one real copy through his Drive folder |
 | G12 effort | Decisions needed to sort 90% of a held-out year's money is reported and under a target the maintainer sets after the first run |
 
 ## 6. Spikes, each with a pass line
@@ -84,24 +90,24 @@ Protocol: gates cite a frozen corpus snapshot; rules for a year are learned only
 | S1 store | 500,000 triples, about 12,000 transactions, open to a usable year in under 5 seconds and 1 GB. **Passed 2026-12-22:** 1.9 seconds and 216 MB on Windows (`docs/measurements/store-and-shapes.md`). The first target of 2 million was lowered by D14. Fallback: one snapshot per tax year, older years on demand |
 | S2 PDF | Rows rebuilt from PDFium equal the prototype's on every statement, each amount with a region. Fallback: OCR path and triage for that layout |
 | S3 OCR | Builds on both systems; best at finding the actual total, at all four rotations; Mac and Windows agree on a synthetic set |
-| S4 shapes | Under 50 ms per change set on the S1 graph. **Passed 2026-12-22** with `shacl-rust`, at 2 million triples |
+| S4 shapes | Under 50 ms for one answer or undo, and under 150 ms for a whole statement, which is read in the background, on the S1 graph. **Passed 2026-12-22** with `shacl-rust`, at 2 million triples |
 | S5 skeleton | Installs on Windows, makes a key, reads one synthetic statement, shows a total, exports, updates itself |
 
 ## 7. Waves
 | Wave | Work |
 |---|---|
 | W0 | Repo and privacy guard first. Then in parallel: generator, S1 to S5, ontology and shapes, the reader contract, mockups (G9) |
-| W1 | In parallel: journal, keys, backup and recovery; intake and inbox; statement and export readers (G1, G6) |
+| W1 | In parallel: journal, keys, backup and recovery; intake, inbox and watched Drive folder; the updater; statement and export readers (G1, G6) |
 | W2 | In parallel: OCR and form readers; import of past workbooks in each year's layout; order-history reader; filing rules; entities and matching; coverage calendar; mileage. Acceptance by command line (G2 to G4) |
-| W3 | Screens from the approved mockups; workbook and packet export (G5, G11) |
-| W4 | Installer, updates, Drive upload, Windows virtual machine (G7, G8) |
+| W3 | Screens from the approved mockups; workbook and packet export; Report a problem; Start over (G5, G11) |
+| W4 | Installer, download page, update from one release to the next, Drive folder with Google's app, Windows virtual machine (G7, G8) |
 | W5 | Three-year acceptance, owner guide, release candidate; then the local model |
 
 ## 8. Needs the maintainer
-Approve the mockups. Read the whole tree once before the first push. Say go for the first push and the release. Create the Google sign-in client (published, not in test status). Keep the updater signing key in two places. Sign the G2 lists. Be present for the first install.
+Approve the mockups. Read the whole tree once before the first push. Say go for the first push and the release. Make the updater signing key and keep it in two places. Sign the G2 lists. Be present for the first install.
 
 ## 9. Needs the owner
-The items in the private acceptance file; Windows version, memory, processor type, antivirus, Smart App Control state, whether Documents is synced, and which phone takes the photos.
+The items in the private acceptance file; Windows version, memory, processor type, antivirus, Smart App Control state, whether Documents is synced, which phone takes the photos, whether he has a printer, and whether Google's Drive app is installed.
 
 ## 10. Out of scope for v0.1
 Tax filing or advice, email import, bank connections, several users, a Mac release. Paid code signing is out only if Smart App Control is off on his PC; otherwise the release is signed first.
