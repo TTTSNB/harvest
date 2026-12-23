@@ -1,0 +1,81 @@
+name: spikes
+on:
+  push: { branches: ["spike/w0-*"] }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash
+    working-directory: spikes
+jobs:
+  store:
+    if: github.ref == 'refs/heads/spike/w0-store'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.98.1 --profile minimal
+      - run: cargo test --release --locked -p store
+      - run: cargo run --release --locked -p store -- make --seed 1 --triples 2000000 --out out/s1
+      - run: cargo run --release --locked -p store -- open --data out/s1 --layout all --runs 9 --json results/s1-windows.json
+      - run: cargo run --release --locked -p store -- check --data out/s1 --option c --sets 200 --json results/s4-windows.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: store-results
+          path: spikes/results/*-windows.json
+
+  receipts:
+    if: github.ref == 'refs/heads/spike/w0-ocr'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.98.1 --profile minimal
+      - run: cargo run --release --locked -p ocr -- fetch
+      - run: cargo run --release --locked -p ocr -- make --out out/receipts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: receipts
+          path: spikes/out/receipts
+
+  ocr:
+    needs: receipts
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.98.1 --profile minimal
+      - run: cargo run --release --locked -p ocr -- fetch
+      - uses: actions/download-artifact@v4
+        with:
+          name: receipts
+          path: spikes/out/receipts
+      - run: cargo test --release --locked -p ocr
+      - run: bash ocr/build.sh none
+        continue-on-error: true
+      - run: bash ocr/build.sh tesseract
+        continue-on-error: true
+      - run: bash ocr/build.sh paddle
+        continue-on-error: true
+      - name: TEST and speed for each finalist whose engine built
+        run: |
+          failed=0
+          while read -r key turning setting <&3; do
+            case "$key" in
+              T*) name=tesseract ;;
+              P*) name=paddle ;;
+              *) continue ;;
+            esac
+            exe="target/$name/release/ocr.exe"
+            [ -f "$exe" ] || continue
+            powershell -NoProfile -Command "New-NetFirewallRule -DisplayName 'spike-$key' -Direction Outbound -Action Block -Program '$(cygpath -w "$PWD/$exe")'" > /dev/null
+            "$exe" run --set test --engine "$key" --json "results/s3-test-$key-windows.json" || failed=1
+            "$exe" speed --engine "$key" --json "results/s3-speed-$key-windows.json" || failed=1
+          done 3< <(tr -d '\r' < ocr/finalists.txt)
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ocr-results
+          path: spikes/results/*-windows.json

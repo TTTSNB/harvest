@@ -1,0 +1,27 @@
+[package]
+name = "store"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+harvest-core = { path = "../../crates/core" }
+oxigraph = { version = "=0.5.14", default-features = false }
+rusqlite = { version = "=0.37.0", features = ["bundled"] }
+sha2 = "=0.10.9"
+chacha20poly1305 = "=0.10.1"
+getrandom = "=0.3.4"
+zstd = "=0.13.3"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.151"
+regex = "=1.13.2"
+shacl-rust = "=0.2.12"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.192"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"

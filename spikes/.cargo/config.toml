@@ -1,0 +1,4 @@
+[env]
+RAYON_NUM_THREADS = "4"
+TESSERACT_RS_SKIP_TESSDATA = "1"
+TESSERACT_RS_CACHE_DIR = { value = "cache/tesseract", relative = true }
