@@ -14,6 +14,9 @@ pub enum Sort {
     Folder,
     /// A link or a junction: never followed.
     Link,
+    /// A file or folder whose name is not text, so it cannot be asked for. The name carries
+    /// replacement characters.
+    Unnamed,
 }
 
 /// One entry of a folder, as its listing says.
@@ -42,6 +45,8 @@ pub struct Listing {
     pub complete: bool,
     /// There is more than a sweep takes in.
     pub too_many: bool,
+    /// Entries whose names are not text, with replacement characters: he is told of each.
+    pub unnamed: Vec<String>,
 }
 
 /// What earlier sweeps of one folder saw of files not yet due: the stamp, and since when.
@@ -55,7 +60,7 @@ pub fn passed_over(name: &str, sort: Sort) -> bool {
     // Google's unfinished folders begin with a dot, as every hidden name does.
     name.starts_with('.') || match sort {
         Sort::Link => true,
-        Sort::Folder => false,
+        Sort::Folder | Sort::Unnamed => false,
         Sort::File => {
             name.starts_with("~$") || name == "desktop.ini" || name == "thumbs.db"
                 || ends(&[".tmp", ".part", ".partial", ".crdownload", ".sealed", ".harvest"])
@@ -90,12 +95,14 @@ pub fn walk(mut list: impl FnMut(&str) -> io::Result<Vec<Item>>) -> io::Result<L
             match item.sort {
                 Sort::Folder if depth < DEPTH => below.push((path, depth + 1)),
                 Sort::File if out.files.len() < FILES => out.files.push((path, item.stamp)),
+                Sort::Unnamed if out.unnamed.len() < FILES => out.unnamed.push(path),
                 _ => (out.too_many, out.complete) = (true, false),
             }
         }
         folders.extend(below.into_iter().rev());
     }
     out.files.sort_by(|a, b| a.0.cmp(&b.0));
+    out.unnamed.sort();
     Ok(out)
 }
 
@@ -144,6 +151,13 @@ pub fn settled(changed: i64, now: i64) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_name_that_is_not_text_is_told_and_never_dropped() {
+        let found = walk(tree(vec![("", vec![item("caf\u{fffd}.pdf", Sort::Unnamed), file("a.pdf"), item("2025", Sort::Folder)]), ("2025", vec![item("\u{fffd}", Sort::Unnamed)])])).expect("lists");
+        assert_eq!(paths(&found), ["a.pdf"]);
+        assert_eq!(found.unnamed, ["2025/\u{fffd}", "caf\u{fffd}.pdf"]);
+    }
+
     fn stamp(size: u64) -> Stamp { Stamp { size, changed: 5 } }
     fn item(name: &str, sort: Sort) -> Item { Item { name: name.into(), sort, hidden: false, stamp: stamp(1) } }
     fn file(name: &str) -> Item { item(name, Sort::File) }
@@ -153,7 +167,7 @@ mod tests {
     }
     fn paths(listing: &Listing) -> Vec<&str> { listing.files.iter().map(|f| f.0.as_str()).collect() }
     fn listing(files: &[(&str, u64)], complete: bool) -> Listing {
-        Listing { files: files.iter().map(|f| (f.0.to_owned(), stamp(f.1))).collect(), complete, too_many: false }
+        Listing { files: files.iter().map(|f| (f.0.to_owned(), stamp(f.1))).collect(), complete, ..Listing::default() }
     }
 
     #[test]

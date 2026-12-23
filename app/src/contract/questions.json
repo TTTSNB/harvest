@@ -1,0 +1,114 @@
+{
+  "done": [
+    {
+      "click": "urn:harvest:click/1"
+    },
+    {
+      "click": null
+    },
+    {
+      "code": "wrong_state"
+    },
+    {
+      "code": "reader_stuck"
+    }
+  ],
+  "questions": [
+    {
+      "accounts": [
+        {
+          "ending": "1111",
+          "id": "urn:harvest:account/1"
+        }
+      ],
+      "code": "which_account",
+      "ending": "4417",
+      "files": 12,
+      "id": "urn:harvest:document/01",
+      "lines": null,
+      "name": "invented.pdf",
+      "other": null
+    },
+    {
+      "accounts": null,
+      "code": "may_repeat",
+      "ending": null,
+      "files": 1,
+      "id": "urn:harvest:document/01",
+      "lines": [
+        {
+          "amount": "12.50",
+          "charge": null,
+          "date": "2025-03-04",
+          "line": 3,
+          "may_be": [
+            {
+              "amount": "12.50",
+              "date": "2025-03-04",
+              "id": "urn:harvest:txn/1"
+            }
+          ]
+        },
+        {
+          "amount": "12.50",
+          "charge": "urn:harvest:txn/2",
+          "date": "2025-03-04",
+          "line": null,
+          "may_be": [
+            {
+              "amount": "12.50",
+              "date": "2025-03-04",
+              "id": "urn:harvest:txn/1"
+            }
+          ]
+        }
+      ],
+      "name": "invented.pdf",
+      "other": null
+    },
+    {
+      "accounts": null,
+      "code": "report_disagrees",
+      "ending": null,
+      "files": 1,
+      "id": "urn:harvest:document/01",
+      "lines": [
+        {
+          "amount": "12.50",
+          "charge": null,
+          "date": "2025-03-04",
+          "line": 1,
+          "may_be": [
+            {
+              "amount": "12.50",
+              "date": "2025-03-04",
+              "id": "urn:harvest:txn/1"
+            }
+          ]
+        }
+      ],
+      "name": "invented.pdf",
+      "other": null
+    },
+    {
+      "accounts": null,
+      "code": "replaces",
+      "ending": null,
+      "files": 1,
+      "id": "urn:harvest:document/01",
+      "lines": null,
+      "name": "invented.pdf",
+      "other": "earlier.pdf"
+    },
+    {
+      "accounts": null,
+      "code": "overlaps",
+      "ending": null,
+      "files": 1,
+      "id": "urn:harvest:document/01",
+      "lines": null,
+      "name": "invented.pdf",
+      "other": "earlier.pdf"
+    }
+  ]
+}

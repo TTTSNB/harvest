@@ -19,6 +19,19 @@ pub const QUESTIONS: [&str; 5] = ["which-account", "may-repeat", "report-disagre
 
 pub trait Pages {
     fn pages(&self, pdf: &[u8]) -> Result<Vec<Page>, PdfError>;
+    /// `false`: nothing can be read, and nothing is to be said against any file.
+    fn works(&self) -> bool { true }
+}
+/// The PDF library as the installed app has it. One that did not load reads nothing.
+pub struct Pdfium(Option<Engine>);
+impl Pdfium {
+    pub fn load(library: &std::path::Path) -> Pdfium { Pdfium(Engine::load(library).ok()) }
+}
+impl Pages for Pdfium {
+    fn pages(&self, pdf: &[u8]) -> Result<Vec<Page>, PdfError> {
+        self.0.as_ref().map_or(Err(PdfError::Damaged), |engine| engine.pages(pdf))
+    }
+    fn works(&self) -> bool { self.0.is_some() }
 }
 impl Pages for Engine {
     fn pages(&self, pdf: &[u8]) -> Result<Vec<Page>, PdfError> { Engine::pages(self, pdf) }
@@ -38,6 +51,10 @@ pub struct InHand {
     version: u32,
     since: i64,
     stuck: bool,
+}
+#[cfg(test)]
+impl InHand {
+    pub fn begun(document: [u8; 32], since: i64) -> InHand { InHand { document, version: read::VERSION, since, stuck: false } }
 }
 #[derive(Serialize, Deserialize)]
 struct Mark {
@@ -59,6 +76,7 @@ impl Default for Reader {
 }
 impl Reader {
     /// One that counts readings by this version as done.
+    #[cfg(test)]
     pub fn of(version: u32) -> Reader { Reader { version, ..Reader::default() } }
 }
 
@@ -72,15 +90,15 @@ fn set_mark(shared: &Shared, mark: Option<&Mark>) -> Result<(), DocError> {
 
 /// What still needs reading, oldest first.
 fn unread(m: &Model, version: u32) -> Vec<[u8; 32]> {
-    let wanted = |d: &model::DocRow| {
+    let wanted = |d: &model::Queued| {
         reader_for(&d.media_type).is_some() && !matches!(d.state, State::Out(_)) && d.read_by.is_none_or(|v| v < version)
     };
-    m.documents().iter().filter(|d| wanted(d)).map(|d| d.id.sha256()).collect()
+    m.queue().iter().filter(|d| wanted(d)).map(|d| d.id.sha256()).collect()
 }
 /// The documents set aside with a question.
 fn asking(m: &Model) -> Vec<[u8; 32]> {
     let asks = |s: &State| matches!(s, State::Refused { name, .. } if QUESTIONS.contains(&name.as_str()));
-    m.documents().iter().filter(|d| asks(&d.state)).map(|d| d.id.sha256()).collect()
+    m.queue().iter().filter(|d| asks(&d.state)).map(|d| d.id.sha256()).collect()
 }
 
 /// The question, or the fault, that a change that could not be built stands for.
@@ -125,8 +143,7 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
             End::Reading(reading) => {
                 let intake = model::Intake { file, reading: &reading, account: model::Account::ByRule, pairs: &[] };
                 match write(m, now, commit, |m, cx| model::statement_change(m, &intake, cx)) {
-                    Ok(true) => return Ok(true),
-                    Ok(false) => return Ok(false),
+                    Ok(new) => return Ok(new.is_some()),
                     Err(failure) => refusal_of(failure)?,
                 }
             }
@@ -137,6 +154,9 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
 }
 
 impl Reader {
+    /// How many are still queued.
+    pub fn pending(&self) -> usize { self.queue.len() }
+
     /// The next document of the queue, filling it first if it has run out.
     fn next(&mut self, shared: &Shared) -> Option<[u8; 32]> {
         if self.queue.is_empty() {
@@ -173,6 +193,7 @@ impl Reader {
             }
         };
         let bytes = sealed.bytes;
+        *locked(&shared.in_hand) = Some(sealed.name.clone());
         let stored = Stored { sha256: document, name: sealed.name, bytes: bytes.len() as u64, media_type: kind::of(&bytes).media_type };
         let starts = mark(shared).filter(|m| m.document == document && m.version == self.version).map_or(0, |m| m.starts);
         let (count, end) = if starts >= 2 {
@@ -196,6 +217,7 @@ impl Reader {
             }
         };
         let done = record(shared, stored, end, count);
+        *locked(&shared.in_hand) = None;
         *locked(&shared.reading) = None;
         // There is an outcome, so the start does not count, whether it could be written or not.
         let _ = set_mark(shared, None);

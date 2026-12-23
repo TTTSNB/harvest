@@ -1,0 +1,180 @@
+//! When a backup is made and checked, and what the page is told of it. Core does the copying.
+use super::{engine::{label, BackupState, Intake}, locked, settings::{LastGood, Settings}, Code, Shared};
+use harvest_core::{
+    backup::{Backup, BackupError, Live},
+    journal::SlotRow,
+    slot::StoreId,
+};
+use std::sync::{atomic::Ordering, Mutex};
+
+/// After the last change, when nothing is being taken in or read.
+const QUIET: i64 = 120;
+/// How often a long intake is backed up.
+const DURING: i64 = 900;
+/// A backup that failed is tried again after this long.
+const AGAIN: i64 = 60;
+const LATE: i64 = 7 * 86_400;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked { Backup, Check }
+
+#[derive(Default)]
+struct State {
+    asked: Option<Asked>,
+    running: bool,
+    /// Why the last one was not good.
+    failed: Option<Code>,
+    tried: i64,
+    /// The length of the records as last seen, and since when.
+    length: Option<(i64, i64)>,
+    made: i64,
+    /// Whether what is backed up is what is here.
+    current: bool,
+}
+
+pub struct Backups {
+    id: StoreId,
+    state: Mutex<State>,
+}
+
+/// The worker, as backup asks it.
+struct Worker<'a>(&'a Shared);
+impl Live for Worker<'_> {
+    fn head_at(&self, length: i64) -> Option<[u8; 32]> {
+        self.0.desk.ask(move |m| m.head_at(length)).flatten()
+    }
+    fn documents(&self) -> Vec<[u8; 32]> {
+        self.0.desk.ask(|m| m.queue().iter().map(|d| d.id.sha256()).collect()).unwrap_or_default()
+    }
+    fn mend_slot(&self, row: SlotRow) -> bool {
+        self.0.desk.ask(move |m| m.mend_slot(&row).is_ok()) == Some(true)
+    }
+}
+
+fn code(error: BackupError) -> Code {
+    match error {
+        BackupError::PlaceMissing => Code::BackupPlaceMissing,
+        BackupError::Full => Code::BackupFull,
+        BackupError::NoSheet => Code::BackupNoSheet,
+        _ => Code::BackupFailed,
+    }
+}
+
+impl Backups {
+    pub fn new(id: StoreId) -> Backups { Backups { id, state: Mutex::default() } }
+    /// Another place: nothing that was known holds there.
+    pub fn forget(&self) {
+        let mut state = locked(&self.state);
+        (state.failed, state.current, state.length, state.tried) = (None, false, None, 0);
+    }
+    pub fn ask(&self, what: Asked) {
+        let mut state = locked(&self.state);
+        // A check does all a backup does.
+        if state.asked != Some(Asked::Check) { state.asked = Some(what); }
+    }
+    pub fn state(&self, shared: &Shared, settings: &Settings) -> BackupState {
+        let state = locked(&self.state);
+        let at = settings.good.as_ref().map(|g| g.at);
+        let late = !state.current && at.is_some_and(|at| shared.now() - at > LATE);
+        let code = match () {
+            () if state.running => Code::BackupRunning,
+            () if settings.backup.is_none() => Code::BackupNone,
+            () => state.failed.unwrap_or(match at {
+                Some(_) if late => Code::BackupLate,
+                Some(_) => Code::BackupGood,
+                None => Code::BackupNone,
+            }),
+        };
+        let missing = u32::try_from(locked(&shared.missing).len()).unwrap_or(u32::MAX);
+        BackupState { label: settings.backup.as_deref().map(label), code, at, late, missing }
+    }
+}
+
+impl Intake {
+    pub fn backup_now(&self) {
+        self.backups.ask(Asked::Backup);
+        self.nudge();
+    }
+    pub fn check_backup(&self) {
+        self.backups.ask(Asked::Check);
+        self.nudge();
+    }
+
+    /// Makes or checks a backup if one is due. `false`: nothing was done.
+    pub fn turn_backup(&self) -> bool {
+        if !self.may_work() { return false; }
+        let settings = locked(&self.settings).clone();
+        let Some(place) = settings.backup.clone() else { return false };
+        let shared = &*self.shared;
+        let now = shared.now();
+        let Some((length, head)) = shared.desk.ask(|m| {
+            let length = m.records().len();
+            (length, m.head_at(length))
+        }) else { return false };
+        // "Backed up" means the live head at the remembered length equals the remembered head.
+        let backed = settings.good.as_ref().is_some_and(|g| g.length == length && Some(g.head) == head);
+        let idle = {
+            let counts = locked(&self.counts);
+            counts.to_read == 0
+        };
+        let asked = {
+            let mut state = locked(&self.backups.state);
+            let first = state.length.is_none();
+            if state.length.is_none_or(|l| l.0 != length) { state.length = Some((length, now)); }
+            state.current = backed;
+            let quiet = state.length.is_some_and(|l| now - l.1 >= QUIET);
+            let due = !backed && (first || (idle && quiet) || (!idle && now - state.made >= DURING));
+            // A place that is gone, or a failure, is left alone for a minute.
+            let wait = state.failed.is_some() && now - state.tried < AGAIN;
+            if state.asked.is_none() && (!due || wait) { return false; }
+            (state.running, state.tried) = (true, now);
+            state.asked.take().unwrap_or(Asked::Backup)
+        };
+        let records = self.records.join("records.harvest");
+        let backup = Backup::at(&place, &self.backups.id);
+        let go_on = || !self.resting.load(Ordering::SeqCst);
+        let live = Worker(shared);
+        // The place is his to make; one that is gone is not made again.
+        let failed = if !place.is_dir() {
+            Some(Code::BackupPlaceMissing)
+        } else if asked == Asked::Check {
+            match backup.check(&records, &shared.docs, &live, &go_on) {
+                Ok(found) if !found.findings.is_empty() => Some(Code::RecordsFault),
+                Ok(found) if found.missing > 0 => Some(Code::DocumentsMissing),
+                Ok(found) if found.unread > 0 => Some(Code::BackupFailed),
+                Ok(_) => None,
+                Err(e) => Some(code(e)),
+            }
+        } else {
+            match backup.make(&records, &shared.docs, &live, &settings.next, now, &go_on) {
+                Ok(good) => {
+                    // With files unread it is not complete: try again.
+                    if good.unread == 0 {
+                        let last = LastGood { at: good.at, length: good.length, head: good.head };
+                        let _ = self.change(|s| (s.good, s.next) = (Some(last), good.next));
+                        let mut state = locked(&self.backups.state);
+                        (state.made, state.current) = (now, true);
+                    }
+                    (good.unread > 0).then_some(Code::BackupFailed)
+                }
+                Err(e) => Some(code(e)),
+            }
+        };
+        let mut state = locked(&self.backups.state);
+        (state.running, state.failed) = (false, failed);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_stops_a_backup_has_its_code() {
+        assert_eq!(code(BackupError::PlaceMissing), Code::BackupPlaceMissing);
+        assert_eq!(code(BackupError::Full), Code::BackupFull);
+        assert_eq!(code(BackupError::NoSheet), Code::BackupNoSheet);
+        assert_eq!(code(BackupError::Stopped), Code::BackupFailed);
+    }
+}

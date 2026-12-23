@@ -3,12 +3,13 @@
 
 mod commands;
 mod intake;
+mod intake_commands;
 mod os_store;
 mod webview;
 mod worker;
 
-use std::path::PathBuf;
-use tauri::{webview::NewWindowResponse, App, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use std::{path::PathBuf, sync::Arc};
+use tauri::{webview::NewWindowResponse, App, DragDropEvent, Manager, RunEvent, Url, WindowEvent, WebviewUrl, WebviewWindowBuilder};
 
 /// Whether an address belongs to the app itself. `dev` is the development server, if any.
 fn own_origin(url: &Url, dev: Option<&Url>) -> bool {
@@ -43,13 +44,29 @@ fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         webview::remove_dumps(&data);
         window.with_environment(webview::environment(&data)?)
     };
-    window.build()?;
+    let window = window.build()?;
+    let open = app.state::<intake_commands::Open>().inner().clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+            if let Some(intake) = open.get() {
+                let (intake, paths) = (Arc::clone(intake), paths.clone());
+                tauri::async_runtime::spawn_blocking(move || intake.add(paths));
+            }
+        }
+    });
     Ok(())
 }
 
 fn start(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     let dir = records_folder(app.path().local_data_dir()?);
-    app.manage(worker::Worker::spawn(move || worker::Session::new(dir, Box::new(os_store::OsStore), commands::BUILD)));
+    let records = dir.clone();
+    let worker = worker::Worker::spawn(move || worker::Session::new(dir, Box::new(os_store::OsStore), commands::BUILD));
+    let open = intake_commands::Open::default();
+    intake_commands::at_open(app, &worker, &open, records)?;
+    // There is no updater yet, so nothing is unproved. When there is one, only its judge releases.
+    worker.release();
+    app.manage(worker);
+    app.manage(open);
     open_window(app)
 }
 
@@ -79,7 +96,22 @@ fn main() {
             commands::retry,
             commands::setup_begin,
             commands::setup_finish,
-            commands::recover
+            commands::recover,
+            intake_commands::intake_status,
+            intake_commands::documents,
+            intake_commands::add_files,
+            intake_commands::look_now,
+            intake_commands::set_paused,
+            intake_commands::settings,
+            intake_commands::choose_place,
+            intake_commands::forget_place,
+            intake_commands::set_empty_inbox,
+            intake_commands::questions,
+            intake_commands::answer,
+            intake_commands::remove_document,
+            intake_commands::undo,
+            intake_commands::backup_now,
+            intake_commands::check_backup
         ])
         .setup(|app| {
             // An error returned from here panics inside `tauri`, where nothing would be seen.
@@ -88,9 +120,15 @@ fn main() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!());
-    if let Err(e) = run {
-        could_not_start(&e);
+        .build(tauri::generate_context!());
+    match run {
+        Ok(app) => app.run(|app, event| {
+            // An ordinary close: the file in hand does not count against itself.
+            if let RunEvent::Exit = event {
+                if let Some(intake) = app.state::<intake_commands::Open>().get() { intake.close(); }
+            }
+        }),
+        Err(e) => could_not_start(&e),
     }
 }
 

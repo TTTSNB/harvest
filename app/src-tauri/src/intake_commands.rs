@@ -1,0 +1,128 @@
+//! Intake's commands and its start: thin wrappers. A folder is chosen in the system's own window,
+//! so the page never holds a path.
+use crate::{
+    intake::{
+        engine::{self, Intake, SettingsView, Status, Which},
+        listing::DocumentRow,
+        questions::{Done, Question, Reply},
+        read::Pdfium,
+        Code, Desk, Shared,
+    },
+    worker::Worker,
+};
+use serde::Serialize;
+use std::{path::PathBuf, sync::{Arc, OnceLock}, time::{SystemTime, UNIX_EPOCH}};
+use tauri::{App, Manager, State, WebviewWindow};
+
+/// The intake of the records, once they are open.
+pub type Open = Arc<OnceLock<Arc<Intake>>>;
+
+/// Starts intake when the records open.
+pub fn at_open(app: &App, worker: &Worker, open: &Open, records: PathBuf) -> tauri::Result<()> {
+    let library = app.path().resource_dir()?.join(if cfg!(windows) { "pdfium.dll" } else { "libpdfium.dylib" });
+    let name = if cfg!(debug_assertions) { "HARVEST Inbox (development)" } else { "HARVEST Inbox" };
+    let inbox = app.path().document_dir().ok().map(|documents| documents.join(name));
+    let (books, open) = (worker.clone(), Arc::clone(open));
+    worker.on_open(move |docs, id| {
+        let clock = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        let shared = Shared::new(docs, Desk::new(Box::new(books.clone())), Box::new(clock));
+        let intake = Intake::open(Arc::new(shared), &records, id, inbox.as_deref(), Box::new(Pdfium::load(&library)), engine::on_disk());
+        if open.set(Arc::clone(&intake)).is_ok() {
+            intake.spawn();
+        }
+    });
+    Ok(())
+}
+
+/// An answer, or why there is none.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Or<T> { Answer(T), Code { code: Code } }
+impl<T> From<Result<T, Code>> for Or<T> {
+    fn from(result: Result<T, Code>) -> Or<T> { result.map_or_else(|code| Or::Code { code }, Or::Answer) }
+}
+
+/// Runs `job` off the window's thread. An error: the records are not open.
+async fn with<T: Send + 'static>(open: &Open, job: impl FnOnce(&Intake) -> T + Send + 'static) -> Result<T, ()> {
+    let intake = Arc::clone(open.get().ok_or(())?);
+    tauri::async_runtime::spawn_blocking(move || job(&intake)).await.map_err(|_| ())
+}
+
+#[tauri::command]
+pub async fn intake_status(open: State<'_, Open>) -> Result<Status, ()> { with(&open, Intake::status).await }
+#[tauri::command]
+pub async fn documents(open: State<'_, Open>) -> Result<Vec<DocumentRow>, ()> { with(&open, Intake::documents).await }
+
+#[derive(Serialize)]
+pub struct Added { code: Code }
+
+#[tauri::command]
+pub async fn add_files(window: WebviewWindow, open: State<'_, Open>) -> Result<Added, ()> {
+    let chosen = rfd::AsyncFileDialog::new().set_parent(&window).pick_files().await;
+    let Some(chosen) = chosen else { return Ok(Added { code: Code::NothingChosen }) };
+    let paths: Vec<PathBuf> = chosen.iter().map(|file| file.path().to_path_buf()).collect();
+    with(&open, move |intake| intake.add(paths)).await?;
+    Ok(Added { code: Code::Started })
+}
+
+#[tauri::command]
+pub async fn look_now(open: State<'_, Open>) -> Result<Status, ()> {
+    with(&open, |intake| {
+        intake.look_now();
+        intake.status()
+    }).await
+}
+#[tauri::command]
+pub async fn set_paused(open: State<'_, Open>, paused: bool) -> Result<Or<Status>, ()> {
+    with(&open, move |intake| intake.set_paused(paused).map(|_| intake.status()).into()).await
+}
+#[tauri::command]
+pub async fn settings(open: State<'_, Open>) -> Result<SettingsView, ()> { with(&open, Intake::settings).await }
+
+#[tauri::command]
+pub async fn choose_place(window: WebviewWindow, open: State<'_, Open>, which: Which) -> Result<Or<SettingsView>, ()> {
+    let chosen = rfd::AsyncFileDialog::new().set_parent(&window).pick_folder().await;
+    let Some(chosen) = chosen else { return Ok(Or::Code { code: Code::NothingChosen }) };
+    let path = chosen.path().to_path_buf();
+    with(&open, move |intake| intake.choose(which, &path).into()).await
+}
+/// Only the watched folder can be given up.
+#[tauri::command]
+pub async fn forget_place(open: State<'_, Open>, which: Which) -> Result<Or<SettingsView>, ()> {
+    if which != Which::Watched { return Ok(Or::Code { code: Code::WrongState }); }
+    with(&open, |intake| intake.forget_watched().into()).await
+}
+#[tauri::command]
+pub async fn set_empty_inbox(open: State<'_, Open>, on: bool) -> Result<Or<SettingsView>, ()> {
+    with(&open, move |intake| intake.set_empty_inbox(on).into()).await
+}
+
+#[tauri::command]
+pub async fn questions(open: State<'_, Open>) -> Result<Vec<Question>, ()> { with(&open, Intake::questions).await }
+#[tauri::command]
+pub async fn answer(open: State<'_, Open>, id: String, answer: Reply) -> Result<Done, ()> {
+    with(&open, move |intake| intake.answer(&id, answer)).await
+}
+#[tauri::command]
+pub async fn remove_document(open: State<'_, Open>, id: String) -> Result<Done, ()> {
+    with(&open, move |intake| intake.remove_document(&id)).await
+}
+#[tauri::command]
+pub async fn undo(open: State<'_, Open>, click: String) -> Result<Done, ()> {
+    with(&open, move |intake| intake.undo(&click)).await
+}
+
+#[tauri::command]
+pub async fn backup_now(open: State<'_, Open>) -> Result<Status, ()> {
+    with(&open, |intake| {
+        intake.backup_now();
+        intake.status()
+    }).await
+}
+#[tauri::command]
+pub async fn check_backup(open: State<'_, Open>) -> Result<Status, ()> {
+    with(&open, |intake| {
+        intake.check_backup();
+        intake.status()
+    }).await
+}

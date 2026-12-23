@@ -2,10 +2,13 @@
 //!
 //! Every credential call is made on that thread: the Windows store may report an entry written on
 //! one thread as missing on another. No answer holds the data key, a path or a raw error text.
+use crate::intake::{self, Books};
+use harvest_core::model::{Model, OpenError};
 use harvest_core::recovery::CodeError;
+use harvest_core::{docs::Docs, slot::StoreId};
 use harvest_core::vault::{Opened, Pending, SecretStore, Start, Vault, VaultError, Why};
 use serde::Serialize;
-use std::{path::PathBuf, sync::mpsc, thread};
+use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc}, thread};
 use tauri::async_runtime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -69,8 +72,10 @@ pub enum Answer { State(AppState), Setup(Setup), Refused(Refusal) }
 
 /// The worker's state. Fields drop in this order, so the records close before the lock is let go.
 pub struct Session {
-    /// The open records. `Opened` does not hold the lock; `vault` does.
-    open: Option<Opened>,
+    /// The open records. They do not hold the lock; `vault` does.
+    model: Option<Model>,
+    /// What is told of records that have opened: their documents and which store they are.
+    on_open: Option<OnOpen>,
     /// The set-up not yet typed back. One code until it succeeds, so a printed sheet stays good.
     pending: Option<Pending>,
     vault: Option<Vault>,
@@ -91,12 +96,18 @@ fn problem_code(e: &VaultError) -> Code {
         _ => Code::Io,
     }
 }
+pub type OnOpen = Box<dyn FnMut(Arc<Docs>, StoreId)>;
+
 fn refused(code: Code) -> Answer { Answer::Refused(Refusal { code, at: None }) }
 
 impl Session {
     pub fn new(dir: PathBuf, store: Box<dyn SecretStore>, build: Build) -> Self {
-        Session { open: None, pending: None, vault: None, state: None, dir, store, build }
+        Session { model: None, on_open: None, pending: None, vault: None, state: None, dir, store, build }
     }
+
+    pub fn on_open(&mut self, told: OnOpen) { self.on_open = Some(told); }
+    /// The open records.
+    pub fn model(&mut self) -> Option<&mut Model> { self.model.as_mut() }
 
     fn keep(&mut self, screen: Screen, code: Option<Code>, sheet: Option<String>, notices: Vec<Code>) -> AppState {
         let state = AppState::new(self.build, screen, code, sheet, notices);
@@ -108,8 +119,18 @@ impl Session {
         let mut notices = Vec::new();
         if !opened.sheet_ok { notices.push(Code::SheetDamaged); }
         if !opened.key_saved { notices.push(Code::KeyNotSaved); }
-        self.open = Some(opened);
         self.pending = None;
+        // Both are so of records that the vault has opened.
+        let Some(id) = opened.records.store_id() else { return self.problem(&VaultError::Damaged) };
+        let model = match Model::open(opened.records) {
+            Ok(model) => model,
+            Err(e) => {
+                let code = if matches!(e, OpenError::Newer(_)) { Code::Newer } else { Code::Damaged };
+                return self.keep(Screen::Problem, Some(code), None, Vec::new());
+            }
+        };
+        self.model = Some(model);
+        if let Some(told) = &mut self.on_open { told(opened.docs, id); }
         self.keep(Screen::Open, None, None, notices)
     }
     /// What a step that was not taken answers.
@@ -165,7 +186,7 @@ impl Session {
 
     /// Looks again, unless the records are already open.
     pub fn retry(&mut self) -> AppState {
-        if self.open.is_some() { self.app_state() } else { self.start() }
+        if self.model.is_some() { self.app_state() } else { self.start() }
     }
 
     pub fn setup_begin(&mut self) -> Answer {
@@ -204,8 +225,13 @@ impl Session {
 
 type Job = Box<dyn FnOnce(&mut Session) + Send>;
 
+/// Background work is refused: an update that is not yet proved must be able to be taken back.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Held;
+
 /// The handle the commands hold. The session lives on its thread and nowhere else.
-pub struct Worker { jobs: mpsc::Sender<Job> }
+#[derive(Clone)]
+pub struct Worker { jobs: mpsc::Sender<Job>, released: Arc<AtomicBool> }
 impl Worker {
     pub fn spawn(make: impl FnOnce() -> Session + Send + 'static) -> Worker {
         let (jobs, queue) = mpsc::channel::<Job>();
@@ -213,7 +239,7 @@ impl Worker {
             let mut session = make();
             for job in queue { job(&mut session); }
         });
-        Worker { jobs }
+        Worker { jobs, released: Arc::default() }
     }
     /// Runs `job` on the worker thread. `None` if that thread has stopped.
     pub async fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Session) -> T + Send + 'static) -> Option<T> {
@@ -221,6 +247,32 @@ impl Worker {
         self.jobs.send(Box::new(move |session| { let _ = answer.try_send(job(session)); })).ok()?;
         answered.recv().await
     }
+    /// The one way for work he did not ask for: intake and automatic backups.
+    ///
+    /// # Errors
+    /// `Held` until `release`.
+    pub fn background(&self, job: impl FnOnce(&mut Session) + Send + 'static) -> Result<(), Held> {
+        if !self.released() { return Err(Held); }
+        self.jobs.send(Box::new(job)).map_err(|_| Held)
+    }
+    /// Only what judges an update may call this.
+    pub fn release(&self) { self.released.store(true, Ordering::SeqCst); }
+    pub fn released(&self) -> bool { self.released.load(Ordering::SeqCst) }
+    /// Whom to tell of records that open. Sent before any command can be.
+    pub fn on_open(&self, told: impl FnMut(Arc<Docs>, StoreId) + Send + 'static) {
+        let _ = self.jobs.send(Box::new(|session| session.on_open(Box::new(told))));
+    }
+}
+
+/// The open records, as intake asks for them. A job is dropped unrun if there are none.
+impl Books for Worker {
+    fn run(&self, job: intake::Job) -> bool {
+        self.background(|session| { if let Some(model) = session.model() { job(model); } }).is_ok()
+    }
+    fn run_now(&self, job: intake::Job) -> bool {
+        self.jobs.send(Box::new(|session| { if let Some(model) = session.model() { job(model); } })).is_ok()
+    }
+    fn ready(&self) -> bool { self.released() }
 }
 
 #[cfg(test)]

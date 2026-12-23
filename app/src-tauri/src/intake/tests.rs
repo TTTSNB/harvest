@@ -1,9 +1,9 @@
 //! I1, I5 to I8, I10 and P1. Folders are temporary; the clock and `Pages` come from outside.
-use super::{fixture::Home, places::{Look, OnDisk, Open}, read::{self, Pages, Reader}, settings::Folder, take::{self, Taken}, write, Code, Failure, Shared};
+use super::{fixture::Home, places::{Look, OnDisk, Open}, read::{self, Pages, Reader}, settings::Folder, take::{self, Taken, Waits}, write, Code, Failure, Shared};
 use harvest_core::{
     model::{self, ids::DocumentId, Model, State, WriteError},
     pdf::{Engine, Page, PdfError},
-    sweep::{Item, Settling, Stamp},
+    sweep::{Item, Stamp},
 };
 use harvest_synth::{make, Made, Plan, Shape};
 use sha2::{Digest, Sha256};
@@ -22,13 +22,13 @@ fn hash(bytes: &[u8]) -> [u8; 32] { Sha256::digest(bytes).into() }
 fn inbox(home: &Home) -> OnDisk { OnDisk { root: home.inbox(), inbox: true } }
 fn put(home: &Home, name: &str, bytes: &[u8]) { fs::write(home.inbox().join(name), bytes).expect("writes") }
 /// Two sweeps, ten seconds apart.
-fn sweep_twice(home: &Home, shared: &Shared, folder: &dyn Look, settling: &mut Settling) -> Vec<(String, Taken)> {
+fn sweep_twice(home: &Home, shared: &Shared, folder: &dyn Look, settling: &mut Waits) -> Vec<(String, Taken)> {
     let mut taken = take::sweep(shared, Folder::Inbox, folder, settling).taken;
     home.pass(10);
     taken.extend(take::sweep(shared, Folder::Inbox, folder, settling).taken);
     taken
 }
-fn take_all(home: &Home, shared: &Shared) -> Vec<(String, Taken)> { sweep_twice(home, shared, &inbox(home), &mut Settling::default()) }
+fn take_all(home: &Home, shared: &Shared) -> Vec<(String, Taken)> { sweep_twice(home, shared, &inbox(home), &mut Waits::default()) }
 fn read_all(shared: &Shared, pages: &dyn Pages) {
     let mut reader = Reader::default();
     for _ in 0..500 {
@@ -119,7 +119,7 @@ fn i5_a_file_held_or_changed_while_read_is_taken_once_with_its_final_bytes() {
     let shared = home.shared();
     put(&home, "a.txt", b"the beginning");
     let folder = Busy { folder: inbox(&home), grows: Mutex::new(false), held: Mutex::new(true) };
-    let mut settling = Settling::default();
+    let mut settling = Waits::default();
     assert_eq!(sweep_twice(&home, &shared, &folder, &mut settling), [("a.txt".to_owned(), Taken::Not(Code::InUse))]);
     *folder.held.lock().expect("free") = false;
     *folder.grows.lock().expect("free") = true;
@@ -145,6 +145,8 @@ fn i5_each_kind_that_is_not_taken_gives_its_code_and_no_document() {
     for (name, bytes, _) in cases { put(&home, name, bytes); }
     let large = fs::File::create(home.inbox().join("large.pdf")).expect("makes");
     large.set_len(harvest_core::docs::LIMIT as u64 + 1).expect("grows");
+    // Windows says a file held open for writing is in use.
+    drop(large);
     let taken: BTreeMap<String, Taken> = take_all(&home, &shared).into_iter().collect();
     for (name, _, code) in cases { assert_eq!(taken[name], Taken::Not(code), "{name}"); }
     assert_eq!(taken["large.pdf"], Taken::Not(Code::TooBig));
@@ -174,7 +176,7 @@ fn a_folder_that_is_gone_is_said_and_forgets_nothing() {
     put(&home, "a.txt", b"one");
     take_all(&home, &shared);
     let gone = OnDisk { root: home.dir.path().join("not there"), inbox: false };
-    let swept = take::sweep(&shared, Folder::Inbox, &gone, &mut Settling::default());
+    let swept = take::sweep(&shared, Folder::Inbox, &gone, &mut Waits::default());
     assert_eq!((swept.state, swept.taken.len()), (Some(Code::FolderMissing), 0));
     assert!(take_all(&home, &shared).is_empty());
     // Removed from a folder that lists: forgotten, and the document stays.
@@ -239,7 +241,7 @@ fn i6_a_later_reader_takes_up_what_the_earlier_one_could_not() {
     home.look(|m| m.pretend_reader_version(harvest_core::read::VERSION + 1));
     let mut later = Reader::of(harvest_core::read::VERSION + 1);
     while later.step(&shared, &pages) {}
-    assert_eq!(home.look(|m| m.documents()[0].read_by), Some(2));
+    assert_eq!(home.look(|m| m.documents()[0].read_by), Some(harvest_core::read::VERSION + 1));
 }
 
 /// What answering "a new account" does.
@@ -280,7 +282,7 @@ fn i7_three_cards_of_one_layout_ask_once_for_each_new_ending() {
 fn i8_a_corrected_statement_is_asked_about_and_the_next_month_is_not() {
     let home = Home::new();
     let shared = home.shared();
-    let mut settling = Settling::default();
+    let mut settling = Waits::default();
     let pages = engine();
     let first = statement(Shape::TwoDateCard, 1, 3, 5);
     put(&home, "card.pdf", &first.pdf);
@@ -415,7 +417,7 @@ fn i10_stale_builds_again_once_and_broken_or_a_full_disk_stops() {
     CALLS.set(0);
     assert_eq!(home.look(|m| write(m, 0, reject_once, change)), Err(Failure::Rejected("OneFact")));
     CALLS.set(0);
-    assert_eq!(home.look(|m| write(m, 0, stale_once, change)), Ok(true));
+    assert_eq!(home.look(|m| write(m, 0, stale_once, change)), Ok(Some(None)));
     assert!(home.look(|m| m.document(&DocumentId::of(&id)).is_ok()));
     for (commit, code) in [(full as super::Commit, Code::DiskFull), (broken, Code::Io)] {
         let mut shared = home.shared();
@@ -508,7 +510,7 @@ fn what_cannot_be_read_or_written_now_waits() {
     // No folder for the documents: nothing is stored and nothing is remembered.
     fs::write(records.join("documents"), b"in the way").expect("writes");
     put(&home, "a.pdf", &statement(Shape::TwoDateCard, 1, 3, 5).pdf);
-    assert!(take_all(&home, &shared).iter().all(|t| t.1 == Taken::Later));
+    assert!(take_all(&home, &shared).iter().all(|t| t.1 == Taken::Unread));
     fs::remove_file(records.join("documents")).expect("removes");
     take_all(&home, &shared);
     // No mark can be written: nothing is read.
@@ -567,4 +569,106 @@ fn each_rule_that_rejects_a_change_is_named() {
         let change = |m: &Model, cx: &mut model::Context| model::store_change(m, &model::File { sha256: [9; 32], name: "x", bytes: 1, media_type: "text/plain", pages: None }, cx);
         assert_eq!(home.look(|m| write(m, 0, commit, change)), Err(Failure::Rejected(name)));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_text_comes_with_replacement_characters() {
+    use std::os::unix::ffi::OsStringExt;
+    let odd = std::ffi::OsString::from_vec(vec![b'a', 0xff, b'.', b'p']);
+    assert_eq!(super::places::named(odd), ("a\u{fffd}.p".to_owned(), false));
+    assert_eq!(super::places::named("a.pdf".into()), ("a.pdf".to_owned(), true));
+}
+
+/// A drive whose listing never agrees with the open file, as far as size and time go.
+struct Askew { folder: OnDisk, wrong_open: bool }
+struct Lies(Box<dyn Open>, Cell<i64>);
+impl Read for Lies {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> { self.0.read(buffer) }
+}
+impl Open for Lies {
+    // Another time at each asking.
+    fn stamp(&self) -> io::Result<Stamp> {
+        self.1.set(self.1.get() + 1);
+        self.0.stamp().map(|s| Stamp { changed: s.changed + self.1.get(), ..s })
+    }
+}
+impl Look for Askew {
+    fn list(&self, at: &str) -> io::Result<Vec<Item>> {
+        let mut items = self.folder.list(at)?;
+        for item in &mut items { item.stamp.size += 7; }
+        Ok(items)
+    }
+    fn open(&self, at: &str) -> io::Result<Box<dyn Open>> {
+        let file = self.folder.open(at)?;
+        Ok(if self.wrong_open { Box::new(Lies(file, Cell::new(0))) } else { file })
+    }
+    fn writing(&self, _: &str) -> bool { false }
+}
+
+#[test]
+fn after_three_sweeps_two_equal_readings_are_trusted_over_the_listed_values() {
+    for wrong_open in [false, true] {
+        let home = Home::new();
+        let shared = home.shared();
+        put(&home, "a.txt", b"as it is");
+        let folder = Askew { folder: inbox(&home), wrong_open };
+        let mut waits = take::Waits::default();
+        let mut sweeps = vec![];
+        for _ in 0..6 {
+            sweeps.push(take::sweep(&shared, Folder::Inbox, &folder, &mut waits).taken);
+            home.pass(10);
+        }
+        let later = vec![("a.txt".to_owned(), Taken::Later)];
+        let stored = vec![("a.txt".to_owned(), Taken::Stored(hash(b"as it is")))];
+        // Nothing while it settles, three sweeps that miss, one reading, and one that agrees.
+        assert_eq!(sweeps, [vec![], later.clone(), later.clone(), later.clone(), later, stored], "wrong_open: {wrong_open}");
+        assert!(take::sweep(&shared, Folder::Inbox, &folder, &mut waits).taken.is_empty());
+    }
+}
+
+#[test]
+fn two_readings_that_differ_are_not_trusted() {
+    let home = Home::new();
+    let shared = home.shared();
+    let folder = Askew { folder: inbox(&home), wrong_open: false };
+    let mut waits = take::Waits::default();
+    put(&home, "a.txt", b"one 1");
+    for n in 0..8 {
+        // The same length and, as listed, the same stamp: only the bytes tell.
+        let at = fs::metadata(home.inbox().join("a.txt")).expect("is").modified().expect("a time");
+        put(&home, "a.txt", format!("one {n}").as_bytes());
+        fs::File::options().write(true).open(home.inbox().join("a.txt")).expect("opens").set_modified(at).expect("sets");
+        take::sweep(&shared, Folder::Inbox, &folder, &mut waits);
+        home.pass(10);
+    }
+    assert!(states(&home).is_empty());
+}
+
+#[test]
+fn an_export_is_stored_under_its_own_type_and_waits() {
+    let home = Home::new();
+    let shared = home.shared();
+    let made = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/synthetic/card-list-ordinary.csv")).expect("reads");
+    put(&home, "export.csv", &made);
+    put(&home, "note.csv", b"a,b\n1,2\n");
+    take_all(&home, &shared);
+    let types: Vec<String> = home.look(|m| m.queue().into_iter().map(|d| d.media_type).collect());
+    assert_eq!(types, ["text/csv", "text/plain"]);
+    assert!(!Reader::default().step(&shared, &engine()), "no reader takes it yet");
+}
+
+/// The real check, which only Windows can make.
+#[cfg(windows)]
+#[test]
+fn i5_a_file_a_writer_holds_open_is_in_use_until_it_is_closed() {
+    let home = Home::new();
+    let shared = home.shared();
+    let mut writer = fs::File::create(home.inbox().join("a.txt")).expect("makes");
+    writer.write_all(b"being written").expect("writes");
+    let mut waits = Waits::default();
+    assert_eq!(sweep_twice(&home, &shared, &inbox(&home), &mut waits), [("a.txt".to_owned(), Taken::Not(Code::InUse))]);
+    assert!(states(&home).is_empty());
+    drop(writer);
+    assert_eq!(sweep_twice(&home, &shared, &inbox(&home), &mut waits), [("a.txt".to_owned(), Taken::Stored(hash(b"being written")))]);
 }

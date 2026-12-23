@@ -3,11 +3,12 @@ use super::{places::Look, settings::{Folder, Outcome, SeenFile}, locked, write, 
 use harvest_core::{
     docs::{DocError, LIMIT},
     kind::{self, Class, NotTaken},
+    read,
     model,
     sweep::{self, Settling, Stamp},
 };
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::{collections::HashMap, io::Read, sync::Mutex};
 
 /// How one file ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,17 +18,49 @@ pub enum Taken {
     Here([u8; 32]),
     /// Stays where it is, with the reason.
     Not(Code),
-    /// Still being written, changed while it was read, or not readable now: at the next sweep.
+    /// Still being written, or changed while it was read: at the next sweep.
     Later,
+    /// It cannot be read or written now.
+    Unread,
     /// Nothing can be stored: the disk is full, or the records are broken.
     Halt(Code),
 }
 
+/// After this many sweeps in which what the listing and the open file say never agree (possible on
+/// Google's drive), two equal readings of the whole file are trusted instead.
+const MISSES: u32 = 3;
+
+struct Odd {
+    listed: Stamp,
+    misses: u32,
+    /// The hash of the last reading made on trust, and when.
+    read: Option<([u8; 32], i64)>,
+}
+
+/// What earlier sweeps of one folder keep in mind.
+#[derive(Default)]
+pub struct Waits {
+    settling: Settling,
+    odd: HashMap<String, Odd>,
+}
+
+/// What a sweep found to do.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    pub due: Vec<(String, Stamp)>,
+    /// `folder_missing` or `too_many_files`.
+    pub state: Option<Code>,
+    /// Files seen that have not stood still long enough.
+    pub waiting: u32,
+    /// Names that are not text, with replacement characters.
+    pub unnamed: Vec<String>,
+}
+
 /// What a sweep of one folder did.
+#[cfg(test)]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Swept {
     pub taken: Vec<(String, Taken)>,
-    /// `folder_missing` or `too_many_files`.
     pub state: Option<Code>,
 }
 
@@ -36,7 +69,7 @@ fn record(shared: &Shared, sha256: [u8; 32], name: String, bytes: u64, media_typ
     let commit = shared.commit;
     let done = shared.desk.ask(move |m| {
         let file = model::File { sha256, name: &name, bytes, media_type, pages: None };
-        write(m, added, commit, |m, cx| model::store_change(m, &file, cx))
+        write(m, added, commit, |m, cx| model::store_change(m, &file, cx)).map(|new| new.is_some())
     });
     done.unwrap_or(Err(Failure::Broken))
 }
@@ -45,20 +78,23 @@ fn halt(shared: &Shared, code: Code) -> Taken {
     Taken::Halt(code)
 }
 
-/// The whole file, if it stood still while it was read.
-fn contents(folder: &dyn Look, path: &str) -> Result<Vec<u8>, Taken> {
-    let later = |_| Taken::Later;
-    let mut file = folder.open(path).map_err(later)?;
+/// The whole file. `agree`: only if it stood still while it was read, and is what was listed.
+fn contents(folder: &dyn Look, path: &str, listed: Option<Stamp>, agree: bool) -> Result<Vec<u8>, Taken> {
+    let unread = |_| Taken::Unread;
+    let mut file = folder.open(path).map_err(unread)?;
     // The listed values may not be current; these are asked of the open file.
-    let before = file.stamp().map_err(later)?;
+    let before = file.stamp().map_err(unread)?;
     if before.size > LIMIT as u64 {
         return Err(Taken::Not(Code::TooBig));
     }
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(before.size as usize + 1).map_err(|_| Taken::Later)?;
-    (&mut file).take(LIMIT as u64 + 1).read_to_end(&mut bytes).map_err(later)?;
-    let after = file.stamp().map_err(later)?;
-    if after != before || bytes.len() as u64 != before.size {
+    bytes.try_reserve_exact(before.size as usize + 1).map_err(|_| Taken::Unread)?;
+    (&mut file).take(LIMIT as u64 + 1).read_to_end(&mut bytes).map_err(unread)?;
+    if bytes.len() > LIMIT {
+        return Err(Taken::Not(Code::TooBig));
+    }
+    let after = file.stamp().map_err(unread)?;
+    if agree && (after != before || bytes.len() as u64 != before.size || listed.is_some_and(|l| l != before)) {
         return Err(Taken::Later);
     }
     Ok(bytes)
@@ -74,33 +110,29 @@ fn refused(why: NotTaken) -> Code {
     }
 }
 
-/// Takes the file at `path` below the folder.
-pub fn take(shared: &Shared, folder: &dyn Look, path: &str) -> Taken {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    // Decided by name, before it is opened.
-    if let Some(Class::NotTaken(why)) = kind::of_name(name).map(|k| k.class) {
-        return Taken::Not(refused(why));
+/// The type a stored file is recorded with. An export of a bank or an app is told from other text,
+/// so that it can say that it waits and be found when its reader comes.
+fn media_type(bytes: &[u8]) -> &'static str {
+    match kind::of(bytes).media_type {
+        "text/plain" if read::layout_of(bytes).is_some() => "text/csv",
+        other => other,
     }
-    if folder.writing(path) {
-        return Taken::Not(Code::InUse);
-    }
-    let bytes = match contents(folder, path) {
-        Ok(bytes) => bytes,
-        Err(end) => return end,
-    };
-    let kind = kind::of(&bytes);
-    if let Class::NotTaken(why) = kind.class {
+}
+
+/// Seals the bytes and records them.
+fn store(shared: &Shared, name: &str, bytes: Vec<u8>) -> Taken {
+    if let Class::NotTaken(why) = kind::of(&bytes).class {
         return Taken::Not(refused(why));
     }
     let sha256: [u8; 32] = Sha256::digest(&bytes).into();
-    let (length, now) = (bytes.len() as u64, shared.now());
+    let (length, now, media_type) = (bytes.len() as u64, shared.now(), media_type(&bytes));
     match shared.docs.put(&sha256, bytes, name, now) {
         Ok(()) => {}
         Err(DocError::Full) => return halt(shared, Code::DiskFull),
         Err(DocError::TooBig) => return Taken::Not(Code::TooBig),
-        Err(_) => return Taken::Later,
+        Err(_) => return Taken::Unread,
     }
-    match record(shared, sha256, name.to_owned(), length, kind.media_type, now) {
+    match record(shared, sha256, name.to_owned(), length, media_type, now) {
         Ok(new) => {
             locked(&shared.missing).remove(&sha256);
             if new { Taken::Stored(sha256) } else { Taken::Here(sha256) }
@@ -111,27 +143,65 @@ pub fn take(shared: &Shared, folder: &dyn Look, path: &str) -> Taken {
     }
 }
 
-/// One sweep of the inbox or the watched folder.
-pub fn sweep(shared: &Shared, which: Folder, folder: &dyn Look, settling: &mut Settling) -> Swept {
-    let Ok(listing) = sweep::walk(|at| folder.list(at)) else {
-        return Swept { state: Some(Code::FolderMissing), ..Swept::default() };
+/// Takes the file at `path` below the folder; `listed`: what the listing said of it.
+pub fn take(shared: &Shared, folder: &dyn Look, path: &str, listed: Option<Stamp>, waits: &Mutex<Waits>) -> Taken {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    // Decided by name, before it is opened.
+    if let Some(Class::NotTaken(why)) = kind::of_name(name).map(|k| k.class) {
+        return Taken::Not(refused(why));
+    }
+    if folder.writing(path) {
+        return Taken::Not(Code::InUse);
+    }
+    *locked(&shared.in_hand) = Some(name.to_owned());
+    let trusting = listed.is_some_and(|l| locked(waits).odd.get(path).is_some_and(|o| o.listed == l && o.misses >= MISSES));
+    let bytes = match contents(folder, path, listed, !trusting) {
+        Ok(bytes) => bytes,
+        Err(end) => {
+            if let (Taken::Later, Some(listed)) = (end, listed) {
+                let mut waits = locked(waits);
+                let odd = waits.odd.entry(path.to_owned()).or_insert(Odd { listed, misses: 0, read: None });
+                if odd.listed != listed {
+                    *odd = Odd { listed, misses: 0, read: None };
+                }
+                odd.misses += 1;
+            }
+            return end;
+        }
     };
-    let mut out = Swept { state: listing.too_many.then_some(Code::TooManyFiles), ..Swept::default() };
-    let due = {
+    if trusting {
+        let (hash, now): ([u8; 32], i64) = (Sha256::digest(&bytes).into(), shared.now());
+        let mut waits = locked(waits);
+        let Some(odd) = waits.odd.get_mut(path) else { return Taken::Later };
+        match odd.read {
+            Some((then, at)) if then == hash && now - at >= sweep::STILL => {}
+            Some((then, _)) if then == hash => return Taken::Later,
+            _ => {
+                odd.read = Some((hash, now));
+                return Taken::Later;
+            }
+        }
+    }
+    locked(waits).odd.remove(path);
+    store(shared, name, bytes)
+}
+
+/// Lists a folder, says which files are due, and forgets what has gone.
+pub fn plan(shared: &Shared, which: Folder, folder: &dyn Look, waits: &Mutex<Waits>) -> Plan {
+    let Ok(listing) = sweep::walk(|at| folder.list(at)) else {
+        return Plan { state: Some(Code::FolderMissing), ..Plan::default() };
+    };
+    let (due, waiting) = {
         let (seen, missing) = (locked(&shared.seen), locked(&shared.missing));
         let held = seen.folder(which);
         // A file whose document is missing counts as not seen, so that it is stored again.
         let known = |path: &str| held.get(path).filter(|f| !matches!(f.outcome, Outcome::Document(d) if missing.contains(&d))).map(SeenFile::stamp);
-        sweep::due(&listing, known, settling, shared.now())
+        let waits = &mut *locked(waits);
+        let new = listing.files.iter().filter(|f| known(&f.0) != Some(f.1)).count();
+        let due = sweep::due(&listing, known, &mut waits.settling, shared.now());
+        let waiting = u32::try_from(new - due.len()).unwrap_or(u32::MAX);
+        (due, waiting)
     };
-    for (path, stamp) in due {
-        let taken = take(shared, folder, &path);
-        note(shared, which, &path, stamp, taken);
-        out.taken.push((path, taken));
-        if matches!(taken, Taken::Halt(_)) {
-            break;
-        }
-    }
     let mut seen = locked(&shared.seen);
     let held = seen.folder_mut(which);
     let gone: Vec<String> = sweep::gone(&listing, held.keys().map(String::as_str)).into_iter().map(str::to_owned).collect();
@@ -139,14 +209,14 @@ pub fn sweep(shared: &Shared, which: Folder, folder: &dyn Look, settling: &mut S
         held.remove(path);
     }
     // `seen` only saves reading: a failure costs a second look.
-    if !out.taken.is_empty() || !gone.is_empty() {
+    if !gone.is_empty() {
         let _ = super::settings::save_seen(&shared.docs, &seen);
     }
-    out
+    Plan { due, state: listing.too_many.then_some(Code::TooManyFiles), waiting, unnamed: listing.unnamed }
 }
 
 /// Records in `seen` how a file ended; what is to be tried again is left out.
-fn note(shared: &Shared, which: Folder, path: &str, stamp: Stamp, taken: Taken) {
+pub fn note(shared: &Shared, which: Folder, path: &str, stamp: Stamp, taken: Taken) {
     let outcome = match taken {
         Taken::Stored(d) | Taken::Here(d) => Outcome::Document(d),
         Taken::Not(code) if code != Code::InUse => Outcome::NotTaken(code),
@@ -155,16 +225,37 @@ fn note(shared: &Shared, which: Folder, path: &str, stamp: Stamp, taken: Taken) 
     locked(&shared.seen).folder_mut(which).insert(path.to_owned(), SeenFile::new(stamp, outcome));
 }
 
+/// One sweep, taken in full: what the threads do in turns.
+#[cfg(test)]
+pub fn sweep(shared: &Shared, which: Folder, folder: &dyn Look, waits: &mut Waits) -> Swept {
+    let held = Mutex::new(std::mem::take(waits));
+    let plan = plan(shared, which, folder, &held);
+    let mut out = Swept { state: plan.state, ..Swept::default() };
+    for (path, stamp) in plan.due {
+        let taken = take(shared, folder, &path, Some(stamp), &held);
+        note(shared, which, &path, stamp, taken);
+        out.taken.push((path, taken));
+        if matches!(taken, Taken::Halt(_)) {
+            break;
+        }
+    }
+    if !out.taken.is_empty() {
+        let _ = super::settings::save_seen(&shared.docs, &locked(&shared.seen));
+    }
+    *waits = held.into_inner().expect("free");
+    out
+}
+
 /// The first thing after the records open: sealed files without a record get one, and missing
 /// ones are noted.
 pub fn start(shared: &Shared) {
-    let known = shared.desk.ask(|m| m.documents().iter().map(|d| d.id.sha256()).collect::<Vec<_>>());
+    let known = shared.desk.ask(|m| m.queue().iter().map(|d| d.id.sha256()).collect::<Vec<_>>());
     let Some(Ok(look)) = known.map(|known| shared.docs.look(&known)) else { return };
     locked(&shared.missing).extend(look.missing);
     for orphan in look.orphans {
         // One that does not open may belong to other records; it stays.
         let Ok((sha256, sealed)) = shared.docs.adopt(&orphan) else { continue };
-        let media_type = kind::of(&sealed.bytes).media_type;
+        let media_type = media_type(&sealed.bytes);
         match record(shared, sha256, sealed.name, sealed.bytes.len() as u64, media_type, sealed.added) {
             Ok(_) => {}
             Err(Failure::Full) => return shared.set_trouble(Some(Code::DiskFull)),

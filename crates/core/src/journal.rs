@@ -176,6 +176,11 @@ impl Journal {
         self.empty_log();
         Ok(())
     }
+    /// Which store the key row names. Not secret.
+    pub fn store_id(&self) -> Option<crate::slot::StoreId> {
+        let body = self.db.query_row("SELECT body FROM keyslot", [], |r| r.get::<_, Vec<u8>>(0)).ok()?;
+        crate::slot::inspect(&body).ok()
+    }
     pub fn len(&self) -> i64 { self.seq }
     pub fn is_empty(&self) -> bool { self.seq == 0 }
 

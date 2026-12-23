@@ -1,0 +1,175 @@
+[
+  {
+    "id": "urn:harvest:document/00",
+    "name": "invented 0.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "filed",
+    "period": [
+      "2025-02-21",
+      "2025-03-20"
+    ],
+    "lines": 12,
+    "account": "urn:harvest:account/1"
+  },
+  {
+    "id": "urn:harvest:document/01",
+    "name": "invented 1.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "to_read",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/02",
+    "name": "invented 2.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "later",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/03",
+    "name": "invented 3.pdf",
+    "added": 1900000000,
+    "kind": "text/csv",
+    "code": "export",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/04",
+    "name": "invented 4.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "not_readable",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/05",
+    "name": "invented 5.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "does_not_add_up",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/06",
+    "name": "invented 6.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "rule",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/07",
+    "name": "invented 7.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "locked",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/08",
+    "name": "invented 8.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "damaged_file",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/09",
+    "name": "invented 9.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "reader_stopped",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/10",
+    "name": "invented 10.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "document_missing",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/11",
+    "name": "invented 11.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "which_account",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/12",
+    "name": "invented 12.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "may_repeat",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/13",
+    "name": "invented 13.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "report_disagrees",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/14",
+    "name": "invented 14.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "replaces",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/15",
+    "name": "invented 15.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "overlaps",
+    "period": null,
+    "lines": 0,
+    "account": null
+  },
+  {
+    "id": "urn:harvest:document/16",
+    "name": "invented 16.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "out",
+    "period": null,
+    "lines": 0,
+    "account": null
+  }
+]

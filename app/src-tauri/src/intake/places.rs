@@ -3,6 +3,14 @@
 use harvest_core::sweep::{Item, Sort, Stamp};
 use std::{fs, io, path::{Path, PathBuf}, time::UNIX_EPOCH};
 
+/// The name as text, and whether it is that name: one that is not cannot be asked for again.
+pub fn named(name: std::ffi::OsString) -> (String, bool) {
+    match name.into_string() {
+        Ok(name) => (name, true),
+        Err(name) => (name.to_string_lossy().into_owned(), false),
+    }
+}
+
 /// An open file: its bytes, and what the system says of it now.
 pub trait Open: io::Read {
     fn stamp(&self) -> io::Result<Stamp>;
@@ -71,9 +79,13 @@ impl Look for OnDisk {
             let entry = entry?;
             // Neither follows a link; on Windows both come from the listing and open nothing.
             let (kind, m) = (entry.file_type()?, entry.metadata()?);
-            // A name that is not Unicode cannot be asked for again.
-            let Ok(name) = entry.file_name().into_string() else { continue };
-            let sort = if kind.is_file() { Sort::File } else if kind.is_dir() { Sort::Folder } else { Sort::Link };
+            let (name, text) = named(entry.file_name());
+            let sort = match () {
+                () if !kind.is_file() && !kind.is_dir() => Sort::Link,
+                () if !text => Sort::Unnamed,
+                () if kind.is_file() => Sort::File,
+                () => Sort::Folder,
+            };
             out.push(Item { name, sort, hidden: hidden(&m), stamp: stamp(&m) });
         }
         Ok(out)

@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": {
+      "../../vendor/pdfium/aarch64-apple-darwin/libpdfium.dylib": "libpdfium.dylib",
+      "../../vendor/pdfium/aarch64-apple-darwin/LICENSE": "pdfium/LICENSE",
+      "../../vendor/pdfium/aarch64-apple-darwin/licenses": "pdfium/licenses"
+    }
+  }
+}

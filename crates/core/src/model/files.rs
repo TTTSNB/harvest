@@ -98,3 +98,83 @@ impl Model {
         }
     }
 }
+
+/// A file as intake's queue needs it: no lines, no period, no other look through the records.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Queued {
+    pub id: ids::DocumentId,
+    pub name: String,
+    pub added: lit::Time,
+    pub media_type: String,
+    pub state: State,
+    /// The highest version of the reader that has read it.
+    pub read_by: Option<u32>,
+}
+
+/// Keeps a file that is not in force out: "Leave it out". An undo brings the question back.
+///
+/// # Errors
+/// The document is unknown, in force or out already.
+pub fn leave_out_change(m: &Model, d: &ids::DocumentId, cx: &mut Context) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    let document = d.node();
+    if !work.view().is_a(&document, vocab::class::DOCUMENT)? {
+        return Err(BuildError::Unknown);
+    }
+    if facts::in_force(work.view(), &document)?.is_some() || work.view().kept_out(&document)?.is_some() {
+        return Err(BuildError::AlreadyIn);
+    }
+    work.answer(cx, vocab::class::REMOVAL, Some(&document), None)?;
+    Ok(work.finish())
+}
+
+impl Model {
+    /// Every file in the order of `documents`, without what a row of the list costs.
+    pub fn queue(&self) -> Vec<Queued> {
+        let v = view::View(self.records.store(), None);
+        let all = v.all_of(vocab::class::DOCUMENT).unwrap_or_default();
+        let mut out: Vec<Queued> = all
+            .iter()
+            .filter_map(|n| ids::DocumentId::parse(n.as_str()))
+            .map(|id| {
+                let node = id.node();
+                let text = |p| v.text(&node, p).ok().flatten().unwrap_or_default();
+                let readings = facts::readings(v, &node).unwrap_or_default();
+                Queued {
+                    name: text(vocab::FILE_NAME),
+                    added: v.object(&node, vocab::ADDED_AT).ok().flatten().and_then(|t| lit::read_time(&t)).unwrap_or(lit::Time(0)),
+                    media_type: text(vocab::MEDIA_TYPE),
+                    state: self.document(&id).unwrap_or(State::Waiting),
+                    read_by: readings.iter().filter_map(|r| v.int(r, vocab::READER_VERSION).ok().flatten()).max().and_then(|n| u32::try_from(n).ok()),
+                    id,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| (a.added.0, &a.name, &a.id).cmp(&(b.added.0, &b.name, &b.id)));
+        out
+    }
+
+    /// The charges of every year that are held until he answers, in order of id.
+    pub fn not_answered(&self) -> Vec<ids::TransactionId> {
+        let held = oxigraph::model::NamedNodeRef::new_unchecked(vocab::HELD);
+        let word = lit::text("not-answered");
+        let found = self.records.store().quads_for_pattern(None, Some(held), Some((&word).into()), None);
+        let mut out: Vec<ids::TransactionId> = found
+            .filter_map(Result::ok)
+            .filter_map(|q| match q.subject {
+                oxigraph::model::NamedOrBlankNode::NamedNode(n) => ids::TransactionId::parse(n.as_str()),
+                _ => None,
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The ending a statement in force prints for this account.
+    pub fn account_ending(&self, account: &ids::AccountId) -> Option<String> {
+        let node = account.node();
+        let papers = facts::papers(view::View(self.records.store(), None)).ok()?;
+        papers.into_iter().find(|p| p.account == node && p.ending.is_some()).and_then(|p| p.ending)
+    }
+}
