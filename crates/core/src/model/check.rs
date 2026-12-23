@@ -46,6 +46,16 @@ fn by_reading(papers: &[Paper]) -> InForce<'_> {
     papers.iter().map(|p| (&p.reading, p)).collect()
 }
 
+/// Whether a live answer about a current line of the charge names it.
+pub(crate) fn said(v: View<'_>, tx: &NamedNode) -> Read<bool> {
+    for line in facts::lines_of(v, tx)? {
+        if facts::said_of(v, &line, tx)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The current lines of a transaction with their papers, without reading what the lines print.
 fn current<'a>(v: View<'_>, in_force: &InForce<'a>, tx: &NamedNode) -> Read<Vec<(NamedNode, &'a Paper)>> {
     let mut out = vec![];
@@ -83,7 +93,8 @@ pub(crate) fn table(v: View<'_>, papers: &[Paper], focus: &BTreeSet<String>) -> 
         let mut sharing = HashSet::new();
         for tx in &charges {
             for (_, other) in current(v, &by_reading, tx)? {
-                if other.account != paper.account {
+                // Two accounts on one charge only where he has said it is one charge.
+                if other.account != paper.account && !said(v, tx)? {
                     add("accounts", &paper.document, &other.document);
                 }
                 sharing.insert(&other.document);

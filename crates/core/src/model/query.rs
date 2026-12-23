@@ -326,6 +326,22 @@ impl Model {
         Ok(out)
     }
 
+    /// The question a charge held as not answered asks: the charges it may be one with.
+    ///
+    /// # Errors
+    /// The charge is unknown, or the records are damaged.
+    pub fn may_be_one_with(&self, t: &TransactionId) -> Result<Vec<TransactionId>, QueryError> {
+        let (v, tx) = (self.view(), self.charge(t)?);
+        let mut out = vec![];
+        for (_, others) in facts::waiting(v, &tx)? {
+            for other in others {
+                out.push(id(&other, TransactionId::parse)?);
+            }
+        }
+        out.dedup();
+        Ok(out)
+    }
+
     /// The charges of a year that have a source, by date, then place on the page.
     ///
     /// # Errors

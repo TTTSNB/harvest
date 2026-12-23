@@ -1146,6 +1146,189 @@ fn undo_restores_exactly_10() {
     chains(270..300);
 }
 
+// ---- T14: pairings given while the paper is filed ----
+
+#[derive(Clone, Copy, PartialEq)]
+enum Said {
+    One,
+    Two,
+}
+
+/// What the list knows of one statement line and the report line of the same day.
+struct Twin {
+    cents: i64,
+    /// The report prints this much more.
+    more: i64,
+    corrected: Option<i64>,
+    /// What he said of the report's line, the filing answer first; each with the undo that
+    /// takes it back.
+    said: Vec<(AnswerId, Said, Option<AnswerId>)>,
+    /// The answers in `said` that were given about the statement's line.
+    from_statement: Vec<AnswerId>,
+    /// "Two" about the statement's line too, given while filing and never taken back here.
+    both_two: bool,
+}
+
+impl Twin {
+    /// A paper is put back only when nothing in the pair would be left unsaid: one charge, or
+    /// each of its two lines answered.
+    fn restorable(&self) -> bool {
+        let live = |statement: bool| self.said.iter().any(|s| s.2.is_none() && self.from_statement.contains(&s.0) == statement);
+        self.now() == Some(Said::One) || (live(false) && (self.both_two || live(true)))
+    }
+    /// `None`: not answered.
+    fn now(&self) -> Option<Said> {
+        match self.said.iter().rev().find(|s| s.2.is_none()) {
+            Some(s) => Some(s.1),
+            // A "two" taken back changes nothing; a "one" leaves the question open.
+            None => (self.said[0].1 == Said::Two).then_some(Said::Two),
+        }
+    }
+    /// The charges this pair shows, as (amount, held).
+    fn rows(&self, statement: bool, report: bool) -> Vec<(i64, Option<Held>)> {
+        let mine = self.corrected.unwrap_or(self.cents);
+        let theirs = self.cents + self.more;
+        match (statement, report, self.now()) {
+            (true, true, Some(Said::One)) => vec![(mine, (self.corrected.is_none()).then_some(Held::SourcesDisagree))],
+            (true, true, Some(Said::Two)) => vec![(mine, None), (theirs, None)],
+            (true, true, None) => vec![(mine, None), (theirs, Some(Held::NotAnswered))],
+            (true, false, _) => vec![(mine, None)],
+            (false, true, Some(Said::One)) => vec![(self.corrected.unwrap_or(theirs), None)],
+            (false, true, _) => vec![(theirs, None)],
+            (false, false, _) => vec![],
+        }
+    }
+}
+
+fn twins(seeds: std::ops::Range<u64>) {
+    let (mut seen, mut refused) = ([0; 3], 0);
+    for seed in seeds {
+        let mut state = seed + 77;
+        let mut below = |n: u64| {
+            state = scrambled(state);
+            state % n
+        };
+        let mut w = World::new();
+        let cents = [1_000, 2_000, 3_000];
+        let lines = |more: i64| -> Vec<Ln> { (0..3).map(|i| on(cents[i] + more, (2025, 6, 2 + i as u8))).collect() };
+        w.add(1, &june(&lines(0)));
+        let account = Account::Existing(w.rows(2025)[0].account.clone());
+        let there: Vec<TransactionId> = cents.iter().map(|c| w.id(2025, *c)).collect();
+        let first: Vec<Said> = (0..3).map(|_| if below(2) == 0 { Said::One } else { Said::Two }).collect();
+        let mut pairs: Vec<(Which, Pair)> = (0..3)
+            .map(|i| (Which::Line(i as u32 + 1), if first[i] == Said::One { Pair::With(there[i].clone()) } else { Pair::Own }))
+            .collect();
+        // "Two" is asked about both lines, the statement's by its charge.
+        pairs.extend((0..3).filter(|i| first[*i] == Said::Two).map(|i| (Which::Held(there[i].clone()), Pair::Own)));
+        let filed = w.add_as(2, &report("1111", 2025, &lines(50)), account, &pairs);
+        // The report's line of each pair, and what he said of it while filing.
+        let report_lines: Vec<LineId> = (0..3)
+            .map(|i| {
+                let all = w.rows(2025);
+                let lines = all.iter().flat_map(|r| w.model.lines(&r.id).unwrap());
+                let mine: Vec<LineId> = lines.filter(|l| l.1 == doc(2)).map(|l| l.0).collect();
+                mine.into_iter().find(|l| l.as_str().ends_with(&format!("/l/{}", i + 1))).expect("the report's line")
+            })
+            .collect();
+        let mut twins: Vec<Twin> = (0..3)
+            .map(|i| {
+                let about = report_lines[i].as_str();
+                let answer = filed.answers.iter().find(|a| objects(w.model.records().store(), a.as_str(), &h("about")) == [about]).expect("his answer");
+                Twin { cents: cents[i], more: 50, corrected: None, said: vec![(answer.clone(), first[i], None)], from_statement: vec![], both_two: first[i] == Said::Two }
+            })
+            .collect();
+        for (i, twin) in twins.iter_mut().enumerate() {
+            if below(2) == 0 {
+                w.answer(Decision::Amount(there[i].clone(), money(twin.cents + 7)));
+                twin.corrected = Some(twin.cents + 7);
+            }
+        }
+        let mut out: [Option<Built0>; 2] = [None, None];
+        for step in 0..16 {
+            let i = below(3) as usize;
+            match below(6) {
+                // A paper out, or back.
+                0 => {
+                    let n = below(2) as usize;
+                    match out[n].take() {
+                        Some(removal) => {
+                            let may = out[1 - n].is_some() || twins.iter().all(Twin::restorable);
+                            let click = removal.click.clone().expect("a click");
+                            match w.try_undo(Undo::Click(&click)) {
+                                Ok(built) => {
+                                    assert!(may, "seed {seed}, step {step}: put back with something unsaid");
+                                    w.commit(built);
+                                }
+                                Err(e) => {
+                                    assert!(!may && matches!(e, BuildError::WouldConflict(_)), "seed {seed}, step {step}: {e:?}");
+                                    refused += 1;
+                                    out[n] = Some(removal);
+                                }
+                            }
+                        }
+                        None => out[n] = Some(w.remove(n as u8 + 1)),
+                    }
+                }
+                // Said of the report's line.
+                1 | 2 if out[1].is_none() => {
+                    let one = below(2) == 0;
+                    let pair = if one { Pair::With(there[i].clone()) } else { Pair::Own };
+                    if one && out[0].is_some() && twins[i].now() != Some(Said::One) {
+                        continue;
+                    }
+                    let done = w.answer(Decision::Pair(report_lines[i].clone(), pair));
+                    twins[i].said.push((done.answers[0].clone(), if one { Said::One } else { Said::Two }, None));
+                }
+                // "One charge" said from the statement's side, when the report's line waits.
+                3 if out[0].is_none() && out[1].is_none() && twins[i].now().is_none() => {
+                    let held = w.rows(2025).into_iter().find(|r| r.amount.cents() == twins[i].cents + 50).expect("the held one");
+                    let line = w.model.lines(&there[i]).unwrap()[0].0.clone();
+                    let done = w.answer(Decision::Pair(line, Pair::With(held.id)));
+                    twins[i].from_statement.push(done.answers[0].clone());
+                    twins[i].said.push((done.answers[0].clone(), Said::One, None));
+                }
+                // One of his answers taken back, or redone.
+                _ => {
+                    let at = below(twins[i].said.len() as u64) as usize;
+                    let (answer, _, undone) = twins[i].said[at].clone();
+                    let target = undone.clone().unwrap_or(answer);
+                    let built = w.try_undo(Undo::Answers(std::slice::from_ref(&target))).unwrap_or_else(|e| panic!("seed {seed}, step {step}: {e:?}, {} {}", twins[i].said.len(), undone.is_some()));
+                    let id = built.answers()[0].clone();
+                    w.commit(built);
+                    twins[i].said[at].2 = undone.is_none().then_some(id);
+                }
+            }
+            let mut expected: Vec<(i64, Option<Held>)> = twins.iter().flat_map(|t| t.rows(out[0].is_none(), out[1].is_none())).collect();
+            let mut got: Vec<(i64, Option<Held>)> = w.rows(2025).iter().map(|r| (r.amount.cents(), r.held)).collect();
+            let key = |r: &(i64, Option<Held>)| (r.0, r.1.map(|h| h as u8));
+            expected.sort_by_key(key);
+            got.sort_by_key(key);
+            let told: Vec<(u8, bool)> = twins[i].said.iter().map(|s| (s.1 as u8, s.2.is_some())).collect();
+            assert_eq!(got, expected, "seed {seed}, step {step}, pair {i}: {told:?}, out {:?}", [out[0].is_some(), out[1].is_some()]);
+            let counted: i64 = expected.iter().filter(|r| r.1.is_none()).map(|r| r.0).sum();
+            assert_eq!(w.total(2025).1, counted, "seed {seed}, step {step}");
+            for t in &twins {
+                seen[t.now().map_or(0, |s| s as usize + 1)] += 1;
+            }
+        }
+        w.settle();
+    }
+    assert!(seen.iter().all(|s| *s > 0) && refused > 0, "each answer and a refusal were seen: {seen:?} {refused}");
+}
+
+#[test]
+fn pairings_undo_restores_exactly_1() {
+    twins(0..15);
+}
+#[test]
+fn pairings_undo_restores_exactly_2() {
+    twins(15..30);
+}
+#[test]
+fn pairings_undo_restores_exactly_3() {
+    twins(30..45);
+}
+
 /// T14: the one undo that is refused.
 #[test]
 fn undo_that_would_put_contradicting_files_in_force_is_refused() {
@@ -1530,6 +1713,8 @@ fn sources(seeds: std::ops::Range<u64>) {
         for _ in 0..10 {
             chain.step();
         }
+        // The totals are those of the list model, which counts its own charges.
+        chain.compare(10);
         let m = &chain.w.model;
         for year in [2024, 2025] {
             for (slot, (count, sum)) in m.year_totals(year).unwrap() {
@@ -1560,6 +1745,34 @@ fn sources(seeds: std::ops::Range<u64>) {
         }
     }
     assert!(traced.iter().all(|t| *t > 0), "each kind of source was seen: {traced:?}");
+}
+
+/// T19: what the year shows, worked out by hand.
+#[test]
+fn the_totals_of_a_year_by_hand() {
+    let mut w = World::new();
+    let fuel = w.category("Fuel", CategoryKind::Expense);
+    let lines = [on(1_250, (2025, 6, 2)), on(700, (2025, 6, 3)), on(2_000, (2025, 6, 4)), on(900, (2025, 6, 5))];
+    w.add(1, &june(&lines));
+    let account = Account::Existing(w.rows(2025)[0].account.clone());
+    // A second paper shows the same four: nothing counts twice.
+    w.add_as(2, &report("1111", 2025, &lines), account, &[]);
+    let business = Use::Business(fuel);
+    w.answer(Decision::File(w.id(2025, 1_250), Filing::Whole(business.clone())));
+    let split = Filing::Split(vec![(business.clone(), money(500)), (Use::Personal, money(200))]);
+    w.answer(Decision::File(w.id(2025, 700), split));
+    let big = w.id(2025, 2_000);
+    w.answer(Decision::Amount(big.clone(), money(2_100)));
+    w.answer(Decision::File(big, Filing::Whole(Use::Personal)));
+    let expected = [
+        (Slot::Filed(business), (2, 1_750)),
+        (Slot::Filed(Use::Personal), (2, 2_300)),
+        (Slot::NotFiled(Kind::Purchase), (1, 900)),
+    ];
+    let got: std::collections::BTreeMap<Slot, (u32, i64)> = w.model.year_totals(2025).unwrap().into_iter().map(|(s, (n, m))| (s, (n, m.cents()))).collect();
+    assert_eq!(got, expected.into_iter().collect());
+    assert!(w.model.year_totals(2024).unwrap().is_empty());
+    w.settle();
 }
 
 /// T19 (gate G5), in three parts.

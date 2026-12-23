@@ -138,6 +138,26 @@ fn check_within_budget() {
         w.model.check(&built).expect("passes");
     });
 
+    // Charges a statement and its report both show: "two" about the report's line, and back.
+    let shared: Vec<ids::LineId> = charges
+        .iter()
+        .skip(5)
+        .step_by(13)
+        .filter_map(|t| w.model.lines(t).expect("lines").get(1).map(|l| l.0.clone()))
+        .take(2 * (WARM + RUNS))
+        .collect();
+    assert_eq!(shared.len(), 2 * (WARM + RUNS), "enough shared charges");
+    let two = |line: &ids::LineId| Answer { decision: Decision::Pair(line.clone(), Pair::Own), reason: None };
+    let pairing = timed("build+check, a pairing click", WARM, RUNS, |i| {
+        let built = w.try_answers(&[two(&shared[i])]).expect("answers");
+        w.model.check(&built).expect("passes");
+    });
+    let said: Vec<Built0> = shared[WARM + RUNS..].iter().map(|l| w.answers(&[two(l)])).collect();
+    let undo = timed("build+check, undoing a pairing", WARM, RUNS, |i| {
+        let built = w.try_undo(Undo::Click(said[i].click.as_ref().expect("a click"))).expect("undoes");
+        w.model.check(&built).expect("passes");
+    });
+
     let left_out: Vec<(usize, Reading)> = (0..CARDS)
         .flat_map(|c| LEFT_OUT.map(move |i| (c * MONTHS + i, statement(c, i))))
         .collect();
@@ -167,6 +187,8 @@ fn check_within_budget() {
     let within = |f: &Figures, ms: u64| f.p95.as_secs_f64() * 1_000.0 <= ms as f64 * factor;
     let over: Vec<&str> = [
         (within(&answer, 14), "one answer, 14 ms"),
+        (within(&pairing, 25), "a pairing click, 25 ms"),
+        (within(&undo, 25), "an undo of a pairing, 25 ms"),
         (within(&statement, 60), "a statement, 60 ms"),
         (within(&report, 600), "a report, 600 ms"),
         (within(&removal, 60), "taking one out, 60 ms"),

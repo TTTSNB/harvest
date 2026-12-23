@@ -246,7 +246,9 @@ pub fn statement_change(m: &Model, i: &Intake, cx: &mut Context) -> Result<Optio
             Account::Existing(a) => a.node() == paper.account,
             Account::New => false,
         };
-        if paper.version >= i64::from(m.reader_version) && same_account {
+        // A newer reader's reading is never filed over, whatever account is given.
+        let reader = i64::from(m.reader_version);
+        if paper.version > reader || (paper.version == reader && same_account) {
             return Ok(None);
         }
     }

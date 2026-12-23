@@ -107,7 +107,7 @@ s:StatementConfirmed a sh:PropertyShape ; sh:path h:confirmedBy ;
     sh:message "A statement can only be confirmed by a proven reading." .
 s:Line a sh:NodeShape ;
     sh:targetClass h:Line ;
-    sh:property s:LineReading, s:LineConfirmed, s:LineKind, s:LineRule, s:LineRegion, s:LinePairedWith, s:LineAmount ;
+    sh:property s:LineReading, s:LineConfirmed, s:LineKind, s:LineRule, s:LineRegion, s:LinePairedWith, s:LinePartedFrom, s:LineAmount ;
     sh:message "A line is missing something it needs." .
 s:LineReading a sh:PropertyShape ; sh:path prov:wasGeneratedBy ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:node s:Proven ;
@@ -127,12 +127,15 @@ s:LineRegion a sh:PropertyShape ; sh:path h:region ;
 s:LinePairedWith a sh:PropertyShape ; sh:path h:pairedWith ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
     sh:message "A line belongs to one charge." .
+s:LinePartedFrom a sh:PropertyShape ; sh:path h:partedFrom ;
+    sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "A line was parted from one charge." .
 s:LineAmount a sh:PropertyShape ; sh:path ( [ sh:inversePath h:of ] h:amount ) ;
     sh:minCount 1 ;
     sh:message "A line needs an amount." .
 s:Value a sh:NodeShape ;
     sh:targetClass h:Value ;
-    sh:property s:ValueOf, s:ValueText, s:ValueRegion, s:ValueEnding, s:ValueAmount, s:ValuePrevious, s:ValueNew, s:ValuePrinted, s:ValueReport ;
+    sh:property s:ValueOf, s:ValueText, s:ValueRegion, s:ValueEnding, s:ValueAmount, s:ValuePrevious, s:ValueNew, s:ValuePrinted, s:ValueReport, s:ValueMade, s:ValuePosted, s:ValueOpening, s:ValueClosing ;
     sh:message "A printed value is missing something it needs." .
 s:ValueOf a sh:PropertyShape ; sh:path h:of ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ;
@@ -158,6 +161,18 @@ s:ValueNew a sh:PropertyShape ; sh:path h:newBalance ;
 s:ValuePrinted a sh:PropertyShape ; sh:path h:printedTotal ;
     sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
     sh:message "A printed total is money with at most two decimals." .
+s:ValueMade a sh:PropertyShape ; sh:path h:made ;
+    sh:datatype xsd:date ;
+    sh:message "A printed day is a date." .
+s:ValuePosted a sh:PropertyShape ; sh:path h:posted ;
+    sh:datatype xsd:date ;
+    sh:message "A printed day is a date." .
+s:ValueOpening a sh:PropertyShape ; sh:path h:opening ;
+    sh:datatype xsd:date ;
+    sh:message "A printed day is a date." .
+s:ValueClosing a sh:PropertyShape ; sh:path h:closing ;
+    sh:datatype xsd:date ;
+    sh:message "A printed day is a date." .
 s:ValueReport a sh:PropertyShape ; sh:path h:reportTotal ;
     sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
     sh:message "A report total is money with at most two decimals." .

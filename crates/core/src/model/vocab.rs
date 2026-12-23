@@ -31,7 +31,7 @@ terms! {
     AGAINST = "against" 1,
     CONFIRMED_BY = "confirmedBy" 1, ACCOUNT = "account" 1, FROM = "from" 1, TO = "to" 1, SET_ASIDE = "setAside" 1,
     PRINTED_KIND = "printedKind" 1, REGION = "region" 1, PAIRED_WITH = "pairedWith" 1, PAIRED_BY = "pairedBy" 1,
-    FOLLOWS = "follows" 1, REFERENCE = "reference" 1, MERCHANT_CODE = "merchantCode" 1, CARD = "card" 1,
+    FOLLOWS = "follows" 1, PARTED_FROM = "partedFrom" 1, REFERENCE = "reference" 1, MERCHANT_CODE = "merchantCode" 1, CARD = "card" 1,
     OF = "of" 1, TEXT = "text" 1,
     MADE = "made" 1, POSTED = "posted" 1, DESCRIPTION = "description" 1, AMOUNT = "amount" 1,
     PREVIOUS_BALANCE = "previousBalance" 1, NEW_BALANCE = "newBalance" 1, PRINTED_TOTAL = "printedTotal" 1,

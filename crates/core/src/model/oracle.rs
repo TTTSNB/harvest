@@ -41,7 +41,7 @@ fn slow_table(v: View<'_>, papers: &[Paper], focus: &BTreeSet<String>) -> Read<V
         }
         for tx in &set {
             for line in facts::current_lines(v, tx)? {
-                if line.paper.account != paper.account {
+                if line.paper.account != paper.account && !check::said(v, tx)? {
                     add("accounts", &paper.document, &line.document);
                 }
             }
