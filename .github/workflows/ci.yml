@@ -33,24 +33,52 @@ jobs:
             vendor/pdfium
           key: ${{ matrix.os }}-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/core/pdfium.lock') }}
       - run: ${{ matrix.python }} tools/fetch_pdfium.py
-      - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
       # harvest-update's tests talk to a server of their own on 127.0.0.1, behind the feature `loopback`.
       - run: cargo clippy --locked -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback --all-targets -- -D warnings
       - run: cargo test --locked -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback
       # Without it: a release build has no such server's address (one of these must not compile).
       - run: cargo test --locked -p harvest-update --doc
-      - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli -p harvest-update --features harvest-update/loopback --ignore-filename-regex 'core.src.money\.rs|crates.synth.' --fail-under-lines 95 --fail-under-file-lines 95
       - run: ${{ matrix.python }} tools/test_release.py
       - run: tools/network_crates.sh
         shell: bash
-      # Release only: how long he waits for the checks, on 12,000 charges.
-      - if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-        run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture
       # A backup for the other system to restore (the restore job).
       - run: cargo test --locked -p harvest-core --test backup ci_make_a_backup -- --ignored --exact
         env: { HARVEST_BACKUP_OUT: "${{ runner.temp }}/harvest-backup" }
       - uses: actions/upload-artifact@v4
         with: { name: "backup-${{ matrix.os }}", path: "${{ runner.temp }}/harvest-backup", retention-days: 1 }
+  # Beside the tests, not after them: each builds everything of its own and takes as long.
+  coverage:
+    strategy:
+      fail-fast: false
+      matrix: { include: [{ os: windows-latest, python: python }, { os: macos-latest, python: python3 }] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/bin/cargo-llvm-cov*
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            target
+            vendor/pdfium
+          key: ${{ matrix.os }}-coverage-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/core/pdfium.lock') }}
+      - run: ${{ matrix.python }} tools/fetch_pdfium.py
+      - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli -p harvest-update --features harvest-update/loopback --ignore-filename-regex 'core.src.money\.rs|crates.synth.' --fail-under-lines 95 --fail-under-file-lines 95
+  speed:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      # Release only: how long he waits for the checks, on 12,000 charges.
+      - run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture
   restore:
     needs: core
     strategy:
