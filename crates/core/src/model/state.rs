@@ -6,6 +6,8 @@ use crate::{money::Money, read::{Date, Proof}};
 pub(crate) struct Shown {
     pub id: String,
     pub asks: bool,
+    /// A pending row or a hold: what was expected, not what moved.
+    pub provisional: bool,
     pub proof: Proof,
     /// The journal row of the reading that wrote the line, and its place on the page.
     pub number: i64,
@@ -38,9 +40,11 @@ pub(crate) struct Facts {
 }
 
 /// Those whose kind asks first, so that a charge stops being pending as soon as one paper says
-/// so; then by what their paper proves, then by number of the reading.
+/// so, and a pending row or a hold after any line that says money moved; then by what their paper
+/// proves, then by number of the reading.
 pub(crate) fn order(lines: &mut [Shown]) {
-    lines.sort_by(|a, b| (!a.asks, a.proof, a.number, a.place, &a.id).cmp(&(!b.asks, b.proof, b.number, b.place, &b.id)));
+    let key = |l: &Shown| (!l.asks, l.provisional, l.proof, l.number, l.place);
+    lines.sort_by(|a, b| (key(a), &a.id).cmp(&(key(b), &b.id)));
 }
 
 /// The date in force. The only place that decides it: his correction, else the first day made, else
@@ -57,7 +61,9 @@ pub(crate) fn transaction(mut lines: Vec<Shown>, amount: Option<Money>, day: Opt
     let Some(first) = lines.first() else {
         return Facts { held: Some("no-source"), ..Facts::default() };
     };
-    let differ = lines.iter().any(|l| l.amount != first.amount);
+    // A pending row or a hold may show another amount than what moved in the end: beside a line that
+    // says money moved, it does not disagree.
+    let differ = lines.iter().any(|l| l.amount != first.amount && (first.provisional || !l.provisional));
     let in_force = amount.unwrap_or(first.amount);
     let mut facts = Facts {
         date: date(day, &lines),
@@ -100,7 +106,7 @@ mod tests {
     fn shown(number: i64, balanced: bool, cents: i64) -> Shown {
         let amount = Money::from_cents(cents);
         let proof = if balanced { Proof::Balanced } else { Proof::TotalOnly };
-        Shown { id: format!("{number}"), asks: true, proof, number, place: (1, 1, 1), unanswered: false, made: None, posted: Some(day(3)), amount, end: day(20), account: "a".into() }
+        Shown { id: format!("{number}"), asks: true, provisional: false, proof, number, place: (1, 1, 1), unanswered: false, made: None, posted: Some(day(3)), amount, end: day(20), account: "a".into() }
     }
 
     #[test]
@@ -110,6 +116,14 @@ mod tests {
         assert_eq!((none.held, none.amount, none.filing), (Some("no-source"), None, None));
         let differ = transaction(vec![shown(2, true, 5), shown(1, false, 6)], None, None, chosen(Some(7)));
         assert_eq!((differ.held, differ.amount, differ.lines), (Some("sources-disagree"), Some(Money::from_cents(5)), vec!["2".into(), "1".into()]));
+        // A pending row of another amount beside a line that moved money, and two of them alone.
+        let expected = |number, cents| Shown { asks: false, provisional: true, ..shown(number, true, cents) };
+        let moved = transaction(vec![expected(1, 5), shown(2, false, 6)], None, None, None);
+        assert_eq!((moved.held, moved.amount, moved.lines), (None, Some(Money::from_cents(6)), vec!["2".into(), "1".into()]));
+        let transfer = Shown { asks: false, ..shown(2, false, 6) };
+        assert_eq!(transaction(vec![expected(1, 5), transfer], None, None, None).amount, Some(Money::from_cents(6)));
+        let neither = transaction(vec![expected(1, 5), expected(2, 6)], None, None, None);
+        assert_eq!(neither.held, Some("sources-disagree"));
         let split = transaction(vec![shown(1, true, 5)], None, None, chosen(Some(7)));
         assert_eq!((split.held, split.filing), (Some("split-differs"), None));
         let fits = transaction(vec![shown(1, true, 5)], Some(Money::from_cents(7)), Some(day(9)), chosen(Some(7)));

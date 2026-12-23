@@ -438,6 +438,7 @@ pub(crate) fn shown(line: &Line) -> state::Shown {
     state::Shown {
         id: line.id.as_str().to_owned(),
         asks: line.kind.asks(),
+        provisional: matches!(line.kind, Kind::Hold | Kind::Pending),
         proof: line.paper.proof,
         number: line.number,
         place: line.place(),

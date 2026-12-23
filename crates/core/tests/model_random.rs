@@ -54,6 +54,9 @@ fn word(r: &Reading) -> Listing {
 
 struct Drive {
     w: World,
+    /// (what a row showed while it was not final, what it came to): amounts no other row has. He
+    /// says each time that the two are one charge.
+    tips: Vec<(i64, i64)>,
     /// The account he names when he is asked: that of the first file.
     home: Option<AccountId>,
     /// How often he was asked whether two papers agree.
@@ -82,8 +85,23 @@ impl Drive {
                 }
                 Err(BuildError::WhichAccount(found)) => account = Account::Existing(self.home.clone().unwrap_or_else(|| found[0].clone())),
                 Err(BuildError::ReportDisagrees(asked)) => {
-                    self.disagreements += 1;
-                    pairs = asked.into_iter().map(|(which, _)| (which, Pair::Own)).collect();
+                    pairs = vec![];
+                    for (which, there) in asked {
+                        let tip = match which {
+                            Which::Line(l) => self.tips.iter().find(|t| t.1 == reading.lines()[l as usize - 1].amount.value.cents()),
+                            Which::Held(_) => None,
+                        };
+                        let rows = self.w.rows(2025);
+                        let same = tip.and_then(|t| there.iter().find(|tx| rows.iter().any(|r| r.id == **tx && r.amount.cents() == t.0)));
+                        let said = match same {
+                            Some(tx) => Pair::With(tx.clone()),
+                            None => {
+                                self.disagreements += 1;
+                                Pair::Own
+                            }
+                        };
+                        pairs.push((which, said));
+                    }
                 }
                 Err(BuildError::MayRepeat(asked)) => pairs = asked.into_iter().map(|(line, _)| (Which::Line(line), Pair::Own)).collect(),
                 Err(e) => return Err(e),
@@ -101,6 +119,19 @@ impl Drive {
             assert!(matches!(done, Err(BuildError::NotProven(_))), "file {n} without his word: {done:?}");
             assert_eq!(self.w.export(), before, "nothing is written");
             self.refused += 1;
+        }
+    }
+
+    /// Where the two rows of a tipped charge stand apart, he says they are one.
+    fn join(&mut self) {
+        for (before, after) in self.tips.clone() {
+            for _ in 0..8 {
+                let rows = self.w.rows(2025);
+                let of = |cents| rows.iter().find(|r| r.amount.cents() == cents).map(|r| r.id.clone());
+                let Some((early, late)) = of(before).zip(of(after)) else { break };
+                let line = self.w.model.lines(&early).expect("its lines")[0].0.clone();
+                self.w.answer(Decision::Pair(line, Pair::With(late)));
+            }
         }
     }
 
@@ -124,9 +155,9 @@ struct Filed {
 }
 
 /// Returns how often he was asked whether papers agree, and how often a list was refused.
-fn drive(seed: u64, papers: &[Reading], truth: &dyn Fn(&[bool]) -> Seen) -> (usize, usize) {
+fn drive(seed: u64, tips: Vec<(i64, i64)>, papers: &[Reading], truth: &dyn Fn(&[bool]) -> Seen) -> (usize, usize) {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut d = Drive { w: World::new(), home: None, disagreements: 0, refused: 0 };
+    let mut d = Drive { w: World::new(), tips, home: None, disagreements: 0, refused: 0 };
     let mut state: Vec<Filed> = papers.iter().map(|_| Filed::default()).collect();
     let mut history = vec![];
     let mut version = harvest_core::read::VERSION;
@@ -184,6 +215,7 @@ fn drive(seed: u64, papers: &[Reading], truth: &dyn Fn(&[bool]) -> Seen) -> (usi
                 _ => continue,
             }
         }
+        d.join();
         let on: Vec<bool> = state.iter().map(|f| f.on).collect();
         assert_eq!(actual(&d.w), truth(&on), "seed {seed} after {history:?}");
     }
@@ -208,6 +240,15 @@ struct Ev {
     day: u8,
     cents: i64,
     what: What,
+    /// While it was not final the row showed this much less.
+    tip: i64,
+}
+
+impl Ev {
+    /// What a row of this form shows.
+    fn shows(&self, form: &str) -> i64 {
+        if form == "pending" || form == "hold" { self.cents - self.tip } else { self.cents }
+    }
 }
 
 fn plain(cents: i64) -> String {
@@ -237,9 +278,10 @@ fn export(events: &[Ev], rows: &[usize], time: u64, ids: bool) -> Reading {
             (What::Auth(_), _) => ("Invented Shop", "General Payment", "Completed", 'C'),
             _ => ("Invented Shop", "General Payment", "Completed", 'P'),
         };
-        held -= e.cents;
+        let cents = e.shows(form(e, time));
+        held -= cents;
         let id = if ids { format!("{id}{n}") } else { String::new() };
-        text += &format!("03/{:02}/2025,09:00:00,PST,{name},{kind},{status},USD,{},{},{id}\n", e.day, plain(-e.cents), plain(held));
+        text += &format!("03/{:02}/2025,09:00:00,PST,{name},{kind},{status},USD,{},{},{id}\n", e.day, plain(-cents), plain(held));
     }
     read_table(text.as_bytes()).expect("the invented export reads")
 }
@@ -255,10 +297,18 @@ fn app_world(seed: u64, ids: bool) -> (usize, usize) {
                 11..=15 => What::Pend(1 + r.below(2)),
                 _ => What::Auth(1 + r.below(2)),
             };
-            Ev { day: 1 + r.below(8) as u8, cents: [500, 500, 999, -700, 1_250][r.below(5) as usize], what }
+            Ev { day: 1 + r.below(8) as u8, cents: [500, 500, 999, -700, 1_250][r.below(5) as usize], what, tip: 0 }
         })
         .collect();
     events.sort_by_key(|e| e.day);
+    // With ids, every other pending row or hold comes to another amount, one no other row has.
+    let mut tips = vec![];
+    for (n, e) in events.iter_mut().enumerate() {
+        if ids && n % 2 == 0 && matches!(e.what, What::Pend(_) | What::Auth(_)) {
+            (e.cents, e.tip) = (20_000 + 100 * n as i64, 50);
+            tips.push((e.cents - e.tip, e.cents));
+        }
+    }
     let (mut shown, mut papers) = (vec![], vec![]);
     for _ in 0..5 {
         let time = r.below(3);
@@ -280,16 +330,17 @@ fn app_world(seed: u64, ids: bool) -> (usize, usize) {
             let mut forms: Vec<&'static str> = shown.iter().zip(on).filter(|(s, on)| **on && s.0.contains(&n)).map(|(s, _)| form(e, s.1)).collect();
             forms.sort_unstable();
             forms.dedup();
-            // A pending row and its final row are one charge; a hold and its payment are two.
-            if matches!(e.what, What::Pend(_)) && forms.contains(&"asks") {
+            // A pending row and its final row are one charge; a hold and its payment are two, unless
+            // he has said they are one.
+            if (matches!(e.what, What::Pend(_)) || e.tip != 0) && forms.contains(&"asks") {
                 forms = vec!["asks"];
             }
-            out.extend(forms.into_iter().map(|f| (3, e.day, e.cents, f)));
+            out.extend(forms.into_iter().map(|f| (3, e.day, e.shows(f), f)));
         }
         out.sort_unstable();
         out
     };
-    drive(seed, &papers, &truth)
+    drive(seed, tips, &papers, &truth)
 }
 
 // ---- a card ----
@@ -345,7 +396,7 @@ fn card_world(seed: u64) -> (usize, usize) {
         out.sort_unstable();
         out
     };
-    drive(seed, &papers, &truth)
+    drive(seed, vec![], &papers, &truth)
 }
 
 #[test]

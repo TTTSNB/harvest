@@ -1018,6 +1018,142 @@ fn a_damaged_line_is_not_counted_as_nothing() {
 
 // ---- what he may join ----
 
+/// Files it, saying "its own" to whatever is asked.
+fn own_way(w: &mut World, n: u8, reading: &Reading, account: Account) {
+    let mut pairs: Vec<(Which, Pair)> = vec![];
+    for _ in 0..3 {
+        match try_file(w, n, reading, account.clone(), true, &pairs) {
+            Err(BuildError::ReportDisagrees(asked)) => pairs = asked.into_iter().map(|a| (a.0, Pair::Own)).collect(),
+            done => {
+                done.expect("filed");
+                return;
+            }
+        }
+    }
+    panic!("asked without end");
+}
+
+/// The first line of the one charge of that amount.
+fn line_of(w: &World, cents: i64) -> LineId {
+    let tx = w.id(2025, cents);
+    w.model.lines(&tx).expect("its lines")[0].0.clone()
+}
+
+#[track_caller]
+fn take_back_and_redo(w: &mut World, of: &Built0, without: &[((u8, u8), i64, Kind)], with: &[((u8, u8), i64, Kind)]) {
+    let undo = w.undo(of);
+    assert_eq!(charges(w), without, "taken back");
+    w.settle();
+    w.undo(&undo);
+    assert_eq!(charges(w), with, "redone");
+    w.settle();
+}
+
+/// A row that was pending at 5.00 and is final at 5.50, said to be one: it counts once, at 5.50.
+#[test]
+fn a_pending_row_and_its_final_row_joined_count_the_final_amount() {
+    let pending = running(&[paid((3, 1), 700, "A1"), paid((3, 4), 500, "P1").pending()]);
+    let done = running(&[paid((3, 1), 700, "A1"), paid((3, 4), 550, "P1"), paid((3, 9), 100, "A9")]);
+    let first = ((3, 1), 700, Kind::Paid);
+    let (held_back, final_row, last) = (((3, 4), 500, Kind::Pending), ((3, 4), 550, Kind::Paid), ((3, 9), 100, Kind::Paid));
+    let joined = [first, final_row, last];
+    // Said while the second file is filed.
+    for pending_first in [true, false] {
+        let mut w = World::new();
+        let (a, b) = if pending_first { (&pending, &done) } else { (&done, &pending) };
+        filed(&mut w, 1, a);
+        let account = Account::Existing(accounts(&w, 1));
+        let there = w.id(2025, if pending_first { 500 } else { 550 });
+        try_file(&mut w, 2, b, account.clone(), true, &[(Which::Line(2), Pair::With(there))]).expect("filed");
+        assert_eq!(charges(&w), joined, "pending first: {pending_first}");
+        w.settle();
+        // Each file read again.
+        for (n, reading, more) in [(1, a, 1), (2, b, 2)] {
+            w.model.pretend_reader_version(harvest_core::read::VERSION + more);
+            own_way(&mut w, n, reading, account.clone());
+            assert_eq!(charges(&w), joined, "read again: {n}, pending first: {pending_first}");
+            w.settle();
+        }
+        // Either file taken out: only the final one left counts, only the pending one left does not.
+        let (of_pending, of_final) = if pending_first { (1, 2) } else { (2, 1) };
+        for (out, left) in [(of_pending, joined.to_vec()), (of_final, vec![first, held_back])] {
+            let removed = w.remove(out);
+            assert_eq!(charges(&w), left, "without file {out}, pending first: {pending_first}");
+            w.settle();
+            w.undo(&removed);
+            assert_eq!(charges(&w), joined);
+            w.settle();
+        }
+    }
+    // Said after both are in, of either line, and taken back.
+    for pending_first in [true, false] {
+        for about_pending in [true, false] {
+            let mut w = World::new();
+            let (a, b) = if pending_first { (&pending, &done) } else { (&done, &pending) };
+            filed(&mut w, 1, a);
+            let account = Account::Existing(accounts(&w, 1));
+            own_way(&mut w, 2, b, account);
+            let apart = [first, held_back, final_row, last];
+            assert_eq!(charges(&w), apart);
+            let (from, to) = if about_pending { (500, 550) } else { (550, 500) };
+            let (line, there) = (line_of(&w, from), w.id(2025, to));
+            let said = w.answer(Decision::Pair(line, Pair::With(there)));
+            assert_eq!(charges(&w), joined, "pending first: {pending_first}, said of the pending line: {about_pending}");
+            w.settle();
+            take_back_and_redo(&mut w, &said, &apart, &joined);
+        }
+    }
+}
+
+#[test]
+fn a_hold_and_a_payment_of_another_amount_joined_count_the_payment() {
+    let held = running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_000, "H1").hold()]);
+    let payment = running(&[paid((3, 1), 700, "A1"), paid((3, 5), 3_500, "C1")]);
+    let joined = [((3, 1), 700, Kind::Paid), ((3, 5), 3_500, Kind::Paid)];
+    for hold_first in [true, false] {
+        for about_hold in [true, false] {
+            let mut w = World::new();
+            let (a, b) = if hold_first { (&held, &payment) } else { (&payment, &held) };
+            filed(&mut w, 1, a);
+            let account = Account::Existing(accounts(&w, 1));
+            own_way(&mut w, 2, b, account);
+            let apart = charges(&w);
+            assert_eq!(apart.len(), 3);
+            let (from, to) = if about_hold { (4_000, 3_500) } else { (3_500, 4_000) };
+            let (line, there) = (line_of(&w, from), w.id(2025, to));
+            let said = w.answer(Decision::Pair(line, Pair::With(there)));
+            assert_eq!(charges(&w), joined, "hold first: {hold_first}, said of the hold: {about_hold}");
+            w.settle();
+            take_back_and_redo(&mut w, &said, &apart, &joined);
+        }
+    }
+}
+
+#[test]
+fn a_pending_row_and_a_statement_line_joined_count_the_statement() {
+    let statement = june(&[made(1_250, (2025, 6, 3))]);
+    let pending = running(&[paid((6, 3), 1_100, "P1").pending()]);
+    let joined = [((6, 3), 1_250, Kind::Purchase)];
+    for statement_first in [true, false] {
+        for about_pending in [true, false] {
+            let mut w = World::new();
+            let (a, b) = if statement_first { (&statement, &pending) } else { (&pending, &statement) };
+            filed(&mut w, 1, a);
+            let account = Account::Existing(accounts(&w, 1));
+            own_way(&mut w, 2, b, account);
+            let apart = charges(&w);
+            assert_eq!(apart.len(), 2);
+            let (from, to) = if about_pending { (1_100, 1_250) } else { (1_250, 1_100) };
+            let (line, there) = (line_of(&w, from), w.id(2025, to));
+            let said = w.answer(Decision::Pair(line, Pair::With(there)));
+            assert_eq!(charges(&w), joined, "statement first: {statement_first}, said of the pending line: {about_pending}");
+            w.settle();
+            take_back_and_redo(&mut w, &said, &apart, &joined);
+        }
+    }
+}
+
+
 #[test]
 fn he_says_the_final_row_of_another_amount_is_the_pending_one() {
     let mut w = World::new();
