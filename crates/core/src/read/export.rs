@@ -95,6 +95,9 @@ pub(super) struct Sheet {
     /// The heading and the statuses known.
     pub status: Option<(&'static str, &'static [&'static str])>,
     pub currency: Option<&'static str>,
+    /// The heading of the account that paid, where it ends in four digits. A monthly export names
+    /// it elsewhere.
+    pub account: Option<&'static str>,
     /// The cells of the description, in order. A heading ending in `…` is a beginning.
     pub describe: &'static [&'static str],
     /// Only the first of them that is not blank.
@@ -280,19 +283,16 @@ pub fn layout_of(bytes: &[u8]) -> Option<&'static str> {
 /// # Errors
 /// Why the bytes are not an export that reads and proves.
 pub fn read_table(bytes: &[u8]) -> Result<Reading, Refusal> {
-    let records = table::rows(bytes);
-    match recognise(&table::head(bytes, ',', 5)) {
-        Ok(_) => {}
-        Err(Refusal::UnknownLayout) => {
-            // A spreadsheet program may have saved it with another separator.
-            let other = [';', '\t'].iter().any(|s| recognise(&table::head(bytes, *s, 5)).is_ok());
-            return Err(if other { Refusal::Resaved } else { records.err().unwrap_or(Refusal::UnknownLayout) });
-        }
-        Err(why) => return Err(records.err().unwrap_or(why)),
+    let looks = |separator| recognise(&table::head(bytes, separator, 5));
+    // What is no export is never told what is wrong with it.
+    if matches!(looks(','), Err(Refusal::UnknownLayout)) {
+        // A spreadsheet program may have saved it with another separator.
+        let other = [';', '\t'].into_iter().any(|s| looks(s).is_ok());
+        return Err(if other { Refusal::Resaved } else { Refusal::UnknownLayout });
     }
-    let records = records?;
+    let records = table::rows(bytes)?;
     let found = recognise(&records)?;
-    prove::table(found.sheet.id, found.sheet.proof, walk(&found, &records)?)
+    prove::table(found.sheet.id, found.sheet.proof, walk(&found, records)?)
 }
 
 fn blank(record: &Record) -> bool {
@@ -365,32 +365,35 @@ fn turned(amount: Traced<Money>) -> Traced<Money> {
     Traced { value: -amount.value, ..amount }
 }
 
-/// The rows from the heading on, each as wide as it.
-fn body<'a>(records: &'a [Record], found: &Found) -> Result<Vec<Row<'a>>, Refusal> {
-    let heading = &records[found.at].cells;
+/// The rows under the heading that hold anything, each checked to be as wide as it.
+fn body(mut rows: Vec<Record>, width: usize) -> Result<Vec<Record>, Refusal> {
     // An empty line holds nothing and is only counted.
-    let rows: Vec<&Record> = records[found.at + 1..].iter().filter(|r| !(r.cells.len() == 1 && r.cells[0].is_empty())).collect();
+    rows.retain(|r| !(r.cells.len() == 1 && r.cells[0].is_empty()));
     for (n, record) in rows.iter().enumerate() {
-        let width = record.cells.len();
-        if width != heading.len() {
-            let short = width < heading.len() && n + 1 == rows.len();
-            let at = cell_region(width.min(heading.len()) + 1, record.number);
+        let found = record.cells.len();
+        if found != width {
+            let short = found < width && n + 1 == rows.len();
+            let at = cell_region(found.min(width) + 1, record.number);
             return Err(if short { Refusal::CutShort } else { Refusal::BadTable(at) });
         }
     }
-    Ok(rows.into_iter().filter(|r| !blank(r)).map(|record| Row { heading, record }).collect())
+    rows.retain(|r| !blank(r));
+    Ok(rows)
 }
 
 /// Ids a spreadsheet program has rounded: `3.5E+18`, or every long id ending in zeros.
-fn rounded(rows: &[Row], name: &str) -> bool {
+fn rounded(heading: &[String], rows: &[Record], name: &str) -> bool {
+    let rows = || rows.iter().map(|record| Row { heading, record });
     let exponent = |id: &str| {
         id.split_once("E+").is_some_and(|(number, power)| {
             let (whole, part) = number.split_once('.').unwrap_or((number, "0"));
             all_digits(whole) && all_digits(part) && all_digits(power)
         })
     };
-    let long: Vec<&str> = rows.iter().map(|r| r.get(name)).filter(|id| id.len() >= 16 && all_digits(id)).collect();
-    rows.iter().any(|r| exponent(r.get(name))) || (!long.is_empty() && long.iter().all(|id| id[15..].bytes().all(|b| b == b'0')))
+    let id = places(heading, name).first().copied();
+    let ids = || rows().filter_map(|r| id.map(|at| r.record.cells[at].as_str()));
+    let long: Vec<&str> = ids().filter(|id| id.len() >= 16 && all_digits(id)).collect();
+    ids().any(exponent) || (!long.is_empty() && long.iter().all(|id| id[15..].bytes().all(|b| b == b'0')))
 }
 
 /// His name in the app, from the title rows. Nothing else may stand above the heading.
@@ -425,12 +428,13 @@ fn balance(row: &Row, sheet: &Sheet, name: &str, other: &str, label: Label) -> R
 }
 
 /// The names of rows in other currencies that are not conversions, by date and time.
-fn partners(rows: &[Row], sheet: &Sheet) -> HashMap<(String, String), Vec<Option<Traced<String>>>> {
+fn partners(heading: &[String], rows: &[Record], sheet: &Sheet) -> HashMap<(String, String), Vec<Option<Traced<String>>>> {
     let mut found: HashMap<_, Vec<_>> = HashMap::new();
     let Some(conversion) = sheet.words.iter().find(|w| matches!(w.1, Word::Conversion)).map(|w| w.0) else {
         return found;
     };
-    for row in rows.iter().filter(|r| foreign(r.get("Currency")) && r.get("Type") != conversion) {
+    let abroad = |r: &Row| foreign(r.get("Currency")) && r.get("Type") != conversion;
+    for row in rows.iter().map(|record| Row { heading, record }).filter(abroad) {
         let at = (row.get("Date").to_owned(), row.get("Time").to_owned());
         found.entry(at).or_default().push(row.filled("Name").ok().flatten());
     }
@@ -441,18 +445,21 @@ fn foreign(currency: &str) -> bool {
     currency != "USD" && currency.len() == 3 && currency.bytes().all(|b| b.is_ascii_uppercase())
 }
 
-fn walk(found: &Found, records: &[Record]) -> Result<Draft, Refusal> {
+/// Each row is let go as soon as it is read: a large file is not held twice.
+fn walk(found: &Found, mut records: Vec<Record>) -> Result<Draft, Refusal> {
     let sheet = found.sheet;
     let month = sheet.proof == Proof::Balanced;
     let mut draft = Draft::default();
-    let mut rows = body(records, found)?;
-    let above = &records[..found.at];
+    let below = records.split_off(found.at + 1);
+    let heading = records.pop().ok_or(Refusal::UnknownLayout)?.cells;
+    let mut rows = body(below, heading.len())?;
+    let above = &records[..];
     if month {
         draft.holder = Some(holder(above)?);
     } else if let Some(record) = above.iter().find(|r| !blank(r)) {
         return Err(Refusal::UnreadRow(whole_row(record, record.cells.len())));
     }
-    if sheet.reference.is_some_and(|name| rounded(&rows, name)) {
+    if sheet.reference.is_some_and(|name| rounded(&heading, &rows, name)) {
         return Err(Refusal::Resaved);
     }
     let mut closing = None;
@@ -461,14 +468,19 @@ fn walk(found: &Found, records: &[Record]) -> Result<Draft, Refusal> {
             return Err(Refusal::MissingLabel(Label::PreviousBalance));
         }
         let first = rows.remove(0);
+        let first = Row { heading: &heading, record: &first };
         draft.previous = Some(balance(&first, sheet, BEGINNING, ENDING, Label::PreviousBalance)?);
         closing = Some(rows.pop().ok_or(Refusal::MissingLabel(Label::NewBalance))?);
     }
-    let partners = partners(&rows, sheet);
-    for row in &rows {
-        line(row, found, &partners, &mut draft)?;
+    let partners = partners(&heading, &rows, sheet);
+    // Room for a fee line each, taken once: a list that grows holds itself twice over.
+    let each = if found.money.fee.is_some() && !month { 2 } else { 1 };
+    draft.lines.reserve_exact(rows.len() * each);
+    for record in rows {
+        line(&Row { heading: &heading, record: &record }, found, &partners, &mut draft)?;
     }
-    if let Some(last) = closing {
+    if let Some(record) = closing {
+        let last = Row { heading: &heading, record: &record };
         draft.new = Some(balance(&last, sheet, ENDING, BEGINNING, Label::NewBalance)?);
     }
     Ok(draft)
@@ -589,7 +601,10 @@ fn line(
         let ending = |c: &Traced<String>| {
             c.value.rsplit_once(' ').is_some_and(|(_, last)| fixed(last, 4).is_some())
         };
-        row.filled("Account")?.filter(ending)
+        match sheet.account {
+            Some(name) => row.filled(name)?.filter(ending),
+            None => None,
+        }
     };
     let reference = match sheet.reference {
         Some(name) => row.filled(name)?,
@@ -610,7 +625,9 @@ fn line(
     };
     draft.lines.push(line.clone());
     if let Some(amount) = fee_line {
-        draft.lines.push(Line { kind: Kind::Fee, amount, ..line });
+        // Money that has not moved, or is only held, has no fee that has.
+        let kind = if matches!(line.kind, Kind::Pending | Kind::Hold) { line.kind } else { Kind::Fee };
+        draft.lines.push(Line { kind, amount, ..line });
     }
     Ok(())
 }

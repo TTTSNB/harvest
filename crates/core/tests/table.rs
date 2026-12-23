@@ -116,3 +116,13 @@ fn no_bytes_make_it_panic() {
         }
     }
 }
+
+/// F3: each cell costs memory, however empty.
+#[test]
+fn a_table_of_too_many_cells_is_refused() {
+    let commas = |n: usize| ",".repeat(n);
+    assert_eq!(rows(commas(249_999).as_bytes()).map(|r| r[0].cells.len()), Ok(250_000));
+    assert_eq!(rows(commas(250_000).as_bytes()).err(), Some(Refusal::TooLarge));
+    let many = (commas(999) + "\n").repeat(251);
+    assert_eq!(rows(many.as_bytes()).err(), Some(Refusal::TooLarge));
+}

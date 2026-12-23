@@ -22,6 +22,7 @@ pub(super) const SHEET: Sheet = Sheet {
     words: &[],
     status: None,
     currency: None,
+    account: None,
     describe: &["Transaction Description"],
     first_only: false,
 };

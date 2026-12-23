@@ -690,3 +690,104 @@ fn every_pdf_reads_as_before() {
     let now = format!("{} {}", harvest_core::read::VERSION, hash(&all));
     assert_eq!(lines.last().copied(), Some(now.as_str()), "raise read::VERSION and add this line to readings.txt");
 }
+
+/// A table error, `resaved` and `cut-short` are only said of a file whose headings are found.
+#[test]
+fn a_text_of_no_layout_is_unknown_whatever_its_form() {
+    let texts: [&[u8]; 9] = [
+        b"{\"a\": 1}\n",
+        b"Note to self: he said \"call the bank\" on Monday.\n",
+        b"pipe 5\" long\nsecond line\n",
+        b"caf\xe9 receipt\n",
+        b"one\rtwo\rthree",
+        b"\"Quote of the day\nby nobody\n",
+        b"<html><body class=\"x\">hi</body></html>\n",
+        b"a,\"b\"c\n1,2\n",
+        b"just words\n",
+    ];
+    for text in texts {
+        assert_eq!(read_table(text).err(), Some(Refusal::UnknownLayout), "{}", String::from_utf8_lossy(text));
+    }
+    let large = vec![b'x'; 20_000_001];
+    assert_eq!(read_table(&large).err(), Some(Refusal::UnknownLayout));
+}
+
+/// Both sides, for each layout: broken, a known export keeps the name of its trouble; the same file
+/// with a heading renamed is of no layout.
+#[test]
+fn a_broken_known_export_is_refused_by_its_own_name() {
+    use TableFlaw as F;
+    for shape in SHAPES {
+        let plan = plan(shape, 2, &[]);
+        for (flaw, name) in [
+            (F::BareQuote, "bad-table"),
+            (F::ExtraCell(3), "bad-table"),
+            (F::Windows1252, "resaved"),
+            (F::CutInQuote, "cut-short"),
+            (F::CutInRow, "cut-short"),
+        ] {
+            assert_eq!(refusal(&plan, &[flaw]).1.map(|r| r.name()), Some(name), "{shape:?} {flaw:?}");
+            let renamed = refusal(&plan, &[F::HeadingRenamed, flaw]).1;
+            assert_eq!(renamed, Some(Refusal::UnknownLayout), "{shape:?} {flaw:?}");
+        }
+        // Line ends of another program, and a stray quote above or in the heading row.
+        let lone = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n").replace('\n', "\r").into_bytes();
+        let made = make_table(&plan);
+        assert_eq!(read_table(&lone(&made.csv)).map_err(|r| r.name()).err(), Some("bad-table"), "{shape:?}");
+        let renamed = make_table(&TablePlan { flaws: vec![F::HeadingRenamed], ..plan.clone() });
+        assert_eq!(read_table(&lone(&renamed.csv)).err(), Some(Refusal::UnknownLayout), "{shape:?}");
+        let text = String::from_utf8(made.csv).unwrap();
+        let quoted = text.replacen(",", "\"x,", 1);
+        let found = read_table(quoted.as_bytes()).err().map(|r| r.name());
+        assert!(matches!(found, Some("bad-table" | "unknown-layout")), "{shape:?} {found:?}");
+    }
+}
+
+/// F2: the fee of money that has not moved, or is only held, has not moved either.
+#[test]
+fn a_split_fee_follows_a_pending_or_held_row() {
+    let date = "03/04/2025,10:00:00,PST,Shop";
+    let cases = [
+        ("Website Payment", "Pending", [Kind::Pending, Kind::Pending]),
+        ("Account Hold for Open Authorization", "Completed", [Kind::Hold, Kind::Hold]),
+        ("Account Hold for Open Authorization", "Pending", [Kind::Hold, Kind::Hold]),
+        ("General Card Deposit", "Pending", [Kind::Transfer, Kind::Fee]),
+        ("Website Payment", "Completed", [Kind::Received, Kind::Fee]),
+    ];
+    for (word, status, kinds) in cases {
+        let row = format!("{date},{word},{status},USD,100.00,-3.20,96.80,196.80,A1");
+        let reading = table(&[RUNNING, &row]).expect("it reads");
+        assert_eq!(reading.lines().iter().map(|l| l.kind).collect::<Vec<_>>(), kinds, "{word} {status}");
+    }
+    // The generator gives a pending row a fee too.
+    let (_, reading) = whole(&plan(AppRunning(41), 8, &[TableTrait::Pending, TableTrait::Fee]));
+    assert_eq!(reading.lines().iter().filter(|l| l.kind == Kind::Pending).count(), 2);
+    let (_, reading) = whole(&plan(AppRunning(15), 8, &[TableTrait::Hold, TableTrait::Fee]));
+    assert_eq!(reading.lines().iter().filter(|l| l.kind == Kind::Hold).count(), 3);
+}
+
+/// F5: the type decides Transfer and Hold before the status is looked at.
+#[test]
+fn a_transfer_or_a_hold_is_never_pending() {
+    for (word, kind) in [
+        ("General Card Deposit", Kind::Transfer),
+        ("General Withdrawal", Kind::Transfer),
+        ("Bank Deposit to App Account", Kind::Transfer),
+        ("Account Hold for Open Authorization", Kind::Hold),
+        ("Reversal of General Account Hold", Kind::Hold),
+        ("Website Payment", Kind::Pending),
+        ("Invented Mystery Move", Kind::Pending),
+    ] {
+        let row = format!("03/04/2025,10:00:00,PST,Shop,{word},Pending,USD,-40.00,0.00,-40.00,60.00,A1");
+        let reading = table(&[RUNNING, &row]).expect("it reads");
+        assert_eq!(reading.lines()[0].kind, kind, "{word}");
+    }
+}
+
+/// F4: only `app-month` and `app-list` say which account paid.
+#[test]
+fn an_account_column_of_a_running_export_is_not_who_paid() {
+    let row = "03/04/2025,10:00:00,PST,Shop,Website Payment,Completed,USD,-40.00,0.00,-40.00,60.00,A1,Visa 1234";
+    let reading = table(&[&format!("{RUNNING},Account"), row]).expect("it reads");
+    assert!(reading.lines()[0].through.is_none());
+}

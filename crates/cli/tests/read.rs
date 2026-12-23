@@ -355,6 +355,13 @@ fn the_command_says_only_counts() {
     assert_eq!(out(&got), report(&numbers, &[], "pass"));
     clean(&got, 0);
 
+    // Texts that are no export, whatever their quotes and encoding.
+    put("data.json", b"{\"a\": 1}\n");
+    put("quoted.txt", b"he said \"no\" and caf\xe9\n");
+    let got = run(&root);
+    let numbers = [("files", 7), ("not-pdf", 4), ("exports-passed", 2), ("exports-listed", 1), ("lines", lines)];
+    assert_eq!(out(&got), report(&numbers, &[], "pass"));
+
     put("broken.csv", &export(TableShape::AppRunning(15), 4, vec![TableFlaw::RowMissing(2)]).0);
     put("cut.csv", &export(TableShape::CardList, 5, vec![TableFlaw::CutInRow]).0);
     put("statement.pdf", &statement(Shape::OneDateCard, 2, vec![]));
@@ -369,7 +376,7 @@ fn the_command_says_only_counts() {
     put("large.log", &large(&format!("{MARK}\n")));
     let got = run(&root);
     let text = out(&got);
-    for wanted in ["files 11\n", "not-pdf 3\n", "statements-passed 1\n", "reports-passed 1\n", "refused 3\n"] {
+    for wanted in ["files 13\n", "not-pdf 5\n", "statements-passed 1\n", "reports-passed 1\n", "refused 3\n"] {
         assert!(text.contains(wanted), "{text}");
     }
     assert!(text.contains("refused-broken-chain 1\nrefused-cut-short 1\nrefused-too-large 1\nresult fail\n"), "{text}");

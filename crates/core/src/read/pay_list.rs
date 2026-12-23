@@ -23,6 +23,7 @@ pub(super) const SHEET: Sheet = Sheet {
     words: &[("Payment", Word::Payment)],
     status: None,
     currency: None,
+    account: None,
     describe: &["Description", "Type"],
     first_only: true,
 };

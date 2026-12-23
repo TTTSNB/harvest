@@ -33,6 +33,7 @@ pub(super) const SHEET: Sheet = Sheet {
     words: &[("P2P", Word::Payment), ("Account Notifications", Word::Payment), ("Withdrawal", Word::Transfer)],
     status: Some(("Status", &["COMPLETE"])),
     currency: Some("Currency"),
+    account: Some("Account"),
     describe: &["Name of sender…", "Notes", "Transaction Type"],
     first_only: false,
 };

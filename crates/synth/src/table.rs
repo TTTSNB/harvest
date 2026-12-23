@@ -336,12 +336,18 @@ fn events(plan: &TablePlan) -> Vec<Event> {
     }
     if has(plan, T::Hold) {
         let cents = amount(&mut rng);
-        add(&mut out, &mut rng, What::Hold, cents, &|e| (e.name, e.title) = Default::default());
+        add(&mut out, &mut rng, What::Hold, cents, &|e| {
+            (e.name, e.title) = Default::default();
+            e.fee = if has(plan, T::Fee) { 57 } else { 0 };
+        });
         add(&mut out, &mut rng, What::Release, -cents, &|e| (e.name, e.title) = Default::default());
     }
     if has(plan, T::Pending) {
         let cents = amount(&mut rng);
-        add(&mut out, &mut rng, What::Payment, cents, &|e| e.pending = true);
+        add(&mut out, &mut rng, What::Payment, cents, &|e| {
+            e.pending = true;
+            e.fee = if has(plan, T::Fee) { 43 } else { 0 };
+        });
     }
     for (wanted, partners) in [(T::Conversion, 1), (T::ConversionAlone, 0), (T::ConversionTwoPartners, 2)] {
         if !has(plan, wanted) {
@@ -803,7 +809,8 @@ fn render(plan: &TablePlan, events: &[Event], opening: i64) -> TableTruth {
         };
         book.truth.lines.push(line.clone());
         if let Some((column, cents, text)) = fee_line {
-            book.truth.lines.push(TableLine { column, cents, text, kind: "Fee", ..line });
+            let kind = if matches!(line.kind, "Pending" | "Hold") { line.kind } else { "Fee" };
+            book.truth.lines.push(TableLine { column, cents, text, kind, ..line });
         }
     }
     if month {

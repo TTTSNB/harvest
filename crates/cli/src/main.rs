@@ -174,6 +174,8 @@ fn contents(path: &Path) -> io::Result<(Vec<u8>, Content)> {
     }
     // One byte more than a table may have tells a larger file apart.
     let rest = (MAX_TABLE_BYTES + 1).saturating_sub(bytes.len() as u64);
+    // Room taken once: a buffer that grows holds the file twice over.
+    bytes.reserve_exact(usize::try_from(found.len().min(rest)).unwrap_or(0));
     (&mut file).take(rest).read_to_end(&mut bytes)?;
     hash.update(&bytes);
     let mut text = looks_like_text(&bytes);
@@ -218,8 +220,11 @@ fn file(engine: &Engine, path: &Path, seen: &mut HashSet<Vec<u8>>, tally: &mut T
 }
 
 fn export(bytes: &[u8], tally: &mut Tally) {
+    // The variable is looked at first, so that no copy of the file is made without it.
     #[cfg(debug_assertions)]
-    panic_if_marked(&String::from_utf8_lossy(bytes).lines().map(str::to_owned).collect::<Vec<_>>());
+    if std::env::var_os("HARVEST_TEST_PANIC").is_some() {
+        panic_if_marked(&String::from_utf8_lossy(bytes).lines().map(str::to_owned).collect::<Vec<_>>());
+    }
     match read_table(bytes) {
         Ok(reading) => {
             match reading.proof() {

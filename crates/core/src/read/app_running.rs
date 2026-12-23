@@ -41,6 +41,7 @@ pub(super) const SHEET: Sheet = Sheet {
     ],
     status: Some(("Status", &["Completed", "Pending"])),
     currency: Some("Currency"),
+    account: None,
     describe: &["Name", "Item Title", "Type"],
     first_only: false,
 };

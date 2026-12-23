@@ -41,6 +41,7 @@ pub(super) const SHEET: Sheet = Sheet {
     words: &[("Payment", Word::Payment), ("Standard Transfer", Word::Transfer), ("Instant Transfer", Word::Transfer)],
     status: Some(("Status", &["Complete", "Issued"])),
     currency: None,
+    account: None,
     // By the sign and the kind of the row.
     describe: &[],
     first_only: false,

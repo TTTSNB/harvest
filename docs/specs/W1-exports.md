@@ -48,14 +48,14 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 - **Encoding:** UTF-8, with or without the mark at its start. Anything else is `Resaved`: no exporter here writes it, a spreadsheet program does.
 - **Separator:** the comma. If no layout matches, but one would with `;` or a tab as the separator, that is `Resaved`.
 - **Width:** from the heading row on, each row that is not blank has as many cells as the heading. A short last row, or an open quote at the end of the file, is `CutShort`; any other difference is `BadTable`.
-- **Size:** over 20,000,000 bytes or 200,000 rows is `TooLarge`. Reading 20 MB takes 0.08 s on the Mac.
+- **Size:** over 20,000,000 bytes, 200,000 rows or 250,000 cells is `TooLarge`; cells are counted while reading. Reading 20 MB takes 0.08 s on the Mac.
 
 **Saved again by a spreadsheet program.** Such a file has lost digits for good: a 19-digit id becomes `3.5E+18`, a date changes its form. No second form is accepted. In an id column, a cell such as `3.5E+18` or `4E+18`, or a file in which every id of 16 or more digits has only zeros after its 15th, is `Resaved`. A date in another form than the layout's is `BadDate`, and its text for the owner gives the same advice.
 
 **Formulas** are text. `=1+1` in an amount cell is `BadAmount`; in a note it is a note. The workbook export (W3) must write every such text as text.
 
 ## 4. Layouts
-**Recognition.** Among the first five rows, one holds the layout's *needed headings*, each exactly once, compared after trimming spaces at both ends. A heading with a service's name in it is matched by its other words (`Statement Period … Fees`). Layouts without a balance must also have exactly the number of columns given. Exactly one layout must match; none is `UnknownLayout`, two is `AmbiguousLayout`. After a match every problem is a refusal, never "unknown". File names are not looked at.
+**Recognition.** Among the first five rows, one holds the layout's *needed headings*, each exactly once, compared after trimming spaces at both ends. A heading with a service's name in it is matched by its other words (`Statement Period … Fees`). Layouts without a balance must also have exactly the number of columns given; for `app-month` the balance decides, and 19 or 22 is not required. Exactly one layout must match; none is `UnknownLayout`, two is `AmbiguousLayout`. After a match every problem is a refusal, never "unknown". Before one there is no other refusal: a text whose headings are not found is `UnknownLayout` whatever its quotes, line ends, encoding or size, so the headings are looked for leniently. File names are not looked at.
 
 | Layout | Needed headings | Columns | Amount, date as printed |
 |---|---|---|---|
@@ -81,7 +81,7 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 
 **Special rows**
 - `app-month`: the title row holds his name in the app between `(@` and `)`; this is `Draft::holder`, required. The first row after the heading holds the beginning balance and no id. The last holds the ending balance, the fees and the disclaimer. Both are required, so this layout cannot be cut without notice. A row without an id elsewhere is `UnreadRow`.
-- **Fees.** In `app-running` and `app-list` a fee that is not zero is a line of its own, of kind `Fee`, with the same day and id and the place of the fee cell; the other line carries the amount before the fee. In `app-month` a fee makes no line: the printed total already holds fee, tip and tax (measured: only then does the balance fit), and the line is that total. Its fee cell, if not zero, is kept on the line as `fee`, for W2. Tip and tax are not kept.
+- **Fees.** In `app-running` and `app-list` a fee that is not zero is a line of its own, of kind `Fee`, with the same day and id and the place of the fee cell; the other line carries the amount before the fee. On a row that is `Pending` or a `Hold`, the fee line has that kind too. In `app-month` a fee makes no line: the printed total already holds fee, tip and tax (measured: only then does the balance fit), and the line is that total. Its fee cell, if not zero, is kept on the line as `fee`, for W2. Tip and tax are not kept.
 - **Zero.** An export row whose amount and fee are both zero changes nothing. It is set aside. A file without any line is `NoRows`.
 - **Row sum.** Where a net or total column exists, amount plus signed fee must equal it, else `RowSum`. `app-list` prints the fee without a sign; it always lowers the net.
 - **Other currencies.** Only `USD` rows become lines. In `app-running` rows of another currency are set aside, and their own balance must continue too. In the other layouts a currency that is not `USD` is `UnknownWord`.

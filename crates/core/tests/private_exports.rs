@@ -8,7 +8,7 @@
 //! amount, a day or a text. No message of theirs may hold a path.
 use harvest_core::{
     pdf::Engine,
-    read::{layout_of, printed, read, read_table, Cell, Date, Kind, Proof, Reading, Refusal},
+    read::{layout_of, printed, read, read_table, Cell, Date, Proof, Reading, Refusal},
     table::rows,
 };
 use std::{
@@ -98,6 +98,16 @@ fn set_aside(bytes: &[u8], reading: &Reading) -> Option<Vec<(String, i64)>> {
         .collect()
 }
 
+/// The column, from 1, of the fee cell beside an amount.
+fn fee_column(bytes: &[u8], reading: &Reading) -> Option<i32> {
+    if !matches!(reading.layout(), "app-running" | "app-list") {
+        return None;
+    }
+    let records = rows(bytes).ok()?;
+    let at = records.iter().find_map(|r| r.cells.iter().position(|c| matches!(c.trim(), "Fee" | "Fees")))?;
+    i32::try_from(at + 1).ok()
+}
+
 /// One export against its expected rows.
 fn compared(number: u32, bytes: &[u8], wanted: &Rows) -> Outcome {
     let layout = layout_of(bytes).unwrap_or("unknown");
@@ -107,13 +117,14 @@ fn compared(number: u32, bytes: &[u8], wanted: &Rows) -> Outcome {
         Err(refusal) => return failed(refused(&refusal)),
     };
     let Some(aside) = set_aside(bytes, &reading) else { return failed("a set aside row could not be read".to_owned()) };
-    // A fee that these two layouts print beside an amount is a line of its own, and no row.
-    let split = matches!(reading.layout(), "app-running" | "app-list");
+    // A fee that a layout prints beside an amount is a line of its own, and no row. It is known by
+    // its column, since the fee of a pending or held row has that row's kind.
+    let fees = fee_column(bytes, &reading);
     let mut got = Rows::new();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     for line in reading.lines() {
         *kinds.entry(format!("{:?}", line.kind)).or_default() += 1;
-        if !(split && line.kind == Kind::Fee) {
+        if Some(line.amount.region.left) != fees {
             let day = line.made.as_ref().map_or_else(String::new, |d| iso(d.value));
             *got.entry((day, -line.amount.value.cents())).or_default() += 1;
         }
