@@ -52,11 +52,23 @@ fn word(r: &Reading) -> Listing {
     Listing { rows, out: sum(1), into: sum(-1), ends: [1, rows] }
 }
 
+#[derive(Clone, Copy)]
+struct Tip {
+    before: i64,
+    after: i64,
+    /// A pending row under the id of its final row; else a hold, under another id.
+    pending: bool,
+}
+
 struct Drive {
     w: World,
-    /// (what a row showed while it was not final, what it came to): amounts no other row has. He
-    /// says each time that the two are one charge.
-    tips: Vec<(i64, i64)>,
+    /// The charges that showed another amount before they were final: amounts no other row has.
+    /// He says each time that the two are one charge.
+    tips: Vec<Tip>,
+    /// The pending rows about whose final charge he was asked in this filing, with nothing beside it.
+    held: Vec<i64>,
+    /// How often a tipped row was asked about.
+    asked: usize,
     /// The account he names when he is asked: that of the first file.
     home: Option<AccountId>,
     /// How often he was asked whether two papers agree.
@@ -86,20 +98,34 @@ impl Drive {
                 Err(BuildError::WhichAccount(found)) => account = Account::Existing(self.home.clone().unwrap_or_else(|| found[0].clone())),
                 Err(BuildError::ReportDisagrees(asked)) => {
                     pairs = vec![];
+                    // The only questions there may be are about a pending row and its final row of
+                    // another amount under one id; a hold is another class and is never asked.
                     for (which, there) in asked {
-                        let tip = match which {
-                            Which::Line(l) => self.tips.iter().find(|t| t.1 == reading.lines()[l as usize - 1].amount.value.cents()),
-                            Which::Held(_) => None,
-                        };
                         let rows = self.w.rows(2025);
-                        let same = tip.and_then(|t| there.iter().find(|tx| rows.iter().any(|r| r.id == **tx && r.amount.cents() == t.0)));
-                        let said = match same {
-                            Some(tx) => Pair::With(tx.clone()),
-                            None => {
-                                self.disagreements += 1;
-                                Pair::Own
+                        let of = |tx: &TransactionId| rows.iter().find(|r| r.id == *tx).map(|r| r.amount.cents());
+                        let shown = |cents: i64| reading.lines().iter().any(|l| l.amount.value.cents() == cents);
+                        let said = match &which {
+                            // The final row is in the file: the pending charge is offered.
+                            Which::Line(l) => {
+                                let cents = reading.lines()[*l as usize - 1].amount.value.cents();
+                                let tip = self.tips.iter().find(|t| t.pending && t.after == cents);
+                                let same = tip.and_then(|t| there.iter().find(|tx| of(tx) == Some(t.before)));
+                                same.map(|tx| Pair::With(tx.clone()))
+                            }
+                            // The pending row is in the file: of the final charge only "its own" can be said.
+                            Which::Held(tx) => {
+                                let tip = self.tips.iter().find(|t| t.pending && of(tx) == Some(t.after) && shown(t.before));
+                                tip.map(|t| {
+                                    self.held.push(t.before);
+                                    Pair::Own
+                                })
                             }
                         };
+                        match &said {
+                            Some(_) => self.asked += 1,
+                            None => self.disagreements += 1,
+                        }
+                        let said = said.unwrap_or(Pair::Own);
                         pairs.push((which, said));
                     }
                 }
@@ -122,17 +148,23 @@ impl Drive {
         }
     }
 
-    /// Where the two rows of a tipped charge stand apart, he says they are one.
-    fn join(&mut self) {
-        for (before, after) in self.tips.clone() {
+    /// Where the two rows of a tipped charge stand apart, he says they are one. Returns the
+    /// pending rows it did that for.
+    fn join(&mut self) -> Vec<i64> {
+        let mut joined = vec![];
+        for Tip { before, after, pending } in self.tips.clone() {
             for _ in 0..8 {
                 let rows = self.w.rows(2025);
                 let of = |cents| rows.iter().find(|r| r.amount.cents() == cents).map(|r| r.id.clone());
                 let Some((early, late)) = of(before).zip(of(after)) else { break };
                 let line = self.w.model.lines(&early).expect("its lines")[0].0.clone();
                 self.w.answer(Decision::Pair(line, Pair::With(late)));
+                if pending && !joined.contains(&before) {
+                    joined.push(before);
+                }
             }
         }
+        joined
     }
 
     fn undo(&mut self, click: &ClickId) -> ClickId {
@@ -154,10 +186,11 @@ struct Filed {
     removed: Option<ClickId>,
 }
 
-/// Returns how often he was asked whether papers agree, and how often a list was refused.
-fn drive(seed: u64, tips: Vec<(i64, i64)>, papers: &[Reading], truth: &dyn Fn(&[bool]) -> Seen) -> (usize, usize) {
+/// Returns how often he was asked about anything but a tipped row, how often about a tipped row,
+/// and how often a list was refused.
+fn drive(seed: u64, tips: Vec<Tip>, papers: &[Reading], truth: &dyn Fn(&[bool]) -> Seen) -> (usize, usize, usize) {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut d = Drive { w: World::new(), tips, home: None, disagreements: 0, refused: 0 };
+    let mut d = Drive { w: World::new(), tips, home: None, held: vec![], asked: 0, disagreements: 0, refused: 0 };
     let mut state: Vec<Filed> = papers.iter().map(|_| Filed::default()).collect();
     let mut history = vec![];
     let mut version = harvest_core::read::VERSION;
@@ -215,12 +248,22 @@ fn drive(seed: u64, tips: Vec<(i64, i64)>, papers: &[Reading], truth: &dyn Fn(&[
                 _ => continue,
             }
         }
-        d.join();
+        // A filing asks about every pending row that meets its final row, so afterwards only those
+        // stand apart of which he could say no more than "its own". A redo asks nothing.
+        let filing = history.last().is_some_and(|h: &String| h.starts_with("file") || h.starts_with("reread"));
+        let mut joined = d.join();
+        let mut held = std::mem::take(&mut d.held);
+        if filing {
+            joined.sort_unstable();
+            held.sort_unstable();
+            held.dedup();
+            assert_eq!(joined, held, "seed {seed} after {history:?}: a pending row met its final row unasked");
+        }
         let on: Vec<bool> = state.iter().map(|f| f.on).collect();
         assert_eq!(actual(&d.w), truth(&on), "seed {seed} after {history:?}");
     }
     d.w.settle();
-    (d.disagreements, d.refused)
+    (d.disagreements, d.asked, d.refused)
 }
 
 // ---- an app ----
@@ -287,7 +330,7 @@ fn export(events: &[Ev], rows: &[usize], time: u64, ids: bool) -> Reading {
 }
 
 /// Five exports of one app, each a run of rows (with ids) or of days, taken at some time.
-fn app_world(seed: u64, ids: bool) -> (usize, usize) {
+fn app_world(seed: u64, ids: bool) -> (usize, usize, usize) {
     let mut r = Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
     let mut events: Vec<Ev> = (0..8 + r.below(9))
         .map(|_| {
@@ -306,7 +349,7 @@ fn app_world(seed: u64, ids: bool) -> (usize, usize) {
     for (n, e) in events.iter_mut().enumerate() {
         if ids && n % 2 == 0 && matches!(e.what, What::Pend(_) | What::Auth(_)) {
             (e.cents, e.tip) = (20_000 + 100 * n as i64, 50);
-            tips.push((e.cents - e.tip, e.cents));
+            tips.push(Tip { before: e.cents - e.tip, after: e.cents, pending: matches!(e.what, What::Pend(_)) });
         }
     }
     let (mut shown, mut papers) = (vec![], vec![]);
@@ -355,7 +398,7 @@ fn card_list(rows: &[((u8, u8), i64)]) -> Reading {
 
 /// Two statements, the yearly report and two of the card's lists over random days, with equal
 /// amounts on equal days.
-fn card_world(seed: u64) -> (usize, usize) {
+fn card_world(seed: u64) -> (usize, usize, usize) {
     let mut r = Rng(seed.wrapping_mul(0xA24B_AED4_963E_E407) | 1);
     // Day 0 is 21 May; 61 days to 20 July.
     let day = |n: u64| -> (u8, u8) {
@@ -401,9 +444,13 @@ fn card_world(seed: u64) -> (usize, usize) {
 
 #[test]
 fn an_app_with_ids_counts_what_happened() {
+    let mut tipped = 0;
     for seed in 0..WORLDS {
-        assert_eq!(app_world(seed, true).0, 0, "seed {seed} asks");
+        let (other, asked, _) = app_world(seed, true);
+        assert_eq!(other, 0, "seed {seed} asks about something else than a tipped row");
+        tipped += asked;
     }
+    assert!(tipped > 0, "no tipped row was ever asked about");
 }
 
 /// Without ids a question can come where nothing is in doubt (spec, open points): only the counts
@@ -419,8 +466,8 @@ fn an_app_without_ids_counts_what_happened() {
 fn a_card_counts_what_happened_and_no_list_without_his_word() {
     let mut refused = 0;
     for seed in 0..WORLDS {
-        let (asked, unsaid) = card_world(seed);
-        assert_eq!(asked, 0, "seed {seed} asks");
+        let (other, asked, unsaid) = card_world(seed);
+        assert_eq!((other, asked), (0, 0), "seed {seed} asks");
         refused += unsaid;
     }
     assert!(refused >= WORLDS as usize, "too few lists were tried without his word: {refused}");
