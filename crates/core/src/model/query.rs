@@ -255,7 +255,7 @@ impl Model {
         View(self.records().store(), None)
     }
 
-    fn charge(&self, t: &TransactionId) -> Result<NamedNode, QueryError> {
+    pub(super) fn charge(&self, t: &TransactionId) -> Result<NamedNode, QueryError> {
         let node = t.node();
         if self.view().is_a(&node, class::TRANSACTION)? {
             Ok(node)

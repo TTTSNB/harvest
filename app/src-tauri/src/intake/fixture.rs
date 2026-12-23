@@ -71,6 +71,12 @@ impl Home {
             std::fs::create_dir(dir.path().join(part)).expect("makes");
             copy_files(&self.dir.path().join(part), &dir.path().join(part));
         }
+        // The watched folder, where a test has one.
+        let watched = self.dir.path().join("drive");
+        if watched.is_dir() {
+            std::fs::create_dir(dir.path().join("drive")).expect("makes");
+            copy_files(&watched, &dir.path().join("drive"));
+        }
         let (vault, store, opened) = opened(&dir.path().join("records"), self.key());
         let (docs, id) = (Arc::clone(&opened.docs), self.id);
         let now = Arc::new(AtomicI64::new(self.now.load(Ordering::SeqCst)));

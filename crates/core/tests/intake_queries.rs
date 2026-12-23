@@ -92,3 +92,16 @@ fn a_file_left_out_stays_out_until_that_is_undone() {
     let in_force = leave_out_change(&w.model, &DocumentId::of(&[1; 32]), &mut Context { now: Time(7), mint: &mut w.mint });
     assert!(matches!(in_force, Err(BuildError::AlreadyIn)));
 }
+
+#[test]
+fn an_account_says_what_its_papers_show_and_a_charge_what_is_printed() {
+    let mut w = World::new();
+    w.add(1, &card("1111", Some((2025, 5, 21)), (2025, 6, 20), &two()));
+    let row = w.rows(2025)[0].clone();
+    let papers = w.model.account_papers(&row.account).expect("papers");
+    assert_eq!(papers.ending.as_deref(), Some("1111"));
+    assert!(papers.from <= papers.to && !papers.kind.is_empty());
+    assert_eq!(w.model.charge_text(&row.id).as_deref(), Some("PRAIRIE GAS"));
+    let nobody = AccountId::parse(&format!("{}a/{}", harvest_core::model::vocab::ID, "0".repeat(32))).unwrap();
+    assert!(w.model.account_papers(&nobody).is_none());
+}

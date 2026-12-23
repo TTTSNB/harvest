@@ -174,6 +174,8 @@ fn when_both_have_gone_on_he_is_asked_and_the_page_sends_only_a_side() {
         assert_eq!(asked, Code::Parted);
         let here = here.expect("both sides");
         assert!(here.rows < backup.rows && here.last.is_some() && backup.last.is_some(), "{answer:?}");
+        assert_eq!((here.documents, backup.documents), (Some(2), Some(3)));
+        assert_eq!((here.made, backup.made), (None, Some(found[0])), "only the backup has a day");
         assert_eq!(code(&pc.session.restore_again(false, &steps)), Code::WrongState, "not a file question");
         let RestoreAnswer::State(state) = pc.session.restore_side(side, &steps) else { panic!("restores") };
         assert_eq!(state.screen, Screen::Open);
@@ -188,10 +190,10 @@ fn each_of_the_three_answers_of_the_vault_has_its_own_code_and_can_be_answered()
     let dir = tempfile::tempdir().expect("a folder");
     let (mut pc, typed, stick) = parted(dir.path());
     let steps = Steps::default();
-    let history = History { rows: 7, head: [9; 32], last: Some(5) };
+    let history = History { rows: 7, head: [9; 32], last: Some(5), documents: Some(3), made: None };
     let from = Backup::find(&stick).expect("finds");
     let asked = |pc: &mut Pc, e: VaultError| pc.session.not_restored(e, Attempt { typed: Zeroizing::new(typed.clone()), from: from.clone(), answer: None });
-    let shown = Figures { rows: 7, last: Some(5) };
+    let shown = Figures { rows: 7, documents: Some(3), last: Some(5), made: None };
     assert_eq!(asked(&mut pc, VaultError::LiveUnread { backup: history }), RestoreAnswer::Choose { code: Code::LiveUnread, here: None, backup: shown.clone() });
     assert_eq!(asked(&mut pc, VaultError::Parted { here: history, backup: history }), RestoreAnswer::Choose { code: Code::Parted, here: Some(shown.clone()), backup: shown });
     let file = from[0].clone();
@@ -227,6 +229,121 @@ fn records_that_are_gone_and_records_that_can_no_longer_be_written_are_problems(
     assert_eq!((state.screen, state.code), (Screen::Problem, Some(Code::RecordsGone)));
 }
 
+/// A PC with two files stored and backed up once each time, and a new one that has looked.
+fn twice_backed_up(dir: &Path) -> (PathBuf, String) {
+    let stick = dir.join("stick");
+    let mut old = pc(dir, "old", Memory::default());
+    let typed = set_up(&mut old);
+    add(&mut old, 1);
+    back_up(&mut old, &stick, 1_900_000_000);
+    add(&mut old, 2);
+    back_up(&mut old, &stick, 1_900_000_100);
+    (stick, typed)
+}
+
+#[test]
+fn a_newest_file_that_is_damaged_is_passed_over_and_named() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (stick, typed) = twice_backed_up(dir.path());
+    let newest = Backup::find(&stick).expect("finds").remove(0);
+    fs::write(newest.path(), b"not records").expect("damages");
+    let mut new = pc(dir.path(), "new", Memory::default());
+    let found = made(new.session.restore_look(&stick));
+    let RestoreAnswer::State(state) = new.session.restore(found[0], &typed, &Steps::default()) else { panic!("restores") };
+    let report = state.restored.expect("a report");
+    assert_eq!(report.used, Some(found[1]));
+    assert_eq!(report.passed_over, [PassedOver { made: found[0], why: Why::Damaged }]);
+}
+
+#[test]
+fn documents_neither_side_has_are_said_on_the_screen() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (stick, typed) = twice_backed_up(dir.path());
+    let sheet = fs::read_dir(&stick).expect("lists").next().expect("one").expect("entry").path();
+    fs::remove_dir_all(sheet.join("documents")).expect("removes");
+    let mut new = pc(dir.path(), "new", Memory::default());
+    let found = made(new.session.restore_look(&stick));
+    let RestoreAnswer::State(state) = new.session.restore(found[0], &typed, &Steps::default()) else { panic!("restores") };
+    assert_eq!(state.notices, [Code::RestoredMissing]);
+    assert_eq!(state.restored.expect("a report").missing, 2);
+}
+
+#[test]
+fn when_only_the_keys_were_lost_the_records_here_are_kept_and_he_is_told() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let stick = dir.path().join("stick");
+    let mut a = pc(dir.path(), "a", Memory::default());
+    let typed = set_up(&mut a);
+    add(&mut a, 1);
+    back_up(&mut a, &stick, 1_900_000_000);
+    add(&mut a, 2);
+    drop(a.session);
+    let db = rusqlite::Connection::open(a.records.join("records.harvest")).expect("opens");
+    db.execute("DELETE FROM keyslot", []).expect("deletes");
+    drop(db);
+    let mut a = pc(dir.path(), "a", Memory::default());
+    let found = made(a.session.restore_look(&stick));
+    let RestoreAnswer::State(state) = a.session.restore(found[0], &typed, &Steps::default()) else { panic!("restores") };
+    assert_eq!(state.notices, [Code::RestoredLive]);
+    assert_eq!(state.restored.expect("a report").used, None, "not from the backup");
+    assert_eq!(a.session.model().expect("open").queue().len(), 2);
+}
+
+#[test]
+fn words_that_are_not_a_code_say_what_is_wrong_with_them() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (stick, _) = twice_backed_up(dir.path());
+    let mut new = pc(dir.path(), "new", Memory::default());
+    let found = made(new.session.restore_look(&stick));
+    let steps = Steps::default();
+    let unknown = new.session.restore(found[0], "abandon abandon zzzz abandon abandon abandon abandon abandon", &steps);
+    assert_eq!(unknown, RestoreAnswer::Refused(Refusal { code: Code::CodeWord, at: Some(3) }));
+    // The two differ in the check word alone, so one of them at least is no code.
+    let said = ["abandon", "ability"].map(|last| {
+        let typed = format!("abandon abandon abandon abandon abandon abandon abandon {last}");
+        code(&new.session.restore(found[0], &typed, &steps))
+    });
+    assert!(said.contains(&Code::CodeChecksum), "{said:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_listed_is_not_taken_for_one_without_backups() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a folder");
+    let closed = dir.path().join("closed");
+    fs::create_dir(&closed).expect("makes");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).expect("closes");
+    let mut new = pc(dir.path(), "new", Memory::default());
+    let answer = new.session.restore_look(&closed);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).expect("opens");
+    assert_eq!(code(&answer), Code::Io);
+}
+
+#[test]
+fn records_that_could_not_be_read_leave_the_question_open_for_another_try() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (mut pc, typed, stick) = parted(dir.path());
+    let steps = Steps::default();
+    let from = Backup::find(&stick).expect("finds");
+    let history = History { rows: 7, head: [9; 32], last: Some(5), documents: None, made: None };
+    let shown = Shown { here: Some(history), backup: history };
+    let attempt = Attempt { typed: Zeroizing::new(typed), from, answer: Some((Side::Here, shown)) };
+    assert_eq!(code(&pc.session.not_restored(VaultError::Unread, attempt)), Code::RecordsUnread);
+    let RestoreAnswer::State(state) = pc.session.restore_side(Side::Here, &steps) else { panic!("asked again") };
+    assert_eq!(state.screen, Screen::Open);
+}
+
+#[test]
+fn a_vault_in_the_wrong_state_is_looked_at_afresh() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (mut pc, typed, stick) = parted(dir.path());
+    let from = Backup::find(&stick).expect("finds");
+    let attempt = Attempt { typed: Zeroizing::new(typed), from, answer: None };
+    assert_eq!(code(&pc.session.not_restored(VaultError::WrongState, attempt)), Code::WrongState);
+    assert_eq!(pc.session.app_state().screen, Screen::Problem);
+}
+
 fn contract(name: &str, made: impl Serialize) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/contract").join(name);
     let text = serde_json::to_string_pretty(&made).expect("serialises") + "\n";
@@ -241,7 +358,8 @@ fn contract(name: &str, made: impl Serialize) {
 
 #[test]
 fn c1_the_restore_answers_are_in_the_contract_file() {
-    let figures = |rows| Figures { rows, last: Some(1_900_000_000) };
+    let figures = |rows, documents, made| Figures { rows, documents: Some(documents), last: Some(1_900_000_000), made };
+    let backup = || figures(150, 12, Some(1_900_000_000));
     let refused = |code, at| RestoreAnswer::Refused(Refusal { code, at });
     let mut state = AppState::new(BUILD, Screen::Open, None, None, vec![Code::RestoredMissing]);
     state.restored = Some(Report {
@@ -252,8 +370,8 @@ fn c1_the_restore_answers_are_in_the_contract_file() {
         "look": RestoreAnswer::Look { sheet: "1111-1111".to_owned(), made: vec![1_900_000_100, 1_900_000_000] },
         "restored": RestoreAnswer::State(state),
         "choose": [
-            RestoreAnswer::Choose { code: Code::Parted, here: Some(figures(120)), backup: figures(150) },
-            RestoreAnswer::Choose { code: Code::LiveUnread, here: None, backup: figures(150) },
+            RestoreAnswer::Choose { code: Code::Parted, here: Some(figures(120, 11, None)), backup: backup() },
+            RestoreAnswer::Choose { code: Code::LiveUnread, here: None, backup: backup() },
             RestoreAnswer::File { code: Code::FileUnread, made: 1_900_000_100 },
         ],
         "refused": [

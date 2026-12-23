@@ -72,6 +72,14 @@ pub async fn look_now(open: State<'_, Open>) -> Result<Status, ()> {
         intake.status()
     }).await
 }
+/// "Dismiss" beside a dropped file that cannot be taken; `dismiss` is what its line carried.
+#[tauri::command]
+pub async fn dismiss_dropped(open: State<'_, Open>, dismiss: String) -> Result<Status, ()> {
+    with(&open, move |intake| {
+        intake.dismiss(&dismiss);
+        intake.status()
+    }).await
+}
 #[tauri::command]
 pub async fn set_paused(open: State<'_, Open>, paused: bool) -> Result<Or<Status>, ()> {
     with(&open, move |intake| intake.set_paused(paused).map(|_| intake.status()).into()).await
@@ -100,8 +108,8 @@ pub async fn set_empty_inbox(open: State<'_, Open>, on: bool) -> Result<Or<Setti
 #[tauri::command]
 pub async fn questions(open: State<'_, Open>) -> Result<Vec<Question>, ()> { with(&open, Intake::questions).await }
 #[tauri::command]
-pub async fn answer(open: State<'_, Open>, id: String, answer: Reply) -> Result<Done, ()> {
-    with(&open, move |intake| intake.answer(&id, answer)).await
+pub async fn answer(open: State<'_, Open>, id: String, ask: String, answer: Reply) -> Result<Done, ()> {
+    with(&open, move |intake| intake.answer(&id, &ask, answer)).await
 }
 #[tauri::command]
 pub async fn remove_document(open: State<'_, Open>, id: String) -> Result<Done, ()> {

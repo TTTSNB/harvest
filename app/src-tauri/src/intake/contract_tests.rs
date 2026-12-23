@@ -31,25 +31,27 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         inbox: place("Documents \u{203a} HARVEST Inbox", Code::Watching, 0), watched: None,
         backup: BackupState { label: None, code: Code::BackupNone, at: None, late: false, missing: 0 }, pause: None,
     };
-    let refused = |name: &str, code| NotTaken { name: name.to_owned(), code };
+    let refused = |name: &str, code| NotTaken::new(name, code);
     let codes = [
         Code::Empty, Code::TooBig, Code::Program, Code::Archive, Code::Shortcut, Code::GoogleLink, Code::InUse,
-        Code::DiskFull, Code::Io, Code::BadName,
+        Code::DiskFull, Code::Io, Code::BadName, Code::Unreadable,
     ];
+    let mut not_taken: Vec<NotTaken> = codes.iter().enumerate().map(|(n, c)| refused(&format!("invented {n}.bin"), *c)).collect();
+    not_taken.push(NotTaken { dismiss: Some("00112233aabbccdd".to_owned()), ..refused("invented gone.pdf", Code::NotFound) });
     let busy = Status {
         found: 400, stored: 390, to_read: 353, read: 37, repeated: 2, now: Some("invented statement.pdf".to_owned()),
-        not_taken: codes.iter().enumerate().map(|(n, c)| refused(&format!("invented {n}.bin"), *c)).collect(),
+        not_taken,
         questions: 3, inbox: place("Documents \u{203a} HARVEST Inbox", Code::Watching, 1),
         watched: Some(place(&drive, Code::DriveWaiting, 2)),
         backup: BackupState { label: Some("Backups \u{203a} Stick".to_owned()), code: Code::BackupGood, at: Some(1_900_000_000), late: false, missing: 1 },
         pause: None,
     };
-    let places = [Code::Watching, Code::Paused, Code::DriveWaiting, Code::DriveSlow, Code::FolderMissing, Code::TooManyFiles];
+    let places = [Code::Watching, Code::Paused, Code::DriveWaiting, Code::DriveSlow, Code::FolderMissing, Code::TooManyFiles, Code::PartStopped];
     let backups = [
         Code::BackupNone, Code::BackupGood, Code::BackupRunning, Code::BackupLate, Code::BackupPlaceMissing, Code::BackupFull,
         Code::BackupNoSheet, Code::BackupFailed, Code::RecordsFault, Code::DocumentsMissing,
     ];
-    let pauses = [Code::DiskFull, Code::Io, Code::ReaderStuck, Code::SettingsLost];
+    let pauses = [Code::DiskFull, Code::Io, Code::ReaderStuck, Code::SettingsLost, Code::ListUnread, Code::ListLost, Code::PartStopped];
     let mut all = vec![quiet.clone(), busy];
     all.extend(places.map(|state| Status { watched: Some(place(&drive, state, 0)), ..quiet.clone() }));
     all.extend(backups.map(|code| Status { backup: BackupState { code, ..quiet.backup.clone() }, ..quiet.clone() }));
@@ -81,16 +83,20 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         "refused": [answered(Code::PlaceOverlap), answered(Code::PlaceUnusable), answered(Code::NothingChosen), answered(Code::Started)],
     }));
 
-    let charge = |n: u8| Charge { id: format!("urn:harvest:txn/{n}"), date: "2025-03-04".to_owned(), amount: "12.50".to_owned() };
-    let asked = |line, held: Option<&str>| Asked { line, charge: held.map(str::to_owned), date: "2025-03-04".to_owned(), amount: "12.50".to_owned(), may_be: vec![charge(1)] };
+    let printed = || Some("INVENTED SHOP".to_owned());
+    let charge = |n: u8| Charge { id: format!("urn:harvest:txn/{n}"), date: "2025-03-04".to_owned(), amount: "12.50".to_owned(), text: printed() };
+    let asked = |line, held: Option<&str>| Asked { line, charge: held.map(str::to_owned), date: "2025-03-04".to_owned(), amount: "12.50".to_owned(), text: printed(), may_be: vec![charge(1)] };
     let question = |code, other: Option<&str>| Question {
         id: "urn:harvest:document/01".to_owned(), code, name: "invented.pdf".to_owned(), other: other.map(str::to_owned),
-        ending: None, files: 1, accounts: None, lines: None,
+        ending: None, files: 1, accounts: None, lines: None, ask: "0123456789abcdef".to_owned(), other_id: None,
     };
     let questions = [
         Question {
             ending: Some("4417".to_owned()), files: 12,
-            accounts: Some(vec![AccountChoice { id: "urn:harvest:account/1".to_owned(), ending: Some("1111".to_owned()) }]),
+            accounts: Some(vec![AccountChoice {
+                id: "urn:harvest:account/1".to_owned(), ending: Some("1111".to_owned()), kind: Some("two-date-card".to_owned()),
+                name: None, from: Some("2025-01-21".to_owned()), to: Some("2025-03-20".to_owned()),
+            }]),
             ..question(Code::WhichAccount, None)
         },
         Question { lines: Some(vec![asked(Some(3), None), asked(None, Some("urn:harvest:txn/2"))]), ..question(Code::MayRepeat, None) },
@@ -103,6 +109,8 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         Done::Click { click: None },
         Done::Refused { code: Code::WrongState },
         Done::Refused { code: Code::ReaderStuck },
+        Done::Refused { code: Code::StillReading },
+        Done::Changed { code: Code::QuestionChanged, question: Box::new(question(Code::Replaces, Some("earlier.pdf"))) },
     ];
     contract("questions.json", serde_json::json!({ "questions": questions, "done": done }));
 

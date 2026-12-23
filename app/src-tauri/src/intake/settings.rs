@@ -69,14 +69,32 @@ impl Seen {
     pub fn folder_mut(&mut self, which: Folder) -> &mut BTreeMap<String, SeenFile> {
         match which { Folder::Inbox => &mut self.inbox, Folder::Watched => &mut self.watched }
     }
+    /// Adds what was kept to what has been noted since: the newer note of a file wins.
+    pub fn merge(&mut self, kept: Seen) {
+        for (path, file) in kept.inbox { self.inbox.entry(path).or_insert(file); }
+        for (path, file) in kept.watched { self.watched.entry(path).or_insert(file); }
+        for path in kept.dropped {
+            if !self.dropped.contains(&path) { self.dropped.push(path); }
+        }
+    }
 }
 
-/// What is kept, or `Err` if it is there and cannot be made out.
-fn kept<T: DeserializeOwned + Default>(docs: &Docs, what: Small) -> Result<T, ()> {
+/// Why something kept is not to be had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// It is there and will never be made out.
+    Damaged,
+    /// It cannot be read now.
+    Unreadable,
+}
+
+/// What is kept; none kept is the default.
+fn kept<T: DeserializeOwned + Default>(docs: &Docs, what: Small) -> Result<T, Kept> {
     match docs.kept(what) {
         Ok(None) => Ok(T::default()),
-        Ok(Some(text)) => serde_json::from_slice(&text).map_err(drop),
-        Err(_) => Err(()),
+        Ok(Some(text)) => serde_json::from_slice(&text).map_err(|_| Kept::Damaged),
+        Err(DocError::Damaged) => Err(Kept::Damaged),
+        Err(_) => Err(Kept::Unreadable),
     }
 }
 fn keep<T: Serialize>(docs: &Docs, what: Small, value: &T) -> Result<(), DocError> {
@@ -84,13 +102,8 @@ fn keep<T: Serialize>(docs: &Docs, what: Small, value: &T) -> Result<(), DocErro
     docs.keep(what, &serde_json::to_vec(value).map_err(|_| DocError::Io)?)
 }
 
-/// The settings, and whether kept ones were lost.
-pub fn load(docs: &Docs) -> (Settings, bool) {
-    kept(docs, Small::Settings).map_or_else(|()| (Settings::default(), true), |s| (s, false))
-}
-pub fn load_seen(docs: &Docs) -> Seen {
-    kept(docs, Small::Seen).unwrap_or_default()
-}
+pub fn load(docs: &Docs) -> Result<Settings, Kept> { kept(docs, Small::Settings) }
+pub fn load_seen(docs: &Docs) -> Result<Seen, Kept> { kept(docs, Small::Seen) }
 pub fn save(docs: &Docs, settings: &Settings) -> Result<(), DocError> {
     keep(docs, Small::Settings, settings)
 }
@@ -130,23 +143,23 @@ mod tests {
     #[test]
     fn settings_and_seen_come_back_as_they_were_kept() {
         let home = Home::new();
-        assert_eq!(load(&home.docs), (Settings::default(), false), "none kept is none lost");
+        assert_eq!(load(&home.docs), Ok(Settings::default()), "none kept is none lost");
         assert!(Settings::default().empty_inbox);
         save(&home.docs, &some()).expect("keeps");
-        assert_eq!(load(&home.docs), (some(), false));
+        assert_eq!(load(&home.docs), Ok(some()));
         let mut seen = Seen::default();
         let stamp = Stamp { size: 4, changed: 9 };
         seen.folder_mut(Folder::Inbox).insert("a.pdf".into(), SeenFile::new(stamp, Outcome::Document([1; 32])));
         seen.folder_mut(Folder::Watched).insert("d/b.zip".into(), SeenFile::new(stamp, Outcome::NotTaken(Code::Archive)));
         seen.dropped.push("dropped".into());
         save_seen(&home.docs, &seen).expect("keeps");
-        let back = load_seen(&home.docs);
+        let back = load_seen(&home.docs).expect("reads");
         assert_eq!(back, seen);
         assert_eq!(back.folder(Folder::Watched)["d/b.zip"].stamp(), stamp);
     }
 
     #[test]
-    fn i6_damaged_settings_give_defaults_and_say_so_and_damaged_seen_is_empty() {
+    fn i6_damaged_settings_and_seen_are_told_from_ones_that_cannot_be_read_now() {
         let home = Home::new();
         save(&home.docs, &some()).expect("keeps");
         save_seen(&home.docs, &Seen { dropped: vec!["x".into()], ..Seen::default() }).expect("keeps");
@@ -156,11 +169,16 @@ mod tests {
             *bytes.last_mut().expect("bytes") ^= 1;
             fs::write(path, bytes).expect("writes");
         }
-        assert_eq!(load(&home.docs), (Settings::default(), true));
-        assert_eq!(load_seen(&home.docs), Seen::default());
+        assert_eq!(load(&home.docs), Err(Kept::Damaged));
+        assert_eq!(load_seen(&home.docs), Err(Kept::Damaged));
         // Sealed and not what is expected there.
         home.docs.keep(Small::Settings, b"[1]").expect("keeps");
-        assert!(load(&home.docs).1);
+        assert_eq!(load(&home.docs), Err(Kept::Damaged));
+        // A folder in its place: reading fails, and nothing says the file is bad.
+        let path = home.dir.path().join("records").join("settings.sealed");
+        fs::remove_file(&path).expect("removes");
+        fs::create_dir(&path).expect("makes");
+        assert_eq!(load(&home.docs), Err(Kept::Unreadable));
     }
 
     #[test]

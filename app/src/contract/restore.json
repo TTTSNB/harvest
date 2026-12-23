@@ -2,18 +2,23 @@
   "choose": [
     {
       "backup": {
+        "documents": 12,
         "last": 1900000000,
+        "made": 1900000000,
         "rows": 150
       },
       "code": "parted",
       "here": {
+        "documents": 11,
         "last": 1900000000,
         "rows": 120
       }
     },
     {
       "backup": {
+        "documents": 12,
         "last": 1900000000,
+        "made": 1900000000,
         "rows": 150
       },
       "code": "live_unread"

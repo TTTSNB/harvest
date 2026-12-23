@@ -1,11 +1,11 @@
 //! When a backup is made and checked, and what the page is told of it. Core does the copying.
-use super::{engine::{label, BackupState, Intake}, locked, settings::{LastGood, Settings}, Code, Shared};
+use super::{engine::{label, BackupState, Busy, Intake}, locked, settings::{LastGood, Settings}, Code, Shared};
 use harvest_core::{
     backup::{Backup, BackupError, Live},
     journal::SlotRow,
     slot::StoreId,
 };
-use std::sync::{atomic::Ordering, Mutex};
+use std::{cell::Cell, sync::{atomic::Ordering, Mutex}};
 
 /// After the last change, when nothing is being taken in or read.
 const QUIET: i64 = 120;
@@ -38,16 +38,24 @@ pub struct Backups {
 }
 
 /// The worker, as backup asks it.
-struct Worker<'a>(&'a Shared);
+struct Worker<'a> {
+    shared: &'a Shared,
+    /// The list of documents was not given: an empty one must not pass for it.
+    gone: Cell<bool>,
+}
 impl Live for Worker<'_> {
     fn head_at(&self, length: i64) -> Option<[u8; 32]> {
-        self.0.desk.ask(move |m| m.head_at(length)).flatten()
+        self.shared.desk.ask(move |m| m.head_at(length)).flatten()
     }
     fn documents(&self) -> Vec<[u8; 32]> {
-        self.0.desk.ask(|m| m.queue().iter().map(|d| d.id.sha256()).collect()).unwrap_or_default()
+        let listed = self.shared.desk.ask(|m| m.queue().iter().map(|d| d.id.sha256()).collect());
+        listed.unwrap_or_else(|| {
+            self.gone.set(true);
+            Vec::new()
+        })
     }
     fn mend_slot(&self, row: SlotRow) -> bool {
-        self.0.desk.ask(move |m| m.mend_slot(&row).is_ok()) == Some(true)
+        self.shared.desk.ask(move |m| m.mend_slot(&row).is_ok()) == Some(true)
     }
 }
 
@@ -66,6 +74,11 @@ impl Backups {
     pub fn forget(&self) {
         let mut state = locked(&self.state);
         (state.failed, state.current, state.length, state.tried) = (None, false, None, 0);
+    }
+    /// A backup that did not come to its end.
+    pub fn stopped(&self) {
+        let mut state = locked(&self.state);
+        if state.running { (state.running, state.failed) = (false, Some(Code::BackupFailed)); }
     }
     pub fn ask(&self, what: Asked) {
         let mut state = locked(&self.state);
@@ -102,6 +115,7 @@ impl Intake {
 
     /// Makes or checks a backup if one is due. `false`: nothing was done.
     pub fn turn_backup(&self) -> bool {
+        let _turning = Busy::on(&self.turning);
         if !self.may_work() { return false; }
         let settings = locked(&self.settings).clone();
         let Some(place) = settings.backup.clone() else { return false };
@@ -132,8 +146,9 @@ impl Intake {
         };
         let records = self.records.join("records.harvest");
         let backup = Backup::at(&place, &self.backups.id);
-        let go_on = || !self.resting.load(Ordering::SeqCst);
-        let live = Worker(shared);
+        let live = Worker { shared, gone: Cell::new(false) };
+        // Stops too once the list has not been given.
+        let go_on = || !self.resting.load(Ordering::SeqCst) && !live.gone.get();
         // The place is his to make; one that is gone is not made again.
         let failed = if !place.is_dir() {
             Some(Code::BackupPlaceMissing)
@@ -160,6 +175,13 @@ impl Intake {
                 Err(e) => Some(code(e)),
             }
         };
+        // What was missing may have been brought back.
+        let missing: Vec<[u8; 32]> = locked(&shared.missing).iter().copied().collect();
+        if !missing.is_empty() {
+            if let Ok(look) = shared.docs.look(&missing) {
+                locked(&shared.missing).retain(|d| look.missing.contains(d));
+            }
+        }
         let mut state = locked(&self.backups.state);
         (state.running, state.failed) = (false, failed);
         true
@@ -176,5 +198,17 @@ mod tests {
         assert_eq!(code(BackupError::Full), Code::BackupFull);
         assert_eq!(code(BackupError::NoSheet), Code::BackupNoSheet);
         assert_eq!(code(BackupError::Stopped), Code::BackupFailed);
+    }
+
+    #[test]
+    fn a_list_of_documents_that_was_not_given_is_not_an_empty_one() {
+        struct Gone;
+        impl crate::intake::Books for Gone {
+            fn run(&self, _: crate::intake::Job) -> bool { false }
+        }
+        let home = crate::intake::fixture::Home::new();
+        let shared = Shared::new(std::sync::Arc::clone(&home.docs), crate::intake::Desk::new(Box::new(Gone)), Box::new(|| 0));
+        let live = Worker { shared: &shared, gone: Cell::new(false) };
+        assert!(live.documents().is_empty() && live.gone.get());
     }
 }

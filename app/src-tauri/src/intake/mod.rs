@@ -7,6 +7,8 @@ mod tests;
 #[cfg(test)]
 mod engine_tests;
 #[cfg(test)]
+mod review_tests;
+#[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
 #[path = "../../../../crates/core/tests/common/mod.rs"]
@@ -23,7 +25,7 @@ mod take;
 use harvest_core::{docs::Docs, model::{self, ids::ClickId, BuildError, Built, Context, Model, Rule, WriteError}};
 use serde::{Deserialize, Serialize};
 use settings::Seen;
-use std::{collections::HashSet, sync::{atomic::AtomicBool, mpsc, Arc, Mutex, MutexGuard, PoisonError}};
+use std::{collections::HashSet, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex, MutexGuard, PoisonError}};
 
 /// What the page shows for a file or a folder. It holds the wording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +47,14 @@ pub enum Code {
     WrongState,
     /// What "add files" and "choose a folder" did.
     Started, NothingChosen,
+    /// Dropped or chosen and not there; in the folder and not to be read.
+    NotFound, Unreadable,
+    /// The list of files seen, or the settings: not to be read now, or lost.
+    ListUnread, ListLost,
+    /// A part of intake failed and is not to be trusted until a restart.
+    PartStopped,
+    /// What a question is about is still being read; the question is no longer the one shown.
+    StillReading, QuestionChanged,
 }
 
 pub type Job = Box<dyn FnOnce(&mut Model) + Send>;
@@ -72,17 +82,24 @@ impl Desk {
     pub fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Model) -> T + Send + 'static) -> Option<T> {
         let _one = locked(&self.one);
         let (answer, answered) = mpsc::channel();
-        if !self.books.run(Box::new(move |m| { let _ = answer.send(job(m)); })) { return None; }
+        if !self.books.run(contained(job, answer)) { return None; }
         answered.recv().ok()
     }
     /// The same for something he asked: it does not wait behind intake's own turn.
     pub fn his<T: Send + 'static>(&self, job: impl FnOnce(&mut Model) -> T + Send + 'static) -> Option<T> {
         let (answer, answered) = mpsc::channel();
-        if !self.books.run_now(Box::new(move |m| { let _ = answer.send(job(m)); })) { return None; }
+        if !self.books.run_now(contained(job, answer)) { return None; }
         answered.recv().ok()
     }
     pub fn ready(&self) -> bool { self.books.ready() }
     pub fn broken(&self) { self.books.broken() }
+}
+
+/// A job that panics answers nothing, and the thread that holds the records goes on.
+fn contained<T: Send + 'static>(job: impl FnOnce(&mut Model) -> T + Send + 'static, answer: mpsc::Sender<T>) -> Job {
+    Box::new(move |m| {
+        if let Ok(done) = catch_unwind(AssertUnwindSafe(|| job(m))) { let _ = answer.send(done); }
+    })
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -96,6 +113,10 @@ pub struct Shared {
     /// Seconds since 1970. From outside in tests.
     pub clock: Box<dyn Fn() -> i64 + Send + Sync>,
     pub seen: Mutex<Seen>,
+    /// `seen` could not be read: nothing is written over it until it has been.
+    pub seen_unread: AtomicBool,
+    /// What `seen` held is gone; the file has been kept aside.
+    pub seen_lost: AtomicBool,
     /// Documents the records name whose sealed file is missing or damaged.
     pub missing: Mutex<HashSet<[u8; 32]>>,
     /// Something was filed, answered, undone or removed: questions are worth another try.
@@ -111,10 +132,37 @@ pub struct Shared {
 }
 impl Shared {
     pub fn new(docs: Arc<Docs>, desk: Desk, clock: Box<dyn Fn() -> i64 + Send + Sync>) -> Shared {
-        let seen = Mutex::new(settings::load_seen(&docs));
-        Shared { docs, desk, clock, seen, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit: Model::commit }
+        let (seen, unread, lost) = match settings::load_seen(&docs) {
+            Ok(seen) => (seen, false, false),
+            Err(settings::Kept::Unreadable) => (Seen::default(), true, false),
+            Err(settings::Kept::Damaged) => (Seen::default(), false, true),
+        };
+        let (seen, seen_unread, seen_lost) = (Mutex::new(seen), AtomicBool::new(unread), AtomicBool::new(lost));
+        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit: Model::commit }
     }
     pub fn now(&self) -> i64 { (self.clock)() }
+    /// Keeps `seen`. It only saves reading, except for the dropped files, which is why a list
+    /// that has not been read is never written over.
+    pub fn save_seen(&self, seen: &Seen) {
+        if !self.seen_unread.load(Ordering::SeqCst) { let _ = settings::save_seen(&self.docs, seen); }
+    }
+    /// Another try at a list that could not be read; what was noted meanwhile is added to it.
+    pub fn reload_seen(&self) {
+        if !self.seen_unread.load(Ordering::SeqCst) { return; }
+        match settings::load_seen(&self.docs) {
+            Ok(kept) => {
+                let mut seen = locked(&self.seen);
+                seen.merge(kept);
+                self.seen_unread.store(false, Ordering::SeqCst);
+                self.save_seen(&seen);
+            }
+            Err(settings::Kept::Damaged) => {
+                self.seen_lost.store(true, Ordering::SeqCst);
+                self.seen_unread.store(false, Ordering::SeqCst);
+            }
+            Err(settings::Kept::Unreadable) => {}
+        }
+    }
     /// A full disk is tried again each minute.
     pub fn trouble(&self) -> Option<Code> {
         let mut trouble = locked(&self.trouble);

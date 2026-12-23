@@ -8,7 +8,7 @@ use harvest_core::{
     sweep::{self, Settling, Stamp},
 };
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, io::Read, sync::Mutex};
+use std::{collections::{HashMap, HashSet}, io::Read, panic::{catch_unwind, AssertUnwindSafe}, sync::Mutex};
 
 /// How one file ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +54,8 @@ pub struct Plan {
     pub waiting: u32,
     /// Names that are not text, with replacement characters.
     pub unnamed: Vec<String>,
+    /// Every file there is, when the whole folder could be listed: what is not in it is gone.
+    pub listed: Option<HashSet<String>>,
 }
 
 /// What a sweep of one folder did.
@@ -114,7 +116,8 @@ fn refused(why: NotTaken) -> Code {
 /// so that it can say that it waits and be found when its reader comes.
 fn media_type(bytes: &[u8]) -> &'static str {
     match kind::of(bytes).media_type {
-        "text/plain" if read::layout_of(bytes).is_some() => "text/csv",
+        // A layout check that panics on a text says nothing about it: it is stored as text.
+        "text/plain" if catch_unwind(|| read::layout_of(bytes).is_some()).unwrap_or(false) => "text/csv",
         other => other,
     }
 }
@@ -145,6 +148,11 @@ fn store(shared: &Shared, name: &str, bytes: Vec<u8>) -> Taken {
 
 /// Takes the file at `path` below the folder; `listed`: what the listing said of it.
 pub fn take(shared: &Shared, folder: &dyn Look, path: &str, listed: Option<Stamp>, waits: &Mutex<Waits>) -> Taken {
+    // A panic is the file's: it is not taken, and the thread goes on to the next.
+    catch_unwind(AssertUnwindSafe(|| taking(shared, folder, path, listed, waits))).unwrap_or(Taken::Not(Code::ReaderStopped))
+}
+
+fn taking(shared: &Shared, folder: &dyn Look, path: &str, listed: Option<Stamp>, waits: &Mutex<Waits>) -> Taken {
     let name = path.rsplit('/').next().unwrap_or(path);
     // Decided by name, before it is opened.
     if let Some(Class::NotTaken(why)) = kind::of_name(name).map(|k| k.class) {
@@ -202,17 +210,20 @@ pub fn plan(shared: &Shared, which: Folder, folder: &dyn Look, waits: &Mutex<Wai
         let waiting = u32::try_from(new - due.len()).unwrap_or(u32::MAX);
         (due, waiting)
     };
+    if listing.complete {
+        locked(waits).odd.retain(|path, _| listing.files.iter().any(|f| &f.0 == path));
+    }
     let mut seen = locked(&shared.seen);
     let held = seen.folder_mut(which);
     let gone: Vec<String> = sweep::gone(&listing, held.keys().map(String::as_str)).into_iter().map(str::to_owned).collect();
     for path in &gone {
         held.remove(path);
     }
-    // `seen` only saves reading: a failure costs a second look.
     if !gone.is_empty() {
-        let _ = super::settings::save_seen(&shared.docs, &seen);
+        shared.save_seen(&seen);
     }
-    Plan { due, state: listing.too_many.then_some(Code::TooManyFiles), waiting, unnamed: listing.unnamed }
+    let listed = listing.complete.then(|| listing.files.iter().map(|f| f.0.clone()).collect());
+    Plan { due, state: listing.too_many.then_some(Code::TooManyFiles), waiting, unnamed: listing.unnamed, listed }
 }
 
 /// Records in `seen` how a file ended; what is to be tried again is left out.
@@ -240,7 +251,7 @@ pub fn sweep(shared: &Shared, which: Folder, folder: &dyn Look, waits: &mut Wait
         }
     }
     if !out.taken.is_empty() {
-        let _ = super::settings::save_seen(&shared.docs, &locked(&shared.seen));
+        shared.save_seen(&locked(&shared.seen));
     }
     *waits = held.into_inner().expect("free");
     out
@@ -253,13 +264,17 @@ pub fn start(shared: &Shared) {
     let Some(Ok(look)) = known.map(|known| shared.docs.look(&known)) else { return };
     locked(&shared.missing).extend(look.missing);
     for orphan in look.orphans {
-        // One that does not open may belong to other records; it stays.
-        let Ok((sha256, sealed)) = shared.docs.adopt(&orphan) else { continue };
-        let media_type = media_type(&sealed.bytes);
-        match record(shared, sha256, sealed.name, sealed.bytes.len() as u64, media_type, sealed.added) {
-            Ok(_) => {}
-            Err(Failure::Full) => return shared.set_trouble(Some(Code::DiskFull)),
-            Err(_) => return shared.set_trouble(Some(Code::Io)),
+        // One that makes the program panic stays as it is, and the others are still adopted.
+        let adopted = catch_unwind(AssertUnwindSafe(|| {
+            // One that does not open may belong to other records; it stays.
+            let Ok((sha256, sealed)) = shared.docs.adopt(&orphan) else { return Ok(()) };
+            let media_type = media_type(&sealed.bytes);
+            record(shared, sha256, sealed.name, sealed.bytes.len() as u64, media_type, sealed.added).map(drop)
+        }));
+        match adopted {
+            Ok(Err(Failure::Full)) => return shared.set_trouble(Some(Code::DiskFull)),
+            Ok(Err(_)) => return shared.set_trouble(Some(Code::Io)),
+            _ => {}
         }
     }
 }

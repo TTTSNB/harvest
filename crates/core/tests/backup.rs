@@ -847,7 +847,7 @@ fn later(mut model: Model, label: &str, seed: u128, at: i64) -> Model {
 }
 fn history(records: &Records, last: i64) -> History {
     let rows = records.len();
-    History { rows, head: records.head_at(rows).expect("a head"), last: Some(last) }
+    History { rows, head: records.head_at(rows).expect("a head"), last: Some(last), documents: None, made: None }
 }
 fn parted() -> Apart {
     let (home, target, old) = behind_the_backup();
