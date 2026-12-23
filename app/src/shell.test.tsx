@@ -1,5 +1,5 @@
 // U1: the status bar, the number on the rail, and how often the app is asked.
-import { act, screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { STATUS, backend, opened, quiet, start, state, type Call } from './testing';
@@ -90,10 +90,12 @@ describe('asking how things stand', () => {
     let n = 0;
     backend(opened({ intake_status: () => quiet({ found: 400, stored: (n += 1), adding: true }) }));
     start();
-    const settings = await screen.findByRole('button', { name: 'Documents' });
-    settings.focus();
+    // Opening a screen moves focus to its heading, once. Only then does he move it.
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus());
+    const documents = screen.getByRole('button', { name: 'Documents' });
+    documents.focus();
     await screen.findByText(/Adding 2 of 400/, undefined, { timeout: 3000 });
-    expect(settings).toHaveFocus();
+    expect(documents).toHaveFocus();
   });
 
   it('shows the problem screen when the records can no longer be written', async () => {
