@@ -18,7 +18,7 @@ use super::{
     facts,
     ids::*,
     lit, query,
-    view::{iri, View},
+    view::View,
     vocab::{self, class},
     work::Work,
     Model, QueryError, Undo,
@@ -164,13 +164,17 @@ impl Default for Answers {
     }
 }
 
+/// Where the rules of one merchant that begin on one day send its money: `None` for a rule that
+/// moves none. More than one element: they differ.
+type Told<'a> = BTreeSet<Option<BTreeSet<&'a AccountId>>>;
+
 impl Answers {
     /// What `links::settle` takes. `endings` are those of `Model::endings`; `merchant` numbers the
     /// merchants, which the caller makes from the texts and `joins`. A route is what the rules of
     /// a merchant say from one first day, when those of that day agree.
     pub fn links(&self, endings: &[(String, AccountId)], merchant: &dyn Fn(&TransactionId) -> Option<u32>) -> links::Said {
         // By merchant and first day: what each rule says about accounts.
-        let mut rules: BTreeMap<(u32, i64), (Date, BTreeSet<Option<BTreeSet<&AccountId>>>)> = BTreeMap::new();
+        let mut rules: BTreeMap<(u32, i64), (Date, Told<'_>)> = BTreeMap::new();
         for rule in &self.rules {
             if let Some(m) = merchant(&rule.on.id) {
                 let to = match &rule.always.used {
