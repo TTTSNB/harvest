@@ -1,0 +1,10 @@
+[package]
+name = "harvest-synth"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Invented card statements with known truth, for HARVEST's tests"
+
+[[bin]]
+name = "synth"
+path = "src/main.rs"

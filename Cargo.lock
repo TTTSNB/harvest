@@ -352,11 +352,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "harvest-cli"
+version = "0.1.0"
+dependencies = [
+ "harvest-core",
+ "harvest-synth",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "harvest-core"
 version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
+ "harvest-synth",
  "oxigraph",
  "pdfium-render",
  "rusqlite",
@@ -365,6 +376,10 @@ dependencies = [
  "thiserror",
  "zeroize",
 ]
+
+[[package]]
+name = "harvest-synth"
+version = "0.1.0"
 
 [[package]]
 name = "hashbrown"
