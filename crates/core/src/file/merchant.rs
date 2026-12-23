@@ -1,4 +1,4 @@
-//! Merchant names. Knows no shop, bank or service.
+//! Merchant names. Knows no shop or bank; only a few words that say how money moved.
 use regex::Regex;
 use std::{
     collections::{BTreeSet, HashMap},

@@ -1,6 +1,6 @@
 //! Which days of each account its papers cover.
 use crate::{model::ids::AccountId, money::Money, read::Date};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Uncovered days beside a list that count as covered, at most.
 const BESIDE: i64 = 10;
@@ -43,14 +43,65 @@ pub enum Missing {
     Break(AccountId, Date, Date),
 }
 
-/// The days of one account, as day numbers.
+/// Days, by their numbers, as runs from a first to a last day: sorted, and apart.
+#[derive(Default)]
+struct Runs(Vec<(i64, i64)>);
+
+impl Runs {
+    /// Nothing if `from` is after `to`.
+    fn add(&mut self, mut from: i64, mut to: i64) {
+        if from > to {
+            return;
+        }
+        // The runs that meet or touch the new one become part of it.
+        let start = self.0.partition_point(|r| r.1.saturating_add(1) < from);
+        let mut end = start;
+        while let Some(&(a, b)) = self.0.get(end).filter(|r| r.0 <= to.saturating_add(1)) {
+            (from, to) = (from.min(a), to.max(b));
+            end += 1;
+        }
+        self.0.splice(start..end, [(from, to)]);
+    }
+
+    fn remove(&mut self, from: i64, to: i64) {
+        let mut left = Vec::with_capacity(self.0.len() + 1);
+        for &(a, b) in &self.0 {
+            if b < from || a > to {
+                left.push((a, b));
+                continue;
+            }
+            if a < from {
+                left.push((a, from - 1));
+            }
+            if b > to {
+                left.push((to + 1, b));
+            }
+        }
+        self.0 = left;
+    }
+
+    fn first(&self) -> Option<i64> {
+        self.0.first().map(|r| r.0)
+    }
+
+    /// The run that holds a day.
+    fn of(&self, day: i64) -> Option<(i64, i64)> {
+        self.0.get(self.0.partition_point(|r| r.1 < day)).copied().filter(|r| r.0 <= day)
+    }
+
+    fn contains(&self, day: i64) -> bool {
+        self.of(day).is_some()
+    }
+}
+
+/// The days of one account.
 #[derive(Default)]
 struct Days {
     papers: bool,
-    covered: BTreeSet<i64>,
+    covered: Runs,
     /// Those of them that a paper shows or a chain proves: what matching may rest on. The rest
     /// are assumed, for the calendar alone.
-    shown: BTreeSet<i64>,
+    shown: Runs,
     /// First and last expected day.
     span: Option<(i64, i64)>,
     excused: Vec<(i64, i64)>,
@@ -67,14 +118,15 @@ impl Days {
     }
     /// Fills a short run of uncovered expected days that begins at `from` and goes by `step`.
     fn fill(&mut self, from: i64, step: i64) -> bool {
-        let run: Vec<i64> = (0..)
-            .map(|i| from + i * step)
-            .take_while(|&d| self.expected(d) && !self.covered.contains(&d))
-            .take(BESIDE as usize + 1)
-            .collect();
-        let short = !run.is_empty() && run.len() <= BESIDE as usize;
+        let run = (0..=BESIDE).take_while(|i| {
+            let day = from + i * step;
+            self.expected(day) && !self.covered.contains(day)
+        });
+        let length = run.count() as i64;
+        let short = (1..=BESIDE).contains(&length);
         if short {
-            self.covered.extend(run);
+            let end = from + (length - 1) * step;
+            self.covered.add(from.min(end), from.max(end));
         }
         short
     }
@@ -108,9 +160,9 @@ fn days_of(of: &[&PaperDays], first_year: i32, due: i64, days: &mut Days) {
         let near = || statements.iter().map(|q| q.last.number()).filter(|&q| (20..=40).contains(&(close - q))).max();
         let known = p.opening.map(Date::number).or_else(|| near().map(|q| q + 1));
         let start = known.unwrap_or(close - 28);
-        days.covered.extend(start..=close);
+        days.covered.add(start, close);
         // With no opening day and no statement before it, only its own rows are sure.
-        days.shown.extend(known.unwrap_or(p.first.number())..=close);
+        days.shown.add(known.unwrap_or(p.first.number()), close);
         // Two of one closing day are one period twice, or a year beside its months.
         if before.is_some_and(|q| q.last == p.last) {
             continue;
@@ -125,17 +177,17 @@ fn days_of(of: &[&PaperDays], first_year: i32, due: i64, days: &mut Days) {
         before = Some(p);
     }
     for p in &lists {
-        days.covered.extend(p.first.number()..=p.last.number());
-        days.shown.extend(p.first.number()..=p.last.number());
+        days.covered.add(p.first.number(), p.last.number());
+        days.shown.add(p.first.number(), p.last.number());
     }
     for pair in lists.windows(2) {
         let chain = pair[0].balances.zip(pair[1].balances).is_some_and(|(a, b)| a[1] == b[0]);
         if chain {
-            days.covered.extend(pair[0].last.number()..=pair[1].first.number());
-            days.shown.extend(pair[0].last.number()..=pair[1].first.number());
+            days.covered.add(pair[0].last.number(), pair[1].first.number());
+            days.shown.add(pair[0].last.number(), pair[1].first.number());
         }
     }
-    let Some(mut start) = days.covered.first().copied() else { return };
+    let Some(mut start) = days.covered.first() else { return };
     let older = statements.first().is_some_and(|p| p.balances.is_some_and(|b| b[0] != Money::ZERO));
     if let Some(january) = Date::new(first_year, 1, 1).filter(|_| older) {
         start = start.min(january.number());
@@ -149,10 +201,10 @@ fn days_of(of: &[&PaperDays], first_year: i32, due: i64, days: &mut Days) {
         _ => due,
     };
     days.span = Some((start, end));
-    let all = std::mem::take(&mut days.covered);
-    days.covered = all.into_iter().filter(|&d| !days.excused(d)).collect();
-    let shown = std::mem::take(&mut days.shown);
-    days.shown = shown.into_iter().filter(|&d| !days.excused(d)).collect();
+    for &(from, to) in &days.excused {
+        days.covered.remove(from, to);
+        days.shown.remove(from, to);
+    }
     for p in &lists {
         days.fill(p.first.number() - 1, -1);
         if days.fill(p.last.number() + 1, 1) {
@@ -191,7 +243,7 @@ impl Cover {
         let Some(first) = Date::new(year, month, 1) else { return Month::NotExpected };
         let last = months_after(first, 1).map_or(first.number() + 30, |next| next.number() - 1);
         let expected: Vec<i64> = (first.number()..=last).filter(|&d| days.expected(d)).collect();
-        let covered = expected.iter().filter(|d| days.covered.contains(*d)).count();
+        let covered = expected.iter().filter(|&&d| days.covered.contains(d)).count();
         if expected.is_empty() {
             let to_come = days.span.is_some_and(|s| last > s.1) && last > self.due && !days.excused(last);
             if to_come { Month::Later } else { Month::NotExpected }
@@ -211,7 +263,7 @@ impl Cover {
             let mut run: Option<(i64, i64)> = None;
             // One day past the year closes the last run.
             for d in first.number()..=last.number() + 1 {
-                if d <= last.number() && days.expected(d) && !days.covered.contains(&d) {
+                if d <= last.number() && days.expected(d) && !days.covered.contains(d) {
                     run = Some((run.map_or(d, |r| r.0), d));
                 } else if let Some((from, to)) = run.take() {
                     out.push(Missing::Days(a.clone(), Date::from_number(from), Date::from_number(to)));
@@ -224,12 +276,15 @@ impl Cover {
     }
     /// The papers show the 5 days before and after; days only assumed do not count.
     pub fn around(&self, a: &AccountId, d: Date) -> bool {
-        let day = d.number();
-        self.accounts.get(a).is_some_and(|days| (day - 5..=day + 5).all(|d| days.shown.contains(&d)))
+        self.of(a).around(d.number())
     }
     /// The account has no paper at all, or he said there is none for this day.
     pub fn no_paper(&self, a: &AccountId, d: Date) -> bool {
-        self.accounts.get(a).is_none_or(|days| !days.papers || days.excused(d.number()))
+        self.of(a).no_paper(d.number())
+    }
+    /// One account's days, to ask about many times.
+    pub(crate) fn of(&self, a: &AccountId) -> AccountDays<'_> {
+        AccountDays(self.accounts.get(a))
     }
     /// Last rows of lists that are followed by up to 10 days counted as covered.
     pub fn list_ends(&self, year: i32) -> Vec<(AccountId, Date)> {
@@ -238,5 +293,18 @@ impl Cover {
             ends.map(|d| (a.clone(), *d)).collect::<Vec<_>>()
         };
         self.accounts.iter().flat_map(of).collect()
+    }
+}
+
+/// [`Cover`] for one account, by day numbers.
+#[derive(Clone, Copy)]
+pub(crate) struct AccountDays<'a>(Option<&'a Days>);
+
+impl AccountDays<'_> {
+    pub(crate) fn around(self, day: i64) -> bool {
+        self.0.is_some_and(|days| days.shown.of(day - 5).is_some_and(|run| run.1 >= day + 5))
+    }
+    pub(crate) fn no_paper(self, day: i64) -> bool {
+        self.0.is_none_or(|days| !days.papers || days.excused(day))
     }
 }

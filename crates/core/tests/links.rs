@@ -75,6 +75,16 @@ fn keys_by_hand() {
         ("CAF\u{c9} ROMA", Some("CAFE ROMA")),
         ("CAFE\u{301} ROMA", Some("CAFE ROMA")),
         ("JOE\u{2018}S DINER", Some("JOES DINER")),
+        // Each accented letter is its plain capital.
+        ("\u{c5}ngstr\u{f6}m Lab", Some("ANGSTROM LAB")),
+        ("FRAN\u{c7}OIS BAKERY DOVER NH", Some("FRANCOIS BAKERY DOVER")),
+        ("TRATTORIA FORL\u{cc}", Some("TRATTORIA FORLI")),
+        ("EL NI\u{d1}O TACOS", Some("EL NINO TACOS")),
+        ("DVO\u{158}\u{c1}K MUSIC", Some("DVORAK MUSIC")),
+        ("\u{160}KODA SERVICE", Some("SKODA SERVICE")),
+        ("M\u{dc}LLER DAIRY", Some("MULLER DAIRY")),
+        ("L\u{dd}DIA CRAFTS", Some("LYDIA CRAFTS")),
+        ("\u{17b}UBR OUTFITTERS", Some("ZUBR OUTFITTERS")),
         ("", None),
     ];
     for (text, wanted) in table {
@@ -83,6 +93,7 @@ fn keys_by_hand() {
     for text in ["CHECK 1088", "CHECK 12", "CHECK", "CHECK PAID 7", "CHECK NO 1002", "CHECK 1088 NH", "CHECK 12 NH"] {
         assert!(is_check(&key(text).unwrap()), "{text}");
     }
+    assert_eq!(format!("{:?}", key("RIVER HARDWARE").unwrap()), "Key(..)", "no text in Debug");
     for text in ["CHECK CASHERS DOVER", "CHECKERS"] {
         assert!(!is_check(&key(text).unwrap()), "{text}");
     }
