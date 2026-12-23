@@ -154,6 +154,9 @@ h:pairedBy a owl:DatatypeProperty ;
 h:follows a owl:ObjectProperty ;
     rdfs:label "follows" ;
     rdfs:comment "The line of an earlier reading this one takes the place of." .
+h:partedFrom a owl:ObjectProperty ;
+    rdfs:label "parted from" ;
+    rdfs:comment "The charge an account choice took this line from, which another paper still shows." .
 h:reference a owl:DatatypeProperty ;
     rdfs:label "reference" ;
     rdfs:comment "The reference printed on the line." .

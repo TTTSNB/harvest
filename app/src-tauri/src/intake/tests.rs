@@ -236,8 +236,8 @@ fn i6_a_later_reader_takes_up_what_the_earlier_one_could_not() {
     let rows = home.look(|m| m.records().len());
     while Reader::default().step(&shared, &pages) {}
     assert_eq!(home.look(|m| m.records().len()), rows, "not again for the same version");
-    home.look(|m| m.pretend_reader_version(2));
-    let mut later = Reader::of(2);
+    home.look(|m| m.pretend_reader_version(harvest_core::read::VERSION + 1));
+    let mut later = Reader::of(harvest_core::read::VERSION + 1);
     while later.step(&shared, &pages) {}
     assert_eq!(home.look(|m| m.documents()[0].read_by), Some(2));
 }
@@ -526,14 +526,14 @@ fn what_cannot_be_read_or_written_now_waits() {
     assert!(reader.step(&shared, &pages));
     assert_eq!(filed(&home), 1);
     // A later reader that finds nothing new takes it up once.
-    let mut later = Reader::of(2);
+    let mut later = Reader::of(harvest_core::read::VERSION + 1);
     assert!(later.step(&shared, &pages));
     assert!(!later.step(&shared, &pages));
     // A stored file that cannot be read now is left for the next start.
     let sealed = fs::read_dir(records.join("documents")).expect("lists").next().expect("one").expect("entry").path();
     fs::remove_file(&sealed).expect("removes");
     fs::create_dir(&sealed).expect("makes");
-    let mut later = Reader::of(2);
+    let mut later = Reader::of(harvest_core::read::VERSION + 1);
     assert!(later.step(&shared, &pages));
     assert!(!later.step(&shared, &pages));
     assert!(super::locked(&shared.missing).is_empty());

@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     money::Money,
-    read::{Date, Kind, Proof, Reading},
+    read::{Date, Kind, Method, Proof, Reading},
     rows::{Region, Traced},
 };
 use oxigraph::model::{NamedNode, Term, TermRef};
@@ -37,8 +37,8 @@ pub(super) struct Filing<'a> {
 #[derive(Default, Clone)]
 struct Placed {
     follows: Option<Line>,
-    /// Its account is now another one, and its old charge stays with another paper.
-    parted: bool,
+    /// Its account is now another one: the charge it leaves with another paper.
+    parted: Option<NamedNode>,
     /// The transaction it rests on, and the rule that put it there.
     on: Option<(NamedNode, &'static str)>,
     /// His answer about it.
@@ -173,7 +173,7 @@ fn line_said(id: &NamedNode, line: &crate::read::Line, charge: &NamedNode) -> Re
 
 /// Whether an earlier node and its values say exactly this.
 fn says(v: View<'_>, node: &NamedNode, said: &Said) -> Read<bool> {
-    const ORIGIN: [&str; 4] = [vocab::PROV_GENERATED_BY, vocab::CONFIRMED_BY, vocab::PAIRED_BY, vocab::FOLLOWS];
+    const ORIGIN: [&str; 5] = [vocab::PROV_GENERATED_BY, vocab::CONFIRMED_BY, vocab::PAIRED_BY, vocab::FOLLOWS, vocab::PARTED_FROM];
     let mut nodes = v.pointing(vocab::OF, node)?;
     nodes.push(node.clone());
     let mut stored = BTreeSet::new();
@@ -507,7 +507,7 @@ fn follow(v: View<'_>, filing: &Filing, against: &Against, old: &[(i64, Line)], 
         let tx = facts::membership(v, &best.id)?;
         // Moving to another account must not take another paper's charge along.
         if best.paper.account != against.account && facts::current_lines(v, &tx)?.iter().any(|l| l.document != filing.document) {
-            place.parted = true;
+            place.parted = Some(tx);
             continue;
         }
         if place.said.is_none() && !taken.insert(tx.into_string()) {
@@ -600,20 +600,22 @@ fn others(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, against: &Agai
 /// held until he says whether they are one charge or two. A replacement into another account does
 /// the same to the charges of the old statement.
 fn part(v: View<'_>, filing: &Filing, against: &Against, placed: &mut [Placed]) -> Read<()> {
-    let mut left = HashSet::new();
+    let mut left = HashMap::new();
     for old in &filing.old {
         for id in facts::lines_of_document(v, old)? {
             let line = facts::line(v, &id)?;
             let tx = facts::membership(v, &id)?;
             let kept = |l: &Line| l.document != filing.document && !filing.old.contains(&l.document);
             if line.paper.account != against.account && facts::current_lines(v, &tx)?.iter().any(kept) {
-                left.insert(line.amount.cents());
+                left.insert(line.amount.cents(), tx);
             }
         }
     }
     for (line, place) in filing.intake.reading.lines().iter().zip(placed) {
-        place.parted |= left.contains(&line.amount.value.cents());
-        if place.parted && place.said.is_none() {
+        if place.parted.is_none() {
+            place.parted = left.get(&line.amount.value.cents()).cloned();
+        }
+        if place.parted.is_some() && place.said.is_none() {
             if let Some((_, rule)) = &mut place.on {
                 *rule = "parted";
             }
@@ -638,6 +640,9 @@ fn write_lines(work: &mut Work<'_>, reading: &Reading, id: &NamedNode, placed: &
         state_all(work, line_said(&node, line, charge)?)?;
         work.state(&node, vocab::PROV_GENERATED_BY, id.clone())?;
         work.state(&node, vocab::PAIRED_BY, lit::text(rule))?;
+        if let Some(old) = place.parted.as_ref().filter(|_| *rule == "parted") {
+            work.state(&node, vocab::PARTED_FROM, old.clone())?;
+        }
         if let Some(old) = &place.follows {
             work.state(&node, vocab::FOLLOWS, old.id.clone())?;
         }
@@ -646,10 +651,28 @@ fn write_lines(work: &mut Work<'_>, reading: &Reading, id: &NamedNode, placed: &
     Ok(out)
 }
 
-/// "One charge" with a transaction, or "its own": the one it is on, or a fresh one.
-fn say(work: &mut Work<'_>, cx: &mut Context, account: &NamedNode, line: &NamedNode, said: &Pair, own: &NamedNode) -> Result<NamedNode, BuildError> {
+/// "One charge" said of a line that rests on `here`, with a charge that waits for his answer
+/// about this very pair: the waiting lines come to `here`, where what he has already settled is.
+/// Returns false when the charge does not wait for this.
+pub(super) fn settle(work: &mut Work<'_>, cx: &mut Context, here: &NamedNode, there: &NamedNode, reason: Option<&str>) -> Result<bool, BuildError> {
+    let waiting: Vec<NamedNode> = facts::waiting(work.view(), there)?.into_iter().filter(|w| w.1.contains(here)).map(|w| w.0).collect();
+    for line in &waiting {
+        let answer = work.answer(cx, class::PAIRING, Some(line), reason)?;
+        work.state(&answer, vocab::TO, here.clone())?;
+    }
+    Ok(!waiting.is_empty())
+}
+
+/// "One charge" with a transaction, or "its own": the one it is on, or a fresh one. Returns the
+/// charges this touches.
+fn say(work: &mut Work<'_>, cx: &mut Context, account: &NamedNode, line: &NamedNode, said: &Pair, own: &NamedNode) -> Result<Vec<NamedNode>, BuildError> {
     let target = match said {
-        Pair::With(tx) => tx.node(),
+        Pair::With(tx) => {
+            if settle(work, cx, own, &tx.node(), None)? {
+                return Ok(vec![own.clone(), tx.node()]);
+            }
+            tx.node()
+        }
         Pair::Own => {
             let chain = facts::chain(work.view(), line)?;
             if facts::current_lines(work.view(), own)?.iter().any(|l| !chain.contains(&l.id)) {
@@ -664,7 +687,7 @@ fn say(work: &mut Work<'_>, cx: &mut Context, account: &NamedNode, line: &NamedN
     };
     let answer = work.answer(cx, class::PAIRING, Some(line), None)?;
     work.state(&answer, vocab::TO, target.clone())?;
-    Ok(target)
+    Ok(vec![target])
 }
 
 /// His answers about charges on papers already in force: each is a charge of its own.
@@ -767,9 +790,17 @@ fn report_disagrees(v: View<'_>, papers: &[Paper], document: &NamedNode, nodes: 
 
 // ---- the whole filing ----
 
+/// For the check in debug runs that the papers put together above are those in the records.
+fn same_papers(a: &[Paper], b: &[Paper]) -> bool {
+    a.len() == b.len() && a.iter().all(|p| b.contains(p))
+}
+
 /// Adds everything one proven reading brings, then works the facts out again.
 pub(super) fn file(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, version: u32) -> Result<(), BuildError> {
     let reading = filing.intake.reading;
+    if reading.method() == Method::Table {
+        return Err(BuildError::TableNotYet);
+    }
     let document = &filing.document;
     // The statement as the latest proven reading of this document found it, before this one.
     let before = match facts::proven(work.view(), document)?.pop() {
@@ -834,7 +865,7 @@ pub(super) fn file(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, versi
         let Some((own, _)) = &place.on else { continue };
         touched.push(own.clone());
         if let Some(said) = &place.said {
-            touched.push(say(work, cx, &account, node, said, own)?);
+            touched.extend(say(work, cx, &account, node, said, own)?);
         }
     }
     touched.extend(answered_held(work, cx, filing, &against)?);
@@ -846,6 +877,7 @@ pub(super) fn file(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, versi
     for d in &documents {
         now.extend(facts::in_force(work.view(), d)?);
     }
+    debug_assert!(same_papers(&now, &facts::papers(work.view())?), "the papers in force differ from the records");
     contradiction(work.view(), &now, document)?;
     report_disagrees(work.view(), &now, document, &nodes)
 }

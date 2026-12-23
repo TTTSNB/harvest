@@ -1,0 +1,11 @@
+Transaction Date,Post Date,Description,Category,Type,Amount,Memo
+03/01/2025,03/02/2025,BLUE KETTLE CAFE,Shopping,Sale,"-1,735.97",
+03/01/2025,03/02/2025,Casey Placeholder,Shopping,Payment,"1,391.92",
+03/01/2025,03/02/2025,BLUE KETTLE CAFE,Shopping,Return,"1,690.86",
+03/03/2025,03/04/2025,Robin Sample,Shopping,Sale,"-2,101.16",
+03/03/2025,03/04/2025,Jordan Invented,Shopping,Sale,"-2,330.73",
+03/03/2025,03/04/2025,LANTERN HILL NURSERY,Shopping,Payment,782.45,
+03/05/2025,03/06/2025,Casey Placeholder,Shopping,Return,"1,797.43",
+03/05/2025,03/06/2025,TINWHISTLE ROCKET TOYS,Shopping,Sale,-481.10,
+03/05/2025,03/06/2025,COPPER MEADOW MARKET,Shopping,Sale,-906.40,
+03/07/2025,03/08/2025,Invented late fee,Shopping,Fee,-29.00,

@@ -795,6 +795,8 @@ pub(super) fn walk(list: &List, pages: &[Vec<Row>]) -> Result<Draft, Refusal> {
                 reference: line.reference,
                 merchant_code: line.merchant_code,
                 card: line.card,
+                through: None,
+                fee: None,
             });
         }
     }

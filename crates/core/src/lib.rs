@@ -12,4 +12,5 @@ pub mod rows;
 pub mod recovery;
 pub mod slot;
 pub mod sweep;
+pub mod table;
 pub mod vault;

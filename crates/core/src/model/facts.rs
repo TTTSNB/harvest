@@ -5,7 +5,7 @@ use oxigraph::model::{NamedNode, Term};
 use std::collections::{HashMap, HashSet};
 
 /// One proven reading of a document: what statement it found it to be.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Paper {
     pub document: NamedNode,
     pub reading: NamedNode,
@@ -47,6 +47,8 @@ fn statement_of(v: View<'_>, reading: &NamedNode) -> Read<Option<NamedNode>> {
 
 pub(crate) fn paper(v: View<'_>, reading: &NamedNode) -> Read<Option<Paper>> {
     if let Some(known) = v.1.and_then(|c| c.borrow().get(reading).cloned()) {
+        // A statement is never rewritten, so what was kept is what is there.
+        debug_assert!(read_paper(v, reading)?.as_ref() == Some(&known), "a kept paper differs from the records");
         return Ok(Some(known));
     }
     let found = read_paper(v, reading)?;
@@ -160,6 +162,12 @@ pub(crate) fn kind_name(kind: Kind) -> &'static str {
         Kind::Payment => "payment",
         Kind::Credit => "credit",
         Kind::PaymentOrCredit => "payment-or-credit",
+        Kind::Paid => "paid",
+        Kind::Received => "received",
+        Kind::Transfer => "transfer",
+        Kind::Hold => "hold",
+        Kind::Pending => "pending",
+        Kind::Other => "other",
     }
 }
 fn kind_of(name: &str) -> Option<Kind> {
@@ -232,27 +240,74 @@ pub(crate) fn line(v: View<'_>, id: &NamedNode) -> Read<Line> {
     })
 }
 
-/// A line that was "one charge" with another, by the answer it was filed with, and no longer is;
-/// or that an account choice parted from the charge it shared. A live pairing ends both.
-pub(crate) fn unanswered(v: View<'_>, id: &NamedNode) -> Read<bool> {
+/// The charges a line may be one with and is not yet said to be: what a line held as not answered
+/// asks. A line waits after the "one charge" it was filed with is taken back, or after an account
+/// choice parted it from a charge. Empty once he has said something about it or about its charge,
+/// and when the other charge is shown by no other paper, for then nothing can count twice.
+pub(crate) fn counterparts(v: View<'_>, id: &NamedNode) -> Read<Vec<NamedNode>> {
     if answered(v, id)?.is_some() {
-        return Ok(false);
+        return Ok(vec![]);
     }
+    let mut named = vec![];
     for line in chain(v, id)? {
-        if v.text(&line, vocab::PAIRED_BY)?.as_deref() == Some("parted") {
-            return Ok(true);
-        }
+        named.extend(v.node(&line, vocab::PARTED_FROM)?);
         let own = v.node(&line, vocab::PAIRED_WITH)?;
         let filed: Vec<i64> = showing(v, &line)?.into_iter().map(|s| s.0).collect();
         for answer in v.pointing(vocab::ABOUT, &line)? {
             // Given while the paper was filed: it shares that reading's journal row.
             let with_it = v.int(&answer, vocab::NUMBER)?.is_some_and(|n| filed.contains(&n));
-            if with_it && v.is_a(&answer, class::PAIRING)? && v.node(&answer, vocab::TO)? != own {
-                return Ok(true);
+            if with_it && v.is_a(&answer, class::PAIRING)? {
+                named.extend(v.node(&answer, vocab::TO)?.filter(|to| Some(to) != own.as_ref()));
             }
         }
     }
+    if named.is_empty() {
+        return Ok(named);
+    }
+    let mine = membership(v, id)?;
+    // "One charge" said of another line of this charge settles it too.
+    for other in lines_of(v, &mine)? {
+        if other != *id && said_of(v, &other, &mine)? {
+            return Ok(vec![]);
+        }
+    }
+    let document = need(v.node(&showing(v, id)?[0].1, vocab::PROV_USED)?, "document")?;
+    let mut out = vec![];
+    for tx in named {
+        if tx != mine && !out.contains(&tx) && shown_elsewhere(v, &tx, &document)? {
+            out.push(tx);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether a live answer about this current line names this charge.
+pub(crate) fn said_of(v: View<'_>, line: &NamedNode, tx: &NamedNode) -> Read<bool> {
+    let Some(answer) = answered(v, line)? else { return Ok(false) };
+    Ok(v.node(&answer, vocab::TO)?.as_ref() == Some(tx) && self::line(v, line)?.current)
+}
+
+/// Whether another document than this one shows the charge now.
+fn shown_elsewhere(v: View<'_>, tx: &NamedNode, document: &NamedNode) -> Read<bool> {
+    for id in lines_of(v, tx)? {
+        let line = line(v, &id)?;
+        if line.current && line.document != *document {
+            return Ok(true);
+        }
+    }
     Ok(false)
+}
+
+/// The lines of a charge that wait for his answer, each with the charges it may be one with.
+pub(crate) fn waiting(v: View<'_>, tx: &NamedNode) -> Read<Vec<(NamedNode, Vec<NamedNode>)>> {
+    let mut out = vec![];
+    for line in current_lines(v, tx)? {
+        let others = counterparts(v, &line.id)?;
+        if !others.is_empty() {
+            out.push((line.id, others));
+        }
+    }
+    Ok(out)
 }
 
 /// The lines a reading wrote or confirmed.
@@ -386,7 +441,7 @@ pub(crate) fn parts(v: View<'_>, filing: &NamedNode) -> Read<Vec<NamedNode>> {
 pub(crate) fn of_transaction(v: View<'_>, tx: &NamedNode) -> Read<state::Facts> {
     let mut lines = vec![];
     for line in current_lines(v, tx)? {
-        lines.push(state::Shown { unanswered: unanswered(v, &line.id)?, ..shown(&line) });
+        lines.push(state::Shown { unanswered: !counterparts(v, &line.id)?.is_empty(), ..shown(&line) });
     }
     let (mut amount, mut day) = (None, None);
     for answer in v.answers(tx, class::OVERRIDE)? {

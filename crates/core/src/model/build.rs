@@ -179,6 +179,10 @@ pub enum BuildError {
     OtherAccount,
     #[error("those are two lines of one file")]
     SameDocument,
+    /// An export of a bank or an app. What it proves is less than a statement does, and the records
+    /// have no words for that yet (`W1-exports`, Part B).
+    #[error("tables cannot be filed yet")]
+    TableNotYet,
     #[error("the amount or date is out of range")]
     TooLarge,
     #[error("nothing was given")]
@@ -248,7 +252,9 @@ pub fn statement_change(m: &Model, i: &Intake, cx: &mut Context) -> Result<Optio
             Account::Existing(a) => a.node() == paper.account,
             Account::New => false,
         };
-        if paper.version >= i64::from(m.reader_version) && same_account {
+        // A newer reader's reading is never filed over, whatever account is given.
+        let reader = i64::from(m.reader_version);
+        if paper.version > reader || (paper.version == reader && same_account) {
             return Ok(None);
         }
     }
@@ -452,6 +458,8 @@ mod tests {
             reference: None,
             merchant_code: None,
             card: None,
+            fee: None,
+            through: None,
         };
         let draft = Draft {
             lines: vec![line],

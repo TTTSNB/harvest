@@ -3,7 +3,7 @@ mod common;
 use common::*;
 use harvest_core::{
     model::{ids::TransactionId, *},
-    read::Kind,
+    read::{Kind, VERSION},
 };
 
 fn june(lines: &[Ln]) -> harvest_core::read::Reading {
@@ -189,7 +189,7 @@ fn moved(second: &harvest_core::read::Reading) {
     w.undo(&undone);
     assert_eq!(w.total(2025), (2, 1_950));
     // A newer reader reads the moved paper: still not answered.
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     w.add(1, &statement);
     assert_eq!(w.total(2025), (2, 1_950));
     w.settle();
@@ -224,14 +224,14 @@ fn replacing_into_another_account_counts_nothing_twice() {
 #[test]
 fn an_older_reader_leaves_a_newer_reading_alone() {
     let mut w = World::new();
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     w.add(1, &june(&[on(1_250, (2025, 6, 2))]));
     let refused = w.build(9, &june(&[on(1, (2025, 6, 2))]), Account::ByRule, &[]);
     assert!(refused.is_err());
     let mut mint = Counted(9_000);
     let built = refused_change(&w.model, &file(9, "x.pdf"), Refused::MayRepeat, &mut Context { now: NOW, mint: &mut mint });
     w.commit(built.unwrap().unwrap());
-    w.model.pretend_reader_version(1);
+    w.model.pretend_reader_version(VERSION);
     assert!(w.build(1, &june(&[on(1_300, (2025, 6, 2))]), Account::ByRule, &[]).unwrap().is_none());
     let again = refused_change(&w.model, &file(9, "x.pdf"), Refused::MayRepeat, &mut Context { now: NOW, mint: &mut mint });
     assert!(again.unwrap().is_none());
@@ -274,7 +274,7 @@ fn a_question_names_the_line_of_the_newer_reading() {
     let built = w.try_undo(Undo::Answers(&filed.answers[filed.answers.len() - 1..])).unwrap();
     w.commit(built);
     // The newer reader finds one line more at the top.
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     let newer = year(&[on(300, (2025, 6, 9)).row(0), low(500, 1), low(700, 2), third]);
     let BuildError::ReportDisagrees(asked) = w.refusal(2, &newer, Account::ByRule, &[]) else { panic!("asked") };
     let numbers: Vec<_> = asked.iter().map(|a| a.0.clone()).collect();
@@ -299,7 +299,7 @@ fn a_reading_under_an_undone_answer_is_not_followed() {
     let totals = w.model.year_totals(2025).unwrap();
     let choice = w.add_as(1, &statement, Account::New, &[]);
     w.undo(&choice);
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     w.add(1, &statement);
     assert_eq!(w.model.year_totals(2025).unwrap(), totals);
     w.settle();
@@ -412,4 +412,265 @@ fn looking_up_by_day_pairs_as_looking_up_by_amount_3() {
 #[test]
 fn looking_up_by_day_pairs_as_looking_up_by_amount_4() {
     oracle(30..40);
+}
+
+// ---- round 2: "one charge" said from either side settles the pair ----
+
+/// Every charge held as not answered has its question.
+fn waiting(w: &World) -> Vec<Row> {
+    let found: Vec<Row> = w.rows(2025).into_iter().filter(|r| r.held == Some(Held::NotAnswered)).collect();
+    for row in &found {
+        assert!(!w.model.may_be_one_with(&row.id).unwrap().is_empty(), "a held charge with no question");
+    }
+    found
+}
+
+/// The statement is read again after "one charge" was taken back, and asks from its own side.
+#[test]
+fn one_charge_said_from_the_other_paper_settles_it() {
+    let (mut w, tx, filed) = one_charge_said();
+    let pairing = filed.answers[filed.answers.len() - 1..].to_vec();
+    let built = w.try_undo(Undo::Answers(&pairing)).expect("undoes");
+    w.commit(built);
+    let held_one = waiting(&w).remove(0).id;
+    assert_eq!(w.model.may_be_one_with(&held_one).unwrap(), std::slice::from_ref(&tx));
+    w.model.pretend_reader_version(VERSION + 1);
+    let statement = june(&two());
+    let BuildError::ReportDisagrees(asked) = w.refusal(1, &statement, Account::ByRule, &[]) else { panic!("asked") };
+    // The report's line is asked about too; one answer says both.
+    assert_eq!(asked[0], (Which::Line(1), vec![held_one.clone()]));
+    w.add_as(1, &statement, Account::ByRule, &[(Which::Line(1), Pair::With(held_one))]);
+    assert_eq!(held(&w), [(700, None), (1_300, None)]);
+    assert_eq!(w.total(2025), (2, 2_000), "counted once, with his amount");
+    w.settle();
+}
+
+/// Statement and report share two charges, one of them filed; the statement is moved.
+fn statement_moved() -> (World, Account) {
+    let mut w = World::new();
+    let statement = june(&two());
+    w.add(1, &statement);
+    let account = only_account(&w);
+    w.add_as(2, &report("1111", 2025, &two()), account, &[]);
+    let fuel = w.category("Fuel", CategoryKind::Expense);
+    w.answer(Decision::File(w.id(2025, 1_250), Filing::Whole(Use::Business(fuel))));
+    w.add_as(1, &statement, Account::New, &[]);
+    let new = w.rows(2025).into_iter().find(|r| r.held.is_some()).map(|r| Account::Existing(r.account)).expect("held");
+    (w, new)
+}
+
+#[test]
+fn the_report_follows_the_statement_and_one_charge_counts_once() {
+    let (mut w, new) = statement_moved();
+    let year = report("1111", 2025, &two());
+    let BuildError::ReportDisagrees(asked) = w.refusal(2, &year, new.clone(), &[]) else { panic!("asked") };
+    let pairs: Vec<_> = asked.iter().filter_map(|(which, same)| same.first().map(|t| (which.clone(), Pair::With(t.clone())))).collect();
+    w.add_as(2, &year, new, &pairs);
+    assert_eq!(held(&w), [(700, None), (1_250, None)]);
+    assert_eq!(w.total(2025), (2, 1_950));
+    assert!(w.rows(2025).iter().any(|r| r.amount.cents() == 1_250 && r.filing.is_some()), "his filing holds");
+    w.settle();
+}
+
+#[test]
+fn a_parted_line_takes_one_charge_and_two() {
+    for one in [true, false] {
+        let (mut w, _) = statement_moved();
+        for row in waiting(&w) {
+            let there = w.model.may_be_one_with(&row.id).unwrap()[0].clone();
+            let line = w.model.lines(&row.id).unwrap()[0].0.clone();
+            let said = if one { Pair::With(there) } else { Pair::Own };
+            w.answer(Decision::Pair(line, said));
+        }
+        assert!(waiting(&w).is_empty());
+        assert_eq!(w.total(2025), if one { (2, 1_950) } else { (4, 3_900) }, "one: {one}");
+        w.settle();
+        // A newer reader changes nothing about it.
+        w.model.pretend_reader_version(VERSION + 1);
+        w.add(1, &june(&two()));
+        assert_eq!(w.total(2025), if one { (2, 1_950) } else { (4, 3_900) });
+        w.settle();
+    }
+}
+
+/// Nothing left to be one with: nothing to ask, and the charge counts.
+#[test]
+fn taking_the_other_paper_out_ends_the_question() {
+    let (mut w, _) = statement_moved();
+    let out = w.remove(2);
+    assert!(waiting(&w).is_empty());
+    assert_eq!(w.total(2025), (2, 1_950));
+    w.settle();
+    w.undo(&out);
+    assert_eq!((waiting(&w).len(), w.total(2025)), (2, (2, 1_950)));
+    w.settle();
+}
+
+#[test]
+fn an_older_reader_does_not_file_over_a_newer_reading_under_another_account() {
+    let mut w = World::new();
+    w.model.pretend_reader_version(VERSION + 1);
+    w.add(1, &june(&two()));
+    w.model.pretend_reader_version(VERSION);
+    assert!(w.build(1, &june(&[on(1, (2025, 6, 2))]), Account::New, &[]).unwrap().is_none());
+}
+
+// ---- every held charge has a question, and each answer ends the hold ----
+
+/// Answers the first line of a held charge and says what the total became.
+fn try_both(w: &mut World, row: &Row, seed: u64) {
+    let there = w.model.may_be_one_with(&row.id).unwrap();
+    let line = w.model.lines(&row.id).unwrap()[0].0.clone();
+    for said in [Pair::Own, Pair::With(there[0].clone())] {
+        let before = w.total(2025);
+        let other = w.rows(2025).into_iter().find(|r| r.id == there[0]).expect("the other charge");
+        let answer = w.answers(&[Answer { decision: Decision::Pair(line.clone(), said.clone()), reason: None }]);
+        let rows = w.rows(2025);
+        let not_answered = |id: &TransactionId| rows.iter().any(|r| r.id == *id && r.held == Some(Held::NotAnswered));
+        let after = w.total(2025);
+        match &said {
+            Pair::Own => {
+                assert!(!not_answered(&row.id), "seed {seed}: \"two\" ends the hold");
+                assert_eq!(after, (before.0 + 1, before.1 + row.amount.cents()), "seed {seed}: two");
+            }
+            Pair::With(t) => {
+                assert!(!not_answered(t) && !not_answered(&row.id), "seed {seed}: \"one\" ends the hold");
+                // One charge of two amounts is asked for its amount before it counts.
+                let differ = rows.iter().any(|r| r.held == Some(Held::SourcesDisagree) && (r.id == *t || r.id == row.id));
+                let expected = if differ && other.held.is_none() { (before.0 - 1, before.1 - other.amount.cents()) } else { before };
+                assert_eq!(after, expected, "seed {seed}: one");
+            }
+        }
+        w.settle();
+        w.undo(&answer);
+    }
+}
+
+/// Moves, readings by a newer reader, removals, undos and answers in a random order.
+fn questions(seeds: std::ops::Range<u64>) -> usize {
+    let mut seen = 0;
+    for seed in seeds {
+        let mut r = Random(seed + 3);
+        let mut w = World::new();
+        // A statement, a report of the same charges with one that differs, a second copy, and
+        // any other paper.
+        let lines: Vec<Ln> = (0..1 + r.below(3)).map(|_| random_line(&mut r, 4)).map(|l| Ln { made: Some(l.made.unwrap_or((2025, 4, 2))), posted: Some(l.posted.unwrap_or((2025, 4, 2))), ..l }).collect();
+        let mut yearly = lines.clone();
+        if r.below(2) == 0 {
+            yearly[0].cents += 100;
+        }
+        let statement = card("1111", Some((2025, 3, 20)), (2025, 4, 20), &lines);
+        let copy = card("1111", Some((2025, 3, 20)), (2025, 4, 20), &lines);
+        let papers = [statement, report("1111", 2025, &yearly), copy, random_paper(&mut r)];
+        let mut done = vec![];
+        for (n, paper) in papers.iter().enumerate().take(2 + r.below(3) as usize) {
+            settle_paper(&mut w, n as u8 + 1, paper);
+        }
+        let mut version = VERSION;
+        for step in 0..14u64 {
+            let n = r.below(4) as usize;
+            match r.below(6) {
+                0 => {
+                    let account = if r.below(2) == 0 { Account::New } else { Account::ByRule };
+                    if let Ok(Some(built)) = w.build(n as u8 + 1, &papers[n], account, &[]) {
+                        done.push(built.click().cloned());
+                        w.commit(built);
+                    }
+                }
+                1 => {
+                    version += 1;
+                    w.model.pretend_reader_version(version);
+                    settle_paper(&mut w, n as u8 + 1, &papers[n]);
+                }
+                2 if !done.is_empty() => {
+                    let at = r.below(done.len() as u64) as usize;
+                    if let Some(click) = done.swap_remove(at) {
+                        if let Ok(built) = w.try_undo(Undo::Click(&click)) {
+                            done.push(built.click().cloned());
+                            w.commit(built);
+                        }
+                    }
+                }
+                3 if matches!(w.model.document(&doc(n as u8 + 1)), Ok(State::In(_))) => {
+                    done.push(w.remove(n as u8 + 1).click);
+                }
+                _ => {
+                    // Files it, saying "one charge" wherever that can be said.
+                    let n8 = n as u8 + 1;
+                    let pairs: Vec<(Which, Pair)> = match w.build(n8, &papers[n], Account::ByRule, &[]) {
+                        Err(BuildError::ReportDisagrees(a)) => a.iter().map(|a| (a.0.clone(), a.1.first().map_or(Pair::Own, |t| Pair::With(t.clone())))).collect(),
+                        Err(BuildError::MayRepeat(a)) => a.iter().map(|a| (Which::Line(a.0), Pair::With(a.1.clone()))).collect(),
+                        _ => vec![],
+                    };
+                    match w.build(n8, &papers[n], Account::ByRule, &pairs) {
+                        Ok(Some(built)) => {
+                            done.push(built.click().cloned());
+                            w.commit(built);
+                        }
+                        _ => {
+                            settle_paper(&mut w, n8, &papers[n]);
+                        }
+                    }
+                }
+            }
+            assert_eq!(harvest_core::model::check::all(&w.model).unwrap(), vec![], "seed {seed}, step {step}");
+            for row in waiting(&w) {
+                seen += 1;
+                try_both(&mut w, &row, seed);
+            }
+        }
+    }
+    seen
+}
+
+#[test]
+fn every_held_charge_has_a_question_1() {
+    assert!(questions(0..5) > 0);
+}
+#[test]
+fn every_held_charge_has_a_question_2() {
+    assert!(questions(5..10) > 0);
+}
+#[test]
+fn every_held_charge_has_a_question_3() {
+    assert!(questions(10..15) > 0);
+}
+#[test]
+fn every_held_charge_has_a_question_4() {
+    assert!(questions(15..20) > 0);
+}
+#[test]
+fn every_held_charge_has_a_question_5() {
+    assert!(questions(20..25) > 0);
+}
+#[test]
+fn every_held_charge_has_a_question_6() {
+    assert!(questions(25..30) > 0);
+}
+#[test]
+fn every_held_charge_has_a_question_7() {
+    assert!(questions(30..35) > 0);
+}
+#[test]
+fn every_held_charge_has_a_question_8() {
+    assert!(questions(35..40) > 0);
+}
+#[test]
+fn every_held_charge_has_a_question_9() {
+    assert!(questions(40..45) > 0);
+}
+
+/// Until the records have words for what an export proves, none is filed as if it were a statement.
+#[test]
+fn a_table_is_not_filed_yet() {
+    let mut w = World::new();
+    let lists = [
+        "Transaction Date,Transaction Description,Amount\n2025-03-04,An invented shop,- $40.5\n",
+        "Date,Time,TimeZone,Name,Type,Status,Currency,Amount,Balance\n03/04/2025,09:00:00,PST,A shop,General Payment,Completed,USD,-4.00,6.00\n",
+    ];
+    for (n, text) in (1..).zip(lists) {
+        let reading = harvest_core::read::read_table(text.as_bytes()).expect("it reads");
+        assert!(matches!(w.refusal(n, &reading, Account::ByRule, &[]), BuildError::TableNotYet));
+        assert!(matches!(w.refusal(n, &reading, Account::New, &[]), BuildError::TableNotYet));
+    }
 }

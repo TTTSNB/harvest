@@ -182,6 +182,57 @@ const BREAKS: [Case; 27] = [
     ("un", "UndoUndoes", "id:un# h:undoes id:rm# .", "id:un# h:undoes id:d# ."),
 ];
 
+/// The other shapes: each is named on its node, whatever else the same break says.
+const MORE: [Case; 47] = [
+    ("d", "DocumentAdded", r#"id:d# h:addedAt "2026-01-05T10:00:00Z"^^xsd:dateTime ."#, r#""#),
+    ("d", "DocumentSize", r#"id:d# h:byteCount 10 ."#, r#"id:d# h:byteCount "ten" ."#),
+    ("d", "DocumentType", r#"id:d# h:mediaType "application/pdf" ."#, r#"id:d# h:mediaType 5 ."#),
+    ("d", "DocumentPages", r#""#, r#"id:d# h:pageCount 2 ."#),
+    ("c", "CategoryLabel", r#"id:c# h:label "Fuel" ."#, r#""#),
+    ("r", "ReadingTime", r#"id:r# prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ."#, r#""#),
+    ("r", "ReadingNumber", r#"id:r# h:number 1 ."#, r#"id:r# h:number "one" ."#),
+    ("r", "ReadingVersion", r#"id:r# h:readerVersion 1 ."#, r#""#),
+    ("r", "ReadingMethod", r#"id:r# h:method "text" ."#, r#"id:r# h:method "ocr" ."#),
+    ("r", "ReadingUnder", r#""#, r#"id:r# h:under id:a# ."#),
+    ("s", "StatementFrom", r#"id:s# h:from "2025-05-21"^^xsd:date ."#, r#""#),
+    ("s", "StatementTo", r#"id:s# h:to "2025-06-20"^^xsd:date ."#, r#"id:s# h:to "soon" ."#),
+    ("s", "StatementReading", r#"id:s# prov:wasGeneratedBy id:r# ."#, r#"id:s# prov:wasGeneratedBy id:no# ."#),
+    ("l", "LineReading", r#"id:l# prov:wasGeneratedBy id:r# ."#, r#"id:l# prov:wasGeneratedBy id:no# ."#),
+    ("l", "LineKind", r#"id:l# h:printedKind "purchase" ."#, r#"id:l# h:printedKind "gift" ."#),
+    ("l", "LineRule", r#"id:l# h:pairedBy "new" ."#, r#"id:l# h:pairedBy "guess" ."#),
+    ("l", "LineRegion", r#"id:l# h:region "1 1 2 3 4" ."#, r#"id:l# h:region "here" ."#),
+    ("l", "LinePairedWith", r#"id:l# h:pairedWith id:t# ."#, r#"id:l# h:pairedWith id:a# ."#),
+    ("l", "LinePartedFrom", r#""#, r#"id:l# h:partedFrom id:a# ."#),
+    ("v", "ValueOf", r#"id:v# h:of id:l# ."#, r#""#),
+    ("v", "ValueText", r#"id:v# h:text "12.50" ."#, r#""#),
+    ("v", "ValuePrevious", r#""#, r#"id:v# h:previousBalance 1.005 ."#),
+    ("v", "ValueNew", r#""#, r#"id:v# h:newBalance 1.005 ."#),
+    ("v", "ValuePrinted", r#""#, r#"id:v# h:printedTotal 1.005 ."#),
+    ("v", "ValueReport", r#""#, r#"id:v# h:reportTotal 1.005 ."#),
+    ("v", "ValueMade", r#""#, r#"id:v# h:made "soon" ."#),
+    ("v", "ValuePosted", r#""#, r#"id:v# h:posted "soon" ."#),
+    ("v", "ValueOpening", r#""#, r#"id:v# h:opening "soon" ."#),
+    ("v", "ValueClosing", r#""#, r#"id:v# h:closing "soon" ."#),
+    ("t", "TxAccount", r#"id:t# h:account id:a# ."#, r#""#),
+    ("t", "TxAmount", r#"id:t# h:amount 12.5 ."#, r#"id:t# h:amount 12.505 ."#),
+    ("t", "TxFiling", r#"id:t# h:filing id:f# ."#, r#"id:t# h:filing id:o# ."#),
+    ("t", "TxHeld", r#""#, r#"id:t# h:held "maybe" ."#),
+    ("o", "AnswerNumber", r#"id:o# h:number 3 ."#, r#""#),
+    ("o", "AnswerBy", r#"id:o# h:by "owner" ."#, r#""#),
+    ("o", "AnswerClick", r#"id:o# h:click id:k# ."#, r#""#),
+    ("f", "FilingAbout", r#"id:f# h:about id:t# ."#, r#"id:f# h:about id:a# ."#),
+    ("f", "FilingUse", r#"id:f# h:use "split" ."#, r#""#),
+    ("q", "PartFiling", r#"id:q# h:partOf id:f# ."#, r#"id:q# h:partOf id:a# ."#),
+    ("q", "PartUse", r#"id:q# h:use "personal" ."#, r#"id:q# h:use "gift" ."#),
+    ("o", "OverrideAbout", r#"id:o# h:about id:t# ."#, r#"id:o# h:about id:a# ."#),
+    ("o", "OverrideAmount", r#"id:o# h:amount 13.0 ."#, r#"id:o# h:amount 13.005 ."#),
+    ("o", "OverrideDate", r#""#, r#"id:o# h:date "soon" ."#),
+    ("pa", "PairingAbout", r#"id:pa# h:about id:l# ."#, r#"id:pa# h:about id:t# ."#),
+    ("ac", "AccountChoiceAbout", r#"id:ac# h:about id:d# ."#, r#"id:ac# h:about id:a# ."#),
+    ("rp", "ReplacementTo", r#"id:rp# h:to id:d# ."#, r#"id:rp# h:to id:t# ."#),
+    ("un", "UndoAbout", r#""#, r#"id:un# h:about id:d# ."#),
+];
+
 /// Changes that stay within the rules, and breaks that reach a rule from its far end.
 const OTHERS: [(&str, &str); 6] = [
     (r#"id:c# h:label "Fuel" ."#, r#"id:c# h:label "Diesel" ."#),
@@ -211,6 +262,46 @@ fn stored(copies: usize) -> Store {
 
 fn verdict(node: &str, copy: usize, shape: &str) -> (String, String) {
     (format!("https://github.com/TTTSNB/harvest/id/{node}{copy}"), shape.to_owned())
+}
+
+/// The shapes a verdict can name: each property shape of a targeted shape, and each targeted
+/// shape with a rule of its own.
+fn reportable() -> BTreeSet<String> {
+    let shapes = parse(RdfFormat::Turtle, SHAPES);
+    let targeted: BTreeSet<String> =
+        shapes.iter().filter(|q| q.predicate.as_str() == format!("{SH}targetClass")).map(|q| name(&q.subject)).collect();
+    let mut out = BTreeSet::new();
+    for q in shapes.iter().filter(|q| targeted.contains(&name(&q.subject))) {
+        let local = |iri: &str| iri.trim_matches(['<', '>']).rsplit('#').next().unwrap_or(iri).to_owned();
+        match q.predicate.as_str().trim_start_matches(SH) {
+            "property" => out.insert(local(&q.object.to_string())),
+            "or" | "sparql" => out.insert(local(&name(&q.subject))),
+            _ => false,
+        };
+    }
+    out
+}
+
+/// Every shape is broken at least once, so that none can stop working unnoticed.
+#[test]
+fn every_shape_has_a_breaking_case() {
+    let broken: BTreeSet<String> = BREAKS.iter().chain(&MORE).map(|c| c.1.to_owned()).collect();
+    let never: Vec<String> = reportable().difference(&broken).cloned().collect();
+    assert_eq!(never, Vec::<String>::new());
+    let store = stored(1);
+    for (node, shape, remove, add) in MORE {
+        let change = Change { remove: turtle(remove, 0), add: turtle(add, 0) };
+        let found = probe::touched(&store, &change).expect("validates");
+        assert!(found.contains(&verdict(node, 0, shape)), "{shape}: {found:?}");
+    }
+    // The newest words of two closed lists pass.
+    for (remove, add) in [
+        (r#"id:l# h:pairedBy "new" ."#, r#"id:l# h:pairedBy "parted" . id:l# h:partedFrom id:t# ."#),
+        ("", r#"id:t# h:held "not-answered" ."#),
+    ] {
+        let change = Change { remove: turtle(remove, 0), add: turtle(add, 0) };
+        assert_eq!(probe::touched(&store, &change), Ok(vec![]), "{add}");
+    }
 }
 
 /// T3
