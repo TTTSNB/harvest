@@ -21,7 +21,7 @@ pub struct PaperDays {
 }
 
 /// His word that there is no paper for these days; without an end the account is closed.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct NoPaper {
     pub account: AccountId,
     pub from: Date,

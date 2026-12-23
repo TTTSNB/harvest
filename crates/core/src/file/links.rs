@@ -58,7 +58,7 @@ pub struct Said {
     pub not_same: Vec<[TransactionId; 2]>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PaidFrom {
     /// The number of the answer: a later one replaces an earlier one for the accounts it names.
     pub number: u32,

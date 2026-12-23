@@ -62,6 +62,8 @@ All additive. If no records exist when Part B merges, the terms join model versi
 - **Shapes.** One for each class, in the form of `FilingForm` and `Pairing`: the properties, counts, words and target classes of the table; days as `xsd:date`, `h:from` not after `h:to`; texts not blank; an account not in both `h:to` and `h:notFrom`; two different charges in `SameMoney` and `NotSame`. `h:by` gains `"history"`, only on `Learned` and its undo.
 - **Which answer is in force.** Live ones only. Of several of one class about the same thing (an account and day, an account with a card, an account with a word, a merchant), the highest number wins; of `PaidFrom`, a later one replaces the earlier only for the accounts it names (`h:to` and `h:notFrom`). `SameMoney` and `NotSame` about one pair, in either direction, are one thing.
 
+- **As built (Part B).** A rule and a join are about a merchant: they stay when the paper of their charge is taken out; every other answer about a charge that is gone is none until the paper is back. Only the ledger knows merchants, so of two rules on one charge the later holds, and two rules of two charges of one merchant that differ give no route (section 7); `always_change` takes the old ones back in the click of the new one. `h:Limit` and `h:Learned` are written by `Decision::Limit`, `learned_change` and `learned_stop`.
+
 **Set-up in one step.** HARVEST lists the accounts it has found. For each he picks one of four; one click stores all, for all days:
 
 | He picks | Stored |

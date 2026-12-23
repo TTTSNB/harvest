@@ -405,6 +405,10 @@ pub(crate) fn membership(v: View<'_>, line: &NamedNode) -> Read<NamedNode> {
 pub(crate) fn lines_of(v: View<'_>, tx: &NamedNode) -> Read<Vec<NamedNode>> {
     let mut possible = v.pointing(vocab::PAIRED_WITH, tx)?;
     for answer in v.pointing(vocab::TO, tx)? {
+        // Other answers name a charge with `h:to` too, and are about no line.
+        if !v.is_a(&answer, class::PAIRING)? {
+            continue;
+        }
         if let Some(line) = v.node(&answer, vocab::ABOUT)? {
             possible.extend(followers(v, &line)?);
         }

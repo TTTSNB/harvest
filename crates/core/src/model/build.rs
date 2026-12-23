@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     graph::Change,
+    file::days::NoPaper,
     journal,
     money::Money,
     pdf::PdfError,
@@ -168,6 +169,25 @@ pub enum Decision {
     Pair(LineId, Pair),
     /// "This file is not from that account."
     NotAccount(DocumentId, AccountId),
+    Owner(AccountId, super::Owner),
+    /// Whether the business has its own tax return.
+    OwnReturn(bool),
+    PaidFrom(super::PaidFrom),
+    Always(TransactionId, super::Always),
+    Join(TransactionId, TransactionId),
+    SameMoney(TransactionId, TransactionId),
+    NotSame(TransactionId, TransactionId),
+    NoStatement(NoPaper),
+    /// 90, 95, 99, or 100 for never.
+    Limit(u8),
+    /// A filing with who the check was written to.
+    Check(TransactionId, Filing, String),
+    /// A filing he accepted from the suggested list.
+    Offered(TransactionId, Filing),
+    /// Moved to that account.
+    Moved(TransactionId, AccountId),
+    /// A split whose moved parts say where they went.
+    SplitTo(TransactionId, Vec<(Use, Money, Option<AccountId>)>),
 }
 
 #[derive(Clone)]
@@ -233,6 +253,14 @@ pub enum BuildError {
     NoSource,
     #[error("a charge on a paper already filed can only be its own")]
     OwnOnly,
+    #[error("a check needs who it was written to")]
+    PayeeNeeded,
+    #[error("those two amounts cannot be one payment")]
+    NotEqual,
+    #[error("those are on the same account")]
+    SameAccount,
+    #[error("the first day is after the last")]
+    DatesReversed,
     #[error("there is nothing to undo")]
     NothingToUndo,
     #[error("the system could not supply random numbers")]
@@ -466,10 +494,7 @@ pub fn refused_change(m: &Model, f: &File, why: Refused, cx: &mut Context) -> Re
     Ok(Some(work.finish()))
 }
 
-/// # Errors
-/// The name is blank or taken.
-pub fn category_change(m: &Model, label: &str, kind: CategoryKind, cx: &mut Context) -> Result<(CategoryId, Built), BuildError> {
-    let mut work = Work::new(m)?;
+pub(super) fn add_category(work: &mut Work<'_>, cx: &mut Context, label: &str, kind: CategoryKind) -> Result<CategoryId, BuildError> {
     let plain = |s: &str| s.trim().to_lowercase();
     if label.trim().is_empty() {
         return Err(BuildError::Empty);
@@ -488,7 +513,14 @@ pub fn category_change(m: &Model, label: &str, kind: CategoryKind, cx: &mut Cont
         CategoryKind::NotCounted => "not-counted",
     };
     work.state(&node, vocab::KIND, lit::text(kind))?;
-    let id = CategoryId::parse(node.as_str()).ok_or(BuildError::Random)?;
+    CategoryId::parse(node.as_str()).ok_or(BuildError::Random)
+}
+
+/// # Errors
+/// The name is blank or taken.
+pub fn category_change(m: &Model, label: &str, kind: CategoryKind, cx: &mut Context) -> Result<(CategoryId, Built), BuildError> {
+    let mut work = Work::new(m)?;
+    let id = add_category(&mut work, cx, label, kind)?;
     Ok((id, work.finish()))
 }
 

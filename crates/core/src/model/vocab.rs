@@ -42,6 +42,8 @@ terms! {
     PART_OF = "partOf" 1, USE = "use" 1, CATEGORY = "category" 1,
     BY = "by" 1, CLICK = "click" 1, REASON = "reason" 1, ABOUT = "about" 1, UNDOES = "undoes" 1,
     FEE = "fee" 1, THROUGH = "through" 1, FIRST_BALANCE = "firstBalance" 1, ACCOUNT_NAME = "accountName" 1,
+    ENTITY_CLASS = "Entity" 1, OWN_RETURN = "OwnReturn" 1, OWNERSHIP = "Ownership" 1, PAID_FROM = "PaidFrom" 1, ALWAYS = "Always" 1, JOIN = "Join" 1, SAME_MONEY = "SameMoney" 1, NOT_SAME = "NotSame" 1, NO_STATEMENT = "NoStatement" 1, LEARNED = "Learned" 1, LIMIT = "Limit" 1,
+    ROLE = "role" 1, SAYS = "says" 1, ENTITY = "entity" 1, USED_FOR = "usedFor" 1, SINCE = "since" 1, NOT_FROM = "notFrom" 1, UP_TO = "upTo" 1, AT_LEAST = "atLeast" 1, PAYEE = "payee" 1, OFFERED = "offered" 1,
     ROWS = "rows" 1, OUT = "out" 1, INTO = "into" 1,
     MODEL_VERSION_OF = "modelVersion" 1,
     READS = "reads" 1,
@@ -71,8 +73,20 @@ pub mod class {
     pub const UNDO: &str = super::UNDO;
     pub const ACCEPTANCE: &str = super::ACCEPTANCE;
     pub const NOT_ACCOUNT: &str = super::NOT_ACCOUNT;
+    pub const ENTITY: &str = super::ENTITY_CLASS;
+    pub const OWN_RETURN: &str = super::OWN_RETURN;
+    pub const OWNERSHIP: &str = super::OWNERSHIP;
+    pub const PAID_FROM: &str = super::PAID_FROM;
+    pub const ALWAYS: &str = super::ALWAYS;
+    pub const JOIN: &str = super::JOIN;
+    pub const SAME_MONEY: &str = super::SAME_MONEY;
+    pub const NOT_SAME: &str = super::NOT_SAME;
+    pub const NO_STATEMENT: &str = super::NO_STATEMENT;
+    pub const LEARNED: &str = super::LEARNED;
+    pub const LIMIT: &str = super::LIMIT;
 
-    pub const ALL: [&str; 19] = [
+    pub const ALL: [&str; 30] = [
         DOCUMENT, READING, STATEMENT, LINE, VALUE, ACCOUNT, CATEGORY, TRANSACTION, PART, ANSWER, FILING, OVERRIDE, PAIRING, ACCOUNT_CHOICE, REPLACEMENT, REMOVAL, UNDO, ACCEPTANCE, NOT_ACCOUNT,
+        ENTITY, OWN_RETURN, OWNERSHIP, PAID_FROM, ALWAYS, JOIN, SAME_MONEY, NOT_SAME, NO_STATEMENT, LEARNED, LIMIT,
     ];
 }

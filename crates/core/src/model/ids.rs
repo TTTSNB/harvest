@@ -48,6 +48,7 @@ id!(CategoryId, "c/", |r| hex(r, 32));
 id!(TransactionId, "t/", |r| hex(r, 32));
 id!(AnswerId, "x/", |r| hex(r, 32));
 id!(ClickId, "k/", |r| hex(r, 32));
+id!(EntityId, "e/", |r| hex(r, 32));
 
 pub(crate) fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()

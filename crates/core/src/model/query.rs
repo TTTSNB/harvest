@@ -96,6 +96,24 @@ pub struct Row {
     pub description: Vec<String>,
     pub filing: Option<Filing>,
     pub held: Option<Held>,
+    /// The first description row of every current line, the first line's first.
+    pub texts: Vec<String>,
+    pub card: Option<String>,
+    pub through: Option<String>,
+    pub fee: Option<Money>,
+    pub reference: Option<String>,
+    pub layout: String,
+    /// The amount as printed, never a corrected one.
+    pub printed: Money,
+    /// The earliest days printed on its current lines.
+    pub made: Option<Date>,
+    pub posted: Option<Date>,
+    /// He filed it as "look again": `filing` is empty, as with no answer.
+    pub sent_back: bool,
+    pub offered: bool,
+    pub payee: Option<String>,
+    /// Where the money of a filing, or of each moved part, went.
+    pub to: Vec<(Money, AccountId)>,
 }
 impl fmt::Debug for Row {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -201,7 +219,7 @@ fn owner(v: View<'_>, answer: &NamedNode, instead_of: Option<Source>) -> Result<
 /// What orders a row: its date, then its place on the page.
 type Placed = ((Date, u32, i32, i32), Row);
 
-fn description(v: View<'_>, line: &NamedNode) -> Result<Vec<String>, QueryError> {
+pub(super) fn description(v: View<'_>, line: &NamedNode) -> Result<Vec<String>, QueryError> {
     let mut rows = vec![];
     for value in v.pointing(vocab::OF, line)? {
         if let Some(text) = v.text(&value, vocab::DESCRIPTION)? {
@@ -226,15 +244,66 @@ fn row(v: View<'_>, tx: &NamedNode) -> Result<Option<Placed>, QueryError> {
     let first = lines.first().ok_or(QueryError::Damaged("a charge has no line"))?;
     let account = v.node(tx, vocab::ACCOUNT)?.ok_or(QueryError::Damaged("a charge has no account"))?;
     let date = v.date(tx, vocab::DATE)?.ok_or(QueryError::Damaged("a charge has no date"))?;
+    let (mut texts, mut card, mut through, mut fee, mut reference) = (vec![], None, None, None, None);
+    for line in &lines {
+        texts.extend(description(v, &line.id)?.into_iter().next());
+        if card.is_none() {
+            card = v.text(&line.id, vocab::CARD)?;
+        }
+        if through.is_none() {
+            through = v.text(&line.id, vocab::THROUGH)?;
+        }
+        // Only a row of an export prints a fee inside its amount.
+        if fee.is_none() && line.paper.export {
+            fee = facts::values(v, &line.id)?.get(vocab::FEE).and_then(|x| lit::read_money(&x.1));
+        }
+        reference = reference.or_else(|| line.reference.clone());
+    }
+    let (mut sent_back, mut offered, mut payee, mut to) = (false, false, None, vec![]);
+    let amount = v.money(tx, vocab::AMOUNT)?.ok_or(QueryError::Damaged("a charge has no amount"))?;
+    // What a filing says beside its use holds only while the filing is in force.
+    let filed = v.node(tx, vocab::FILING)?;
+    if filed.is_none() {
+        if let Some(answer) = v.winner(tx, class::FILING)? {
+            sent_back = v.text(&answer, vocab::USE)?.as_deref() == Some("review");
+        }
+    }
+    if let Some(answer) = filed {
+        offered = v.text(&answer, vocab::OFFERED)?.is_some();
+        payee = v.text(&answer, vocab::PAYEE)?;
+        if let Some(account) = v.node(&answer, vocab::TO)? {
+            to.push((amount, id(&account, AccountId::parse)?));
+        }
+        for part in facts::parts(v, &answer)? {
+            if let Some(account) = v.node(&part, vocab::TO)? {
+                let money = v.money(&part, vocab::AMOUNT)?.ok_or(QueryError::Damaged("a part has no amount"))?;
+                to.push((money, id(&account, AccountId::parse)?));
+            }
+        }
+        to.sort();
+    }
     let row = Row {
         id: id(tx, TransactionId::parse)?,
         date,
-        amount: v.money(tx, vocab::AMOUNT)?.ok_or(QueryError::Damaged("a charge has no amount"))?,
+        amount,
         account: id(&account, AccountId::parse)?,
         kind: first.kind,
         description: description(v, &first.id)?,
         filing: filing_of(v, tx)?,
         held,
+        texts,
+        card,
+        through,
+        fee,
+        reference,
+        layout: first.paper.layout.clone(),
+        printed: first.amount,
+        made: lines.iter().filter_map(|l| l.made).min(),
+        posted: lines.iter().filter_map(|l| l.posted).min(),
+        sent_back,
+        offered,
+        payee,
+        to,
     };
     Ok(Some(((date, first.region.page, first.region.top, first.region.left), row)))
 }

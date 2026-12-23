@@ -272,7 +272,7 @@ s:AnswerClick a sh:PropertyShape ; sh:path h:click ;
     sh:message "An answer belongs to one click." .
 s:Filing a sh:NodeShape ;
     sh:targetClass h:Filing ;
-    sh:property s:FilingAbout, s:FilingUse ;
+    sh:property s:FilingAbout, s:FilingUse, s:FilingPayee, s:FilingOffered ;
     sh:message "A filing is missing something it needs." .
 s:FilingAbout a sh:PropertyShape ; sh:path h:about ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
@@ -280,6 +280,12 @@ s:FilingAbout a sh:PropertyShape ; sh:path h:about ;
 s:FilingUse a sh:PropertyShape ; sh:path h:use ;
     sh:minCount 1 ; sh:maxCount 1 ;
     sh:message "A filing says one use." .
+s:FilingPayee a sh:PropertyShape ; sh:path h:payee ;
+    sh:maxCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "A payee has a name." .
+s:FilingOffered a sh:PropertyShape ; sh:path h:offered ;
+    sh:maxCount 1 ; sh:in ( "usual" ) ;
+    sh:message "Offered as usual." .
 s:FilingForm a sh:NodeShape ;
     sh:targetClass h:Filing ;
     sh:or ( s:FiledBusiness s:FiledOther s:FiledSplit ) ;
@@ -474,3 +480,275 @@ s:NotAccountAbout a sh:PropertyShape ; sh:path h:about ;
 s:NotAccountTo a sh:PropertyShape ; sh:path h:to ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Account ;
     sh:message "This answer names one account." .
+s:Entity a sh:NodeShape ;
+    sh:targetClass h:Entity ;
+    sh:property s:EntityLabel, s:EntityRole ;
+    sh:message "Books are not in order." .
+s:EntityLabel a sh:PropertyShape ; sh:path h:label ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "Books need a name." .
+s:EntityRole a sh:PropertyShape ; sh:path h:role ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "business" "self" "other" ) ;
+    sh:message "Books are the business, himself or another." .
+s:OwnReturn a sh:NodeShape ;
+    sh:targetClass h:OwnReturn ;
+    sh:property s:OwnReturnAbout, s:OwnReturnSays ;
+    sh:message "This answer is not in order." .
+s:OwnReturnAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Entity ; sh:node s:TheBusiness ;
+    sh:message "This answer is about the business." .
+s:TheBusiness a sh:NodeShape ;
+    sh:property s:TheBusinessRole .
+s:TheBusinessRole a sh:PropertyShape ; sh:path h:role ;
+    sh:minCount 1 ; sh:in ( "business" ) ;
+    sh:message "The business." .
+s:OwnReturnSays a sh:PropertyShape ; sh:path h:says ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "yes" "no" ) ;
+    sh:message "Yes or no." .
+s:Ownership a sh:NodeShape ;
+    sh:targetClass h:Ownership ;
+    sh:property s:OwnershipAbout, s:OwnershipEntity, s:OwnershipUsedFor, s:OwnershipCard, s:OwnershipSince ;
+    sh:message "This answer is not in order." .
+s:OwnershipAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Account ;
+    sh:message "This answer is about one account." .
+s:OwnershipEntity a sh:PropertyShape ; sh:path h:entity ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Entity ;
+    sh:message "An account is in one set of books." .
+s:OwnershipUsedFor a sh:PropertyShape ; sh:path h:usedFor ;
+    sh:maxCount 1 ; sh:in ( "business" "personal" "both" ) ;
+    sh:message "An account is used for the business, personal or both." .
+s:OwnershipCard a sh:PropertyShape ; sh:path h:card ;
+    sh:maxCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "One card." .
+s:OwnershipSince a sh:PropertyShape ; sh:path h:since ;
+    sh:maxCount 1 ; sh:datatype xsd:date ;
+    sh:message "The first day is a date." .
+s:OwnershipForm a sh:NodeShape ;
+    sh:targetClass h:Ownership ;
+    sh:or ( s:UseSaid s:OthersAccount ) ;
+    sh:message "He says what his own account is used for." .
+s:UseSaid a sh:NodeShape ;
+    sh:property s:UseSaidFor .
+s:UseSaidFor a sh:PropertyShape ; sh:path h:usedFor ;
+    sh:minCount 1 ;
+    sh:message "Not this form." .
+s:OthersAccount a sh:NodeShape ;
+    sh:property s:OthersAccountRole .
+s:OthersAccountRole a sh:PropertyShape ; sh:path ( h:entity h:role ) ;
+    sh:minCount 1 ; sh:in ( "other" ) ;
+    sh:message "Not this form." .
+s:PaidFrom a sh:NodeShape ;
+    sh:targetClass h:PaidFrom ;
+    sh:property s:PaidFromAbout, s:PaidFromThrough, s:PaidFromTo, s:PaidFromNotFrom ;
+    sh:message "This answer is not in order." .
+s:PaidFromAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:or ( s:IsAccount s:IsCharge ) ;
+    sh:message "This answer is about an account or a charge." .
+s:IsAccount a sh:NodeShape ;
+    sh:class h:Account .
+s:IsCharge a sh:NodeShape ;
+    sh:class h:Transaction .
+s:PaidFromThrough a sh:PropertyShape ; sh:path h:through ;
+    sh:maxCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "One word for the account that paid." .
+s:PaidFromTo a sh:PropertyShape ; sh:path h:to ;
+    sh:class h:Account ;
+    sh:message "Payments come from accounts." .
+s:PaidFromNotFrom a sh:PropertyShape ; sh:path h:notFrom ;
+    sh:class h:Account ;
+    sh:message "Payments do not come from accounts." .
+s:PaidFromNamed a sh:NodeShape ;
+    sh:targetClass h:PaidFrom ;
+    sh:or ( s:NamesOne s:RulesOneOut ) ;
+    sh:message "This answer names an account." .
+s:NamesOne a sh:NodeShape ;
+    sh:property s:NamesOneTo .
+s:NamesOneTo a sh:PropertyShape ; sh:path h:to ;
+    sh:minCount 1 ;
+    sh:message "Not this form." .
+s:RulesOneOut a sh:NodeShape ;
+    sh:property s:RulesOneOutNotFrom .
+s:RulesOneOutNotFrom a sh:PropertyShape ; sh:path h:notFrom ;
+    sh:minCount 1 ;
+    sh:message "Not this form." .
+s:PaidFromApart a sh:NodeShape ;
+    sh:targetClass h:PaidFrom ;
+    sh:sparql s:PaidFromApartRule ;
+    sh:message "An account cannot be both." .
+s:PaidFromApartRule sh:select """SELECT $this WHERE { $this <https://github.com/TTTSNB/harvest/ns#to> ?a ; <https://github.com/TTTSNB/harvest/ns#notFrom> ?a }""" ;
+    h:reads ( h:to ), ( h:notFrom ) .
+s:Always a sh:NodeShape ;
+    sh:targetClass h:Always ;
+    sh:property s:AlwaysAbout, s:AlwaysUse, s:AlwaysSince, s:AlwaysUpTo ;
+    sh:message "A rule is not in order." .
+s:AlwaysAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "A rule is made on one charge." .
+s:AlwaysUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "business" "personal" "set-aside" "transfer" "review" ) ;
+    sh:message "A rule says one use." .
+s:AlwaysSince a sh:PropertyShape ; sh:path h:since ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:date ;
+    sh:message "A rule needs its first day." .
+s:AlwaysUpTo a sh:PropertyShape ; sh:path h:upTo ;
+    sh:maxCount 1 ; sh:datatype xsd:decimal ; sh:pattern "^[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "An upper amount is money without a sign." .
+s:AlwaysForm a sh:NodeShape ;
+    sh:targetClass h:Always ;
+    sh:or ( s:RuleBusiness s:RuleOther s:RuleTransfer s:RuleReview ) ;
+    sh:message "Business needs a category and a transfer its accounts; neither a transfer nor asking takes an upper amount." .
+s:RuleBusiness a sh:NodeShape ;
+    sh:property s:RuleBusinessUse, s:RuleBusinessCategory, s:RuleBusinessTo .
+s:RuleBusinessUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:in ( "business" ) ;
+    sh:message "Not this form." .
+s:RuleBusinessCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Category ;
+    sh:message "Not this form." .
+s:RuleBusinessTo a sh:PropertyShape ; sh:path h:to ;
+    sh:maxCount 0 ;
+    sh:message "Not this form." .
+s:RuleOther a sh:NodeShape ;
+    sh:property s:RuleOtherUse, s:RuleOtherCategory, s:RuleOtherTo .
+s:RuleOtherUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:in ( "personal" "set-aside" ) ;
+    sh:message "Not this form." .
+s:RuleOtherCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:maxCount 0 ;
+    sh:message "Not this form." .
+s:RuleOtherTo a sh:PropertyShape ; sh:path h:to ;
+    sh:maxCount 0 ;
+    sh:message "Not this form." .
+s:RuleTransfer a sh:NodeShape ;
+    sh:property s:RuleTransferUse, s:RuleTransferTo, s:RuleTransferCategory, s:RuleTransferUpTo .
+s:RuleTransferUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:in ( "transfer" ) ;
+    sh:message "Not this form." .
+s:RuleTransferTo a sh:PropertyShape ; sh:path h:to ;
+    sh:minCount 1 ; sh:class h:Account ;
+    sh:message "Not this form." .
+s:RuleTransferCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:maxCount 0 ;
+    sh:message "Not this form." .
+s:RuleTransferUpTo a sh:PropertyShape ; sh:path h:upTo ;
+    sh:maxCount 0 ;
+    sh:message "Not this form." .
+s:RuleReview a sh:NodeShape ;
+    sh:property s:RuleReviewUse, s:RuleReviewCategory, s:RuleReviewTo, s:RuleReviewUpTo .
+s:RuleReviewUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:in ( "review" ) ;
+    sh:message "Not this form." .
+s:RuleReviewCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:maxCount 0 ;
+    sh:message "Not this form." .
+s:RuleReviewTo a sh:PropertyShape ; sh:path h:to ;
+    sh:maxCount 0 ;
+    sh:message "Not this form." .
+s:RuleReviewUpTo a sh:PropertyShape ; sh:path h:upTo ;
+    sh:maxCount 0 ;
+    sh:message "Not this form." .
+s:Join a sh:NodeShape ;
+    sh:targetClass h:Join ;
+    sh:property s:JoinAbout, s:JoinTo ;
+    sh:message "This answer is not in order." .
+s:JoinAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "This answer is about one charge." .
+s:JoinTo a sh:PropertyShape ; sh:path h:to ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "This answer names one charge." .
+s:Pair a sh:NodeShape ;
+    sh:targetClass h:SameMoney ;
+    sh:targetClass h:NotSame ;
+    sh:property s:PairAbout, s:PairTo ;
+    sh:message "This answer is not in order." .
+s:PairAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "This answer is about one charge." .
+s:PairTo a sh:PropertyShape ; sh:path h:to ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "This answer names one charge." .
+s:PairTwo a sh:NodeShape ;
+    sh:targetClass h:SameMoney ;
+    sh:targetClass h:NotSame ;
+    sh:sparql s:PairTwoRule ;
+    sh:message "One payment is shown by two different charges." .
+s:PairTwoRule sh:select """SELECT $this WHERE { $this <https://github.com/TTTSNB/harvest/ns#about> ?c ; <https://github.com/TTTSNB/harvest/ns#to> ?c }""" ;
+    h:reads ( h:about ), ( h:to ) .
+s:NoStatement a sh:NodeShape ;
+    sh:targetClass h:NoStatement ;
+    sh:property s:NoStatementAbout, s:NoStatementFrom, s:NoStatementTo ;
+    sh:message "This answer is not in order." .
+s:NoStatementAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Account ;
+    sh:message "This answer is about one account." .
+s:NoStatementFrom a sh:PropertyShape ; sh:path h:from ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:date ;
+    sh:message "It needs its first day." .
+s:NoStatementTo a sh:PropertyShape ; sh:path h:to ;
+    sh:maxCount 1 ; sh:datatype xsd:date ;
+    sh:message "The last day is a date." .
+s:NoStatementOrder a sh:NodeShape ;
+    sh:targetClass h:NoStatement ;
+    sh:sparql s:NoStatementOrderRule ;
+    sh:message "The first day is not after the last." .
+s:NoStatementOrderRule sh:select """SELECT $this WHERE { $this <https://github.com/TTTSNB/harvest/ns#from> ?f ; <https://github.com/TTTSNB/harvest/ns#to> ?t . FILTER(?f > ?t) }""" ;
+    h:reads ( h:from ), ( h:to ) .
+s:Learned a sh:NodeShape ;
+    sh:targetClass h:Learned ;
+    sh:property s:LearnedUse, s:LearnedSince, s:LearnedBy, s:LearnedAbout ;
+    sh:message "This answer is not in order." .
+s:LearnedUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "business" "personal" ) ;
+    sh:message "One side." .
+s:LearnedSince a sh:PropertyShape ; sh:path h:since ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:date ;
+    sh:message "It needs its first day." .
+s:LearnedBy a sh:PropertyShape ; sh:path h:by ;
+    sh:in ( "history" ) ;
+    sh:message "Only HARVEST says this." .
+s:LearnedAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:maxCount 0 ;
+    sh:message "This answer is about nothing." .
+s:Limit a sh:NodeShape ;
+    sh:targetClass h:Limit ;
+    sh:property s:LimitAtLeast, s:LimitAbout ;
+    sh:message "This answer is not in order." .
+s:LimitAtLeast a sh:PropertyShape ; sh:path h:atLeast ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( 90 95 99 100 ) ;
+    sh:message "90, 95, 99, or 100 for never." .
+s:LimitAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:maxCount 0 ;
+    sh:message "This answer is about nothing." .
+s:FilingTo a sh:NodeShape ;
+    sh:targetClass h:Filing ;
+    sh:targetClass h:Part ;
+    sh:or ( s:NowhereTo s:MovedTo ) ;
+    sh:message "Only money that was moved went to an account." .
+s:NowhereTo a sh:NodeShape ;
+    sh:property s:NowhereToTo .
+s:NowhereToTo a sh:PropertyShape ; sh:path h:to ;
+    sh:maxCount 0 ;
+    sh:message "Not this form." .
+s:MovedTo a sh:NodeShape ;
+    sh:property s:MovedToUse, s:MovedToTo .
+s:MovedToUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:in ( "transfer" ) ;
+    sh:message "Not this form." .
+s:MovedToTo a sh:PropertyShape ; sh:path h:to ;
+    sh:maxCount 1 ; sh:class h:Account ;
+    sh:message "Not this form." .
+s:AnswerHistory a sh:NodeShape ;
+    sh:targetClass h:Answer ;
+    sh:sparql s:AnswerHistoryRule ;
+    sh:message "Only HARVEST's own filing from history is written by history." .
+s:AnswerHistoryRule sh:select """SELECT $this WHERE { $this <https://github.com/TTTSNB/harvest/ns#by> "history" . FILTER NOT EXISTS { $this a <https://github.com/TTTSNB/harvest/ns#Learned> } FILTER NOT EXISTS { $this <https://github.com/TTTSNB/harvest/ns#undoes> ?l . ?l a <https://github.com/TTTSNB/harvest/ns#Learned> } }""" ;
+    h:reads ( h:by ), ( <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ), ( h:undoes <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ) .
+s:Account a sh:NodeShape ;
+    sh:targetClass h:Account ;
+    sh:property s:AccountLabel ;
+    sh:message "An account is not in order." .
+s:AccountLabel a sh:PropertyShape ; sh:path h:label ;
+    sh:maxCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "An account has one name." .

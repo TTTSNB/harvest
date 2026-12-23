@@ -139,6 +139,11 @@ impl<'a> Work<'a> {
         self.click = Some(click);
     }
 
+    /// The answers of this change.
+    pub fn answered(&self) -> Vec<NamedNode> {
+        self.answers.iter().map(AnswerId::node).collect()
+    }
+
     /// Who answered: him, unless a rule did.
     pub fn answered_by(&mut self, answer: &NamedNode, by: &str) -> Read<()> {
         self.set(answer, vocab::BY, vec![lit::text(by).into()])
@@ -250,7 +255,12 @@ impl<'a> Work<'a> {
         }
         let mut answers = vec![];
         for node in &group {
-            answers.extend(v.pointing(vocab::ABOUT, node)?);
+            for answer in v.pointing(vocab::ABOUT, node)? {
+                // A rule or a join is about the merchant and stays in the shared graph.
+                if !v.is_a(&answer, class::ALWAYS)? && !v.is_a(&answer, class::JOIN)? {
+                    answers.push(answer);
+                }
+            }
         }
         let mut at = 0;
         while let Some(answer) = answers.get(at).cloned() {
