@@ -26,6 +26,10 @@ fn write(quads: &[Quad]) -> Result<Vec<u8>, Error> {
 impl Change {
     fn encode(&self) -> Result<Vec<u8>, Error> {
         let (r, a) = (write(&self.remove)?, write(&self.add)?);
+        // A row that cannot be read back would close the whole file for good. Names are not checked
+        // when they are made, only when they are read.
+        let same = |text: &[u8], quads: &[Quad]| parse(0, text).map(Result::ok).eq(quads.iter().cloned().map(Some));
+        if !same(&r, &self.remove) || !same(&a, &self.add) { return Err(graph("a statement cannot be read back")); }
         Ok([&(r.len() as u64).to_be_bytes()[..], &r, &a].concat())
     }
 }

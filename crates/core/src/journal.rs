@@ -138,8 +138,10 @@ impl Journal {
         // The sealed head records how long the journal is, so rows cut from the end are noticed.
         let (hn, hs) = self.seal(b"harvest-head-1", &[&seq.to_be_bytes()[..], &head].concat())?;
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("INSERT INTO journal(seq,nonce,sealed) VALUES(?,?,?)", params![seq, nonce, sealed])?;
-        tx.execute("INSERT INTO head(one,seq,nonce,sealed) VALUES(1,?,?,?) ON CONFLICT(one) DO UPDATE SET seq=excluded.seq,nonce=excluded.nonce,sealed=excluded.sealed", params![seq, hn, hs])?;
+        let row = tx.execute("INSERT INTO journal(seq,nonce,sealed) VALUES(?,?,?)", params![seq, nonce, sealed])?;
+        let end = tx.execute("INSERT INTO head(one,seq,nonce,sealed) VALUES(1,?,?,?) ON CONFLICT(one) DO UPDATE SET seq=excluded.seq,nonce=excluded.nonce,sealed=excluded.sealed", params![seq, hn, hs])?;
+        // A file can be made to drop a row without an error.
+        if (row, end) != (1, 1) { return Err(rusqlite::Error::StatementChangedRows(row.min(end)).into()); }
         tx.commit()?;
         (self.seq, self.head) = (seq, head);
         self.empty_log();
@@ -210,5 +212,18 @@ mod tests {
         assert_eq!(j.waited, Some(0), "the busy timeout while the log was emptied");
         let after: i64 = j.db.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).expect("read back");
         assert_eq!(after, 5000);
+    }
+
+    /// A change counts as saved only when it has reached the disk, not the system's cache.
+    #[test]
+    fn a_commit_waits_for_the_disk() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let mut j = Journal::open(&dir.path().join("j"), &DataKey::from_bytes([1; 32])).expect("opens");
+        for _ in 0..2 {
+            let mode: String = j.db.query_row("PRAGMA journal_mode", [], |r| r.get(0)).expect("mode");
+            let number = |name: &str| j.db.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0)).expect("number");
+            assert_eq!((mode.as_str(), number("synchronous"), number("fullfsync")), ("wal", 2, 1));
+            j.append(b"one").expect("saved");
+        }
     }
 }

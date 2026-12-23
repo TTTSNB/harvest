@@ -109,16 +109,52 @@ fn j2_the_loaded_graph_equals_row_by_row_application() {
     }
 }
 
-/// The bulk loader is committed every 200,000 statements, to bound its memory.
+/// The bulk loader is committed every 200,000 statements, to bound its memory: here after the
+/// second of four rows, with rows and removals to come.
 #[test]
 fn j2_a_history_larger_than_one_bulk_commit_loads_whole() {
-    let rows: Vec<Vec<u8>> = (0..5).map(|r| {
-        let add: String = (0..45_000).map(|i| format!("<urn:h:{r}-{i}> <urn:h:p> \"tea\" .\n")).collect();
-        small(&plain(if r == 4 { "<urn:h:0-0> <urn:h:p> \"tea\" .\n" } else { "" }, &add))
+    let line = |r: usize, i: usize| format!("<urn:h:{r}-{i}> <urn:h:p> \"tea\" .\n");
+    let rows: Vec<Vec<u8>> = (0..4).map(|r| {
+        let add: String = (0..110_000).map(|i| line(r, i)).collect();
+        small(&plain(&if r >= 2 { line(r - 2, 0) } else { String::new() }, &add))
     }).collect();
     let (_d, p) = file();
     forge(&p, &rows);
-    assert_eq!(records(&p).store().len().unwrap(), 5 * 45_000 - 1);
+    let loaded = records(&p);
+    assert_eq!(loaded.store().len().unwrap(), 4 * 110_000 - 2);
+    for (r, i, there) in [(0, 0, false), (1, 0, false), (0, 1, true), (1, 109_999, true), (2, 0, true), (3, 109_999, true)] {
+        assert_eq!(loaded.store().contains(&quads(&line(r, i))[0]).unwrap(), there, "{r}-{i}");
+    }
+}
+
+/// A row that cannot be read back would close the whole file for good, so it is never written.
+#[test]
+fn a_change_that_cannot_be_read_back_is_refused() {
+    use oxigraph::model::{GraphName, Literal, NamedNode};
+    let good = NamedNode::new("urn:h:a").unwrap();
+    let (_d, p) = file();
+    let mut r = records(&p);
+    r.commit(&Change { remove: vec![], add: quads("<urn:h:a> <urn:h:p> \"tea\" .") }).unwrap();
+    let before = r.export().unwrap();
+    for bad in ["urn:h:a b", "urn:h:a> <urn:h:p> <urn:h:x> .\n<urn:h:b", "no scheme", ""] {
+        let quad = Quad::new(NamedNode::new_unchecked(bad), good.clone(), Literal::from(1), GraphName::DefaultGraph);
+        assert!(r.commit(&Change { remove: vec![], add: vec![quad.clone()] }).is_err(), "added {bad:?}");
+        assert!(r.commit(&Change { remove: vec![quad], add: vec![] }).is_err(), "removed {bad:?}");
+    }
+    assert_eq!((r.export().unwrap(), rows(&p).len()), (before.clone(), 1));
+    drop(r);
+    assert_eq!(records(&p).export().unwrap(), before);
+}
+
+/// The file itself says to drop new rows: a change is not called saved.
+#[test]
+fn a_row_the_file_drops_is_not_called_saved() {
+    let (_d, p) = file();
+    Journal::open(&p, &key()).unwrap().append(b"\0one").unwrap();
+    Connection::open(&p).unwrap().execute_batch("CREATE TRIGGER t BEFORE INSERT ON journal BEGIN SELECT RAISE(IGNORE); END").unwrap();
+    let mut j = Journal::open(&p, &key()).unwrap();
+    assert!(j.append(b"\0two").is_err());
+    assert_eq!((j.len(), rows(&p).len()), (1, 1));
 }
 
 fn refused_as_damaged(payload: Vec<u8>, what: &str) {
