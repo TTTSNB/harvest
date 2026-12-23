@@ -6,7 +6,7 @@ Generic patterns run everywhere. A private word list, kept outside the repositor
 owner's names, accounts and vendors: set HARVEST_DENYLIST or use the default path below.
 Usage: privacy_guard.py [--staged | --all | --history] [--require-denylist]
 """
-import io, os, pathlib, re, subprocess, sys, zipfile, zlib
+import hashlib, io, os, pathlib, re, subprocess, sys, zipfile, zlib
 
 DENY = pathlib.Path(os.environ.get("HARVEST_DENYLIST", "~/Workspace/development/_private/harvest-corpus/denylist.txt")).expanduser()
 PATTERNS = {
@@ -21,6 +21,9 @@ PATTERNS = {
 RECORD_TYPES = {".pdf", ".xlsx", ".xls", ".csv", ".tsv", ".sqlite", ".db", ".zip", ".heic", ".bmp"}
 ALLOWED_RECORD_DIRS = ("fixtures/synthetic/",)
 SELF = "tools/privacy_guard.py"
+# Published word lists we ship unchanged: ordinary English words can equal a private word. Exempt from
+# the private list only while the bytes are exactly the published ones; every other check still runs.
+PUBLISHED = {"2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda": "BIP-39 English word list"}
 git = lambda *a: subprocess.run(["git", *a], capture_output=True, check=True).stdout
 
 
@@ -58,6 +61,8 @@ def layers(name, data, depth=0):
 
 def check(path, data, deny):
     found = []
+    if hashlib.sha256(data).hexdigest() in PUBLISHED:
+        deny = [p for p in deny if p.search(path.encode())]
     ext = pathlib.PurePosixPath(path).suffix.lower()
     if ext in RECORD_TYPES and not path.startswith(ALLOWED_RECORD_DIRS):
         found.append((path, "record-type file outside fixtures/synthetic"))
