@@ -1,0 +1,73 @@
+//! Every IRI the records use, each with the model version it came in.
+
+pub const H: &str = "https://github.com/TTTSNB/harvest/ns#";
+pub const ID: &str = "https://github.com/TTTSNB/harvest/id/";
+pub const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+pub const PROV_USED: &str = "http://www.w3.org/ns/prov#used";
+pub const PROV_GENERATED_BY: &str = "http://www.w3.org/ns/prov#wasGeneratedBy";
+pub const PROV_ENDED_AT: &str = "http://www.w3.org/ns/prov#endedAtTime";
+
+/// The newest version this build writes and reads.
+pub const MODEL_VERSION: u32 = 1;
+
+macro_rules! terms {
+    ($($name:ident = $local:literal $since:literal,)*) => {
+        $(pub const $name: &str = concat!("https://github.com/TTTSNB/harvest/ns#", $local);)*
+        /// Every `h:` term with the version it came in.
+        pub const TERMS: &[(&str, u32)] = &[$(($name, $since),)*];
+    };
+}
+
+terms! {
+    DOCUMENT = "Document" 1, READING = "Reading" 1, STATEMENT = "Statement" 1, LINE_CLASS = "Line" 1,
+    VALUE = "Value" 1, ACCOUNT_CLASS = "Account" 1, CATEGORY_CLASS = "Category" 1, TRANSACTION = "Transaction" 1,
+    PART = "Part" 1, ANSWER = "Answer" 1, FILING_CLASS = "Filing" 1, OVERRIDE = "Override" 1, PAIRING = "Pairing" 1,
+    ACCOUNT_CHOICE = "AccountChoice" 1, REPLACEMENT = "Replacement" 1, REMOVAL = "Removal" 1, UNDO = "Undo" 1,
+
+    FILE_NAME = "fileName" 1, ADDED_AT = "addedAt" 1, BYTE_COUNT = "byteCount" 1, MEDIA_TYPE = "mediaType" 1,
+    PAGE_COUNT = "pageCount" 1, CURRENT_READING = "currentReading" 1,
+    NUMBER = "number" 1, READER_VERSION = "readerVersion" 1, METHOD = "method" 1, CONFIDENCE = "confidence" 1,
+    UNDER = "under" 1, LAYOUT = "layout" 1, PROOF = "proof" 1, REFUSAL = "refusal" 1, REFUSED_AT = "refusedAt" 1,
+    AGAINST = "against" 1,
+    CONFIRMED_BY = "confirmedBy" 1, ACCOUNT = "account" 1, FROM = "from" 1, TO = "to" 1, SET_ASIDE = "setAside" 1,
+    PRINTED_KIND = "printedKind" 1, REGION = "region" 1, PAIRED_WITH = "pairedWith" 1, PAIRED_BY = "pairedBy" 1,
+    FOLLOWS = "follows" 1, PARTED_FROM = "partedFrom" 1, REFERENCE = "reference" 1, MERCHANT_CODE = "merchantCode" 1, CARD = "card" 1,
+    OF = "of" 1, TEXT = "text" 1,
+    MADE = "made" 1, POSTED = "posted" 1, DESCRIPTION = "description" 1, AMOUNT = "amount" 1,
+    PREVIOUS_BALANCE = "previousBalance" 1, NEW_BALANCE = "newBalance" 1, PRINTED_TOTAL = "printedTotal" 1,
+    REPORT_TOTAL = "reportTotal" 1, OPENING = "opening" 1, CLOSING = "closing" 1, ACCOUNT_ENDING = "accountEnding" 1,
+    LABEL = "label" 1, KIND = "kind" 1,
+    LINE = "line" 1, DATE = "date" 1, FILING = "filing" 1, HELD = "held" 1,
+    PART_OF = "partOf" 1, USE = "use" 1, CATEGORY = "category" 1,
+    BY = "by" 1, CLICK = "click" 1, REASON = "reason" 1, ABOUT = "about" 1, UNDOES = "undoes" 1,
+    MODEL_VERSION_OF = "modelVersion" 1,
+    READS = "reads" 1,
+}
+
+/// The facts a value node can carry: exactly one of them.
+pub const FACTS: [&str; 11] = [MADE, POSTED, DESCRIPTION, AMOUNT, PREVIOUS_BALANCE, NEW_BALANCE, PRINTED_TOTAL, REPORT_TOTAL, OPENING, CLOSING, ACCOUNT_ENDING];
+
+/// The classes, apart from the properties that share their words.
+pub mod class {
+    pub const DOCUMENT: &str = super::DOCUMENT;
+    pub const READING: &str = super::READING;
+    pub const STATEMENT: &str = super::STATEMENT;
+    pub const LINE: &str = super::LINE_CLASS;
+    pub const VALUE: &str = super::VALUE;
+    pub const ACCOUNT: &str = super::ACCOUNT_CLASS;
+    pub const CATEGORY: &str = super::CATEGORY_CLASS;
+    pub const TRANSACTION: &str = super::TRANSACTION;
+    pub const PART: &str = super::PART;
+    pub const ANSWER: &str = super::ANSWER;
+    pub const FILING: &str = super::FILING_CLASS;
+    pub const OVERRIDE: &str = super::OVERRIDE;
+    pub const PAIRING: &str = super::PAIRING;
+    pub const ACCOUNT_CHOICE: &str = super::ACCOUNT_CHOICE;
+    pub const REPLACEMENT: &str = super::REPLACEMENT;
+    pub const REMOVAL: &str = super::REMOVAL;
+    pub const UNDO: &str = super::UNDO;
+
+    pub const ALL: [&str; 17] = [
+        DOCUMENT, READING, STATEMENT, LINE, VALUE, ACCOUNT, CATEGORY, TRANSACTION, PART, ANSWER, FILING, OVERRIDE, PAIRING, ACCOUNT_CHOICE, REPLACEMENT, REMOVAL, UNDO,
+    ];
+}

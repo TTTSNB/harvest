@@ -1,6 +1,7 @@
 //! Records engine for HARVEST. No screen, network or clock access lives here.
 pub mod graph;
 pub mod journal;
+pub mod model;
 pub mod money;
 pub mod pdf;
 pub mod read;

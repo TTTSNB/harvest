@@ -1,0 +1,426 @@
+# The shapes every change to the records must pass, checked on the nodes it touches.
+# All targets are sh:targetClass. h:reads lists the paths a sh:sparql rule reads.
+@prefix h: <https://github.com/TTTSNB/harvest/ns#> .
+@prefix s: <https://github.com/TTTSNB/harvest/shapes#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+s:Document a sh:NodeShape ;
+    sh:targetClass h:Document ;
+    sh:property s:DocumentName, s:DocumentAdded, s:DocumentSize, s:DocumentType, s:DocumentPages ;
+    sh:message "A file is missing something it needs." .
+s:DocumentName a sh:PropertyShape ; sh:path h:fileName ;
+    sh:minCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "A file needs a name." .
+s:DocumentAdded a sh:PropertyShape ; sh:path h:addedAt ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:dateTime ;
+    sh:message "A file needs the time it was added." .
+s:DocumentSize a sh:PropertyShape ; sh:path h:byteCount ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ;
+    sh:message "A file needs its size." .
+s:DocumentType a sh:PropertyShape ; sh:path h:mediaType ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ;
+    sh:message "A file needs its type." .
+s:DocumentPages a sh:PropertyShape ; sh:path h:pageCount ;
+    sh:maxCount 1 ; sh:datatype xsd:integer ;
+    sh:message "A file has one page count." .
+s:Category a sh:NodeShape ;
+    sh:targetClass h:Category ;
+    sh:property s:CategoryLabel, s:CategoryKind ;
+    sh:message "A category is missing something it needs." .
+s:CategoryLabel a sh:PropertyShape ; sh:path h:label ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "A category needs a name." .
+s:CategoryKind a sh:PropertyShape ; sh:path h:kind ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "income" "expense" "not-counted" ) ;
+    sh:message "A category is income, expense or not counted." .
+s:Reading a sh:NodeShape ;
+    sh:targetClass h:Reading ;
+    sh:property s:ReadingDocument, s:ReadingTime, s:ReadingNumber, s:ReadingVersion, s:ReadingMethod, s:ReadingConfidence, s:ReadingUnder ;
+    sh:message "A reading is missing something it needs." .
+s:ReadingDocument a sh:PropertyShape ; sh:path prov:used ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Document ;
+    sh:message "A reading is of one file." .
+s:ReadingTime a sh:PropertyShape ; sh:path prov:endedAtTime ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:dateTime ;
+    sh:message "A reading needs its time." .
+s:ReadingNumber a sh:PropertyShape ; sh:path h:number ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ;
+    sh:message "A reading needs its number." .
+s:ReadingVersion a sh:PropertyShape ; sh:path h:readerVersion ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ;
+    sh:message "A reading needs the version of the reader." .
+s:ReadingMethod a sh:PropertyShape ; sh:path h:method ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "text" ) ;
+    sh:message "A reading needs to say how the file was read." .
+s:ReadingConfidence a sh:PropertyShape ; sh:path h:confidence ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:decimal ; sh:minInclusive "0"^^xsd:decimal ; sh:maxInclusive "1"^^xsd:decimal ;
+    sh:message "Confidence lies between 0 and 1." .
+s:ReadingUnder a sh:PropertyShape ; sh:path h:under ;
+    sh:class h:Answer ;
+    sh:message "A reading can only hold under an answer." .
+s:ReadingOutcome a sh:NodeShape ;
+    sh:targetClass h:Reading ;
+    sh:or ( s:Proved s:Turned ) ;
+    sh:message "A reading is either proven or refused, never both." .
+s:Proved a sh:NodeShape ;
+    sh:property s:ProvedProof, s:ProvedRefusal .
+s:ProvedProof a sh:PropertyShape ; sh:path h:proof ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "balanced" "total-only" ) ;
+    sh:message "A proven reading says how." .
+s:ProvedRefusal a sh:PropertyShape ; sh:path h:refusal ;
+    sh:maxCount 0 ;
+    sh:message "A proven reading has no refusal." .
+s:Turned a sh:NodeShape ;
+    sh:property s:TurnedRefusal, s:TurnedProof .
+s:TurnedRefusal a sh:PropertyShape ; sh:path h:refusal ;
+    sh:minCount 1 ; sh:maxCount 1 ;
+    sh:message "A refused reading says why." .
+s:TurnedProof a sh:PropertyShape ; sh:path h:proof ;
+    sh:maxCount 0 ;
+    sh:message "A refused reading has no proof." .
+s:Proven a sh:NodeShape ;
+    sh:class h:Reading ;
+    sh:property s:ProvenProof .
+s:ProvenProof a sh:PropertyShape ; sh:path h:proof ;
+    sh:minCount 1 ;
+    sh:message "The reading is not proven." .
+s:Statement a sh:NodeShape ;
+    sh:targetClass h:Statement ;
+    sh:property s:StatementAccount, s:StatementFrom, s:StatementTo, s:StatementReading, s:StatementConfirmed ;
+    sh:message "A statement is missing something it needs." .
+s:StatementAccount a sh:PropertyShape ; sh:path h:account ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Account ;
+    sh:message "A statement belongs to one account." .
+s:StatementFrom a sh:PropertyShape ; sh:path h:from ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:date ;
+    sh:message "A statement needs its first day." .
+s:StatementTo a sh:PropertyShape ; sh:path h:to ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:date ;
+    sh:message "A statement needs its last day." .
+s:StatementReading a sh:PropertyShape ; sh:path prov:wasGeneratedBy ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:node s:Proven ;
+    sh:message "A statement can only come from a proven reading." .
+s:StatementConfirmed a sh:PropertyShape ; sh:path h:confirmedBy ;
+    sh:node s:Proven ;
+    sh:message "A statement can only be confirmed by a proven reading." .
+s:Line a sh:NodeShape ;
+    sh:targetClass h:Line ;
+    sh:property s:LineReading, s:LineConfirmed, s:LineKind, s:LineRule, s:LineRegion, s:LinePairedWith, s:LinePartedFrom, s:LineAmount ;
+    sh:message "A line is missing something it needs." .
+s:LineReading a sh:PropertyShape ; sh:path prov:wasGeneratedBy ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:node s:Proven ;
+    sh:message "A line can only come from a proven reading." .
+s:LineConfirmed a sh:PropertyShape ; sh:path h:confirmedBy ;
+    sh:node s:Proven ;
+    sh:message "A line can only be confirmed by a proven reading." .
+s:LineKind a sh:PropertyShape ; sh:path h:printedKind ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "purchase" "cash-advance" "balance-transfer" "fee" "interest" "payment" "credit" "payment-or-credit" ) ;
+    sh:message "A line needs a known kind." .
+s:LineRule a sh:PropertyShape ; sh:path h:pairedBy ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "follows" "reference" "day" "undated" "new" "parted" ) ;
+    sh:message "A line needs to say how it was paired." .
+s:LineRegion a sh:PropertyShape ; sh:path h:region ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^[1-9][0-9]*( -?[0-9]+){4}$" ;
+    sh:message "A line needs its place on the page." .
+s:LinePairedWith a sh:PropertyShape ; sh:path h:pairedWith ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "A line belongs to one charge." .
+s:LinePartedFrom a sh:PropertyShape ; sh:path h:partedFrom ;
+    sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "A line was parted from one charge." .
+s:LineAmount a sh:PropertyShape ; sh:path ( [ sh:inversePath h:of ] h:amount ) ;
+    sh:minCount 1 ;
+    sh:message "A line needs an amount." .
+s:Value a sh:NodeShape ;
+    sh:targetClass h:Value ;
+    sh:property s:ValueOf, s:ValueText, s:ValueRegion, s:ValueEnding, s:ValueAmount, s:ValuePrevious, s:ValueNew, s:ValuePrinted, s:ValueReport, s:ValueMade, s:ValuePosted, s:ValueOpening, s:ValueClosing ;
+    sh:message "A printed value is missing something it needs." .
+s:ValueOf a sh:PropertyShape ; sh:path h:of ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ;
+    sh:message "A value belongs to one line or statement." .
+s:ValueText a sh:PropertyShape ; sh:path h:text ;
+    sh:minCount 1 ; sh:maxCount 1 ;
+    sh:message "A value needs the text as printed." .
+s:ValueRegion a sh:PropertyShape ; sh:path h:region ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^[1-9][0-9]*( -?[0-9]+){4}$" ;
+    sh:message "A value needs its place on the page." .
+s:ValueEnding a sh:PropertyShape ; sh:path h:accountEnding ;
+    sh:maxCount 1 ; sh:pattern "^[0-9]{2,6}$" ;
+    sh:message "Only the last 2 to 6 digits of an account are kept." .
+s:ValueAmount a sh:PropertyShape ; sh:path h:amount ;
+    sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "An amount is money with at most two decimals." .
+s:ValuePrevious a sh:PropertyShape ; sh:path h:previousBalance ;
+    sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "A previous balance is money with at most two decimals." .
+s:ValueNew a sh:PropertyShape ; sh:path h:newBalance ;
+    sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "A new balance is money with at most two decimals." .
+s:ValuePrinted a sh:PropertyShape ; sh:path h:printedTotal ;
+    sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "A printed total is money with at most two decimals." .
+s:ValueMade a sh:PropertyShape ; sh:path h:made ;
+    sh:datatype xsd:date ;
+    sh:message "A printed day is a date." .
+s:ValuePosted a sh:PropertyShape ; sh:path h:posted ;
+    sh:datatype xsd:date ;
+    sh:message "A printed day is a date." .
+s:ValueOpening a sh:PropertyShape ; sh:path h:opening ;
+    sh:datatype xsd:date ;
+    sh:message "A printed day is a date." .
+s:ValueClosing a sh:PropertyShape ; sh:path h:closing ;
+    sh:datatype xsd:date ;
+    sh:message "A printed day is a date." .
+s:ValueReport a sh:PropertyShape ; sh:path h:reportTotal ;
+    sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "A report total is money with at most two decimals." .
+s:Transaction a sh:NodeShape ;
+    sh:targetClass h:Transaction ;
+    sh:property s:TxAccount, s:TxDate, s:TxAmount, s:TxFiling, s:TxHeld ;
+    sh:message "A charge is not in order." .
+s:TxAccount a sh:PropertyShape ; sh:path h:account ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Account ;
+    sh:message "A charge belongs to one account." .
+s:TxDate a sh:PropertyShape ; sh:path h:date ;
+    sh:maxCount 1 ; sh:datatype xsd:date ;
+    sh:message "A charge has at most one date in force." .
+s:TxAmount a sh:PropertyShape ; sh:path h:amount ;
+    sh:maxCount 1 ; sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "A charge has at most one amount in force." .
+s:TxFiling a sh:PropertyShape ; sh:path h:filing ;
+    sh:maxCount 1 ; sh:class h:Filing ;
+    sh:message "A charge has at most one filing in force." .
+s:TxHeld a sh:PropertyShape ; sh:path h:held ;
+    sh:maxCount 1 ; sh:in ( "no-source" "sources-disagree" "split-differs" "not-answered" ) ;
+    sh:message "A held charge says why." .
+s:Sourced a sh:NodeShape ;
+    sh:targetClass h:Transaction ;
+    sh:or ( s:WithSource s:WithoutSource ) ;
+    sh:message "A charge that counts needs a source." .
+s:WithSource a sh:NodeShape ;
+    sh:property s:SourcedLine, s:SourcedDate, s:SourcedAmount, s:SourcedHeld .
+s:SourcedLine a sh:PropertyShape ; sh:path h:line ;
+    sh:minCount 1 ;
+    sh:message "A charge needs a line." .
+s:SourcedDate a sh:PropertyShape ; sh:path h:date ;
+    sh:minCount 1 ;
+    sh:message "A charge needs a date." .
+s:SourcedAmount a sh:PropertyShape ; sh:path h:amount ;
+    sh:minCount 1 ;
+    sh:message "A charge needs an amount." .
+s:SourcedHeld a sh:PropertyShape ; sh:path h:held ;
+    sh:in ( "sources-disagree" "split-differs" "not-answered" ) ;
+    sh:message "A charge with a source is not without one." .
+s:WithoutSource a sh:NodeShape ;
+    sh:property s:BareHeld, s:BareLine, s:BareDate, s:BareAmount, s:BareFiling .
+s:BareHeld a sh:PropertyShape ; sh:path h:held ;
+    sh:minCount 1 ; sh:in ( "no-source" ) ;
+    sh:message "Without a source a charge is held." .
+s:BareLine a sh:PropertyShape ; sh:path h:line ;
+    sh:maxCount 0 ;
+    sh:message "Without a source there is no line." .
+s:BareDate a sh:PropertyShape ; sh:path h:date ;
+    sh:maxCount 0 ;
+    sh:message "Without a source there is no date." .
+s:BareAmount a sh:PropertyShape ; sh:path h:amount ;
+    sh:maxCount 0 ;
+    sh:message "Without a source there is no amount." .
+s:BareFiling a sh:PropertyShape ; sh:path h:filing ;
+    sh:maxCount 0 ;
+    sh:message "Without a source there is no filing." .
+s:OwnFiling a sh:NodeShape ;
+    sh:targetClass h:Transaction ;
+    sh:sparql s:OwnFilingRule ;
+    sh:message "The filing is about another charge." .
+s:OwnFilingRule sh:select """SELECT $this WHERE { $this <https://github.com/TTTSNB/harvest/ns#filing> ?f . FILTER NOT EXISTS { ?f <https://github.com/TTTSNB/harvest/ns#about> $this } }""" ;
+    h:reads ( h:filing h:about ) .
+s:SplitSum a sh:NodeShape ;
+    sh:targetClass h:Transaction ;
+    sh:sparql s:SplitSumRule ;
+    sh:message "The parts do not add up to the amount." .
+s:SplitSumRule sh:select """SELECT $this WHERE { $this <https://github.com/TTTSNB/harvest/ns#amount> ?total ; <https://github.com/TTTSNB/harvest/ns#filing> ?f . ?part <https://github.com/TTTSNB/harvest/ns#partOf> ?f ; <https://github.com/TTTSNB/harvest/ns#amount> ?amount } GROUP BY $this ?total HAVING (SUM(?amount) != ?total)""" ;
+    h:reads ( h:amount ), ( h:filing [ sh:inversePath h:partOf ] h:amount ) .
+s:Answer a sh:NodeShape ;
+    sh:targetClass h:Answer ;
+    sh:property s:AnswerNumber, s:AnswerTime, s:AnswerBy, s:AnswerClick ;
+    sh:message "An answer is missing something it needs." .
+s:AnswerNumber a sh:PropertyShape ; sh:path h:number ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ;
+    sh:message "An answer needs its number." .
+s:AnswerTime a sh:PropertyShape ; sh:path prov:endedAtTime ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:dateTime ;
+    sh:message "An answer needs its time." .
+s:AnswerBy a sh:PropertyShape ; sh:path h:by ;
+    sh:minCount 1 ; sh:maxCount 1 ;
+    sh:message "An answer says who gave it." .
+s:AnswerClick a sh:PropertyShape ; sh:path h:click ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ;
+    sh:message "An answer belongs to one click." .
+s:Filing a sh:NodeShape ;
+    sh:targetClass h:Filing ;
+    sh:property s:FilingAbout, s:FilingUse ;
+    sh:message "A filing is missing something it needs." .
+s:FilingAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "A filing is about one charge." .
+s:FilingUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:maxCount 1 ;
+    sh:message "A filing says one use." .
+s:FilingForm a sh:NodeShape ;
+    sh:targetClass h:Filing ;
+    sh:or ( s:FiledBusiness s:FiledOther s:FiledSplit ) ;
+    sh:message "Business needs one category, a split needs two parts and a reason, and no other use takes either." .
+s:FiledBusiness a sh:NodeShape ;
+    sh:property s:BusinessUse, s:BusinessCategory, s:BusinessParts .
+s:BusinessUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:in ( "business" ) ;
+    sh:message "Business." .
+s:BusinessCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Category ;
+    sh:message "One category." .
+s:BusinessParts a sh:PropertyShape ; sh:path [ sh:inversePath h:partOf ] ;
+    sh:maxCount 0 ;
+    sh:message "No parts." .
+s:FiledOther a sh:NodeShape ;
+    sh:property s:OtherUse, s:OtherCategory, s:OtherParts .
+s:OtherUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:in ( "personal" "transfer" "set-aside" "review" ) ;
+    sh:message "Another use." .
+s:OtherCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:maxCount 0 ;
+    sh:message "No category." .
+s:OtherParts a sh:PropertyShape ; sh:path [ sh:inversePath h:partOf ] ;
+    sh:maxCount 0 ;
+    sh:message "No parts." .
+s:FiledSplit a sh:NodeShape ;
+    sh:property s:SplitUse, s:SplitCategory, s:SplitParts, s:SplitReason .
+s:SplitUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:in ( "split" ) ;
+    sh:message "A split." .
+s:SplitCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:maxCount 0 ;
+    sh:message "No category." .
+s:SplitParts a sh:PropertyShape ; sh:path [ sh:inversePath h:partOf ] ;
+    sh:minCount 2 ;
+    sh:message "Two parts or more." .
+s:SplitReason a sh:PropertyShape ; sh:path h:reason ;
+    sh:minCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "A reason." .
+s:PartForm a sh:NodeShape ;
+    sh:targetClass h:Part ;
+    sh:property s:PartFiling, s:PartAmount, s:PartUse ;
+    sh:message "A part of a split is missing something it needs." .
+s:PartFiling a sh:PropertyShape ; sh:path h:partOf ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Filing ;
+    sh:message "A part belongs to one filing." .
+s:PartAmount a sh:PropertyShape ; sh:path h:amount ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:decimal ; sh:pattern "^-?([1-9][0-9]{0,9}([.][0-9]{1,2})?|0[.]([1-9][0-9]?|0[1-9]))$" ;
+    sh:message "A part has an amount that is not zero." .
+s:PartUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "business" "personal" "transfer" "set-aside" ) ;
+    sh:message "A part says one use." .
+s:PartCategory a sh:NodeShape ;
+    sh:targetClass h:Part ;
+    sh:or ( s:BusinessPart s:OtherPart ) ;
+    sh:message "A part has a category exactly when it is business." .
+s:BusinessPart a sh:NodeShape ;
+    sh:property s:BusinessPartUse, s:BusinessPartCategory .
+s:BusinessPartUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:in ( "business" ) ;
+    sh:message "Business." .
+s:BusinessPartCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Category ;
+    sh:message "One category." .
+s:OtherPart a sh:NodeShape ;
+    sh:property s:OtherPartUse, s:OtherPartCategory .
+s:OtherPartUse a sh:PropertyShape ; sh:path h:use ;
+    sh:minCount 1 ; sh:in ( "personal" "transfer" "set-aside" ) ;
+    sh:message "Another use." .
+s:OtherPartCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:maxCount 0 ;
+    sh:message "No category." .
+s:Override a sh:NodeShape ;
+    sh:targetClass h:Override ;
+    sh:property s:OverrideAbout, s:OverrideReason, s:OverrideAmount, s:OverrideDate ;
+    sh:message "A correction is missing something it needs." .
+s:OverrideAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "A correction is about one charge." .
+s:OverrideReason a sh:PropertyShape ; sh:path h:reason ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "A correction needs a reason." .
+s:OverrideAmount a sh:PropertyShape ; sh:path h:amount ;
+    sh:maxCount 1 ; sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "A corrected amount is money with at most two decimals." .
+s:OverrideDate a sh:PropertyShape ; sh:path h:date ;
+    sh:maxCount 1 ; sh:datatype xsd:date ;
+    sh:message "A corrected date is a day." .
+s:OverrideFact a sh:NodeShape ;
+    sh:targetClass h:Override ;
+    sh:or ( s:NewAmount s:NewDate ) ;
+    sh:message "A correction changes an amount or a date, one of the two." .
+s:NewAmount a sh:NodeShape ;
+    sh:property s:NewAmountValue, s:NewAmountNoDate .
+s:NewAmountValue a sh:PropertyShape ; sh:path h:amount ;
+    sh:minCount 1 ; sh:maxCount 1 ;
+    sh:message "An amount." .
+s:NewAmountNoDate a sh:PropertyShape ; sh:path h:date ;
+    sh:maxCount 0 ;
+    sh:message "No date." .
+s:NewDate a sh:NodeShape ;
+    sh:property s:NewDateValue, s:NewDateNoAmount .
+s:NewDateValue a sh:PropertyShape ; sh:path h:date ;
+    sh:minCount 1 ; sh:maxCount 1 ;
+    sh:message "A date." .
+s:NewDateNoAmount a sh:PropertyShape ; sh:path h:amount ;
+    sh:maxCount 0 ;
+    sh:message "No amount." .
+s:Pairing a sh:NodeShape ;
+    sh:targetClass h:Pairing ;
+    sh:property s:PairingAbout, s:PairingTo ;
+    sh:message "A pairing is not in order." .
+s:PairingAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Line ;
+    sh:message "This answer is about one line." .
+s:PairingTo a sh:PropertyShape ; sh:path h:to ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "A pairing names one charge." .
+s:AccountChoice a sh:NodeShape ;
+    sh:targetClass h:AccountChoice ;
+    sh:property s:AccountChoiceAbout, s:AccountChoiceTo ;
+    sh:message "An account choice is not in order." .
+s:AccountChoiceAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Document ;
+    sh:message "This answer is about one document." .
+s:AccountChoiceTo a sh:PropertyShape ; sh:path h:to ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Account ;
+    sh:message "An account choice names one account." .
+s:Replacement a sh:NodeShape ;
+    sh:targetClass h:Replacement ;
+    sh:property s:ReplacementAbout, s:ReplacementTo ;
+    sh:message "A replacement is not in order." .
+s:ReplacementAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Document ;
+    sh:message "This answer is about one document." .
+s:ReplacementTo a sh:PropertyShape ; sh:path h:to ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Document ;
+    sh:message "A replacement names the new file." .
+s:Removal a sh:NodeShape ;
+    sh:targetClass h:Removal ;
+    sh:property s:RemovalAbout ;
+    sh:message "A removal is not in order." .
+s:RemovalAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Document ;
+    sh:message "This answer is about one document." .
+s:Undo a sh:NodeShape ;
+    sh:targetClass h:Undo ;
+    sh:property s:UndoUndoes, s:UndoAbout ;
+    sh:message "An undo is not in order." .
+s:UndoUndoes a sh:PropertyShape ; sh:path h:undoes ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Answer ;
+    sh:message "An undo takes back one answer." .
+s:UndoAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:maxCount 0 ;
+    sh:message "An undo is about nothing but the answer it takes back." .

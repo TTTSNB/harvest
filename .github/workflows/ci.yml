@@ -43,3 +43,6 @@ jobs:
       - run: ${{ matrix.python }} tools/test_release.py
       - run: tools/network_crates.sh
         shell: bash
+      # Release only: how long he waits for the checks, on 12,000 charges.
+      - if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture

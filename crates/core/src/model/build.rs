@@ -1,0 +1,504 @@
+//! Builders: one statement, one answer or one undo becomes one change set. A builder reads the model
+//! and writes nothing: it works inside a store transaction that is always rolled back.
+use super::{
+    answer, facts,
+    ids::*,
+    intake,
+    lit::{self, Time},
+    vocab::{self, class},
+    work::Work,
+    Model,
+};
+use crate::{
+    graph::Change,
+    journal,
+    money::Money,
+    pdf::PdfError,
+    read::{Date, Reading, Refusal},
+    rows::Region,
+};
+use std::fmt;
+
+/// Where ids come from: random in the app, counted in tests.
+pub trait Mint {
+    fn id(&mut self) -> Result<[u8; 16], journal::Error>;
+}
+
+/// Ids from the system's random numbers.
+pub struct Random;
+impl Mint for Random {
+    fn id(&mut self) -> Result<[u8; 16], journal::Error> {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(|_| journal::Error::Random)?;
+        Ok(bytes)
+    }
+}
+
+pub struct Context<'a> {
+    pub now: Time,
+    pub mint: &'a mut dyn Mint,
+}
+
+/// A change set and the journal length it was built on. Made only here.
+pub struct Built {
+    pub(super) change: Change,
+    pub(super) built_on: i64,
+    pub(super) click: Option<ClickId>,
+    pub(super) answers: Vec<AnswerId>,
+}
+impl Built {
+    pub fn click(&self) -> Option<&ClickId> {
+        self.click.as_ref()
+    }
+    pub fn answers(&self) -> &[AnswerId] {
+        &self.answers
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct File<'a> {
+    pub sha256: [u8; 32],
+    pub name: &'a str,
+    pub bytes: u64,
+    pub media_type: &'a str,
+    pub pages: Option<u32>,
+}
+
+/// `New` and `Existing` are his choice, and stored as an answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Account {
+    ByRule,
+    New,
+    Existing(AccountId),
+}
+
+/// One charge, or a charge of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pair {
+    With(TransactionId),
+    Own,
+}
+
+/// A line of the file being filed, or a charge on a paper already in force.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Which {
+    Line(u32),
+    Held(TransactionId),
+}
+
+pub struct Intake<'a> {
+    pub file: File<'a>,
+    pub reading: &'a Reading,
+    pub account: Account,
+    pub pairs: &'a [(Which, Pair)],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    Reader(Refusal),
+    Pdf(PdfError),
+    WhichAccount,
+    MayRepeat,
+    ReportDisagrees,
+    Replaces(DocumentId),
+    Overlaps(DocumentId),
+    Rule(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CategoryKind {
+    Income,
+    Expense,
+    NotCounted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Use {
+    Business(CategoryId),
+    Personal,
+    Transfer,
+    SetAside,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Filing {
+    Whole(Use),
+    Split(Vec<(Use, Money)>),
+    Review,
+}
+impl fmt::Debug for Filing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Filing::Whole(u) => write!(f, "Whole({u:?})"),
+            Filing::Split(parts) => write!(f, "Split({} parts)", parts.len()),
+            Filing::Review => f.write_str("Review"),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum Decision {
+    File(TransactionId, Filing),
+    Amount(TransactionId, Money),
+    Date(TransactionId, Date),
+    Pair(LineId, Pair),
+}
+
+#[derive(Clone)]
+pub struct Answer {
+    pub decision: Decision,
+    pub reason: Option<String>,
+}
+
+pub enum Undo<'a> {
+    Click(&'a ClickId),
+    Answers(&'a [AnswerId]),
+}
+
+#[derive(PartialEq, Eq, thiserror::Error)]
+pub enum BuildError {
+    #[error("he has to say which account this is")]
+    WhichAccount(Vec<AccountId>),
+    #[error("a charge may be on a paper already filed")]
+    MayRepeat(Vec<(u32, TransactionId)>),
+    #[error("the yearly report and a statement disagree")]
+    ReportDisagrees(Vec<(Which, Vec<TransactionId>)>),
+    #[error("another file is the same statement and shows other charges")]
+    Replaces(DocumentId),
+    #[error("another file covers part of the same period")]
+    Overlaps(DocumentId),
+    #[error("two files in force would contradict each other")]
+    WouldConflict(DocumentId),
+    #[error("that file is already in")]
+    AlreadyIn,
+    #[error("that file is not in")]
+    NotIn,
+    #[error("those charges are of two accounts")]
+    OtherAccount,
+    #[error("those are two lines of one file")]
+    SameDocument,
+    /// An export of a bank or an app. What it proves is less than a statement does, and the records
+    /// have no words for that yet (`W1-exports`, Part B).
+    #[error("tables cannot be filed yet")]
+    TableNotYet,
+    #[error("the amount or date is out of range")]
+    TooLarge,
+    #[error("nothing was given")]
+    Empty,
+    #[error("there is no such item")]
+    Unknown,
+    #[error("there is already a category with that name")]
+    LabelTaken,
+    #[error("the same thing was answered twice")]
+    SameFactTwice,
+    #[error("a reason is needed")]
+    ReasonNeeded,
+    #[error("a split needs two parts or more")]
+    SplitTooFew,
+    #[error("a part cannot be zero")]
+    SplitZero,
+    #[error("every part has the sign of the whole")]
+    SplitSign,
+    #[error("the parts do not add up")]
+    SplitSum { whole: Money, parts: Money },
+    #[error("that charge is not in force")]
+    NoSource,
+    #[error("a charge on a paper already filed can only be its own")]
+    OwnOnly,
+    #[error("there is nothing to undo")]
+    NothingToUndo,
+    #[error("the system could not supply random numbers")]
+    Random,
+    #[error("the records could not be read: {0}")]
+    Graph(String),
+}
+/// The name of the problem, never an amount.
+impl fmt::Debug for BuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use BuildError as E;
+        match self {
+            E::WhichAccount(a) => write!(f, "WhichAccount({})", a.len()),
+            E::MayRepeat(l) => write!(f, "MayRepeat({})", l.len()),
+            E::ReportDisagrees(l) => write!(f, "ReportDisagrees({l:?})"),
+            E::Replaces(_) => f.write_str("Replaces"),
+            E::Overlaps(_) => f.write_str("Overlaps"),
+            E::WouldConflict(_) => f.write_str("WouldConflict"),
+            E::SplitSum { .. } => f.write_str("SplitSum"),
+            E::Graph(why) => write!(f, "Graph({why})"),
+            other => write!(f, "{other}"),
+        }
+    }
+}
+
+fn reason_of(reason: Option<&str>) -> Option<&str> {
+    reason.filter(|r| !r.trim().is_empty())
+}
+
+/// `None`: nothing new. A filed document with another account given is filed again under it.
+///
+/// # Errors
+/// What has to be asked of him before the file can be stored.
+pub fn statement_change(m: &Model, i: &Intake, cx: &mut Context) -> Result<Option<Built>, BuildError> {
+    let mut work = Work::new(m)?;
+    let document = intake::document_of(&i.file.sha256);
+    if work.view().kept_out(&document)?.is_some() {
+        return Ok(None);
+    }
+    if let Some(paper) = facts::in_force(work.view(), &document)? {
+        let same_account = match &i.account {
+            Account::ByRule => true,
+            Account::Existing(a) => a.node() == paper.account,
+            Account::New => false,
+        };
+        // A newer reader's reading is never filed over, whatever account is given.
+        let reader = i64::from(m.reader_version);
+        if paper.version > reader || (paper.version == reader && same_account) {
+            return Ok(None);
+        }
+    }
+    let filing = intake::Filing { intake: i, document, old: vec![], reason: None, by_amount: m.by_amount() };
+    intake::file(&mut work, cx, &filing, m.reader_version)?;
+    Ok(Some(work.finish()))
+}
+
+/// Files the new document and takes the old one out, in one change.
+///
+/// # Errors
+/// As for a statement; also when the old one is not in force or the new one already is.
+pub fn replace_change(m: &Model, old: &DocumentId, i: &Intake, reason: Option<&str>, cx: &mut Context) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    let (old, document) = (old.node(), intake::document_of(&i.file.sha256));
+    if facts::in_force(work.view(), &old)?.is_none() {
+        return Err(BuildError::NotIn);
+    }
+    if document == old || facts::in_force(work.view(), &document)?.is_some() {
+        return Err(BuildError::AlreadyIn);
+    }
+    // An answer keeps the new file out: that answer is undone first.
+    if work.view().kept_out(&document)?.is_some() {
+        return Err(BuildError::NotIn);
+    }
+    let mut olds = vec![old.clone()];
+    olds.extend(intake::copies(work.view(), &old, &document)?);
+    let filing = intake::Filing { intake: i, document, old: olds, reason: reason_of(reason), by_amount: m.by_amount() };
+    intake::file(&mut work, cx, &filing, m.reader_version)?;
+    Ok(work.finish())
+}
+
+/// # Errors
+/// The document is unknown or not in force.
+pub fn remove_change(m: &Model, d: &DocumentId, reason: Option<&str>, cx: &mut Context) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    let document = d.node();
+    if !work.view().is_a(&document, class::DOCUMENT)? {
+        return Err(BuildError::Unknown);
+    }
+    if facts::in_force(work.view(), &document)?.is_none() {
+        return Err(BuildError::NotIn);
+    }
+    work.answer(cx, class::REMOVAL, Some(&document), reason_of(reason))?;
+    let charges = work.charges_of(std::slice::from_ref(&document))?;
+    work.derive(std::slice::from_ref(&document), &charges)?;
+    Ok(work.finish())
+}
+
+impl Refused {
+    fn name(&self) -> String {
+        match self {
+            Refused::Reader(r) => r.name().to_owned(),
+            Refused::Pdf(e) => match e {
+                PdfError::Damaged => "damaged",
+                PdfError::Locked => "locked",
+                PdfError::TooLarge => "too-large",
+                PdfError::NoText => "no-text",
+                PdfError::HiddenText => "hidden-text",
+            }
+            .to_owned(),
+            Refused::WhichAccount => "which-account".to_owned(),
+            Refused::MayRepeat => "may-repeat".to_owned(),
+            Refused::ReportDisagrees => "report-disagrees".to_owned(),
+            Refused::Replaces(_) => "replaces-statement".to_owned(),
+            Refused::Overlaps(_) => "overlaps-statement".to_owned(),
+            Refused::Rule(shape) => shape.chars().enumerate().fold("rule-".to_owned(), |mut out, (i, c)| {
+                if c.is_ascii_uppercase() && i > 0 {
+                    out.push('-');
+                }
+                out.push(c.to_ascii_lowercase());
+                out
+            }),
+        }
+    }
+    fn at(&self) -> Option<Region> {
+        match self {
+            Refused::Reader(Refusal::BadDate(r) | Refusal::DateOutsidePeriod(r) | Refusal::BadAmount(r) | Refusal::UnreadRow(r)) => Some(*r),
+            _ => None,
+        }
+    }
+    fn against(&self) -> Option<&DocumentId> {
+        match self {
+            Refused::Replaces(d) | Refused::Overlaps(d) => Some(d),
+            _ => None,
+        }
+    }
+}
+
+/// Stores a file that was refused, and why. `None`: that is already stored.
+///
+/// # Errors
+/// The records could not be read.
+pub fn refused_change(m: &Model, f: &File, why: Refused, cx: &mut Context) -> Result<Option<Built>, BuildError> {
+    let mut work = Work::new(m)?;
+    let document = intake::document_of(&f.sha256);
+    if work.view().kept_out(&document)?.is_some() {
+        return Ok(None);
+    }
+    let (name, against) = (why.name(), why.against().map(DocumentId::node));
+    for reading in facts::readings(work.view(), &document)? {
+        let v = work.view();
+        let same = v.int(&reading, vocab::READER_VERSION)?.is_some_and(|n| n >= i64::from(m.reader_version))
+            && v.text(&reading, vocab::REFUSAL)?.as_deref() == Some(name.as_str())
+            && v.node(&reading, vocab::AGAINST)? == against;
+        if same {
+            return Ok(None);
+        }
+    }
+    intake::add_document(&mut work, cx, f, &document)?;
+    let id = intake::reading_node(&mut work, cx, &document, m.reader_version, 0)?;
+    work.state(&id, vocab::REFUSAL, lit::text(&name))?;
+    if let Some(region) = why.at() {
+        work.state(&id, vocab::REFUSED_AT, lit::region(&region))?;
+    }
+    if let Some(other) = against {
+        work.state(&id, vocab::AGAINST, other)?;
+    }
+    Ok(Some(work.finish()))
+}
+
+/// # Errors
+/// The name is blank or taken.
+pub fn category_change(m: &Model, label: &str, kind: CategoryKind, cx: &mut Context) -> Result<(CategoryId, Built), BuildError> {
+    let mut work = Work::new(m)?;
+    let plain = |s: &str| s.trim().to_lowercase();
+    if label.trim().is_empty() {
+        return Err(BuildError::Empty);
+    }
+    for other in work.view().all_of(class::CATEGORY)? {
+        if work.view().text(&other, vocab::LABEL)?.is_some_and(|l| plain(&l) == plain(label)) {
+            return Err(BuildError::LabelTaken);
+        }
+    }
+    let node = work.mint(cx, "c")?;
+    work.typed(&node, class::CATEGORY)?;
+    work.state(&node, vocab::LABEL, lit::text(label))?;
+    let kind = match kind {
+        CategoryKind::Income => "income",
+        CategoryKind::Expense => "expense",
+        CategoryKind::NotCounted => "not-counted",
+    };
+    work.state(&node, vocab::KIND, lit::text(kind))?;
+    let id = CategoryId::parse(node.as_str()).ok_or(BuildError::Random)?;
+    Ok((id, work.finish()))
+}
+
+/// One click: all its answers, or none.
+///
+/// # Errors
+/// The first answer that cannot be taken.
+pub fn answer_change(m: &Model, answers: &[Answer], cx: &mut Context) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    answer::answers(&mut work, cx, answers)?;
+    Ok(work.finish())
+}
+
+/// Takes answers back; undoing an undo brings them back.
+///
+/// # Errors
+/// Nothing to undo, or it would put two files in force that contradict each other.
+pub fn undo_change(m: &Model, what: Undo, cx: &mut Context) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    answer::undo(&mut work, cx, what, true)?;
+    Ok(work.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        graph::Records,
+        journal::{DataKey, Journal},
+        model::check,
+        read::{prove, Draft, Kind, Label, Line, Proof, Rules},
+        rows::Traced,
+    };
+
+    struct Counted(u128);
+    impl Mint for Counted {
+        fn id(&mut self) -> Result<[u8; 16], journal::Error> {
+            self.0 += 1;
+            Ok(self.0.to_be_bytes())
+        }
+    }
+
+    fn traced<T>(value: T, text: &str) -> Traced<T> {
+        Traced { value, text: text.to_owned(), region: Region { page: 1, left: 1, top: 1, right: 9, bottom: 9 } }
+    }
+
+    fn statement(cents: i64) -> Reading {
+        let day = |day| Date { year: 2025, month: 6, day };
+        let amount = || traced(Money::from_cents(cents), &Money::from_cents(cents).to_string());
+        let line = Line {
+            kind: Kind::Purchase,
+            made: None,
+            posted: Some(traced(day(2), "06/02")),
+            description: vec![],
+            amount: amount(),
+            reference: None,
+            merchant_code: None,
+            card: None,
+            fee: None,
+            through: None,
+        };
+        let draft = Draft {
+            lines: vec![line],
+            totals: vec![(Kind::Purchase, amount())],
+            previous: Some(traced(Money::ZERO, "0.00")),
+            new: Some(amount()),
+            closing: Some(traced(day(20), "06/20")),
+            account: Some(traced("1111".to_owned(), "1111")),
+            ..Draft::default()
+        };
+        let rules = Rules { proof: Proof::Balanced, required: &[Label::Closing], signed_totals: true };
+        prove("invented", &rules, draft).expect("adds up")
+    }
+
+    fn file_one(m: &mut Model, mint: &mut Counted, n: u8, cents: i64) {
+        let reading = statement(cents);
+        let file = File { sha256: [n; 32], name: "x.pdf", bytes: 1, media_type: "application/pdf", pages: None };
+        let intake = Intake { file, reading: &reading, account: Account::ByRule, pairs: &[] };
+        let built = statement_change(m, &intake, &mut Context { now: Time(0), mint }).expect("builds").expect("new");
+        m.commit(built).expect("commits");
+    }
+
+    /// T14: the refused undo, forced through, leaves records the whole check faults.
+    #[test]
+    fn the_refused_undo_would_have_failed_the_whole_check() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let journal = Journal::open(&dir.path().join("j"), &DataKey::from_bytes([1; 32])).expect("opens");
+        let mut m = Model::open(Records::load(journal).expect("loads")).expect("a model");
+        let mut mint = Counted(0);
+        file_one(&mut m, &mut mint, 1, 1_250);
+        let removal = remove_change(&m, &DocumentId::of(&[1; 32]), None, &mut Context { now: Time(0), mint: &mut mint }).expect("removes");
+        let click = removal.click().cloned().expect("a click");
+        m.commit(removal).expect("commits");
+        file_one(&mut m, &mut mint, 2, 1_300);
+        let mut cx = Context { now: Time(0), mint: &mut mint };
+        assert!(matches!(undo_change(&m, Undo::Click(&click), &mut cx), Err(BuildError::WouldConflict(_))));
+        assert_eq!(check::all(&m).expect("checks"), vec![]);
+        let mut work = Work::new(&m).expect("a workbench");
+        answer::undo(&mut work, &mut cx, Undo::Click(&click), false).expect("forced");
+        let forced = work.finish();
+        m.commit(forced).expect("the shapes allow it");
+        let found = check::all(&m).expect("checks");
+        assert!(found.iter().any(|f| f.what == "periods"), "{found:?}");
+    }
+}
