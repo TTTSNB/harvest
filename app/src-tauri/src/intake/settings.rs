@@ -18,7 +18,7 @@ pub struct LastGood {
     pub head: [u8; 32],
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Settings {
     pub inbox: Option<PathBuf>,
@@ -30,12 +30,6 @@ pub struct Settings {
     pub next: String,
     pub empty_inbox: bool,
 }
-impl Default for Settings {
-    fn default() -> Self {
-        Settings { inbox: None, watched: None, paused: false, backup: None, good: None, next: String::new(), empty_inbox: false }
-    }
-}
-
 /// How a file that was looked at ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Outcome {
