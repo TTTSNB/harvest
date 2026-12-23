@@ -6,6 +6,13 @@ resolver = "2"
 version = "0.1.0"
 edition = "2021"
 publish = false
+rust-version = "1.92"
 
 [profile.dev]
 debug = "line-tables-only"
+
+# One key derivation takes over a second unoptimised.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
