@@ -44,7 +44,7 @@ function Repaired($id, $cut, $full, $how) {
   $now = Get-Installed
   $kept = Compare-Kept $script:before
   $heading = Get-Heading
-  Result $id ($cut.State -eq 'broken' -and $now.Hash -eq $full.Hash -and $kept -notmatch 'RECORDS|CREDENTIAL' -and $heading -like 'Overview*') "after the cut: $($cut.Text). Then ${how}: whole $($now.Display)=$($now.Hash -eq $full.Hash), $kept, opens at '$heading'"
+  Result $id ($cut.State -eq 'broken' -and $now.Hash -eq $full.Hash -and $kept -cnotmatch 'RECORDS|CREDENTIAL' -and $heading -like 'Overview*') "after the cut: $($cut.Text). Then ${how}: whole $($now.Display)=$($now.Hash -eq $full.Hash), $kept, opens at '$heading'"
 }
 
 foreach ($case in @(

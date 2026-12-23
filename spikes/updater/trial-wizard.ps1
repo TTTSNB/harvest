@@ -22,7 +22,7 @@ foreach ($case in $cases) {
     $heading = Get-Heading
     # Opening may write to the records; what has to last from here is what is there now.
     $before = Get-Kept
-    Result $case.id ($now.Display -eq $expect -and $now.File -eq $expect -and $kept -notmatch 'RECORDS|CREDENTIAL' -and $heading -like 'Overview*') "$($case.what): installed $($now.Display), $kept, opens at '$heading'"
+    Result $case.id ($now.Display -eq $expect -and $now.File -eq $expect -and $kept -cnotmatch 'RECORDS|CREDENTIAL' -and $heading -like 'Overview*') "$($case.what): installed $($now.Display), $kept, opens at '$heading'"
   } catch { Result $case.id $false "$($case.what): $_" }
 }
 exit [int][bool]$failed

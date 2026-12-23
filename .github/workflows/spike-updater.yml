@@ -14,7 +14,7 @@ jobs:
         with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
       - run: rustup toolchain install
       - id: setups
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: setups
           key: spike-setups-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'app/package-lock.json', 'app/src/**', 'app/src-tauri/**', 'crates/core/src/**') }}
@@ -36,6 +36,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
           foreach ($v in '0.0.1', '0.0.2') { Copy-Item "target/release/bundle/nsis/HARVEST_${v}_x64-setup.exe" "setups/HARVEST $v.exe" }
+      - if: steps.setups.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: setups
+          key: ${{ steps.setups.outputs.cache-primary-key }}
       - name: Build the trial program
         run: cargo build --release --locked --manifest-path spikes/updater/Cargo.toml
       - name: 0a ureq with Windows TLS compiles

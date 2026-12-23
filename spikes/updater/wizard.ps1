@@ -44,7 +44,10 @@ public static class Ui {
     }, IntPtr.Zero);
     return all.ToArray();
   }
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
   public static void Click(long window) { PostMessage((IntPtr)window, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
+  // What the dialog is told when its button is pressed; works where BM_CLICK is lost.
+  public static void Command(long dialog, long button, int id) { SetForegroundWindow((IntPtr)dialog); PostMessage((IntPtr)dialog, 0x0111, (IntPtr)id, (IntPtr)button); }
 }
 '@
 
@@ -61,7 +64,7 @@ function Drive($setup, $choose) {
   "--- wizard: $(Split-Path $setup -Leaf) over installed $((Get-Installed).Display), choosing '$(if ($choose) { $choose } else { '(what is preselected)' })'" | Out-Host
   $run = Start-Process $setup -PassThru
   $null = $run.Handle
-  $last = ''; $printed = ''; $since = Get-Date; $end = (Get-Date).AddSeconds(120); $page = 0
+  $last = ''; $printed = ''; $tries = 0; $since = Get-Date; $end = (Get-Date).AddSeconds(120); $page = 0
   while (-not $run.HasExited) {
     if ((Get-Date) -gt $end) { Get-Setups | Stop-Process -Force; throw "the wizard did not end; last page:`n$last" }
     Start-Sleep -Milliseconds 400
@@ -71,7 +74,7 @@ function Drive($setup, $choose) {
     if ($key -ne $last) { $last = $key; $since = Get-Date; continue }
     if (((Get-Date) - $since).TotalMilliseconds -lt 1200) { continue }
     if ($key -ne $printed) {
-      $printed = $key; $page++
+      $printed = $key; $page++; $tries = 0
       "page ${page}:" | Out-Host
       foreach ($c in $controls) {
         $text = Get-Text $c
@@ -88,7 +91,14 @@ function Drive($setup, $choose) {
     $buttons = @($controls | Where-Object { $_.Kind -eq 'Button' -and $_.Enabled })
     $next = $buttons | Where-Object { $_.Id -eq 1 } | Select-Object -First 1
     if (-not $next) { $next = $buttons | Where-Object { $_.Id -ne 2 -and $_.Id -ne 3 } | Select-Object -First 1 }
-    if ($next) { "    -> press '$(Get-Text $next)'" | Out-Host; [Ui]::Click($next.Handle); $last = '' }
+    if ($next) {
+      $tries++
+      if ($tries -gt 6) { Get-Setups | Stop-Process -Force; throw "'$(Get-Text $next)' does nothing on page $page" }
+      $top = $controls | Where-Object Top | Select-Object -First 1
+      if ($tries % 2) { "    -> press '$(Get-Text $next)' (click)" | Out-Host; [Ui]::Click($next.Handle) }
+      else { "    -> press '$(Get-Text $next)' (dialog command)" | Out-Host; [Ui]::Command($top.Handle, $next.Handle, $next.Id) }
+      $last = ''
+    }
   }
   "--- wizard ended with $($run.ExitCode); installed $((Get-Installed).Display)" | Out-Host
 }

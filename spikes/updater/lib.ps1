@@ -44,11 +44,13 @@ function Reset-Machine {
   if (Test-Path $uninstallKey) { Remove-Item $uninstallKey -Recurse -Force }
 }
 function Get-Installed {
+  # While the installer writes, the file cannot be read.
+  $hash = if (Test-Path $exe) { try { (Get-FileHash $exe -ErrorAction Stop).Hash } catch { 'being written' } }
   [pscustomobject]@{
     Display = (Get-ItemProperty $uninstallKey -ErrorAction SilentlyContinue).DisplayVersion
     File = if (Test-Path $exe) { (Get-Item $exe).VersionInfo.ProductVersion }
     Length = if (Test-Path $exe) { (Get-Item $exe).Length } else { -1 }
-    Hash = if (Test-Path $exe) { (Get-FileHash $exe).Hash }
+    Hash = $hash
     Uninstaller = Test-Path "$program\uninstall.exe"
   }
 }

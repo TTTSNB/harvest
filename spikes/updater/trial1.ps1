@@ -1,7 +1,7 @@
 . "$PSScriptRoot\lib.ps1"
 Reset-Machine
 [void](Run-Setup $old)
-"installed: $((Get-Installed).Display); explorer processes: $(@(Get-Process explorer -ErrorAction SilentlyContinue).Count); elevated: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator'))"
+"installed: $((Get-Installed).Display); explorer processes: $(@(Get-Process explorer -ErrorAction SilentlyContinue).Count); elevated: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
 $parent = Start-Process $probe -ArgumentList 'launch', "`"$new`"", '/P', '/UPDATE', '/R' -PassThru -NoNewWindow
 $parent.WaitForExit()
 $alive = @(Get-Setups).Count
