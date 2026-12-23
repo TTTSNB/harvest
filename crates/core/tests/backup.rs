@@ -972,6 +972,7 @@ fn r7_the_shown_file_that_cannot_be_read_is_not_stood_in_for() {
     assert!(without_logs(tree_of_records(dir.path())) == before);
     lock(found[0].path(), 0o600);
 }
+#[cfg(unix)]
 /// The files of the records folder itself.
 fn tree_of_records(dir: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
     tree(dir).into_iter().filter(|(n, _)| n.starts_with(DB)).collect()
