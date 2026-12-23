@@ -441,6 +441,10 @@ fn i8_a_corrected_statement_counts_only_when_he_says_and_undo_brings_the_old_one
     let removed = click(intake.remove_document(kept.as_str()));
     assert_eq!(total(&home), 0);
     click(intake.undo(&removed));
+    click(intake.remove_document(kept.as_str()));
+    click(intake.count_again(kept.as_str()));
+    assert_eq!(total(&home), truth(&first), "it counts again");
+    assert_eq!(intake.count_again(kept.as_str()), Done::Refused { code: Code::WrongState });
 }
 
 fn file_reading(home: &Home, n: u8, reading: &harvest_core::read::Reading, account: Option<AccountId>) {
@@ -1056,4 +1060,123 @@ fn the_list_is_made_a_part_at_a_time_so_that_nothing_waits_for_all_of_it() {
     assert_eq!((rows.len(), jobs.load(Ordering::SeqCst)), (90, 4));
     let whole: Vec<String> = home.look(|m| m.documents().into_iter().map(|d| d.name).collect());
     assert_eq!(rows.into_iter().map(|r| r.name).collect::<Vec<_>>(), whole);
+}
+
+/// A Recycle Bin that is a folder of the test.
+struct Bin { into: PathBuf, full: Arc<AtomicBool> }
+impl crate::recycle::Bin for Bin {
+    fn bin(&self, path: &Path) -> io::Result<()> {
+        if self.full.load(Ordering::SeqCst) { return Err(io::ErrorKind::Other.into()); }
+        fs::rename(path, self.into.join(path.file_name().expect("a name")))
+    }
+}
+/// Intake with a bin, a filed statement and a note in the inbox, and a backup place.
+fn with_a_bin(home: &Home) -> (Arc<Intake>, Arc<AtomicBool>, PathBuf) {
+    let intake = open(home);
+    let (into, stick) = (home.dir.path().join("bin"), home.dir.path().join("stick"));
+    fs::create_dir_all(&into).expect("makes");
+    fs::create_dir_all(&stick).expect("makes");
+    let full = Arc::new(AtomicBool::new(false));
+    intake.set_bin(Box::new(Bin { into, full: Arc::clone(&full) }));
+    put(&home.inbox(), "card.pdf", &statement(1, 3, 5).pdf);
+    put(&home.inbox(), "note.txt", b"a note");
+    work(home, &intake);
+    (intake, full, stick)
+}
+fn back_up(intake: &Intake, stick: &Path) {
+    intake.choose(Which::Backup, stick).expect("chosen");
+    intake.backup_now();
+    assert!(intake.turn_backup());
+}
+fn empty(home: &Home, intake: &Intake) -> bool {
+    home.pass(10);
+    intake.turn_bin()
+}
+
+#[test]
+fn r1_a_counted_file_leaves_the_inbox_once_it_is_backed_up_and_no_other() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    assert!(!empty(&home, &intake), "no backup yet");
+    back_up(&intake, &stick);
+    intake.set_empty_inbox(false).expect("kept");
+    assert!(!empty(&home, &intake), "the tick is off");
+    intake.set_empty_inbox(true).expect("kept");
+    assert!(empty(&home, &intake));
+    assert!(!home.inbox().join("card.pdf").exists());
+    assert!(home.dir.path().join("bin/card.pdf").exists());
+    assert!(home.inbox().join("note.txt").exists(), "he cannot open the stored copy yet");
+    assert_eq!(filed(&home), 1);
+}
+
+#[test]
+fn r1_a_file_stays_while_the_backup_is_behind_or_lacks_it() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    // Something more was recorded since: the history is not the one backed up.
+    put(&home.inbox(), "later.txt", b"later");
+    work(&home, &intake);
+    assert!(!empty(&home, &intake));
+    // The copy in the backup is gone.
+    back_up(&intake, &stick);
+    fn sealed(dir: &Path, out: &mut Vec<PathBuf>) {
+        for path in fs::read_dir(dir).expect("lists").map(|e| e.expect("entry").path()) {
+            if path.is_dir() { sealed(&path, out); } else if path.extension().is_some_and(|e| e == "sealed") { out.push(path); }
+        }
+    }
+    let mut copies = Vec::new();
+    sealed(&stick, &mut copies);
+    for copy in copies { fs::remove_file(copy).expect("removes"); }
+    assert!(!empty(&home, &intake));
+    assert!(home.inbox().join("card.pdf").exists());
+}
+
+#[test]
+fn r1_nothing_dropped_is_moved_and_a_changed_file_stays() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    fs::write(home.inbox().join("card.pdf"), b"saved over").expect("writes");
+    assert!(!empty(&home, &intake), "changed since it was read");
+    put(&home.inbox(), "card.pdf", &statement(1, 3, 5).pdf);
+    intake.add(vec![home.inbox().join("card.pdf")]);
+    assert!(!empty(&home, &intake), "he dropped it on the window");
+    assert!(home.inbox().join("card.pdf").exists());
+}
+
+#[test]
+fn r1_what_a_stop_left_aside_is_brought_back_and_a_refusal_shows_once() {
+    let home = Home::new();
+    let (intake, full, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    let aside = home.inbox().join(crate::recycle::ASIDE);
+    fs::create_dir_all(&aside).expect("makes");
+    fs::rename(home.inbox().join("card.pdf"), aside.join("card.pdf")).expect("moves");
+    full.store(true, Ordering::SeqCst);
+    assert!(!empty(&home, &intake));
+    assert!(home.inbox().join("card.pdf").exists() && !aside.exists());
+    let refused = engine::NotTaken { name: "card.pdf".into(), code: Code::BinRefused };
+    assert_eq!(intake.status().not_taken, [refused]);
+    intake.dismiss("card.pdf", Code::BinRefused);
+    full.store(false, Ordering::SeqCst);
+    assert!(!empty(&home, &intake), "not tried again in this run");
+    assert_eq!(intake.status().not_taken, []);
+}
+
+#[test]
+fn a_dismissed_file_is_listed_again_when_it_is_offered_again() {
+    let home = Home::new();
+    let intake = open(&home);
+    put(&home.inbox(), "run.pdf", b"MZ");
+    work(&home, &intake);
+    assert_eq!(intake.status().not_taken.len(), 1);
+    intake.dismiss("run.pdf", Code::Program);
+    work(&home, &intake);
+    assert_eq!(intake.status().not_taken, []);
+    fs::remove_file(home.inbox().join("run.pdf")).expect("removes");
+    work(&home, &intake);
+    put(&home.inbox(), "run.pdf", b"MZ");
+    work(&home, &intake);
+    assert_eq!(intake.status().not_taken.len(), 1);
 }

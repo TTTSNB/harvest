@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { STATUS, backend, opened, quiet, start, state, type Call } from './testing';
 
 const page = () => document.body.textContent ?? '';
-const bar = () => screen.getByRole('contentinfo').textContent ?? '';
+const bar = () => screen.getByRole('group', { name: 'Status' }).textContent ?? '';
 const count = (calls: Call[], command: string) => calls.filter(([c]) => c === command).length;
 const see = (visibility: 'visible' | 'hidden') => {
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visibility);
@@ -26,7 +26,7 @@ describe('the status bar', () => {
   });
 
   it('says so when there is nothing yet', async () => {
-    backend(opened());
+    backend(opened({ intake_status: () => STATUS[0] }));
     start();
     await screen.findByText(/Last backup: none yet/);
     expect(bar()).not.toContain('Google Drive');
@@ -49,9 +49,10 @@ describe('the status bar', () => {
 
 describe('the number on the rail', () => {
   it('counts the questions beside Documents', async () => {
-    backend(opened({ intake_status: () => quiet({ questions: 3 }) }));
+    const ask = (n: number) => ({ id: `urn:harvest:document/${n}`, code: 'replaces', name: `invented ${n}.pdf`, other: null, ending: null, files: 1, accounts: null, lines: null });
+    backend(opened({ intake_status: () => quiet({ questions: 3 }), questions: () => [1, 2, 3].map(ask) }));
     start();
-    expect(await screen.findByRole('button', { name: 'Documents, 3 questions' })).toHaveTextContent('Documents3');
+    expect(await screen.findByRole('button', { name: 'Documents, 3 need you' })).toHaveTextContent('Documents3');
   });
 });
 

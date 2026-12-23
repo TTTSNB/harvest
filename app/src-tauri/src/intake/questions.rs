@@ -345,6 +345,15 @@ impl Intake {
         let done = self.his_change(move |m, cx| model::remove_change(m, &document, None, cx).map(Some));
         self.finished(done)
     }
+    /// "Count again": takes back whatever keeps the file out.
+    pub fn count_again(&self, id: &str) -> Done {
+        let Some(document) = DocumentId::parse(id) else { return Done::Refused { code: Code::WrongState } };
+        let done = self.his_change(move |m, cx| match m.document(&document) {
+            Ok(State::Out(answer)) => model::undo_change(m, Undo::Answers(&[answer]), cx).map(Some),
+            _ => Err(BuildError::NotIn),
+        });
+        self.finished(done)
+    }
     pub fn undo(&self, click: &str) -> Done {
         let Some(click) = ClickId::parse(click) else { return Done::Refused { code: Code::WrongState } };
         let done = self.his_change(move |m, cx| model::undo_change(m, Undo::Click(&click), cx).map(Some));

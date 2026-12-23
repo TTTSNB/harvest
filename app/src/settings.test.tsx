@@ -23,10 +23,10 @@ const backup = (more: Partial<BackupState>) => () => quiet({ backup: { label: 'B
 
 describe('before anything is chosen', () => {
   it('shows the inbox and offers the two places', async () => {
-    const calls = await show(FIRST, { choose_place: () => ({ code: 'nothing_chosen' }) });
+    const calls = await show(FIRST, { choose_place: () => ({ code: 'nothing_chosen' }), intake_status: () => quiet({ backup: { label: null, code: 'backup_none', at: null, late: false, missing: 0 } }) });
     expect(panel('Inbox folder')).toHaveTextContent('Documents › HARVEST Inbox');
     expect(within(panel('Inbox folder')).getByRole('checkbox')).toBeChecked();
-    expect(panel('Backup')).toHaveTextContent('No backup yet. Choose a place in Settings.');
+    expect(await within(panel('Backup')).findByText('No backup yet. Choose a place for it below.')).toBeInTheDocument();
     expect(button('Backup', 'Back up now')).toBeDisabled();
     expect(button('Backup', 'Check backup')).toBeDisabled();
     await userEvent.click(button('Backup', 'Choose a place'));
@@ -66,8 +66,8 @@ describe('with the places chosen', () => {
     expect(panel('Google Drive folder')).toHaveTextContent('My Drive › HARVEST');
     await userEvent.click(button('Backup', 'Back up now'));
     await userEvent.click(button('Backup', 'Check backup'));
-    await userEvent.click(button('Google Drive folder', 'Start again'));
-    await userEvent.click(button('Google Drive folder', 'Stop watching'));
+    await userEvent.click(button('Google Drive folder', 'Start watching again'));
+    await userEvent.click(button('Google Drive folder', 'Stop using this folder'));
     expect(calls.map(([c]) => c).filter((c) => ['backup_now', 'check_backup', 'set_paused', 'forget_place'].includes(c))).toEqual(['backup_now', 'check_backup', 'set_paused', 'forget_place']);
     expect(sent(calls, 'set_paused')).toEqual([{ paused: false }]);
     expect(sent(calls, 'forget_place')).toEqual([{ which: 'watched' }]);
@@ -92,7 +92,7 @@ describe('with the places chosen', () => {
     await show({ ...CHOSEN, backup: 'My Drive › HARVEST backups' }, {
       intake_status: backup({ code: 'backup_late', late: true, at: Math.floor(Date.now() / 1000) - 9 * 86_400 - 5 }),
     });
-    expect(await within(panel('Backup')).findByText('No backup for 9 days. Connect the backup drive.')).toBeInTheDocument();
+    expect(await within(panel('Backup')).findByText('No backup for 9 days. Check that the backup place can be reached, then press Back up now.')).toBeInTheDocument();
     expect(panel('Backup')).toHaveTextContent('Google Drive uploads it when you are online.');
   });
 });

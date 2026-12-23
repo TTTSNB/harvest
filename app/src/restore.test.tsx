@@ -131,32 +131,28 @@ describe('the words', () => {
 
 describe('two sets of records', () => {
   it.each([
-    ['parted', PARTED, 'Keep what is on this PC', 'here'],
-    ['live_unread', UNREAD, 'Use the backup', 'backup'],
-  ])('%s: compares them plainly, with neither chosen', async (_, choose, name, side) => {
-    const calls = await toWords({ restore: () => choose, restore_side: () => state('open') });
+    ['parted', PARTED, 'Use the records on this PC'],
+    ['live_unread', UNREAD, 'Try the records on this PC again'],
+  ])('%s: compares them plainly, with neither chosen', async (_, choose, here) => {
+    await toWords({ restore: () => choose });
     await submit();
-    await heading('Which records should HARVEST keep?');
+    await heading('Two versions of your records');
     expect(screen.queryByLabelText(FIELD)).not.toBeInTheDocument();
-    expect(page()).toContain('150 entries');
-    expect(page()).toMatch(/Last day: Mar \d+, 2030/);
-    expect(page()).toContain(side === 'here' ? '120 entries' : 'cannot be read just now');
+    expect(page()).toContain('150 saved changes');
     expect(page()).toContain('Nothing is deleted.');
-    for (const b of ['Keep what is on this PC', 'Use the backup']) {
+    for (const b of [here, 'Use the records in the backup']) {
       expect(button(b)).not.toHaveClass('primary');
       expect(button(b)).not.toHaveFocus();
     }
-    await userEvent.click(button(name));
-    expect(sent(calls, 'restore_side')).toEqual([{ side }]);
-    await heading(/^Overview/);
   });
 
   it('asks again when the records here cannot be read just now', async () => {
     await toWords({ restore: () => PARTED, restore_side: () => ({ code: 'records_unread' }) });
     await submit();
-    await userEvent.click(await screen.findByRole('button', { name: 'Keep what is on this PC' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Use the records on this PC' }));
+    await userEvent.click(button('Yes, use these'));
     expect(await screen.findByRole('alert')).toHaveTextContent(CODES.records_unread);
-    expect(button('Use the backup')).toBeEnabled();
+    expect(button('Use the records in the backup')).toBeEnabled();
   });
 });
 

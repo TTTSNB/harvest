@@ -40,7 +40,8 @@ export function start() {
 }
 
 export const STATUS = intake as Status[];
-export const quiet = (more: Partial<Status> = {}): Status => ({ ...STATUS[0], ...more });
+// A place is chosen and nothing is wrong: with none chosen there is something to tell him.
+export const quiet = (more: Partial<Status> = {}): Status => ({ ...STATUS[0], backup: { ...STATUS[0].backup, label: 'Backups › Stick' }, ...more });
 
 type Handlers = Record<string, (args: Args) => unknown>;
 /** The answers of open records with nothing in them. */

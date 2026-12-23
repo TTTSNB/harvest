@@ -12,6 +12,7 @@ mod contract_tests;
 #[path = "../../../../crates/core/tests/common/mod.rs"]
 mod common;
 mod backups;
+mod emptying;
 pub mod engine;
 pub mod listing;
 mod places;

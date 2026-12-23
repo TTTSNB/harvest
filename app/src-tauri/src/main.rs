@@ -5,6 +5,7 @@ mod commands;
 mod intake;
 mod intake_commands;
 mod os_store;
+mod recycle;
 mod webview;
 mod worker;
 
@@ -115,9 +116,11 @@ fn main() {
             intake_commands::questions,
             intake_commands::answer,
             intake_commands::remove_document,
+            intake_commands::count_again,
             intake_commands::undo,
             intake_commands::backup_now,
-            intake_commands::check_backup
+            intake_commands::check_backup,
+            intake_commands::dismiss_not_taken
         ])
         .setup(|app| {
             // An error returned from here panics inside `tauri`, where nothing would be seen.

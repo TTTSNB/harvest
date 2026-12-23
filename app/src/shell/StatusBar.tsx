@@ -1,3 +1,4 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { daysSince, moment } from '../format';
 import type { AppState, BackupState, Place, Status } from '../ipc';
 import { TEXT, say } from '../messages';
@@ -22,13 +23,18 @@ function backup(b: BackupState): string {
     case 'backup_late': return T.late(daysSince(b.at ?? 0));
     case 'backup_place_missing': return T.noDrive;
     case 'backup_full': return T.full;
-    case 'backup_failed':
-    case 'backup_no_sheet': return T.failed;
+    case 'backup_no_sheet': return T.noSheet;
+    case 'backup_failed': return T.failed;
     case 'records_fault': return T.fault;
     case 'documents_missing': return T.missing;
     default: return b.at === null ? T.none : T.last(moment(b.at));
   }
 }
+
+// What is not in order is marked, so that it does not read like "watching".
+const placeWarns = (p: Place) => !['watching', 'paused', 'drive_waiting'].includes(p.state);
+const backupWarns = (b: BackupState) => !(b.code === 'backup_good' || b.code === 'backup_running' || (b.code === 'backup_none' && b.label));
+const warn = (is: boolean) => (is ? 'warn' : undefined);
 
 /** What intake is busy with, or why it cannot be. */
 export function progress(s: Status): string | null {
@@ -38,35 +44,78 @@ export function progress(s: Status): string | null {
   return s.to_read > 0 ? T.reading(s.read, s.read + s.to_read) : null;
 }
 
+/** One line: what does not fit is given up in this order, and is all there on focus and as a title. */
 export function StatusBar({ state, status }: { state: AppState; status: Status | null }) {
   const busy = status && progress(status);
+  const encrypted = say(T.encrypted, state.system);
+  const inbox = status && `${T.inboxPart}${status.inbox.label}, ${place(status.inbox)}`;
+  const drive = status?.watched && T.drive(place(status.watched));
+  const saved = status && backup(status.backup);
+  const version = T.version(state.version);
+  const full = [encrypted, inbox, drive, saved, busy, version, T.updates].filter(Boolean).join('\n');
+
+  const bar = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(window.innerWidth);
+  const [focused, setFocused] = useState(false);
+  const fits = `${width} ${full}`;
+  const [fitted, setFitted] = useState({ for: fits, level: 0 });
+  // 1: no updates line; 2: no version; 3: no inbox name; 4: still too long, so a second line.
+  const level = fitted.for === fits ? fitted.level : 0;
+  useEffect(() => {
+    const resized = () => setWidth(window.innerWidth);
+    window.addEventListener('resize', resized);
+    return () => window.removeEventListener('resize', resized);
+  }, []);
+  useLayoutEffect(() => {
+    const el = bar.current!;
+    if (!focused && level < 4 && el.scrollWidth > el.clientWidth) setFitted({ for: fits, level: level + 1 });
+  }, [fits, level, focused]);
+
   return (
-    <footer className="status-bar">
-      <span>
+    <footer
+      ref={bar}
+      className={level > 3 ? 'status-bar wraps' : 'status-bar'}
+      title={full}
+      tabIndex={0}
+      role="group"
+      aria-label={T.label}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+    >
+      <span className="lock">
         <Icon name="lock" size={14} />
-        {say(T.encrypted, state.system)}
+        {encrypted}
       </span>
       {status && (
         <>
-          <span>
+          <span className={warn(placeWarns(status.inbox))}>
             <Icon name="folder" size={14} />
-            {T.inbox(status.inbox.label, place(status.inbox))}
+            {level > 2 ? (
+              // One run of words, so no gap opens where the name was.
+              <span>
+                {T.inboxPart}
+                <span className="away">{status.inbox.label}, </span>
+                {place(status.inbox)}
+              </span>
+            ) : (
+              inbox
+            )}
           </span>
-          {status.watched && (
-            <span>
+          {drive && (
+            <span className={warn(placeWarns(status.watched!))}>
               <Icon name="folder" size={14} />
-              {T.drive(place(status.watched))}
+              {drive}
             </span>
           )}
-          <span>
+          <span className={warn(backupWarns(status.backup))}>
             <Icon name="drive" size={14} />
-            {backup(status.backup)}
+            {saved}
           </span>
           {busy && <span className="busy">{busy}</span>}
         </>
       )}
-      <span className="end">{T.version(state.version)}</span>
-      <span>{T.updates}</span>
+      <span className={level > 1 ? 'end away' : 'end'}>{version}</span>
+      <span className={level > 0 ? 'away' : undefined}>{T.updates}</span>
     </footer>
   );
 }

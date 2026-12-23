@@ -44,9 +44,12 @@ pub struct SeenFile {
     size: u64,
     changed: i64,
     pub outcome: Outcome,
+    /// He has read why it was not taken; a new entry, as for a changed file, says it again.
+    #[serde(default)]
+    pub dismissed: bool,
 }
 impl SeenFile {
-    pub fn new(stamp: Stamp, outcome: Outcome) -> SeenFile { SeenFile { size: stamp.size, changed: stamp.changed, outcome } }
+    pub fn new(stamp: Stamp, outcome: Outcome) -> SeenFile { SeenFile { size: stamp.size, changed: stamp.changed, outcome, dismissed: false } }
     pub fn stamp(&self) -> Stamp { Stamp { size: self.size, changed: self.changed } }
 }
 
@@ -61,6 +64,8 @@ pub struct Seen {
     watched: BTreeMap<String, SeenFile>,
     /// Dropped files and folders not yet taken in.
     pub dropped: Vec<PathBuf>,
+    /// Every path ever dropped or chosen: nothing there is moved to the bin.
+    pub was_dropped: Vec<PathBuf>,
 }
 impl Seen {
     pub fn folder(&self, which: Folder) -> &BTreeMap<String, SeenFile> {

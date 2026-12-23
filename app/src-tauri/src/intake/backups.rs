@@ -33,7 +33,7 @@ struct State {
 }
 
 pub struct Backups {
-    id: StoreId,
+    pub(super) id: StoreId,
     state: Mutex<State>,
 }
 

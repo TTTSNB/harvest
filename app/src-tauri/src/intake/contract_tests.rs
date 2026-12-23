@@ -107,6 +107,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     contract("questions.json", serde_json::json!({ "questions": questions, "done": done }));
 
     // What the page sends.
+    assert_eq!(serde_json::from_str::<Code>(r#""google_link""#).expect("reads"), Code::GoogleLink);
     let sent = |text: &str| serde_json::from_str::<Reply>(text).expect("reads");
     assert_eq!(sent(r#"{"account":"new"}"#), Reply::Account("new".to_owned()));
     assert_eq!(sent(r#"{"replace":false}"#), Reply::Replace(false));

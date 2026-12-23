@@ -17,7 +17,8 @@ const strings = (value: unknown): string[] =>
   : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
 
 describe('the wording', () => {
-  const real = new Set([...variants('worker.rs'), ...variants('intake/mod.rs')]);
+  // `question_changed` comes with the question's token, which the engine does not have yet.
+  const real = new Set([...variants('worker.rs'), ...variants('intake/mod.rs'), 'question_changed']);
 
   it('has one text for every code of the app and no other', () => {
     expect(real.size).toBeGreaterThan(70);
@@ -30,7 +31,7 @@ describe('the wording', () => {
 
   it('says what the specification says', () => {
     expect(CODES.export).toBe('Stored safely. HARVEST will add it after an update.');
-    expect(CODES.bin_refused).toBe('This file is stored, but it could not be moved to the Recycle Bin. You can delete it.');
+    expect(CODES.bin_refused).toBe('This file is stored in HARVEST, but the copy in your inbox folder could not be moved to the Recycle Bin. You can delete that copy yourself.');
   });
 
   it('puts the numbers and names in, and speaks of one in the singular', () => {
@@ -39,10 +40,10 @@ describe('the wording', () => {
     expect(codeText('restored_missing', 'windows')).toBe('Your records are back. Some documents were not in the backup.');
     expect(codeText('documents_missing', 'windows', { n: 1 })).toMatch(/^1 stored document is missing\. It is marked in Documents\./);
     expect(codeText('drive_waiting', 'windows', { n: 1 })).toBe('Waiting for Google Drive to download 1 file.');
-    expect(codeText('which_account', 'windows', { ending: '4417' })).toBe('Which account is the card ending 4417?');
-    expect(codeText('which_account', 'windows')).toBe('Which account is this statement for?');
-    expect(codeText('replaces', 'windows', { other: 'a.pdf' })).toBe('This looks like a newer copy of a.pdf. Which one counts?');
-    expect(codeText('overlaps', 'windows')).toBe('This covers some of the same days as another file. Which one counts?');
+    expect(codeText('which_account', 'windows', { ending: '4417' })).toBe('This statement shows a number ending 4417 that HARVEST has not seen before. Is it one of your accounts?');
+    expect(codeText('which_account', 'windows')).toBe('HARVEST cannot tell which account this statement is for. Is it one of these?');
+    expect(codeText('replaces', 'windows', { name: 'b.pdf', other: 'a.pdf' })).toBe('b.pdf looks like a newer copy of a.pdf. Only one of them can count.');
+    expect(codeText('overlaps', 'windows')).toBe('This file covers some of the same days as another file. Only one of them can count.');
   });
 
   it('speaks of the Trash on a Mac', () => {

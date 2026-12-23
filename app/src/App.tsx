@@ -1,9 +1,9 @@
 // What the app says it is doing decides the screen.
 import { useCallback, useEffect, useState } from 'react';
 import * as ipc from './ipc';
-import { usePoll } from './poll';
+import { useAsk, usePoll } from './poll';
 import type { AppState, Refusal } from './ipc';
-import { Documents } from './screens/Documents';
+import { Documents, needs } from './screens/Documents';
 import { Overview } from './screens/Overview';
 import { Settings } from './screens/Settings';
 import { NotReady } from './screens/NotReady';
@@ -83,6 +83,18 @@ function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
   useEffect(() => {
     if (broken) recheck();
   }, [broken, recheck]);
+  const [rows, askRows] = useAsk(ipc.documents);
+  const [asked, askQuestions] = useAsk(ipc.questions);
+  const reload = useCallback(() => {
+    askRows();
+    askQuestions();
+  }, [askRows, askQuestions]);
+  // The lists are read again only when something has happened to a file. Away from Documents only
+  // the number on the rail rests on them, so a long intake does not have them read at every file.
+  const coarse = status && [status.questions, status.backup.missing, status.not_taken.length, status.adding, status.to_read === 0, Math.floor(status.read / 40)];
+  const happened = !status ? '' : screen === 'documents' ? [coarse, status.stored, status.read, status.to_read, status.repeated].join() : coarse!.join();
+  useEffect(reload, [reload, happened]);
+  const waiting = needs(state.system, status, rows ?? [], asked ?? []).total;
   const add = () => {
     setScreen('documents');
     ipc.addFiles().then(refresh, () => {});
@@ -90,7 +102,7 @@ function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
   return (
     <div className="app">
       <AppBar add={add} />
-      <Rail screen={screen} go={setScreen} questions={status?.questions} />
+      <Rail screen={screen} go={setScreen} waiting={waiting} />
       <main>
         {state.notices.map((code) => (
           <p key={code} className="notice" role="status">
@@ -101,7 +113,7 @@ function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
         {screen === 'overview' ? (
           <Overview go={setScreen} />
         ) : screen === 'documents' ? (
-          <Documents system={state.system} status={status} refresh={refresh} />
+          <Documents system={state.system} status={status} refresh={refresh} rows={rows} asked={asked} reload={reload} openSettings={() => setScreen('settings')} />
         ) : screen === 'settings' ? (
           <Settings system={state.system} status={status} refresh={refresh} />
         ) : (

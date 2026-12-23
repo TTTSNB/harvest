@@ -9,6 +9,8 @@ import { useAsk } from '../poll';
 import { Heading } from '../shell/Frame';
 
 const T = TEXT.settings;
+const TROUBLE: Code[] = ['backup_none', 'backup_late', 'backup_place_missing', 'backup_full', 'backup_failed', 'backup_no_sheet', 'records_fault'];
+const FOLDER_TROUBLE: Code[] = ['folder_missing', 'too_many_files', 'drive_slow'];
 
 type Props = { system: System; status: Status | null; refresh: () => void };
 
@@ -60,12 +62,11 @@ export function Settings({ system, status, refresh }: Props) {
         <div className="columns">
           <div className="column">
             <Panel title={T.backup} note={T.backupNote}>
-              <p className="state" role="status">
+              <p className={backup && TROUBLE.includes(backup.code) && !(backup.code === 'backup_none' && backup.label) ? 'state warn' : 'state'} role="status">
                 {backup && backupText(backup, system)}
               </p>
               <dl>
                 <Row name={T.place}>{settings.backup ?? T.notChosen}</Row>
-                <Row name={T.lastBackup}>{backup?.at ? moment(backup.at) : T.never}</Row>
               </dl>
               <p className="note">{say(T.advice, system)}</p>
               {settings.backup && /\bMy Drive\b|Google Drive/.test(settings.backup) && <p className="note">{T.inDrive}</p>}
@@ -87,7 +88,7 @@ export function Settings({ system, status, refresh }: Props) {
                 <span className="folder-name">{settings.inbox || T.notChosen}</span>
                 {choose('inbox', T.change)}
               </div>
-              <p className="note">
+              <p className={inbox && FOLDER_TROUBLE.includes(inbox) ? 'note warn' : 'note'}>
                 {inbox === 'folder_missing' ? TEXT.documents.inboxLost : inbox && codeText(inbox, system, { n: status!.inbox.waiting })}
               </p>
               <label className="choice">
@@ -111,7 +112,10 @@ export function Settings({ system, status, refresh }: Props) {
                     <span className="folder-name">{settings.watched}</span>
                     {choose('watched', T.change)}
                   </div>
-                  {status?.watched && <p className="note">{codeText(status.watched.state, system, { n: status.watched.waiting })}</p>}
+                  <p className={status?.watched && FOLDER_TROUBLE.includes(status.watched.state) ? 'note warn' : 'note'}>
+                    {status?.watched ? codeText(status.watched.state, system, { n: status.watched.waiting }) : settings.paused && codeText('paused', system)}
+                  </p>
+                  <p className="note">{T.stopNote}</p>
                   <div className="buttons">
                     <button type="button" className="button" onClick={() => change('watched', () => ipc.setPaused(!settings.paused))}>
                       {settings.paused ? T.resume : T.pause}
@@ -140,7 +144,7 @@ function backupText(b: BackupState, system: System): string {
   // Said here of a check, not of a restore.
   if (b.code === 'records_fault') return T.fault;
   // A place is chosen already: there is just no backup yet.
-  if (b.code === 'backup_none' && b.label) return T.noneYet;
+  if (b.code === 'backup_none') return b.label ? T.noneYet : T.noPlace;
   return codeText(b.code, system, {
     when: b.at === null ? '' : moment(b.at),
     days: b.at === null ? undefined : daysSince(b.at),

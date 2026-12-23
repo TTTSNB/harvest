@@ -22,6 +22,7 @@ serde_json = "1"
 sha2 = "0.10"
 tauri = { version = "=2.13.1", features = [] }
 tauri-plugin-single-instance = "=2.5.5"
+trash = { version = "=5.4.2", default-features = false, features = ["coinit_apartmentthreaded"] }
 zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]

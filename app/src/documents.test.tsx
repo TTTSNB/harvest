@@ -39,6 +39,7 @@ describe('the table', () => {
 
   it('says so when there are none', async () => {
     await show({ documents: () => [] });
+    expect(page()).not.toContain('has been added.');
     expect(await screen.findByText('No documents yet')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /^Needs you/ })).not.toBeInTheDocument();
   });
@@ -59,7 +60,7 @@ describe('the table', () => {
       expect(panel()).toHaveTextContent('What to do');
       if (!['which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'].includes(row.code)) expect(panel()).toHaveTextContent(CODES[row.code]);
       const inForce = row.code === 'filed';
-      expect(within(panel()).queryByRole('button', { name: 'Remove' }) !== null).toBe(inForce);
+      expect(within(panel()).queryByRole('button', { name: 'Stop counting' }) !== null).toBe(inForce);
     }
     const last = ROWS[ROWS.length - 1].name;
     await userEvent.click(within(panel()).getByRole('button', { name: 'Close' }));
@@ -71,9 +72,9 @@ describe('the table', () => {
     const calls = await show({ remove_document: () => ({ click: 'urn:harvest:click/7' }), undo: () => ({ click: 'urn:harvest:click/8' }) });
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
     const before = count(calls, 'documents');
-    await userEvent.click(within(panel()).getByRole('button', { name: 'Remove' }));
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
     const undo = await screen.findByRole('button', { name: 'Undo' });
-    expect(undo).toHaveFocus();
+    expect(undo).not.toHaveFocus();
     expect(sent(calls, 'remove_document')).toEqual([{ id: ROWS[0].id }]);
     expect(count(calls, 'documents')).toBeGreaterThan(before);
     await userEvent.click(undo);
@@ -84,7 +85,7 @@ describe('the table', () => {
   it('says why something was not removed', async () => {
     await show({ remove_document: () => ({ code: 'disk_full' }) });
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
-    await userEvent.click(within(panel()).getByRole('button', { name: 'Remove' }));
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
     expect(await within(panel()).findByRole('alert')).toHaveTextContent(CODES.disk_full);
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
   });
@@ -94,8 +95,9 @@ describe('Needs you', () => {
   it('lists the files that need a step from him and the ones not taken, each with its reason', async () => {
     await show({ intake_status: () => quiet({ not_taken: STATUS[1].not_taken }) });
     await table();
+    await userEvent.click(await within(needs()).findByRole('button', { name: /^Show all/ }));
     for (const item of STATUS[1].not_taken) {
-      expect(within(needs()).getByText(item.name).closest('li')).toHaveTextContent(item.code === 'io' ? CODES.io : CODES[item.code]);
+      expect(within(needs()).getByText(item.name).closest('li')).toHaveTextContent(item.code === 'io' ? 'HARVEST could not copy this file. Add it again.' : CODES[item.code]);
     }
     for (const row of ROWS.filter((r) => ['does_not_add_up', 'rule', 'locked', 'damaged_file', 'reader_stopped', 'document_missing'].includes(r.code))) {
       expect(within(needs()).getByText(row.name)).toBeInTheDocument();

@@ -3,6 +3,7 @@
 //! lock that `status` needs while it touches a folder or a file.
 use super::{
     backups::Backups,
+    emptying::Emptying,
     locked,
     places::{self, Look, OnDisk},
     questions::Questions,
@@ -97,8 +98,19 @@ pub struct Counts {
     dropped: BTreeMap<String, Code>,
     /// Names that are not text, by folder.
     unnamed: HashMap<bool, Vec<String>>,
+    /// Unnamed ones he has dismissed, while they are still listed.
+    hidden: HashSet<String>,
     inbox_waiting: u32,
     inbox_state: Option<Code>,
+}
+
+impl Counts {
+    /// The names of one folder that are not text, as last listed.
+    fn listed(&mut self, inbox: bool, names: Vec<String>) {
+        self.unnamed.insert(inbox, names);
+        let unnamed = &self.unnamed;
+        self.hidden.retain(|n| unnamed.values().flatten().any(|p| p.rsplit('/').next() == Some(n.as_str())));
+    }
 }
 
 #[derive(Default)]
@@ -130,7 +142,7 @@ impl Drop for Busy<'_> {
 pub struct Intake {
     pub shared: Arc<Shared>,
     pub(super) settings: Mutex<Settings>,
-    lost: bool,
+    pub(super) lost: bool,
     pub(super) pages: Box<dyn Pages + Send + Sync>,
     folders: Folders,
     /// The records folder: no other place may lie in it or around it.
@@ -144,6 +156,7 @@ pub struct Intake {
     handled: Mutex<HashSet<PathBuf>>,
     reader: Mutex<Reader>,
     pub(super) backups: Backups,
+    pub(super) emptying: Emptying,
     pub(super) questions: Questions,
     busy: AtomicUsize,
     pub(super) resting: AtomicBool,
@@ -166,7 +179,7 @@ impl Intake {
         Arc::new(Intake {
             shared, lost, pages, folders, records: records.to_path_buf(), settings: Mutex::new(kept),
             counts: Mutex::default(), inbox_waits: Mutex::default(), inbox_next: Mutex::new(0), watched_waits: Mutex::default(),
-            watched: Mutex::default(), handled: Mutex::default(), reader: Mutex::default(), backups: Backups::new(id),
+            watched: Mutex::default(), handled: Mutex::default(), reader: Mutex::default(), backups: Backups::new(id), emptying: Emptying::default(),
             questions: Questions::default(), busy: AtomicUsize::new(0), resting: AtomicBool::new(false), closed: AtomicBool::new(false),
             wake: (Mutex::new(0), Condvar::new()),
         })
@@ -231,7 +244,7 @@ impl Intake {
             {
                 let mut counts = locked(&self.counts);
                 (counts.inbox_waiting, counts.inbox_state) = (plan.waiting, plan.state);
-                counts.unnamed.insert(true, plan.unnamed);
+                counts.listed(true, plan.unnamed);
             }
             self.found(plan.due.len());
             let mut saved = now;
@@ -319,6 +332,8 @@ impl Intake {
         {
             let mut seen = locked(&self.shared.seen);
             for path in paths {
+                let real = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                if !seen.was_dropped.contains(&real) { seen.was_dropped.push(real); }
                 if !seen.dropped.contains(&path) { seen.dropped.push(path); }
             }
         }
@@ -392,7 +407,7 @@ impl Intake {
             watched.queue = due;
             new
         };
-        locked(&self.counts).unnamed.insert(false, plan.unnamed);
+        locked(&self.counts).listed(false, plan.unnamed);
         self.found(due);
     }
 
@@ -473,7 +488,8 @@ impl Intake {
             let seen = locked(&self.shared.seen);
             for folder in [Folder::Inbox, Folder::Watched] {
                 for (path, file) in seen.folder(folder) {
-                    if let settings::Outcome::NotTaken(code) = file.outcome {
+                    if let (settings::Outcome::NotTaken(code), false) = (&file.outcome, file.dismissed) {
+                        let code = *code;
                         out.push(NotTaken { name: path.rsplit('/').next().unwrap_or(path).to_owned(), code });
                     }
                 }
@@ -482,10 +498,33 @@ impl Intake {
         let counts = locked(&self.counts);
         out.extend(counts.dropped.iter().map(|(name, code)| NotTaken { name: name.clone(), code: *code }));
         for path in counts.unnamed.values().flatten() {
-            out.push(NotTaken { name: path.rsplit('/').next().unwrap_or(path).to_owned(), code: Code::BadName });
+            let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+            if !counts.hidden.contains(&name) { out.push(NotTaken { name, code: Code::BadName }); }
+        }
+        for path in self.emptying.refused() {
+            out.push(NotTaken { name: path.rsplit('/').next().unwrap_or(&path).to_owned(), code: Code::BinRefused });
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
+    }
+
+    /// He has read why a file was not taken. It is listed again if it is offered again.
+    pub fn dismiss(&self, name: &str, code: Code) {
+        if code == Code::BinRefused { return self.emptying.dismiss(name); }
+        {
+            let mut seen = locked(&self.shared.seen);
+            for folder in [Folder::Inbox, Folder::Watched] {
+                for (path, file) in seen.folder_mut(folder) {
+                    if file.outcome == settings::Outcome::NotTaken(code) && path.rsplit('/').next() == Some(name) {
+                        file.dismissed = true;
+                    }
+                }
+            }
+        }
+        self.save_seen();
+        let mut counts = locked(&self.counts);
+        if counts.dropped.get(name) == Some(&code) { counts.dropped.remove(name); }
+        if code == Code::BadName { counts.hidden.insert(name.to_owned()); }
     }
 
     /// Looks at the folders at once.
@@ -619,7 +658,8 @@ impl Intake {
         }
     }
 
-    /// One thread for the inbox, two for the watched folder, one reader and one for backups.
+    /// One thread for the inbox, two for the watched folder, one reader, and one for backups and
+    /// the Recycle Bin.
     pub fn spawn(self: &Arc<Intake>) -> Vec<std::thread::JoinHandle<()>> {
         let thread = |work: fn(&Intake)| {
             let intake = Arc::clone(self);
@@ -638,7 +678,10 @@ impl Intake {
             thread(|i| i.run(|| i.turn_watched(0))),
             thread(|i| i.run(|| i.turn_watched(1))),
             thread(|i| i.run(|| i.turn_reader())),
-            thread(|i| i.run(|| i.turn_backup())),
+            thread(|i| i.run(|| {
+                let made = i.turn_backup();
+                i.turn_bin() || made
+            })),
         ]
     }
 }

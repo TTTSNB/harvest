@@ -35,11 +35,11 @@ async function thenUndo(calls: Call[]) {
 describe('which account', () => {
   it('asks once for the files of one card, chooses nothing for him, and takes the answer', async () => {
     const calls = await ask(ACCOUNT);
-    expect(needs()).toHaveTextContent('Which account is the card ending 4417?');
+    expect(needs()).toHaveTextContent('a number ending 4417 that HARVEST has not seen before');
     expect(needs()).toHaveTextContent('12 files ask this. One answer is enough.');
     for (const r of within(needs()).getAllByRole('radio')) expect(r).not.toBeChecked();
     expect(button('Save answer')).toBeDisabled();
-    await click(radio('The account ending 1111'));
+    await click(radio(/^Yes\. It is the account ending 1111/));
     await click(button('Save answer'));
     expect(sent(calls, 'answer')).toEqual([{ id: ACCOUNT.id, answer: { account: 'urn:harvest:account/1' } }]);
     await thenUndo(calls);
@@ -47,7 +47,7 @@ describe('which account', () => {
 
   it('can be a new account', async () => {
     const calls = await ask(ACCOUNT);
-    await click(radio('A new account'));
+    await click(radio(/^No\. It is a different account/));
     await click(button('Save answer'));
     expect(sent(calls, 'answer')).toEqual([{ id: ACCOUNT.id, answer: { account: 'new' } }]);
   });
@@ -57,10 +57,10 @@ describe('charges that may repeat', () => {
   it('asks about each line, and keeps a charge already recorded as its own', async () => {
     const calls = await ask(REPEAT);
     expect(needs()).toHaveTextContent('Mar 4, 2025, $12.50');
-    expect(needs()).toHaveTextContent('it stays a charge of its own');
+    expect(needs()).toHaveTextContent('HARVEST counts it separately');
     for (const r of within(needs()).getAllByRole('radio')) expect(r).not.toBeChecked();
     expect(button('Save answer')).toBeDisabled();
-    await click(radio('One charge: the same as the one recorded on Mar 4, 2025 for $12.50'));
+    await click(radio('The same charge as Mar 4, 2025, $12.50. Count it once.'));
     await click(button('Save answer'));
     expect(sent(calls, 'answer')).toEqual([{ id: REPEAT.id, answer: { lines: [
       { line: 3, charge: null, one: 'urn:harvest:txn/1' },
@@ -71,7 +71,7 @@ describe('charges that may repeat', () => {
 
   it('can be two charges, for a report that disagrees too', async () => {
     const calls = await ask(REPORT);
-    await click(radio('Two different charges'));
+    await click(radio('Two separate charges. Count both.'));
     await click(button('Save answer'));
     expect(sent(calls, 'answer')).toEqual([{ id: REPORT.id, answer: { lines: [{ line: 1, charge: null, one: null }] } }]);
   });
@@ -80,20 +80,21 @@ describe('charges that may repeat', () => {
     const held: Question = { ...REPEAT, id: 'urn:harvest:txn/2', lines: [REPEAT.lines![1]] };
     const calls = await ask(held);
     expect(within(needs()).queryByRole('radio')).not.toBeInTheDocument();
-    await click(button('It is a charge of its own'));
+    await click(button('Yes, count it separately'));
     expect(sent(calls, 'answer')).toEqual([{ id: held.id, answer: { one: null } }]);
   });
 });
 
 describe('two files for the same days', () => {
   it.each([
-    ['replaces', REPLACES, 'This one replaces it', true],
-    ['overlaps', OVERLAPS, 'Leave it out', false],
+    ['replaces', REPLACES, 'Count invented.pdf', true],
+    ['overlaps', OVERLAPS, 'Count earlier.pdf', false],
   ])('%s: names the other file and takes the answer', async (_, question, name, replace) => {
     const calls = await ask(question);
     expect(needs()).toHaveTextContent('earlier.pdf');
     expect(needs()).toHaveTextContent('invented.pdf');
-    await click(button(name));
+    await click(radio(name));
+    await click(button('Save answer'));
     expect(sent(calls, 'answer')).toEqual([{ id: question.id, answer: { replace } }]);
     await thenUndo(calls);
   });
@@ -102,10 +103,10 @@ describe('two files for the same days', () => {
 describe('an answer that was not taken', () => {
   it.each(['wrong_state', 'reader_stuck'] as const)('keeps the form and what was chosen after %s', async (code) => {
     await ask(ACCOUNT, { answer: () => ({ code }) });
-    await click(radio('A new account'));
+    await click(radio(/^No\. It is a different account/));
     await click(button('Save answer'));
     expect(await within(needs()).findByRole('alert')).toHaveTextContent(CODES[code]);
-    expect(radio('A new account')).toBeChecked();
+    expect(radio(/^No\. It is a different account/)).toBeChecked();
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
   });
 
@@ -118,9 +119,9 @@ describe('an answer that was not taken', () => {
         return { code: 'replaces' };
       },
     });
-    await click(radio('A new account'));
+    await click(radio(/^No\. It is a different account/));
     await click(button('Save answer'));
-    expect(await screen.findByRole('button', { name: 'This one replaces it' })).toBeInTheDocument();
+    expect(await screen.findByRole('radio', { name: 'Count earlier.pdf' })).toBeInTheDocument();
     expect(within(needs()).getByRole('alert')).toHaveTextContent('HARVEST now needs another answer for this file.');
   });
 });

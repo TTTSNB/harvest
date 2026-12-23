@@ -8,6 +8,7 @@ use crate::{
         read::Pdfium,
         Code, Desk, Shared,
     },
+    recycle,
     worker::Worker,
 };
 use serde::Serialize;
@@ -16,6 +17,22 @@ use tauri::{App, Manager, State, WebviewWindow};
 
 /// The intake of the records, once they are open.
 pub type Open = Arc<OnceLock<Arc<Intake>>>;
+
+/// The Recycle Bin of this computer. On Windows `trash` leaves a file alone that cannot be
+/// recycled, and never deletes it.
+struct OsBin;
+impl recycle::Bin for OsBin {
+    fn bin(&self, path: &std::path::Path) -> std::io::Result<()> {
+        #[allow(unused_mut)]
+        let mut bin = trash::TrashContext::new();
+        #[cfg(target_os = "macos")]
+        {
+            use trash::macos::{DeleteMethod, TrashContextExtMacos};
+            bin.set_delete_method(DeleteMethod::NsFileManager);
+        }
+        bin.delete(path).map_err(std::io::Error::other)
+    }
+}
 
 /// Starts intake when the records open.
 pub fn at_open(app: &App, worker: &Worker, open: &Open, records: PathBuf) -> tauri::Result<()> {
@@ -27,6 +44,7 @@ pub fn at_open(app: &App, worker: &Worker, open: &Open, records: PathBuf) -> tau
         let clock = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
         let shared = Shared::new(docs, Desk::new(Box::new(books.clone())), Box::new(clock));
         let intake = Intake::open(Arc::new(shared), &records, id, inbox.as_deref(), Box::new(Pdfium::load(&library)), engine::on_disk());
+        intake.set_bin(Box::new(OsBin));
         if open.set(Arc::clone(&intake)).is_ok() {
             intake.spawn();
         }
@@ -108,6 +126,10 @@ pub async fn remove_document(open: State<'_, Open>, id: String) -> Result<Done, 
     with(&open, move |intake| intake.remove_document(&id)).await
 }
 #[tauri::command]
+pub async fn count_again(open: State<'_, Open>, id: String) -> Result<Done, ()> {
+    with(&open, move |intake| intake.count_again(&id)).await
+}
+#[tauri::command]
 pub async fn undo(open: State<'_, Open>, click: String) -> Result<Done, ()> {
     with(&open, move |intake| intake.undo(&click)).await
 }
@@ -123,6 +145,13 @@ pub async fn backup_now(open: State<'_, Open>) -> Result<Status, ()> {
 pub async fn check_backup(open: State<'_, Open>) -> Result<Status, ()> {
     with(&open, |intake| {
         intake.check_backup();
+        intake.status()
+    }).await
+}
+#[tauri::command]
+pub async fn dismiss_not_taken(open: State<'_, Open>, name: String, code: Code) -> Result<Status, ()> {
+    with(&open, move |intake| {
+        intake.dismiss(&name, code);
         intake.status()
     }).await
 }

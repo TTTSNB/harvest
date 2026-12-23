@@ -1,9 +1,9 @@
 // Every file he added, what became of it, and what he is asked to do.
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { dateOf, periodText } from '../format';
+import { useEffect, useRef, useState } from 'react';
+import { dateOf, daysSince, periodText } from '../format';
 import * as ipc from '../ipc';
-import type { Code, DocumentRow, Done, Question, Status, System } from '../ipc';
-import { TEXT, codeText } from '../messages';
+import type { Code, DocumentRow, Done, Question, Status, System, Which } from '../ipc';
+import { TEXT, codeText, say } from '../messages';
 import { useAsk } from '../poll';
 import { Icon } from '../shell/Emblem';
 import { Heading } from '../shell/Frame';
@@ -24,16 +24,75 @@ function kind(media: string): string {
   return media.startsWith('text/') ? T.kinds.text : T.kinds.other;
 }
 
+type Act = 'backup' | 'check' | 'settings' | { choose: Which };
+export type Problem = { about?: string; text: string; button?: { label: string; act: Act } };
+
+const button = (label: string, act: Act) => ({ label, act });
+
+/** What is wrong with the backup or a folder, each with the one button that works on it. */
+function problems(system: System, status: Status): Problem[] {
+  const out: Problem[] = [];
+  const { pause, backup: b, inbox, watched } = status;
+  if (pause === 'disk_full' || pause === 'reader_stuck') out.push({ text: codeText(pause, system) });
+  if (pause === 'settings_lost') out.push({ text: codeText(pause, system), button: button(T.openSettings, 'settings') });
+  // "Everything else is backed up" is said only when it is.
+  if (b.missing && b.code === 'backup_good') out.push({ text: codeText('documents_missing', system, { n: b.missing }) });
+  const text = () => codeText(b.code, system, { days: b.at === null ? undefined : daysSince(b.at) });
+  // A drive that is away for a day is not yet trouble (section 6 says when it is).
+  const overdue = b.late || b.at === null;
+  if (b.code === 'backup_none' && !b.label) out.push({ text: text(), button: button(T.choosePlace, { choose: 'backup' }) });
+  if (b.code === 'backup_late' || b.code === 'backup_no_sheet') out.push({ text: text(), button: button(T.backUp, 'backup') });
+  if (overdue && (b.code === 'backup_place_missing' || b.code === 'backup_failed')) out.push({ text: text(), button: button(T.backUp, 'backup') });
+  if (overdue && b.code === 'backup_full') out.push({ text: text(), button: button(T.anotherPlace, { choose: 'backup' }) });
+  if (b.code === 'records_fault') out.push({ text: TEXT.settings.fault, button: button(T.checkBackup, 'check') });
+  if (inbox.state === 'folder_missing' || inbox.state === 'too_many_files') {
+    const lost = inbox.state === 'folder_missing' ? T.inboxLost : T.inboxMany;
+    out.push({ text: lost, button: button(T.inboxFolder, { choose: 'inbox' }) });
+  }
+  if (watched && (watched.state === 'folder_missing' || watched.state === 'too_many_files')) {
+    out.push({ about: TEXT.settings.drive, text: codeText(watched.state, system), button: button(T.driveFolder, { choose: 'watched' }) });
+  }
+  return out;
+}
+
+/** What waits for him: the one list behind "Needs you" and the number on the rail. */
+export function needs(system: System, status: Status | null, rows: DocumentRow[], questions: Question[]) {
+  const wrong = status ? problems(system, status) : [];
+  const steps = rows.filter((r) => STEP.includes(r.code));
+  const left = status?.not_taken ?? [];
+  return { wrong, questions, steps, left, total: wrong.length + questions.length + steps.length + left.length };
+}
+
+/** What is to be done about a file; for a kind not read yet, what comes later. */
+function todo(row: DocumentRow): string {
+  if (row.code === 'export') return T.comes.export;
+  if (row.code !== 'later') return T.todo[row.code];
+  const what = kind(row.kind);
+  return what === T.kinds.photo ? T.comes.photo : what === T.kinds.sheet ? T.comes.sheet : T.comes.other;
+}
+
 function Badge({ code }: { code: Code }) {
   return <span className={`badge ${TONE[code] ?? 'wants'}`}>{T.status[code] ?? T.kinds.other}</span>;
 }
 
 type Note = { text: string; click: string | null };
-type Props = { system: System; status: Status | null; refresh: () => void };
+type Props = {
+  system: System;
+  status: Status | null;
+  refresh: () => void;
+  rows: DocumentRow[] | null;
+  asked: Question[] | null;
+  reload: () => void;
+  openSettings: () => void;
+};
 
-export function Documents({ system, status, refresh }: Props) {
-  const [rows, askRows] = useAsk(ipc.documents);
-  const [asked, askQuestions] = useAsk(ipc.questions);
+export function Documents({ system, status, refresh, rows, asked, reload, openSettings }: Props) {
+  const [settings, askSettings] = useAsk(ipc.settings);
+  useEffect(askSettings, [askSettings]);
+  const root = useRef<HTMLDivElement>(null);
+  // The question just answered, until the list without it is here.
+  const answered = useRef<string | null>(null);
+  const [failed, setFailed] = useState<{ text: string; code: Code } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState<Note | null>(null);
@@ -41,16 +100,6 @@ export function Documents({ system, status, refresh }: Props) {
   const [busy, setBusy] = useState(false);
   const opener = useRef<string | null>(null);
   const names = useRef(new Map<string, HTMLButtonElement>());
-
-  const reload = useCallback(() => {
-    askRows();
-    askQuestions();
-  }, [askRows, askQuestions]);
-  // The list is read again only when something has happened to a file.
-  const happened = status
-    ? [status.stored, status.read, status.to_read, status.repeated, status.questions, status.backup.missing, status.not_taken.length].join()
-    : '';
-  useEffect(reload, [reload, happened]);
 
   const select = (id: string) => {
     opener.current = id;
@@ -64,8 +113,21 @@ export function Documents({ system, status, refresh }: Props) {
     names.current.get(opener.current ?? '')?.focus();
   };
 
+  // After an answer: the next question, else a heading. Never Undo, where a second press of Enter
+  // would take the answer back.
+  useEffect(() => {
+    const done = answered.current;
+    if (done === null) return;
+    answered.current = null;
+    const next =
+      root.current?.querySelector<HTMLElement>(`[data-answer]:not([data-answer="${done}"])`) ??
+      root.current?.querySelector<HTMLElement>('#needs-title') ??
+      root.current?.querySelector<HTMLElement>('h1');
+    next?.focus();
+  }, [asked]);
+
   /** A change of his: what was refused stays on the screen, what was done can be undone. */
-  const act = (call: () => Promise<Done>, done: string) => {
+  const act = (call: () => Promise<Done>, done: string, question?: string) => {
     if (busy) return;
     setBusy(true);
     setRefused(null);
@@ -75,6 +137,7 @@ export function Documents({ system, status, refresh }: Props) {
         if ('code' in answer) setRefused(answer.code);
         else {
           setOpen(null);
+          if (question) answered.current = question;
           setNote({ text: done, click: answer.click });
         }
         reload();
@@ -88,10 +151,26 @@ export function Documents({ system, status, refresh }: Props) {
   };
   const undo = (click: string) =>
     ipc.undo(click).then((answer) => {
+      answered.current = '';
       setNote({ text: 'code' in answer ? codeText(answer.code, system) : T.undone, click: null });
       reload();
       refresh();
     }, () => setNote({ text: codeText('io', system), click: null }));
+  /** The one button of a problem. */
+  const solve = ({ text, button: b }: Problem) => {
+    const todo = b!.act;
+    if (todo === 'settings') return openSettings();
+    setFailed(null);
+    const call: Promise<object> = todo === 'backup' ? ipc.backupNow() : todo === 'check' ? ipc.checkBackup() : ipc.choosePlace(todo.choose);
+    call.then(
+      (answer) => {
+        if ('code' in answer && answer.code !== 'nothing_chosen') setFailed({ text, code: answer.code as Code });
+        refresh();
+        askSettings();
+      },
+      () => setFailed({ text, code: 'io' }),
+    );
+  };
   const choose = () => {
     ipc.addFiles().then(refresh, () => {});
   };
@@ -101,7 +180,7 @@ export function Documents({ system, status, refresh }: Props) {
   const row = all.find((r) => r.id === selected) ?? null;
 
   return (
-    <div className={row ? 'screen documents picked' : 'screen documents'}>
+    <div ref={root} className={row ? 'screen documents picked' : 'screen documents'}>
       <header className="screen-head">
         <div>
           <Heading>{TEXT.screens.documents}</Heading>
@@ -113,7 +192,7 @@ export function Documents({ system, status, refresh }: Props) {
         <Icon name="documents" size={22} />
         <div className="drop-text">
           <div className="drop-title">{T.add}</div>
-          <div className="note">{T.drop}</div>
+          <div className="note hint">{settings?.empty_inbox ? say(T.dropBin, system) : T.drop}</div>
           <Progress system={system} status={status} rows={rows} />
         </div>
         <button type="button" className="button primary" onClick={choose}>
@@ -133,7 +212,12 @@ export function Documents({ system, status, refresh }: Props) {
         select={select}
         busy={busy}
         refused={open ? refused : null}
-        reply={(question, reply) => act(() => ipc.answer(question.id, reply), T.answered)}
+        reply={(question, reply) => act(() => ipc.answer(question.id, reply, question.ask), T.answered, question.id)}
+        solve={solve}
+        failed={failed}
+        dismiss={(name, code) => {
+          ipc.dismissNotTaken(name, code).then(refresh, () => {});
+        }}
       />
       <div className="docs">
         <section className="panel list" aria-label={T.table}>
@@ -194,6 +278,7 @@ export function Documents({ system, status, refresh }: Props) {
               setSelected(null);
             }}
             remove={() => act(() => ipc.removeDocument(row.id), T.removed(row.name))}
+            countAgain={() => act(() => ipc.countAgain(row.id), T.countsAgain(row.name))}
             refused={open ? null : refused}
             busy={busy}
             close={close}
@@ -206,18 +291,15 @@ export function Documents({ system, status, refresh }: Props) {
 }
 
 function Toast({ note, undo, dismiss }: { note: Note; undo: (click: string) => void; dismiss: () => void }) {
-  const button = useRef<HTMLButtonElement>(null);
-  // What he answered has left the screen, and focus with it.
-  useEffect(() => button.current?.focus(), []);
   return (
     <div className="toast" role="status">
       <span>{note.text}</span>
       {note.click && (
-        <button type="button" className="button small" ref={button} onClick={() => undo(note.click!)}>
+        <button type="button" className="button small" onClick={() => undo(note.click!)}>
           {T.undo}
         </button>
       )}
-      <button type="button" className="button small" ref={note.click ? undefined : button} onClick={dismiss}>
+      <button type="button" className="button small" onClick={dismiss}>
         {T.dismiss}
       </button>
     </div>
@@ -238,11 +320,14 @@ function Progress({ system, status, rows }: { system: System; status: Status | n
     bar = [status.read, status.read + status.to_read];
     lines.push(T.reading(...bar));
   }
-  if (inbox.state === 'folder_missing') lines.push(T.inboxLost);
-  else if (inbox.state === 'too_many_files') lines.push(codeText('too_many_files', system));
-  if (watched && watched.state !== 'watching') lines.push(codeText(watched.state, system, { n: watched.waiting }));
+  // A lost or overfull folder is under "Needs you".
+  if (watched && !['watching', 'folder_missing', 'too_many_files'].includes(watched.state)) {
+    lines.push(codeText(watched.state, system, { n: watched.waiting }));
+  }
   if (inbox.waiting > 0 || (watched?.state === 'watching' && watched.waiting > 0)) lines.push(T.settling);
-  const quiet = !lines.length && !status.pause && !status.not_taken.length && rows !== null && !rows.some((r) => r.code === 'to_read');
+  const folders = inbox.state === 'watching' && (!watched || watched.state === 'watching');
+  // Nothing was added is not "everything was added".
+  const quiet = !lines.length && folders && !status.pause && !status.not_taken.length && !!rows?.length && !rows.some((r) => r.code === 'to_read');
   if (quiet) lines.push(T.done);
   return (
     <div className="progress" role="status">
@@ -265,68 +350,105 @@ type NeedsProps = {
   busy: boolean;
   refused: Code | null;
   reply: (question: Question, reply: ipc.Reply) => void;
+  dismiss: (name: string, code: Code) => void;
+  solve: (problem: Problem) => void;
+  failed: { text: string; code: Code } | null;
 };
 
-function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy, refused, reply }: NeedsProps) {
-  const notices: string[] = [];
-  const pause = status?.pause;
-  if (pause === 'disk_full' || pause === 'reader_stuck' || pause === 'settings_lost') notices.push(codeText(pause, system));
-  // "Everything else is backed up" is said only when it is.
-  const backup = status?.backup;
-  if (backup?.missing && backup.code === 'backup_good') notices.push(codeText('documents_missing', system, { n: backup.missing }));
-  const steps = rows.filter((r) => STEP.includes(r.code));
-  const left = status?.not_taken ?? [];
-  const total = notices.length + questions.length + steps.length + left.length;
-  if (!total) return null;
+/** More than this and the rest waits behind a button. */
+const SHOWN = 8;
+
+function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy, refused, reply, dismiss, solve, failed }: NeedsProps) {
+  const [all, setAll] = useState(false);
+  const { wrong, steps, left, total } = needs(system, status, rows, questions);
+  // The changed question may now be asked of another file: say so all the same.
+  const moved = refused === 'question_changed' && !questions.some((q) => q.id === open);
+  if (!total && !moved) return null;
+  const items = [
+    ...wrong.map((p) => (
+      <li key={p.text} className="need wrong">
+        <div className="need-row">
+          <div>
+            <p className="need-what">{p.text}</p>
+            {p.about && <p className="note">{p.about}</p>}
+            {failed?.text === p.text && (
+              <p className="error" role="alert">
+                {codeText(failed.code, system)}
+              </p>
+            )}
+          </div>
+          {p.button && (
+            <button type="button" className="button" onClick={() => solve(p)}>
+              {p.button.label}
+            </button>
+          )}
+        </div>
+      </li>
+    )),
+    ...questions.map((q) => (
+      <li key={q.id} className="need">
+        <div className="need-row">
+          <div>
+            <p className="need-what">{codeText(q.code, system, { ending: q.ending, other: q.other, name: q.name })}</p>
+            <p className="note">
+              <span className="file">{q.name}</span>
+              {q.files > 1 && ` · ${T.asksFiles(q.files)}`}
+            </p>
+          </div>
+          <button type="button" className={open === q.id ? 'button' : 'button primary'} data-answer={q.id} aria-expanded={open === q.id} onClick={() => setOpen(open === q.id ? null : q.id)}>
+            {open === q.id ? T.later : T.answer}
+          </button>
+        </div>
+        {/* A question that has changed starts with nothing chosen. */}
+        {open === q.id && <QuestionForm key={q.ask ?? q.code} question={q} rows={rows} system={system} busy={busy} refused={refused} reply={(r) => reply(q, r)} />}
+      </li>
+    )),
+    ...steps.map((r) => (
+      <li key={r.id} className="need">
+        <div className="need-row">
+          <div>
+            <p className="need-what file">{r.name}</p>
+            <p className="note">{codeText(r.code, system)}</p>
+          </div>
+          <button type="button" className="button" onClick={() => select(r.id)}>
+            {T.details}
+          </button>
+        </div>
+      </li>
+    )),
+    ...left.map((file, i) => (
+      <li key={`${i} ${file.name}`} className="need">
+        <div className="need-row">
+          <div>
+            <p className="need-what file">{file.name}</p>
+            <p className="note">{file.code === 'io' ? T.notCopied : codeText(file.code, system)}</p>
+          </div>
+          <button type="button" className="link" aria-label={T.dismissOf(file.name)} onClick={() => dismiss(file.name, file.code)}>
+            {T.dismiss}
+          </button>
+        </div>
+      </li>
+    )),
+  ];
   return (
     <section className="panel needs" aria-labelledby="needs-title">
       <div className="panel-head">
-        <h2 id="needs-title">{T.needs}</h2>
+        <h2 id="needs-title" tabIndex={-1}>
+          {T.needs}
+        </h2>
         <span>{T.needsCount(total)}</span>
       </div>
-      <ul>
-        {notices.map((text) => (
-          <li key={text} className="need">
-            <p className="need-what">{text}</p>
-          </li>
-        ))}
-        {questions.map((q) => (
-          <li key={q.id} className="need">
-            <div className="need-row">
-              <div>
-                <p className="need-what">{codeText(q.code, system, { ending: q.ending, other: q.other })}</p>
-                <p className="note">
-                  <span className="file">{q.name}</span>
-                  {q.files > 1 && ` · ${T.asksFiles(q.files)}`}
-                </p>
-              </div>
-              <button type="button" className="button" aria-expanded={open === q.id} onClick={() => setOpen(open === q.id ? null : q.id)}>
-                {open === q.id ? T.later : T.answer}
-              </button>
-            </div>
-            {open === q.id && <QuestionForm question={q} system={system} busy={busy} refused={refused} reply={(r) => reply(q, r)} />}
-          </li>
-        ))}
-        {steps.map((r) => (
-          <li key={r.id} className="need">
-            <div className="need-row">
-              <div>
-                <p className="need-what file">{r.name}</p>
-                <p className="note">{codeText(r.code, system)}</p>
-              </div>
-              <button type="button" className="button" onClick={() => select(r.id)}>
-                {T.details}
-              </button>
-            </div>
-          </li>
-        ))}
-        {left.map((file, i) => (
-          <li key={`${i} ${file.name}`} className="need">
-            <p className="need-what file">{file.name}</p>
-            <p className="note">{codeText(file.code, system)}</p>
-          </li>
-        ))}
-      </ul>
+      {moved && (
+        <p className="need error" role="alert">
+          {codeText('question_changed', system)}
+        </p>
+      )}
+      <ul>{all ? items : items.slice(0, SHOWN)}</ul>
+      {!all && items.length > SHOWN && (
+        <button type="button" className="link more" onClick={() => setAll(true)}>
+          {T.showAll(items.length)}
+        </button>
+      )}
     </section>
   );
 }
@@ -337,23 +459,33 @@ type DetailsProps = {
   question: Question | null;
   answer: (id: string) => void;
   remove: () => void;
+  countAgain: () => void;
   refused: Code | null;
   busy: boolean;
   close: () => void;
 };
 
-function Details({ system, row, question, answer, remove, refused, busy, close }: DetailsProps) {
+function Details({ system, row, question, answer, remove, countAgain, refused, busy, close }: DetailsProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
+  // The button he pressed has gone with the status it changed.
+  useEffect(() => {
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, [row.code]);
   const asks = ASKED.includes(row.code);
   // In force: its figures are counted.
   const inForce = row.code === 'filed' || (row.code === 'document_missing' && row.lines > 0);
   return (
     <aside className="panel details" aria-label={T.panel} onKeyDown={(e) => e.key === 'Escape' && close()}>
       <div className="details-head">
-        <h2 ref={heading} tabIndex={-1}>
-          {row.name}
-        </h2>
+        <div className="details-title">
+          <h2 ref={heading} tabIndex={-1}>
+            {row.name}
+          </h2>
+          <button type="button" className="button small" onClick={close}>
+            {T.close}
+          </button>
+        </div>
         <Badge code={row.code} />
       </div>
       <div className="details-body">
@@ -363,7 +495,7 @@ function Details({ system, row, question, answer, remove, refused, busy, close }
         </div>
         <div>
           <h3>{T.toDo}</h3>
-          <p>{asks ? T.askedAbove : T.todo[row.code]}</p>
+          {!(asks && question) && <p>{asks ? T.askedAbove : todo(row)}</p>}
         </div>
         <p className="error" role="alert">
           {refused && codeText(refused, system)}
@@ -379,9 +511,11 @@ function Details({ system, row, question, answer, remove, refused, busy, close }
               {T.remove}
             </button>
           )}
-          <button type="button" className="button" onClick={close}>
-            {T.close}
-          </button>
+          {row.code === 'out' && (
+            <button type="button" className="button" disabled={busy} onClick={countAgain}>
+              {T.countAgain}
+            </button>
+          )}
         </div>
       </div>
       <dl>

@@ -25,6 +25,8 @@ export function Restore({ system, apply, lost, back }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState<'look' | 'restore' | null>(null);
+  // The side he chose, until he has said so twice.
+  const [picked, setPicked] = useState<ipc.Side | null>(null);
 
   const send = (kind: 'look' | 'restore', call: () => Promise<RestoreAnswer>) => {
     if (busy) return;
@@ -45,6 +47,7 @@ export function Restore({ system, apply, lost, back }: Props) {
       setMade(answer.made[0]);
     } else if ('backup' in answer) {
       setTyped('');
+      setPicked(null);
       setFile(null);
       setChoose(answer);
     } else if ('made' in answer) {
@@ -55,6 +58,7 @@ export function Restore({ system, apply, lost, back }: Props) {
       apply(answer);
     } else if (answer.code !== 'nothing_chosen') {
       setRefusal(answer);
+      setPicked(null);
       // The question is still open only when the records here could not be read.
       if (answer.code !== 'records_unread') {
         setChoose(null);
@@ -83,31 +87,48 @@ export function Restore({ system, apply, lost, back }: Props) {
     send('restore', () => ipc.restore(made, typed));
   };
 
+  // The records here could not be read: choosing them means trying once more.
+  const again = choose?.code === 'live_unread';
   let title: string = T.title;
-  if (choose) title = T.choose;
+  if (choose && picked) title = picked === 'backup' ? T.confirmBackup : say(again ? T.confirmTry : T.confirmHere, system);
+  else if (choose) title = T.choose;
   else if (file) title = T.fileTitle;
 
   return (
     <Frame season="winter">
+      <div className="restore">
       <Heading>{title}</Heading>
       {busy === 'restore' ? (
         <Steps />
+      ) : choose && picked ? (
+        <>
+          <p className="lead">{say(picked === 'backup' ? T.thenBackup : again ? T.thenTry : T.thenHere, system)}</p>
+          <div className="actions">
+            <button type="button" className="button push" onClick={() => setPicked(null)}>
+              {T.notYet}
+            </button>
+            <button type="button" className="button" onClick={() => send('restore', () => ipc.restoreSide(picked))}>
+              {picked === 'here' && again ? T.yesTry : T.yes}
+            </button>
+          </div>
+        </>
       ) : choose ? (
         <>
           <p className="lead">{codeText(choose.code, system)}</p>
           <div className="sides">
-            <Side title={say(T.here, system)} figures={choose.here} />
-            <Side title={T.backup} figures={choose.backup} />
+            <Side title={say(T.here, system)} figures={choose.here} then={say(T.ifHere, system)} />
+            <Side title={T.backup(dateOf(made))} figures={choose.backup} then={say(T.ifBackup, system)} />
           </div>
           <p className="look">{T.kept}</p>
+          <p>{T.noWayBack}</p>
           {error}
           <div className="actions">
             {goBack}
             {/* Two equal buttons: neither is chosen for him. */}
-            <button type="button" className="button push" onClick={() => send('restore', () => ipc.restoreSide('here'))}>
-              {say(T.keepHere, system)}
+            <button type="button" className="button push" onClick={() => setPicked('here')}>
+              {say(again ? T.tryHere : T.keepHere, system)}
             </button>
-            <button type="button" className="button" onClick={() => send('restore', () => ipc.restoreSide('backup'))}>
+            <button type="button" className="button" onClick={() => setPicked('backup')}>
               {T.useBackup}
             </button>
           </div>
@@ -129,6 +150,7 @@ export function Restore({ system, apply, lost, back }: Props) {
         </>
       ) : look ? (
         <form className="step-form" onSubmit={open}>
+          <p className="lead">{say(T.wordsLead, system)}</p>
           <p className="look">{T.look(look.sheet)}</p>
           {look.made.length > 1 ? (
             <div className="field">
@@ -167,22 +189,26 @@ export function Restore({ system, apply, lost, back }: Props) {
           </div>
         </>
       )}
+      </div>
     </Frame>
   );
 }
 
-function Side({ title, figures }: { title: string; figures: ipc.Figures | undefined }) {
+function Side({ title, figures, then }: { title: string; figures: ipc.Figures | undefined; then: string }) {
   return (
     <section className="side" aria-label={title}>
       <h2>{title}</h2>
       {figures ? (
         <>
           <p className="figure">{T.entries(figures.rows)}</p>
-          <p>{figures.last === null ? T.noDay : T.lastDay(dateOf(figures.last))}</p>
+          {figures.documents !== undefined && <p>{T.documents(figures.documents)}</p>}
+          {!!figures.only && <p>{T.only(figures.only)}</p>}
+          <p>{figures.last === null ? T.noDay : T.lastDay(moment(figures.last))}</p>
         </>
       ) : (
         <p>{T.unread}</p>
       )}
+      <p className="note">{then}</p>
     </section>
   );
 }
