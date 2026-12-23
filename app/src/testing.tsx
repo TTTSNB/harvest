@@ -4,8 +4,9 @@ import { render } from '@testing-library/react';
 import { StrictMode } from 'react';
 import App from './App';
 import { Clock } from './clock';
+import intake from './contract/intake.json';
 import states from './contract/states.json';
-import type { AppState } from './ipc';
+import type { AppState, Status } from './ipc';
 
 export const STATES = states as AppState[];
 export const WORDS = ['abandon', 'amount', 'liar', 'amount', 'expire', 'adjust', 'cage', 'coach'];
@@ -37,3 +38,16 @@ export function start() {
     </StrictMode>,
   );
 }
+
+export const STATUS = intake as Status[];
+export const quiet = (more: Partial<Status> = {}): Status => ({ ...STATUS[0], ...more });
+
+type Handlers = Record<string, (args: Args) => unknown>;
+/** The answers of open records with nothing in them. */
+export const opened = (more: Handlers = {}): Handlers => ({
+  app_state: () => state('open'),
+  intake_status: () => quiet(),
+  documents: () => [],
+  questions: () => [],
+  ...more,
+});

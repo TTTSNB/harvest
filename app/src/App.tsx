@@ -1,8 +1,11 @@
 // What the app says it is doing decides the screen.
 import { useCallback, useEffect, useState } from 'react';
 import * as ipc from './ipc';
+import { usePoll } from './poll';
 import type { AppState, Refusal } from './ipc';
+import { Documents } from './screens/Documents';
 import { Overview } from './screens/Overview';
+import { Settings } from './screens/Settings';
 import { NotReady } from './screens/NotReady';
 import { Problem } from './screens/Problem';
 import { Recover } from './screens/Recover';
@@ -10,7 +13,8 @@ import { Setup } from './screens/Setup';
 import { AppBar } from './shell/AppBar';
 import { Rail, type ScreenId } from './shell/Rail';
 import { StatusBar } from './shell/StatusBar';
-import { codeText } from './messages';
+import { moment } from './format';
+import { TEXT, codeText, say } from './messages';
 
 /** Takes what a command answered. Returns the refusal the form has to show, if it is one. */
 export type Apply = (answer: AppState | Refusal) => Refusal | null;
@@ -67,25 +71,57 @@ export default function App() {
     case 'problem':
       return <Problem state={state} apply={apply} lost={lost} />;
     case 'open':
-      return <Open state={state} />;
+      return <Open state={state} recheck={load} />;
   }
 }
 
-function Open({ state }: { state: AppState }) {
+function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
   const [screen, setScreen] = useState<ScreenId>('overview');
+  const [status, refresh] = usePoll(ipc.intakeStatus);
+  // The records can no longer be written: the app has the problem screen ready.
+  const broken = status?.pause === 'io';
+  useEffect(() => {
+    if (broken) recheck();
+  }, [broken, recheck]);
+  const add = () => {
+    setScreen('documents');
+    ipc.addFiles().then(refresh, () => {});
+  };
   return (
     <div className="app">
-      <AppBar />
-      <Rail screen={screen} go={setScreen} />
+      <AppBar add={add} />
+      <Rail screen={screen} go={setScreen} questions={status?.questions} />
       <main>
         {state.notices.map((code) => (
           <p key={code} className="notice" role="status">
-            {codeText(code, state.system)}
+            {codeText(code, state.system, { n: code === 'restored_missing' ? state.restored?.missing : undefined })}
           </p>
         ))}
-        {screen === 'overview' ? <Overview go={setScreen} /> : <NotReady screen={screen} />}
+        {state.restored && <Restored report={state.restored} system={state.system} />}
+        {screen === 'overview' ? (
+          <Overview go={setScreen} />
+        ) : screen === 'documents' ? (
+          <Documents system={state.system} status={status} refresh={refresh} />
+        ) : screen === 'settings' ? (
+          <Settings system={state.system} status={status} refresh={refresh} />
+        ) : (
+          <NotReady screen={screen} />
+        )}
       </main>
-      <StatusBar state={state} />
+      <StatusBar state={state} status={status} />
+    </div>
+  );
+}
+
+/** What a restore used, and which newer backups it could not. */
+function Restored({ report, system }: { report: ipc.Report; system: ipc.System }) {
+  const T = TEXT.restore;
+  return (
+    <div className="notice" role="status">
+      <p>{report.used === null ? say(T.keptHere, system) : T.used(moment(report.used))}</p>
+      {report.passed_over.map((p) => (
+        <p key={p.made}>{T.passed(moment(p.made), T.why[p.why])}</p>
+      ))}
     </div>
   );
 }

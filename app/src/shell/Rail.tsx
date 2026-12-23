@@ -20,7 +20,7 @@ const GROUPS: [string, ScreenId[]][] = [
   [TEXT.rail.application, ['settings']],
 ];
 
-export function Rail({ screen, go }: { screen: ScreenId; go: (to: ScreenId) => void }) {
+export function Rail({ screen, go, questions = 0 }: { screen: ScreenId; go: (to: ScreenId) => void; questions?: number }) {
   const season = SEASONS[screen];
   return (
     <div className="rail">
@@ -30,12 +30,23 @@ export function Rail({ screen, go }: { screen: ScreenId; go: (to: ScreenId) => v
             <div className="group-title" aria-hidden="true">
               {title}
             </div>
-            {ids.map((id) => (
-              <button key={id} type="button" className="nav" aria-current={id === screen ? 'page' : undefined} onClick={() => go(id)}>
-                <Icon name={id} size={17} />
-                <span>{TEXT.screens[id]}</span>
-              </button>
-            ))}
+            {ids.map((id) => {
+              const waiting = id === 'documents' ? questions : 0;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className="nav"
+                  aria-current={id === screen ? 'page' : undefined}
+                  aria-label={waiting ? TEXT.questionsWaiting(TEXT.screens[id], waiting) : undefined}
+                  onClick={() => go(id)}
+                >
+                  <Icon name={id} size={17} />
+                  <span>{TEXT.screens[id]}</span>
+                  {waiting > 0 && <span className="count">{waiting}</span>}
+                </button>
+              );
+            })}
           </div>
         ))}
       </nav>

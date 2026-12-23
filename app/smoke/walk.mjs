@@ -2,7 +2,7 @@
 // The recovery words are read from the page, typed back and never printed; no picture is taken.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -232,6 +232,39 @@ async function secondStart() {
   await close();
 }
 
+// E5, as far as it runs without a person: 20 invented files into the inbox, the app killed while it
+// takes them in, and all of them stored after the next start. A backup place is chosen in a window
+// of the system, so the backup and the Recycle Bin are tried by hand.
+const PDFS = join(import.meta.dirname, '..', '..', 'fixtures', 'synthetic');
+
+async function intake() {
+  const inbox = join(powershell("[Environment]::GetFolderPath('MyDocuments')"), 'HARVEST Inbox');
+  await launch();
+  await heading(app.page, /^Overview, tax year \d{4}$/);
+  await until('the inbox folder', () => existsSync(inbox));
+  const pdfs = readdirSync(PDFS).filter((name) => name.endsWith('.pdf'));
+  for (const name of pdfs) copyFileSync(join(PDFS, name), join(inbox, name));
+  for (let i = pdfs.length; i < 20; i += 1) writeFileSync(join(inbox, `invented ${i}.txt`), `an invented note, number ${i}`);
+  // Two sweeps, ten seconds apart, take a file.
+  await sleep(12_000);
+  app.child.kill();
+  await app.exited;
+  await app.browser.close().catch(() => {});
+  await until('the web view to end', () => webViews() === 0);
+
+  const { page } = await launch();
+  await heading(page, /^Overview, tax year \d{4}$/);
+  await page.getByRole('button', { name: /^Documents/ }).click();
+  const table = page.getByRole('table', { name: 'Your documents' });
+  await until('20 stored files', async () => (await table.locator('tbody tr').count()) === 20, 180);
+  await until('the reading to end', async () => (await table.getByText('Waiting', { exact: true }).count()) === 0, 180);
+  assert.ok((await table.getByText('Read', { exact: true }).count()) > 0, 'E5: no statement was filed');
+  assert.equal(readdirSync(inbox).length, 20, 'E5: without a backup no file may leave the inbox');
+  await narrow(page, 'Documents with 20 files');
+  step('E5 20 files are stored after a kill during intake, statements are filed, and the inbox keeps them');
+  await close();
+}
+
 async function lostKey({ words, target }) {
   execFileSync('cmdkey', [`/delete:${target}`]);
   assert.deepEqual(credentials(), [], 'E3: the credential is still there');
@@ -257,6 +290,7 @@ async function lostKey({ words, target }) {
 try {
   const run = await firstRun();
   await secondStart();
+  await intake();
   await lostKey(run);
 } catch (error) {
   let text = String(error?.stack ?? error);

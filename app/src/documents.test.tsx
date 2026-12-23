@@ -1,0 +1,165 @@
+// U1: the Documents screen, driven by the contract files the real types wrote.
+import { act, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import documents from './contract/documents.json';
+import type { DocumentRow } from './ipc';
+import { CODES } from './messages';
+import { STATUS, backend, opened, quiet, start, type Call } from './testing';
+
+const ROWS = documents as unknown as DocumentRow[];
+const page = () => document.body.textContent ?? '';
+const count = (calls: Call[], command: string) => calls.filter(([c]) => c === command).length;
+const sent = (calls: Call[], command: string) => calls.filter(([c]) => c === command).map(([, args]) => args);
+
+async function show(more: Parameters<typeof opened>[0] = {}) {
+  const calls = backend(opened({ documents: () => ROWS, ...more }));
+  start();
+  await userEvent.click(await screen.findByRole('button', { name: /^Documents/ }));
+  await screen.findByRole('heading', { level: 1, name: 'Documents' });
+  return calls;
+}
+const table = () => screen.findByRole('table', { name: 'Your documents' });
+const rowOf = async (name: string) => within(await table()).getByRole('button', { name }).closest('tr')!;
+const panel = () => screen.getByRole('complementary', { name: 'Document details' });
+const needs = () => screen.getByRole('region', { name: /^Needs you/ });
+
+describe('the table', () => {
+  it('has a row for each file with its type, period, date, lines and status', async () => {
+    await show();
+    const cells = within(await rowOf('invented 0.pdf')).getAllByRole('cell').map((c) => c.textContent);
+    expect(cells[0]).toBe('PDF');
+    expect(cells[1]).toBe('Feb 21 to Mar 20, 2025');
+    expect(cells[2]).toMatch(/^Mar \d+, 2030$/);
+    expect(cells.slice(3)).toEqual(['12', 'Read']);
+    expect(within(await table()).getAllByRole('row')).toHaveLength(ROWS.length + 1);
+    expect(page()).toContain(`${ROWS.length} files`);
+    expect(within(await rowOf('invented 3.pdf')).getAllByRole('cell')[0]).toHaveTextContent('CSV');
+  });
+
+  it('says so when there are none', async () => {
+    await show({ documents: () => [] });
+    expect(await screen.findByText('No documents yet')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /^Needs you/ })).not.toBeInTheDocument();
+  });
+
+  it('shows 400 files and a very long name', async () => {
+    const long = `${'a very long invented name '.repeat(9)}.pdf`;
+    await show({ documents: () => Array.from({ length: 400 }, (_, i) => ({ ...ROWS[0], id: `urn:harvest:document/${i}`, name: i ? `file ${i}.pdf` : long })) });
+    expect(within(await table()).getAllByRole('row')).toHaveLength(401);
+    expect(within(await table()).getByRole('button', { name: long })).toHaveAttribute('title', long);
+  });
+
+  it('opens a panel with what the status means and what to do, and gives focus back', async () => {
+    await show();
+    for (const row of ROWS) {
+      await userEvent.click(within(await table()).getByRole('button', { name: row.name }));
+      expect(within(panel()).getByRole('heading', { name: row.name })).toHaveFocus();
+      expect(panel()).toHaveTextContent('What this status means');
+      expect(panel()).toHaveTextContent('What to do');
+      if (!['which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'].includes(row.code)) expect(panel()).toHaveTextContent(CODES[row.code]);
+      const inForce = row.code === 'filed';
+      expect(within(panel()).queryByRole('button', { name: 'Remove' }) !== null).toBe(inForce);
+    }
+    const last = ROWS[ROWS.length - 1].name;
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    expect(within(await table()).getByRole('button', { name: last })).toHaveFocus();
+  });
+
+  it('removes a file that is in force, and Undo brings it back', async () => {
+    const calls = await show({ remove_document: () => ({ click: 'urn:harvest:click/7' }), undo: () => ({ click: 'urn:harvest:click/8' }) });
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    const before = count(calls, 'documents');
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Remove' }));
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    expect(undo).toHaveFocus();
+    expect(sent(calls, 'remove_document')).toEqual([{ id: ROWS[0].id }]);
+    expect(count(calls, 'documents')).toBeGreaterThan(before);
+    await userEvent.click(undo);
+    expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/7' }]);
+    expect(await screen.findByText('Undone.')).toBeInTheDocument();
+  });
+
+  it('says why something was not removed', async () => {
+    await show({ remove_document: () => ({ code: 'disk_full' }) });
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Remove' }));
+    expect(await within(panel()).findByRole('alert')).toHaveTextContent(CODES.disk_full);
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Needs you', () => {
+  it('lists the files that need a step from him and the ones not taken, each with its reason', async () => {
+    await show({ intake_status: () => quiet({ not_taken: STATUS[1].not_taken }) });
+    await table();
+    for (const item of STATUS[1].not_taken) {
+      expect(within(needs()).getByText(item.name).closest('li')).toHaveTextContent(item.code === 'io' ? CODES.io : CODES[item.code]);
+    }
+    for (const row of ROWS.filter((r) => ['does_not_add_up', 'rule', 'locked', 'damaged_file', 'reader_stopped', 'document_missing'].includes(r.code))) {
+      expect(within(needs()).getByText(row.name)).toBeInTheDocument();
+    }
+    for (const fine of ['invented 0.pdf', 'invented 2.pdf', 'invented 4.pdf']) expect(within(needs()).queryByText(fine)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['disk_full' as const],
+    ['reader_stuck' as const],
+    ['settings_lost' as const],
+  ])('shows %s', async (pause) => {
+    await show({ documents: () => [], intake_status: () => quiet({ pause }) });
+    expect(await screen.findByText(CODES[pause])).toBeInTheDocument();
+  });
+
+  it('counts the missing documents, and calls the rest backed up only when it is', async () => {
+    const missing = { ...STATUS[0].backup, label: 'x', code: 'backup_good' as const, at: 1_900_000_000, missing: 2 };
+    await show({ intake_status: () => quiet({ backup: missing }) });
+    expect(await screen.findByText(/^2 stored documents are missing\..*Everything else is backed up\.$/)).toBeInTheDocument();
+  });
+});
+
+describe('the progress line', () => {
+  it.each([
+    ['adding', quiet({ found: 400, stored: 37, adding: true }), 'Adding 37 of 400. You can keep working.'],
+    ['reading', quiet({ found: 400, stored: 400, read: 37, to_read: 363 }), 'All files are stored. Reading 37 of 400.'],
+    ['a lost Drive folder', quiet({ watched: { label: 'a › b', state: 'folder_missing', waiting: 0 } }), CODES.folder_missing],
+    ['files Drive has not sent', quiet({ watched: { label: 'a › b', state: 'drive_waiting', waiting: 2 } }), 'Waiting for Google Drive to download 2 files.'],
+    ['a paused folder', quiet({ watched: { label: 'a › b', state: 'paused', waiting: 0 } }), CODES.paused],
+    ['a lost inbox', quiet({ inbox: { label: 'a › b', state: 'folder_missing', waiting: 0 } }), 'HARVEST cannot find your inbox folder. It keeps trying. You can choose the folder again in Settings.'],
+  ])('says %s', async (_, status, text) => {
+    await show({ documents: () => [], intake_status: () => status });
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(page()).not.toContain('Everything in your folders has been added.');
+  });
+
+  it('says everything is added only when it is', async () => {
+    await show({ documents: () => [ROWS[0]] });
+    expect(await screen.findByText('Everything in your folders has been added.')).toBeInTheDocument();
+  });
+
+  it('does not say so while a file was not taken', async () => {
+    await show({ documents: () => [ROWS[0]], intake_status: () => quiet({ not_taken: [{ name: 'x.zip', code: 'archive' }] }) });
+    await screen.findByText('x.zip');
+    expect(page()).not.toContain('Everything in your folders has been added.');
+  });
+
+  it('chooses files', async () => {
+    const calls = await show({ add_files: () => ({ code: 'nothing_chosen' }) });
+    await userEvent.click(screen.getByRole('button', { name: 'Choose files' }));
+    expect(count(calls, 'add_files')).toBe(1);
+  });
+
+  it('reads the list again when something has happened, and not otherwise', async () => {
+    let stored = 0;
+    const calls = await show({ intake_status: () => quiet({ stored }) });
+    await table();
+    await act(() => new Promise((r) => setTimeout(r, 2200)));
+    const settled = count(calls, 'documents');
+    await act(() => new Promise((r) => setTimeout(r, 1200)));
+    expect(count(calls, 'documents')).toBe(settled);
+    stored = 1;
+    await act(() => new Promise((r) => setTimeout(r, 1200)));
+    expect(count(calls, 'documents')).toBe(settled + 1);
+  });
+});

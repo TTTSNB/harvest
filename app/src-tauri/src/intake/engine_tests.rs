@@ -92,6 +92,7 @@ fn both_folders_are_taken_in_and_the_status_counts_the_batch() {
     work(&home, &intake);
     let status = intake.status();
     assert_eq!((status.found, status.stored, status.repeated, status.read, status.to_read), (4, 2, 1, 1, 0), "{status:?}");
+    assert!(!status.adding, "a file not taken is done with too: {status:?}");
     assert_eq!(status.not_taken, [engine::NotTaken { name: "run.pdf".into(), code: Code::Program }]);
     assert_eq!((status.inbox.state, status.watched.as_ref().map(|w| w.state), status.pause, status.now.clone()), (Code::Watching, Some(Code::Watching), None, None));
     assert_eq!(filed(&home), 1);
@@ -354,12 +355,14 @@ fn i10_a_full_disk_pauses_and_is_tried_again_each_minute() {
         intake.turn_inbox();
     }
     assert_eq!(intake.status().pause, Some(Code::DiskFull));
+    assert!(intake.status().adding, "a file of the batch is still to be taken in");
     FULL.store(false, Ordering::SeqCst);
     home.pass(30);
     assert!(!intake.turn_inbox(), "not yet");
     home.pass(30);
     work(&home, &intake);
     assert_eq!((intake.status().pause, states(&home).len()), (None, 1));
+    assert!(!intake.status().adding);
 }
 
 fn which_account(intake: &Intake) -> Vec<Question> { intake.questions().into_iter().filter(|q| q.code == Code::WhichAccount).collect() }

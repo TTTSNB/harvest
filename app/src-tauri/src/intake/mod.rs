@@ -43,6 +43,8 @@ pub enum Code {
     RecordsFault, DocumentsMissing,
     /// An answer that was not taken.
     WrongState,
+    /// Stored, but the Recycle Bin would not take the inbox copy.
+    BinRefused,
     /// What "add files" and "choose a folder" did.
     Started, NothingChosen,
 }

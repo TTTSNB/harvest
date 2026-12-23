@@ -51,6 +51,8 @@ pub struct Status {
     pub to_read: u32,
     pub read: u32,
     pub repeated: u32,
+    /// Files of this batch are still to be taken in.
+    pub adding: bool,
     pub now: Option<String>,
     pub not_taken: Vec<NotTaken>,
     pub questions: u32,
@@ -88,6 +90,8 @@ pub struct Counts {
     pub to_read: u32,
     pub read: u32,
     pub repeated: u32,
+    /// Files of the batch done with, taken in or not.
+    handled: u32,
     pub questions: u32,
     /// What is dropped and not taken, by name.
     dropped: BTreeMap<String, Code>,
@@ -185,12 +189,14 @@ impl Intake {
         let idle = self.busy.load(Ordering::SeqCst) <= 1 && locked(&self.watched).queue.is_empty();
         let mut counts = locked(&self.counts);
         if idle && counts.to_read == 0 {
-            (counts.found, counts.stored, counts.read, counts.repeated) = (0, 0, 0, 0);
+            (counts.found, counts.stored, counts.read, counts.repeated, counts.handled) = (0, 0, 0, 0, 0);
         }
         counts.found = counts.found.saturating_add(u32::try_from(files).unwrap_or(u32::MAX));
     }
     fn counted(&self, taken: Taken) {
         let mut counts = locked(&self.counts);
+        // One that stopped intake is still to be taken in.
+        if !matches!(taken, Taken::Halt(_)) { counts.handled = counts.handled.saturating_add(1); }
         match taken {
             Taken::Stored(_) => {
                 counts.stored += 1;
@@ -442,6 +448,7 @@ impl Intake {
             to_read: counts.to_read,
             read: counts.read,
             repeated: counts.repeated,
+            adding: counts.handled < counts.found,
             now: locked(&self.shared.in_hand).clone(),
             not_taken,
             questions: counts.questions,

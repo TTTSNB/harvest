@@ -1,0 +1,171 @@
+// Where his files come from and where the backup goes. A folder is chosen in the system's own
+// window, so the page never holds a path.
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { daysSince, moment } from '../format';
+import * as ipc from '../ipc';
+import type { BackupState, Code, Status, System, Which } from '../ipc';
+import { TEXT, codeText, say } from '../messages';
+import { useAsk } from '../poll';
+import { Heading } from '../shell/Frame';
+
+const T = TEXT.settings;
+
+type Props = { system: System; status: Status | null; refresh: () => void };
+
+export function Settings({ system, status, refresh }: Props) {
+  const [settings, ask, set] = useAsk(ipc.settings);
+  const [refused, setRefused] = useState<{ at: Which; code: Code } | null>(null);
+  useEffect(ask, [ask]);
+
+  /** Runs a change. What it gives is the new settings, or why there is none. */
+  const change = (at: Which, call: () => Promise<object>) => {
+    setRefused(null);
+    call().then(
+      (answer) => {
+        if ('empty_inbox' in answer) set(answer as ipc.Settings);
+        else {
+          if ('code' in answer && answer.code !== 'nothing_chosen') setRefused({ at, code: answer.code as Code });
+          ask();
+        }
+        refresh();
+      },
+      () => setRefused({ at, code: 'io' }),
+    );
+  };
+  const error = (at: Which) => (
+    <p className="error" role="alert">
+      {refused?.at === at && codeText(refused.code, system)}
+    </p>
+  );
+  const choose = (which: Which, label: string, primary = false) => (
+    <button type="button" className={primary ? 'button primary' : 'button'} onClick={() => change(which, () => ipc.choosePlace(which))}>
+      {label}
+    </button>
+  );
+
+  const backup = status?.backup;
+  const inbox = status?.inbox.state;
+  return (
+    <div className="screen">
+      <div>
+        <Heading>{TEXT.screens.settings}</Heading>
+        <p className="muted">{T.about}</p>
+      </div>
+      {settings?.code && (
+        <p className="notice flush" role="status">
+          {codeText(settings.code, system)}
+        </p>
+      )}
+      {settings && (
+        <div className="columns">
+          <div className="column">
+            <Panel title={T.backup} note={T.backupNote}>
+              <p className="state" role="status">
+                {backup && backupText(backup, system)}
+              </p>
+              <dl>
+                <Row name={T.place}>{settings.backup ?? T.notChosen}</Row>
+                <Row name={T.lastBackup}>{backup?.at ? moment(backup.at) : T.never}</Row>
+              </dl>
+              <p className="note">{say(T.advice, system)}</p>
+              {settings.backup && /\bMy Drive\b|Google Drive/.test(settings.backup) && <p className="note">{T.inDrive}</p>}
+              <div className="buttons">
+                <button type="button" className="button primary" disabled={!settings.backup} onClick={() => change('backup', ipc.backupNow)}>
+                  {T.now}
+                </button>
+                <button type="button" className="button" disabled={!settings.backup} onClick={() => change('backup', ipc.checkBackup)}>
+                  {T.check}
+                </button>
+                {choose('backup', settings.backup ? T.change : T.choosePlace, !settings.backup)}
+              </div>
+              {error('backup')}
+            </Panel>
+          </div>
+          <div className="column">
+            <Panel title={T.inbox} note={T.inboxNote}>
+              <div className="folder">
+                <span className="folder-name">{settings.inbox || T.notChosen}</span>
+                {choose('inbox', T.change)}
+              </div>
+              <p className="note">
+                {inbox === 'folder_missing' ? TEXT.documents.inboxLost : inbox && codeText(inbox, system, { n: status!.inbox.waiting })}
+              </p>
+              <label className="choice">
+                <input
+                  type="checkbox"
+                  checked={settings.empty_inbox}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    change('inbox', () => ipc.setEmptyInbox(on));
+                  }}
+                />
+                <span>{say(T.bin, system)}</span>
+              </label>
+              <p className="note">{T.binNote}</p>
+              {error('inbox')}
+            </Panel>
+            <Panel title={T.drive} note={T.driveNote}>
+              {settings.watched ? (
+                <>
+                  <div className="folder">
+                    <span className="folder-name">{settings.watched}</span>
+                    {choose('watched', T.change)}
+                  </div>
+                  {status?.watched && <p className="note">{codeText(status.watched.state, system, { n: status.watched.waiting })}</p>}
+                  <div className="buttons">
+                    <button type="button" className="button" onClick={() => change('watched', () => ipc.setPaused(!settings.paused))}>
+                      {settings.paused ? T.resume : T.pause}
+                    </button>
+                    <button type="button" className="button" onClick={() => change('watched', () => ipc.forgetPlace('watched'))}>
+                      {T.stop}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p>{T.noDrive}</p>
+                  <div className="buttons">{choose('watched', T.choose)}</div>
+                </>
+              )}
+              {error('watched')}
+            </Panel>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function backupText(b: BackupState, system: System): string {
+  // Said here of a check, not of a restore.
+  if (b.code === 'records_fault') return T.fault;
+  // A place is chosen already: there is just no backup yet.
+  if (b.code === 'backup_none' && b.label) return T.noneYet;
+  return codeText(b.code, system, {
+    when: b.at === null ? '' : moment(b.at),
+    days: b.at === null ? undefined : daysSince(b.at),
+    n: b.missing,
+  });
+}
+
+function Panel({ title, note, children }: { title: string; note: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section className="panel" aria-labelledby={id}>
+      <div className="panel-head">
+        <h2 id={id}>{title}</h2>
+        <span>{note}</span>
+      </div>
+      <div className="panel-body">{children}</div>
+    </section>
+  );
+}
+
+function Row({ name, children }: { name: string; children: string }) {
+  return (
+    <div>
+      <dt>{name}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
