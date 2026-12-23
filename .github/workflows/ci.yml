@@ -11,18 +11,28 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - run: python3 tools/test_privacy_guard.py
+      - run: python3 tools/test_fetch_pdfium.py
       - run: python3 tools/privacy_guard.py --history
   core:
-    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest] } }
+    strategy:
+      fail-fast: false
+      matrix: { include: [{ os: windows-latest, python: python }, { os: macos-latest, python: python3 }] }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - run: rustup toolchain install stable --profile minimal --component clippy --component llvm-tools-preview && rustup default stable
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
+            ~/.cargo/bin/cargo-llvm-cov*
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
             target
-          key: ${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+            vendor/pdfium
+          key: ${{ matrix.os }}-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'crates/core/pdfium.lock') }}
+      - run: ${{ matrix.python }} tools/fetch_pdfium.py
+      - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - run: cargo clippy --locked -p harvest-core --all-targets -- -D warnings
+      - run: cargo test --locked -p harvest-core
+      - run: cargo llvm-cov --locked -p harvest-core --ignore-filename-regex 'core.src.(graph|journal|money)\.rs' --fail-under-lines 95 --fail-under-file-lines 95
