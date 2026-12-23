@@ -80,6 +80,17 @@ impl View<'_> {
         out.dedup();
         Ok(out)
     }
+    /// Every subject that says anything with this predicate, sorted.
+    pub fn saying(&self, p: &str) -> Read<Vec<NamedNode>> {
+        let found = self.0.find(None, Some(NamedNodeRef::new_unchecked(p)), None)?;
+        let mut out: Vec<NamedNode> = found.into_iter().filter_map(|q| match q.subject {
+            NamedOrBlankNode::NamedNode(n) => Some(n),
+            NamedOrBlankNode::BlankNode(_) => None,
+        }).collect();
+        out.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+        out.dedup();
+        Ok(out)
+    }
     pub fn pointing(&self, p: &str, o: &NamedNode) -> Read<Vec<NamedNode>> {
         self.subjects(p, o.as_ref().into())
     }

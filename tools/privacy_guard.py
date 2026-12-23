@@ -25,6 +25,7 @@ SELF = "tools/privacy_guard.py"
 # the private list only while the bytes are exactly the published ones; every other check still runs.
 PUBLISHED = {"2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda": "BIP-39 English word list"}
 git = lambda *a: subprocess.run(["git", *a], capture_output=True, check=True).stdout
+PLAIN = {}
 
 
 def words():
@@ -35,7 +36,14 @@ def words():
         line = line.strip()
         if line and not line.startswith("#"):
             out.append(re.compile(rb"(?i)(?<![a-z0-9])" + re.escape(line.encode()) + rb"(?![a-z0-9])"))
+            PLAIN[out[-1]] = line.encode().lower()
     return out
+
+
+def may_hold(pattern, low):
+    """False only if the word itself is nowhere in these bytes, given in small letters. Looking for
+    the plain word is many times faster than the pattern, and nearly every file holds none."""
+    return pattern not in PLAIN or PLAIN[pattern] in low
 
 
 def layers(name, data, depth=0):
@@ -72,20 +80,31 @@ def check(path, data, deny):
         for label, p in PATTERNS.items():
             if path != SELF and re.search(p, text):
                 found.append((name, label))
+        low = text.lower() + b"\n" + name.encode().lower()
         for n, p in enumerate(deny, 1):
-            if p.search(text) or p.search(name.encode()):
+            if may_hold(p, low) and (p.search(text) or p.search(name.encode())):
                 found.append((name, f"private word, list line {n}"))
     return found
 
 
 def targets(mode):
     if mode == "--history":
-        seen = set()
+        paths = {}
         for line in git("rev-list", "--objects", "--all").decode().splitlines():
             sha, _, path = line.partition(" ")
-            if path and sha not in seen and git("cat-file", "-t", sha).strip() == b"blob":
-                seen.add(sha)
-                yield path, git("cat-file", "blob", sha)
+            if path:
+                paths.setdefault(sha, path)
+        # One git for all of them, not two for each.
+        asked = "".join(f"{sha}\n" for sha in paths).encode()
+        out = subprocess.run(["git", "cat-file", "--batch"], input=asked, capture_output=True, check=True).stdout
+        at = 0
+        for sha, path in paths.items():
+            end = out.index(b"\n", at)
+            got, kind, size = out[at:end].decode().split(" ")
+            assert got == sha
+            at = end + 1 + int(size) + 1
+            if kind == "blob":
+                yield path, out[end + 1:at - 1]
         for sha in git("rev-list", "--all").decode().split():
             yield f"commit {sha[:10]}", git("show", "-s", "--format=%an %ae %cn %ce%n%B", sha)
     else:
