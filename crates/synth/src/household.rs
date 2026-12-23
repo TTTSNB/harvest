@@ -37,6 +37,7 @@ pub enum Type {
     Payment,
     Credit,
     Transfer,
+    PaymentOrCredit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +79,10 @@ pub enum Meaning {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
     pub meaning: Meaning,
+    /// Who was paid, and from which account the money came: with the year and the amount, what
+    /// tells one payment from another in his totals.
+    pub payee: &'static str,
+    pub from: usize,
     /// The whole amount, as the side that paid shows it.
     pub cents: i64,
 }
@@ -99,14 +104,43 @@ pub struct Household {
     pub events: Vec<Event>,
 }
 
+/// Each payment paid partly from the app's balance, as (app row, bank row).
 impl Household {
-    /// The same household with one paper never added.
-    pub fn without(&self, paper: usize) -> Household {
+    pub fn split_payments(&self) -> Vec<(usize, usize)> {
+        let part = |event: usize| {
+            let rows = self.rows.iter().enumerate().filter(move |(_, r)| r.event == event);
+            let bank = rows.clone().find(|(_, r)| r.account == CHECKING && r.speaks.is_none())?;
+            let app = rows.clone().filter(|(_, r)| r.speaks == Some(Speaks::Behind));
+            let paid: i64 = app.clone().map(|(_, r)| r.cents).sum();
+            // The payment's own row, not its fee's.
+            let (n, _) = app.max_by_key(|(_, r)| r.cents)?;
+            (0 < bank.1.cents && bank.1.cents < paid).then_some((n, bank.0))
+        };
+        (0..self.events.len()).filter_map(part).collect()
+    }
+
+    /// The checking account downloaded as lists instead of statements: each covers its first to its
+    /// last row.
+    pub fn as_lists(&self) -> Household {
         let mut out = self.clone();
-        out.rows.retain(|r| r.paper != paper);
-        out.papers.remove(paper);
+        for (i, p) in out.papers.iter_mut().enumerate() {
+            let on = out.rows.iter().filter(|r| r.paper == i).map(|r| r.day);
+            if let (CHECKING, Some(first), Some(last)) = (p.account, on.clone().min(), on.max()) {
+                (p.export, p.opening, p.first, p.last) = (true, None, first, last);
+            }
+        }
+        out
+    }
+
+    /// The same household with the period of one paper never added, however often it was
+    /// downloaded.
+    pub fn without(&self, paper: usize) -> Household {
+        let gone = self.papers[paper].clone();
+        let mut out = self.clone();
+        out.rows.retain(|r| self.papers[r.paper] != gone);
+        out.papers.retain(|p| *p != gone);
         for r in &mut out.rows {
-            r.paper -= usize::from(r.paper > paper);
+            r.paper -= self.papers[..r.paper].iter().filter(|p| **p == gone).count();
         }
         out
     }
@@ -131,8 +165,8 @@ impl Make {
             100 + self.rng.below(30_000) as i64
         }
     }
-    fn event(&mut self, meaning: Meaning, cents: i64) -> usize {
-        self.events.push(Event { meaning, cents });
+    fn event(&mut self, meaning: Meaning, payee: &'static str, from: usize, cents: i64) -> usize {
+        self.events.push(Event { meaning, payee, from, cents });
         self.events.len() - 1
     }
     fn row(&mut self, account: usize, day: i64, cents: i64, kind: Type, text: &str, event: usize) -> &mut Row {
@@ -220,23 +254,30 @@ pub fn household(seed: u64, year: i32, months: u32, scale: u32) -> Household {
             .position(|p| p.account == r.account && (p.first..=p.last).contains(&r.day))
             .expect("every row lies on a paper");
     }
+    // Card A's first statement, downloaded twice.
+    let again = papers.iter().find(|p| p.account == CARD_A).cloned().expect("card A has statements");
+    papers.push(again);
     Household { papers, rows: m.rows, events: m.events }
 }
+
+const SHOPS: [&str; 4] = ["SHOP ALDER", "SHOP BIRCH", "SHOP CEDAR", "SHOP MAPLE"];
+const PEOPLE: [&str; 4] = ["ANN ASH", "BO BEECH", "CY CLOVER", "DEE DUNE"];
+const HELPERS: [&str; 2] = ["ED ELM", "FAY FERN"];
 
 fn one_month(m: &mut Make, start: i64, span: u64) {
     // Bought on a card or from checking.
     for _ in 0..6 + m.rng.below(6) {
         let (day, cents) = (start + m.rng.below(span) as i64, m.amount());
-        let e = m.event(Meaning::Real, cents);
         let account = [CHECKING, CARD_A, CARD_A, CARD_B][m.rng.below(4) as usize];
+        let shop = SHOPS[m.rng.below(4) as usize];
+        let e = m.event(Meaning::Real, shop, account, cents);
         let kind = if account == CHECKING { Type::Paid } else { Type::Purchase };
         let second = account == CARD_A && m.rng.below(4) == 0;
-        let shop = format!("SHOP {}", ["ALDER", "BIRCH", "CEDAR", "MAPLE"][m.rng.below(4) as usize]);
-        m.row(account, day, cents, kind, &shop, e).card = second.then_some(SECOND_CARD);
+        m.row(account, day, cents, kind, shop, e).card = second.then_some(SECOND_CARD);
         if account != CHECKING && m.rng.below(8) == 0 {
-            let e = m.event(Meaning::Real, -cents);
+            let e = m.event(Meaning::Real, shop, account, -cents);
             let back = m.later(day);
-            m.row(account, back, -cents, Type::Credit, &shop, e);
+            m.row(account, back, -cents, Type::Credit, shop, e);
         }
     }
     // Paid in the app: from its balance, or straight from a bank, a debit card or a card.
@@ -246,14 +287,16 @@ fn one_month(m: &mut Make, start: i64, span: u64) {
         let back = from == 3 && m.rng.below(5) == 0;
         let fee = if from > 0 && !back && m.rng.below(6) == 0 { 175 } else { 0 };
         let cents = if back { -cents } else { cents };
-        let e = m.event(Meaning::Real, cents + fee);
+        let person = PEOPLE[m.rng.below(4) as usize];
+        let account = [APP, CHECKING, CHECKING, CARD_A][from as usize];
+        let e = m.event(Meaning::Real, person, account, cents + fee);
         let reference = format!("R{start}-{n}-{e}");
         let through = [None, Some(BANK_WORD), Some(DEBIT_WORD), Some(CARD_WORD)][from as usize];
         for part in [cents, fee] {
             if part == 0 {
                 continue;
             }
-            let r = m.row(APP, day, part, if part < 0 { Type::Received } else { Type::Paid }, "A PERSON", e);
+            let r = m.row(APP, day, part, if part < 0 { Type::Received } else { Type::Paid }, person, e);
             r.through = through.map(str::to_owned);
             r.speaks = through.map(|_| Speaks::Behind);
             r.reference = Some(reference.clone());
@@ -265,7 +308,17 @@ fn one_month(m: &mut Make, start: i64, span: u64) {
                 (CHECKING, Type::Paid)
             };
             let on = m.later(day);
-            m.row(account, on, cents + fee, kind, "PAYAPP PURCHASE", e);
+            // Sometimes the app pays part from its balance, and the bank shows the rest.
+            let balance = if account == CHECKING && cents > 200 && m.rng.below(8) == 0 { cents / 2 } else { 0 };
+            m.row(account, on, cents + fee - balance, kind, "PAYAPP PURCHASE", e);
+            // Sometimes something else of that amount is bought from the same account about then.
+            if !back && m.rng.below(5) == 0 {
+                let other = (day + m.rng.below(15) as i64 - 3).max(start);
+                let shop = SHOPS[m.rng.below(4) as usize];
+                let e = m.event(Meaning::Real, shop, account, cents + fee - balance);
+                let kind = if account == CHECKING { Type::Paid } else { Type::Purchase };
+                m.row(account, other, cents + fee - balance, kind, shop, e);
+            }
         }
     }
     // Into the app and out of it.
@@ -274,7 +327,7 @@ fn one_month(m: &mut Make, start: i64, span: u64) {
         let out = m.rng.below(2) == 0;
         let fee = (out && m.rng.below(2) == 0).then_some(175);
         let cents = if out { cents + 175 } else { -cents };
-        let e = m.event(Meaning::Moved, cents);
+        let e = m.event(Meaning::Moved, "", APP, cents);
         let r = m.row(APP, day, cents, Type::Transfer, "Moved", e);
         r.speaks = Some(Speaks::Load);
         r.fee = fee;
@@ -286,16 +339,23 @@ fn one_month(m: &mut Make, start: i64, span: u64) {
     for card in [CARD_A, CARD_B] {
         let day = start + m.rng.below(span.min(12)) as i64;
         let cents = if m.rng.below(2) == 0 { 50_000 } else { m.amount() };
-        let e = m.event(Meaning::Moved, -cents);
+        let e = m.event(Meaning::Moved, "", CHECKING, -cents);
         m.row(card, day, -cents, Type::Payment, "PAYMENT RECEIVED", e).speaks = Some(Speaks::Card);
         let on = m.later(day);
         m.row(CHECKING, on, cents, Type::Paid, CARD_TEXT, e);
+        // Sometimes a refund of the same amount, on a list that does not say which it is.
+        if m.rng.below(6) == 0 {
+            let e = m.event(Meaning::Real, "A RETURN", card, -cents);
+            let back = (day + m.rng.below(9) as i64 - 3).max(start);
+            m.row(card, back, -cents, Type::PaymentOrCredit, "RETURNED GOODS", e).speaks = Some(Speaks::Card);
+        }
     }
     // The pay list: every row is paid from checking.
     for n in 0..1 + m.rng.below(2) {
         let (day, cents) = (start + m.rng.below(span) as i64, m.amount());
-        let e = m.event(Meaning::Real, cents);
-        let r = m.row(PAY_LIST, day, cents, Type::Paid, "A HELPER", e);
+        let helper = HELPERS[m.rng.below(2) as usize];
+        let e = m.event(Meaning::Real, helper, CHECKING, cents);
+        let r = m.row(PAY_LIST, day, cents, Type::Paid, helper, e);
         r.speaks = Some(Speaks::Behind);
         r.reference = Some(format!("P{start}-{n}-{e}"));
         let on = m.later(day);
@@ -303,13 +363,13 @@ fn one_month(m: &mut Make, start: i64, span: u64) {
     }
     // To savings; a loan payment; rent that comes in.
     let (day, cents) = (start + m.rng.below(span) as i64, m.amount());
-    let e = m.event(Meaning::Own, cents);
+    let e = m.event(Meaning::Own, "", CHECKING, cents);
     m.row(CHECKING, day, cents, Type::Paid, "TRANSFER TO SAVINGS", e);
     let on = m.later(day);
     m.row(SAVINGS, on, -cents, Type::Received, "TRANSFER IN", e);
-    let e = m.event(Meaning::Real, 40_000);
+    let e = m.event(Meaning::Real, LOAN_TEXT, CHECKING, 40_000);
     m.row(CHECKING, start + 3, 40_000, Type::Paid, LOAN_TEXT, e);
-    let e = m.event(Meaning::Real, -120_000);
+    let e = m.event(Meaning::Real, "RENT", CHECKING, -120_000);
     m.row(CHECKING, start + 1, -120_000, Type::Received, "RENT", e);
 }
 
@@ -330,6 +390,7 @@ mod tests {
                 assert!(!rows.is_empty());
                 // The side that names the payment sums to it, and so does the other side.
                 let spoken: i64 = rows.iter().filter(|r| r.speaks.is_some()).map(|r| r.cents).sum();
+                // A part from the balance leaves the bank row smaller; the app's side still sums.
                 if spoken != 0 {
                     assert_eq!(spoken, e.cents);
                 }
@@ -350,8 +411,9 @@ mod tests {
         let h = household(7, 2025, 3, 1);
         for i in 0..h.papers.len() {
             let less = h.without(i);
-            assert_eq!(less.papers.len(), h.papers.len() - 1);
-            assert_eq!(less.rows.len(), h.rows.iter().filter(|r| r.paper != i).count());
+            let gone = h.papers.iter().filter(|p| **p == h.papers[i]).count();
+            assert_eq!(less.papers.len(), h.papers.len() - gone);
+            assert_eq!(less.rows.len(), h.rows.iter().filter(|r| h.papers[r.paper] != h.papers[i]).count());
             assert!(less.rows.iter().all(|r| less.papers[r.paper].account == r.account));
         }
     }

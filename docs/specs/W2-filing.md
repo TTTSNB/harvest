@@ -60,7 +60,7 @@ All additive. If no records exist when Part B merges, the terms join model versi
 - `h:offered` and not another `h:by`: in `W0-model` any other `h:by` ranks below his older answers, so an accepted suggestion could lose to an earlier "send back".
 - **Graphs.** `SameMoney`, `NotSame` and a `PaidFrom` about a charge sit with that charge, like a `Filing`. The others are in `g/shared`: a rule is not a fact of the one charge it points to. So `place::anchor` gets these classes, `Work::group` leaves out answers that belong in `g/shared`, and `reach` in `answer.rs` accepts an undo of an answer about nothing.
 - **Shapes.** One for each class, in the form of `FilingForm` and `Pairing`: the properties, counts, words and target classes of the table; days as `xsd:date`, `h:from` not after `h:to`; texts not blank; an account not in both `h:to` and `h:notFrom`; two different charges in `SameMoney` and `NotSame`. `h:by` gains `"history"`, only on `Learned` and its undo.
-- **Which answer is in force.** Live ones only. Of several of one class about the same thing (an account and day, an account with a card, an account with a word, a merchant), the highest number wins. `SameMoney` and `NotSame` about one pair, in either direction, are one thing.
+- **Which answer is in force.** Live ones only. Of several of one class about the same thing (an account and day, an account with a card, an account with a word, a merchant), the highest number wins; of `PaidFrom`, a later one replaces the earlier only for the accounts it names (`h:to` and `h:notFrom`). `SameMoney` and `NotSame` about one pair, in either direction, are one thing.
 
 **Set-up in one step.** HARVEST lists the accounts it has found. For each he picks one of four; one click stores all, for all days:
 
@@ -76,12 +76,13 @@ All additive. If no records exist when Part B merges, the terms join model versi
 - **An account without papers** can be made by naming it ("Card, blue", "Loan"), for "always a payment to". When its first paper comes, `W0-model` asks which account it is.
 
 ## 4. Merchants
-`merchant::key(text) -> Option<Key>` knows no shop, bank or service.
-1. Capitals. A date is removed: `12/23` or `12/23/26` anywhere, `12-23` with two digits on each side. Apostrophes are removed. The rest is cut at everything that is not a letter, a digit, `&` or `*`.
+`merchant::key(text) -> Option<Key>` knows no shop or bank. It knows a few words that only say how money moved.
+1. Capitals without accents, so that composed and decomposed letters are one. A date is removed: `12/23` or `12/23/26` anywhere, `12-23` with two digits on each side. Apostrophes are removed. The rest is cut at everything that is not a letter, a digit, `&` or `*`.
+Leading `ACH DEBIT`, `ACH CREDIT`, `ACH PAYMENT`, `ACH`, `CHECKCARD`, `DEBIT CARD PURCHASE`, `PAYPAL`, `POS DEBIT`, `POS PURCHASE`, `PURCHASE AUTHORIZED ON`, `VENMO` and `ZELLE` (also `TO`, `FROM`, `PAYMENT TO`, `PAYMENT FROM`) name nobody: the key is what follows them, past any codes, and there is none if nothing does.
 2. After the first word without a digit, words that hold a digit are dropped: store numbers, telephone numbers, order codes. One exception: a number of one or two digits directly after the first word stays (`MOTEL 6`).
 3. `*` stays as a word. So `QX *CORNER CAFE` and `CORNER CAFE` are two merchants until he joins them: the word before a star may be a card processor or the shop itself. A star at the end is dropped.
-4. A United States state code at the end is dropped if at least two words remain.
-5. No word without a digit: no key.
+4. A United States state code at the end is dropped if at least two words remain, `&` and `*` not counted (`SMITH & CO` keeps both).
+5. No word without a digit: no key. Without a key no rule and no group applies to the charge.
 
 | Text | Key |
 |---|---|
@@ -93,8 +94,8 @@ All additive. If no records exist when Part B merges, the terms join model versi
 
 - **The texts of a charge** are the first description value of *every* line it has, or had when a paper last showed it. A list and a statement may print one shop in two ways. The keys on one charge are one merchant if they begin with the same word; else the first line's key counts, because two equal charges of one day can be paired crosswise and must not join two shops. A charge without a source has no `Row`; `Books` reads its last lines, which stay in the records, so a rule that points to it still holds.
 - **Merchant** = keys that are one by the line above or by a live `Join`. Too narrow is the safe side, so the town stays.
-- **"Same shop?"** is offered when two keys begin with the same two words, or with the same first word of six letters or more. First, leading words that begin 10 or more different keys of one account are left out on both, so that `PURCHASE AUTHORIZED ON` joins nothing. HARVEST never joins by itself.
-- **Checks.** A text whose key is `CHECK`, `CHECK PAID` or `CHECK NO`, with or without a number, has no merchant: each check stands alone, no rule covers it, and filing it as business needs a payee.
+- **"Same shop?"** is offered when two keys begin with the same two words, or with the same first word of six letters or more. First, leading words that begin 10 or more different keys of one account are left out on both, so that a bank's own opening words join nothing. HARVEST never joins by itself.
+- **Checks.** A text whose key is `CHECK`, `CHECK PAID` or `CHECK NO`, with or without a number or a state after it, has no merchant: each check stands alone, no rule covers it, and filing it as business needs a payee.
 
 ## 5. Money between accounts
 `links::settle` is pure; its result depends only on the *set* of charges and answers, never on their order.
@@ -109,7 +110,7 @@ All additive. If no records exist when Part B merges, the terms join model versi
 
 **The source of a `Behind` row** is the account, or accounts, it was paid from. The first that applies:
 1. a live `PaidFrom` about the charge; 2. one about its account with the same `through` (for `pay-list`: without one);
-3. digits at the end of `through` that are the ending of exactly one account, or of a card printed on charges of exactly one account. An app often prints the number of a debit card, which no statement shows; then nothing fits.
+3. digits at the end of `through` that are the ending of exactly one account, or of a card printed on charges of exactly one account. An ending is 4 to 6 digits, here and in a bank's text; a shorter one that a paper prints names nothing. An app often prints the number of a debit card, which no statement shows; then nothing fits.
 4. Otherwise the source is *not known*: every row with this word is held, and he is asked **once**: "*App* paid with an account ending 5678. Which of yours is it?", with "None of these". That writes all accounts shown into `h:notFrom`; the rows then count, and an item says "an account ending 5678 is not here". The question comes again only when an account that is in neither list has a candidate for one of these rows; every row with the word is then held again for this question.
 
 **A route** says which accounts a silent merchant pays: `Always`, `"transfer"`. It exists only by his word.
@@ -121,13 +122,13 @@ All additive. If no records exist when Part B merges, the terms join model versi
 - for `Behind`, the silent charge is on an account of the known source, or on any account not in `h:notFrom`;
 - no live `NotSame` between them.
 
-It has **evidence** if it is at most 5 days apart and an account is named: for `Behind`, the source is known; for `Load` and `Card`, the silent merchant has a route to the speaker's account, or its text has a word whose digits, without leading `X`, are the ending (4 to 6 digits) of that account and of no other.
+It has **evidence** if it is at most 5 days apart and an account is named: for `Behind`, the source is known; for `Load` and `Card`, the silent merchant has a route to the speaker's account, or its text has a word whose digits, without leading `X`, are the ending of that account and of no other.
 
 **Settling**
-1. A live `SameMoney` is a pair, if both charges have a source and fitting amounts. Both leave the search. A charge named in two of them gets neither.
-2. A candidate without evidence is dropped if both its charges have one with evidence, or if one has and no route or ending names the account for it. So a bank row 6 to 15 days late, beside an equal purchase within 5 days, keeps all of them in one open cluster; dropping it would count that payment twice. The cost: in 500 invented households, after all answers, 7,509 of 47,459 rows are held instead of 5,497.
-3. Charges connected by the remaining candidates form a *cluster*. It is **settled** if every candidate has evidence, it has one relation, one account on each side and equally many charges on each side, and the pairs taken in order of day (then IRI) are all candidates (a `NotSame` can break one) and within 5 days. For `Behind`, the silent account must also be covered from 5 days before to 15 days after each payment's day, the span in which its own row may still come, or an equal purchase would stand in for a row on a paper not added yet; some pairs at the ends of the papers are asked about until the next paper comes. If any full pairing exists, this one is one, and all give the same totals.
-4. Every other cluster is **open**: all its charges are held, also those he has filed, and he is asked.
+1. A live `SameMoney` is a pair, and both leave the search. Both charges must have a source and be able to be candidates (not held by the model, no `Hold`, no `Pending` he has not filed, two accounts), and the amounts must fit; he may join what days and routes would not. For `Behind`, a bank or card row that is *smaller*, of the same sign and on a possible source, also fits: "Part of it was paid from the app's own balance" (a fee taken from the balance, too). The app row counts in full and the smaller row is its twin. An answer that names a charge that is gone is no answer; a charge named in two answers gets neither.
+2. A candidate without evidence is dropped if both its charges have one with evidence, or if one has and no route or ending names the account for it. A candidate dropped for the first reason comes back if, after step 3, one of its two charges is in a settled pair and the other is not: the other may be what the paired one truly goes with. So a bank row 6 to 15 days late, beside an equal purchase within 5 days, keeps all of them in one open cluster; dropping it would count that payment twice. The cost: in 500 invented households, after all answers, 7,509 of 47,459 rows are held instead of 5,497.
+3. Charges connected by the remaining candidates form a *cluster*. It is **settled** if every candidate has evidence, it has one relation, one account on each side and equally many charges on each side, and the pairs taken in order of day (then IRI) are all candidates (a `NotSame` can break one) and within 5 days. For `Behind`, the silent account must also be covered from 5 days before to 15 days after each payment's day, the span in which its own row may still come, or an equal purchase would stand in for a row on a paper not added yet; some pairs at the ends of the papers are asked about until the next paper comes. A `PaymentOrCredit` speaker may be a refund: it is settled only if its card shows no `Payment` row of that amount within 15 days of the bank row, and the card is covered from 15 days before to 15 days after it. If any full pairing exists, this one is one, and all give the same totals.
+4. Every other cluster is **open**: all its charges are held, also those he has filed, and he is asked. Each is shown the other side of its cluster.
 
 **What a pair means**
 - `Load`, `Card`: both *moved*. A fee inside the transfer is a piece of its own, not filed, under the merchant "Fees of *account*".
@@ -152,7 +153,7 @@ This replaces the table and points 1 to 4 of `W1-exports` section 7: nothing is 
 |---|---|
 | Speaker of `Load`, or of kind `Payment` | moved, with an item for the other account if section 8 shows no gap |
 | `PaymentOrCredit` | not filed: it may be a refund |
-| Speaker of `Behind`, source known, all its accounts covered | held, also if he has filed it: "The paper of *Checking* does not show this payment." Answers: "It is this row" (equal amounts of any day: `SameMoney`), "It was paid another way" (`PaidFrom` about the charge, `h:notFrom`), "Later" |
+| Speaker of `Behind`, source known, all its accounts covered | held, also if he has filed it: "The paper of *Checking* does not show this payment." Answers: "It is this row" (equal amounts of any day: `SameMoney`), "Part of it was paid from the app's own balance" (the same, with a smaller row), "It was paid another way" (`PaidFrom` about the charge, `h:notFrom`), "Later" |
 | Speaker of `Behind`, source known, not covered | counts. When the paper comes, it pairs or is held |
 | Silent, with a route, all its accounts covered | held: "This went to *Card 4417* or *Card 8820*, but neither paper shows it" |
 | Silent, with a route to an account without any paper, or on a day of a live `NoStatement` | not filed: "No paper will show this. What was it?" Answers: "It only moved", "Split it", "Later" |
@@ -162,6 +163,9 @@ This replaces the table and points 1 to 4 of `W1-exports` section 7: nothing is 
 1. The charges in force are the same in every order of papers (T8 of `W0-model`, E11 of `W1-exports`), and `settle` depends only on them and his answers.
 2. *Twice* needs both rows of one payment counted. Within 15 days and with equal amounts they are candidates: settled, and one counts at most, or open, and none does. Else a `Behind` row is held, because its source is unknown or its account is covered and shows nothing. A `Load` or `Card` speaker never counts at all.
 3. *Lost* needs a real cost in `Moved` or `Twin`: that takes the paper's own word, his word, or an equal amount within 5 days on an account that a paper or he named. Held and waiting are shown with their amounts.
+4. One case needs his word: a payment paid partly from the app's balance. Its rows differ in amount, so until he says "Part of it was paid from the app's own balance" the app row is held, or, where the papers do not cover the day, counts beside the bank's part.
+
+`settle` does not know whose an account is: Part C takes another company's accounts out before it, holds the pairs of `PayOrMoved`, and holds a `Behind` row that has no day.
 
 Tried 2026-12-23 with a draft: 320 invented households, a debit card number no statement shows, bank rows up to 8 days late, many equal round amounts, and each paper left out in turn. When every row that was not held was filed as a cost, no payment counted twice and no real cost was hidden. After one source and two route answers, 72 of 6,711 rows were held; before them, 3,843 of 6,670. The draft gave routes and sources by hand, as his answers would.
 
@@ -246,7 +250,7 @@ A rule that is right 94 times in 100 passes more often than not from 200 rows, a
 | Export | its first to its last row; between two of one account also the days between, if the last balance of one is the first balance before the rows of the next |
 | Yearly report | nothing: it does not show whether statements are missing (`W0-model`) |
 
-Up to 10 uncovered days beside an export count as covered, with the note "The list ends on 20 December". For more he can say "Nothing more happened in these days" (`NoStatement`). Such days are not expected, and not covered either: they never hold a charge for "does not show it".
+Up to 10 uncovered days beside an export, before its first row or after its last, count as covered in the calendar, with the note "The list ends on 20 December". These days are only assumed, as are the 28 days of a statement with no opening day and none before it: they never count as covered for matching. For more he can say "Nothing more happened in these days" (`NoStatement`). Such days are not expected, and not covered either: they never hold a charge for "does not show it".
 
 **Expected days** begin with the first covered day. If the first statement begins with a balance that is not zero, the account is older: then with 1 January of the first year for which he has any paper. They end
 - for an account whose newest paper is a statement: on the last closing day that can be out: the newest closing day plus whole months, at least 10 days ago. So nothing is missing before it can have been printed;
@@ -254,7 +258,7 @@ Up to 10 uncovered days beside an export count as covered, with the note "The li
 
 A month is *covered*, *in part* or a *gap* by its expected days, *not expected* without any, and *later* while they can still come: it has none yet, lies after the last one and ended less than 10 days ago or not at all. An account that he only named is *not expected* after its last payment.
 
-**Items**, one line each, never one per payment: a run of gap days ("*Card 4417*: August is missing. 2 payments went to it."); two neighbouring balanced statements whose balances do not chain; an account that papers name but nobody knows; "*Card 4417* was paid 12 times from an account you have not added". He adds the paper, or says "There is no paper for these days" or "This account is closed". A payment on a route that falls into such days brings the item back.
+**Items**, one line each, never one per payment: a run of gap days ("*Card 4417*: August is missing. 2 payments went to it."); two neighbouring balanced statements whose balances do not chain (the later opens on the closing day of the earlier or the day after; one period twice, or a year beside its months, is no break); an account that papers name but nobody knows; "*Card 4417* was paid 12 times from an account you have not added". He adds the paper, or says "There is no paper for these days" or "This account is closed". A payment on a route that falls into such days brings the item back.
 
 **A year is complete** in two steps, shown apart.
 - *All papers are here* ("of the accounts HARVEST knows"): the year is over; no gap and no break in an account used for the business or both; no account without an answer; no document waiting for him. Gaps of other accounts are listed under "Not needed for the business". A refused paper does not say its year, so it counts against each open year until it is read or left out.
@@ -301,8 +305,8 @@ pub struct Charge { pub id: TransactionId, pub account: AccountId, pub day: Opti
     pub held: bool, pub reference: Option<String> }   // held: by the model; reference: joins a payment and its fee row; digits: words of its texts that may be an ending
 pub enum Relation { Load, Card, Behind }
 pub struct Said { pub endings: Vec<(String, AccountId)>, pub paid_from: Vec<PaidFrom>, pub routes: HashMap<u32, Vec<AccountId>>, pub same: Vec<[TransactionId; 2]>, pub not_same: Vec<[TransactionId; 2]> }  // live only; endings: of accounts and of cards on charges
-pub struct PaidFrom { pub about: Result<AccountId, TransactionId>, pub through: Option<String>, pub to: Vec<AccountId>, pub not_from: Vec<AccountId> }
-pub enum Link { Pair { with: TransactionId, relation: Relation, speaker: bool }, Open(Vec<TransactionId>), NoSource, Alone(Alone) }
+pub struct PaidFrom { pub number: u32, pub about: Result<AccountId, TransactionId>, pub through: Option<String>, pub to: Vec<AccountId>, pub not_from: Vec<AccountId> }
+pub enum Link { Pair { with: TransactionId, relation: Relation, speaker: bool }, Open(Arc<[TransactionId]>), NoSource, Alone(Alone) }   // Open: the other side of the cluster, one list shared
 pub enum Alone { Moved, NotShown(Vec<AccountId>), Waiting(Vec<AccountId>), NoPaper(Vec<AccountId>) }
 pub fn settle(charges: &[Charge], said: &Said, cover: &Cover) -> HashMap<TransactionId, Link>;   // absent: an ordinary charge
 

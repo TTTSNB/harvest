@@ -48,6 +48,9 @@ pub enum Missing {
 struct Days {
     papers: bool,
     covered: BTreeSet<i64>,
+    /// Those of them that a paper shows or a chain proves: what matching may rest on. The rest
+    /// are assumed, for the calendar alone.
+    shown: BTreeSet<i64>,
     /// First and last expected day.
     span: Option<(i64, i64)>,
     excused: Vec<(i64, i64)>,
@@ -95,22 +98,27 @@ fn months_after(date: Date, months: i32) -> Option<Date> {
 fn days_of(of: &[&PaperDays], first_year: i32, due: i64, days: &mut Days) {
     let mut statements: Vec<&PaperDays> = of.iter().copied().filter(|p| !p.export).collect();
     let mut lists: Vec<&PaperDays> = of.iter().copied().filter(|p| p.export).collect();
-    statements.sort_by_key(|p| p.last);
+    // Of two that close on one day, the one that opens later comes first.
+    statements.sort_by_key(|p| (p.last, std::cmp::Reverse(p.opening)));
     lists.sort_by_key(|p| (p.first, p.last));
     days.papers = true;
     let mut before: Option<&PaperDays> = None;
     for &p in &statements {
         let close = p.last.number();
-        let start = p.opening.map_or_else(
-            || {
-                let near = statements.iter().map(|q| q.last.number()).filter(|&q| (20..=40).contains(&(close - q))).max();
-                near.map_or(close - 28, |q| q + 1)
-            },
-            Date::number,
-        );
+        let near = || statements.iter().map(|q| q.last.number()).filter(|&q| (20..=40).contains(&(close - q))).max();
+        let known = p.opening.map(Date::number).or_else(|| near().map(|q| q + 1));
+        let start = known.unwrap_or(close - 28);
         days.covered.extend(start..=close);
+        // With no opening day and no statement before it, only its own rows are sure.
+        days.shown.extend(known.unwrap_or(p.first.number())..=close);
+        // Two of one closing day are one period twice, or a year beside its months.
+        if before.is_some_and(|q| q.last == p.last) {
+            continue;
+        }
         if let Some((q, old)) = before.and_then(|q| Some((q, q.balances?))) {
-            if p.balances.is_some_and(|new| new[0] != old[1]) && start <= q.last.number() + 1 {
+            // Neighbours only: some banks print the closing day before as the opening day.
+            let next = (q.last.number()..=q.last.number() + 1).contains(&start);
+            if next && p.balances.is_some_and(|new| new[0] != old[1]) {
                 days.breaks.push((q.last, Date::from_number(start)));
             }
         }
@@ -118,11 +126,13 @@ fn days_of(of: &[&PaperDays], first_year: i32, due: i64, days: &mut Days) {
     }
     for p in &lists {
         days.covered.extend(p.first.number()..=p.last.number());
+        days.shown.extend(p.first.number()..=p.last.number());
     }
     for pair in lists.windows(2) {
         let chain = pair[0].balances.zip(pair[1].balances).is_some_and(|(a, b)| a[1] == b[0]);
         if chain {
             days.covered.extend(pair[0].last.number()..=pair[1].first.number());
+            days.shown.extend(pair[0].last.number()..=pair[1].first.number());
         }
     }
     let Some(mut start) = days.covered.first().copied() else { return };
@@ -141,6 +151,8 @@ fn days_of(of: &[&PaperDays], first_year: i32, due: i64, days: &mut Days) {
     days.span = Some((start, end));
     let all = std::mem::take(&mut days.covered);
     days.covered = all.into_iter().filter(|&d| !days.excused(d)).collect();
+    let shown = std::mem::take(&mut days.shown);
+    days.shown = shown.into_iter().filter(|&d| !days.excused(d)).collect();
     for p in &lists {
         days.fill(p.first.number() - 1, -1);
         if days.fill(p.last.number() + 1, 1) {
@@ -210,10 +222,10 @@ impl Cover {
         }
         out
     }
-    /// The papers cover the 5 days before and after.
+    /// The papers show the 5 days before and after; days only assumed do not count.
     pub fn around(&self, a: &AccountId, d: Date) -> bool {
         let day = d.number();
-        self.accounts.get(a).is_some_and(|days| (day - 5..=day + 5).all(|d| days.covered.contains(&d)))
+        self.accounts.get(a).is_some_and(|days| (day - 5..=day + 5).all(|d| days.shown.contains(&d)))
     }
     /// The account has no paper at all, or he said there is none for this day.
     pub fn no_paper(&self, a: &AccountId, d: Date) -> bool {

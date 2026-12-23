@@ -44,7 +44,7 @@ fn cents(n: i64) -> Money {
 
 #[test]
 fn keys_by_hand() {
-    let table: [(&str, Option<&str>); 20] = [
+    let table = [
         ("RIVER HARDWARE #0412 DOVER NH", Some("RIVER HARDWARE DOVER")),
         ("12/23 RIVER HARDWARE DOVER NH", Some("RIVER HARDWARE DOVER")),
         ("River Hardware 12/23/26 Dover NH", Some("RIVER HARDWARE DOVER")),
@@ -64,12 +64,23 @@ fn keys_by_hand() {
         ("CHECK 12", Some("CHECK 12")),
         ("12345", None),
         ("* &", None),
+        ("ACH DEBIT 99812", None),
+        ("ACH DEBIT 99812 RIVER POWER", Some("RIVER POWER")),
+        ("ZELLE TO 6035550100", None),
+        ("ZELLE TO JOHN SMITH", Some("JOHN SMITH")),
+        ("POS PURCHASE 123456", None),
+        ("PAYPAL *", None),
+        ("PAYPAL *CORNER CAFE", Some("CORNER CAFE")),
+        ("SMITH & CO", Some("SMITH & CO")),
+        ("CAF\u{c9} ROMA", Some("CAFE ROMA")),
+        ("CAFE\u{301} ROMA", Some("CAFE ROMA")),
+        ("JOE\u{2018}S DINER", Some("JOES DINER")),
         ("", None),
     ];
     for (text, wanted) in table {
         assert_eq!(key(text).as_ref().map(Key::as_str), wanted, "{text}");
     }
-    for text in ["CHECK 1088", "CHECK 12", "CHECK", "CHECK PAID 7", "CHECK NO 1002"] {
+    for text in ["CHECK 1088", "CHECK 12", "CHECK", "CHECK PAID 7", "CHECK NO 1002", "CHECK 1088 NH", "CHECK 12 NH"] {
         assert!(is_check(&key(text).unwrap()), "{text}");
     }
     for text in ["CHECK CASHERS DOVER", "CHECKERS"] {
@@ -85,12 +96,12 @@ fn same_shop_is_offered_only_for_likely_pairs() {
     assert!(alike(&k("PRAIRIE DOVER"), &k("PRAIRIE SALEM"), &[]), "a first word of six letters or more");
     assert!(!alike(&k("RIVER DOVER"), &k("RIVER SALEM"), &[]), "five letters are not enough");
     let shops = ["ALDER", "BIRCH", "CEDAR", "MAPLE", "ASPEN", "HAZEL", "ROWAN", "LARCH", "OLIVE", "PLANE"];
-    let keys: Vec<Key> = shops.iter().map(|s| k(&format!("PURCHASE AUTHORIZED ON 03/04 {s}"))).collect();
+    let keys: Vec<Key> = shops.iter().map(|s| k(&format!("WEB ORDER AT 03/04 {s}"))).collect();
     let lead = common(&keys);
     assert!(!lead.is_empty());
     assert!(!alike(&keys[0], &keys[1], &lead));
     assert!(common(&keys[..9]).is_empty(), "nine keys are not enough");
-    assert!(alike(&k("PURCHASE AUTHORIZED ON RIVER HARDWARE DOVER"), &k("PURCHASE AUTHORIZED ON RIVER HARDWARE SALEM"), &lead));
+    assert!(alike(&k("WEB ORDER AT RIVER HARDWARE DOVER"), &k("WEB ORDER AT RIVER HARDWARE SALEM"), &lead));
 }
 
 // ---- hand-made charges
@@ -191,7 +202,7 @@ fn a_payment_behind_the_app_has_one_twin_with_the_same_sign() {
     // A pay-list row speaks without a word for the account: he names it once.
     let listed = Charge { speaks: Some(Relation::Behind), ..charge(1, 8, 10, 5_000, Kind::Paid) };
     assert_eq!(of(&run(&[listed.clone(), bank(2, 11, 5_000)], &said), 1), Some(Link::NoSource));
-    let from = PaidFrom { about: Ok(account(8)), through: None, to: vec![account(0)], not_from: vec![] };
+    let from = PaidFrom { number: 1, about: Ok(account(8)), through: None, to: vec![account(0)], not_from: vec![] };
     let said = Said { paid_from: vec![from], ..Said::default() };
     assert_eq!(of(&run(&[listed, bank(2, 11, 5_000)], &said), 2), pair(1, Relation::Behind, false));
 }
@@ -223,8 +234,8 @@ fn equal_amounts_pair_in_order_or_are_all_asked() {
     assert_eq!(of(&got, 1), pair(3, Relation::Load, true));
     assert_eq!(of(&got, 2), pair(4, Relation::Load, true));
     let got = run(&[load(1, 3, -5_000), bank(3, 4, 5_000), bank(4, 5, 5_000)], &route(&[9]));
-    assert_eq!(of(&got, 1), Some(Link::Open(vec![charge_id(3), charge_id(4)])));
-    assert_eq!(of(&got, 3), Some(Link::Open(vec![charge_id(1)])));
+    assert_eq!(of(&got, 1), Some(Link::Open(vec![charge_id(3), charge_id(4)].into())));
+    assert_eq!(of(&got, 3), Some(Link::Open(vec![charge_id(1)].into())));
     assert!(open(&got, 4));
 }
 
@@ -310,6 +321,17 @@ fn an_equal_purchase_at_the_edge_of_the_papers_does_not_stand_in() {
     assert_eq!(of(&got, 2), pair(1, Relation::Behind, false), "covered for the 15 days after");
 }
 
+/// The bank row of the first payment is 8 days late. It is dropped for both having better, but the
+/// later payment is not settled: then the first may not be either.
+#[test]
+fn a_dropped_candidate_comes_back_when_one_side_of_it_stays_unpaired() {
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    let app = |n, day| app_paid(n, day, 4_000, "x-1010");
+    let rows = [app(1, 10), bank(2, 15, 4_000), bank(3, 18, 4_000), app(4, 21), bank(5, 23, 4_000)];
+    let got = run(&rows, &said);
+    assert!((1..=5).all(|n| open(&got, n)), "{got:?}");
+}
+
 // ---- F3: sources and routes
 
 #[test]
@@ -324,6 +346,7 @@ fn an_unknown_source_holds_every_row_with_its_word_until_answered() {
     assert_eq!(of(&got, 2), Some(Link::NoSource));
     assert_eq!(of(&got, 3), None, "the bank row is an ordinary charge until he answers");
     let answer = |to: &[usize], not: &[usize]| PaidFrom {
+        number: 1,
         about: Ok(account(9)),
         through: Some("Card x-5678".to_owned()),
         to: to.iter().map(|&n| account(n)).collect(),
@@ -345,7 +368,7 @@ fn an_unknown_source_holds_every_row_with_its_word_until_answered() {
     let got = run(&more, &none);
     assert_eq!((of(&got, 1), of(&got, 2)), (Some(Link::NoSource), Some(Link::NoSource)));
     // His word about one payment wins over the one about the account.
-    let one = PaidFrom { about: Err(charge_id(2)), through: None, to: vec![], not_from: vec![account(0)] };
+    let one = PaidFrom { number: 1, about: Err(charge_id(2)), through: None, to: vec![], not_from: vec![account(0)] };
     let said = Said { paid_from: vec![answer(&[0], &[]), one], ..Said::default() };
     assert_eq!(of(&run(&rows, &said), 2), None);
 }
@@ -415,6 +438,180 @@ fn a_routed_payment_without_a_partner_says_why() {
     let closed = cover(&[paper], &[none], &[], date(3, 20));
     let got = settle(&[row], &route(&[2]), &closed);
     assert_eq!(of(&got, 1), Some(Link::Alone(Alone::NoPaper(vec![account(2)]))));
+}
+
+// ---- what the review found
+
+#[test]
+fn days_only_assumed_beside_a_list_prove_nothing() {
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    let soon = Date { year: 2026, month: 1, day: 8 };
+    let c = cover(&[list(0, date(1, 3), date(12, 20), [0, 100])], &[], &[], soon);
+    assert_eq!(c.month(&account(0), 2025, 12), Month::Covered, "the calendar may assume them");
+    assert!(c.around(&account(0), date(12, 15)) && !c.around(&account(0), date(12, 16)));
+    let rows = [
+        Charge { day: Some(date(12, 12)), ..app_paid(1, 1, 4_000, "x-1010") },
+        Charge { day: Some(date(12, 10)), ..bank(2, 1, 4_000) },
+    ];
+    let got = settle(&rows, &said, &c);
+    assert!(open(&got, 1) && open(&got, 2));
+    let late = Charge { day: Some(date(12, 22)), ..app_paid(1, 1, 4_000, "x-1010") };
+    assert_eq!(of(&settle(&[late], &said, &c), 1), None, "the list cannot show it: it counts");
+    // A statement that prints no opening day and has none before it: only its rows are sure.
+    let lone = PaperDays { first: date(3, 20), ..statement(0, None, date(3, 31), [0, 0]) };
+    let c = cover(&[lone], &[], &[], date(5, 1));
+    assert_eq!(c.month(&account(0), 2025, 3), Month::Covered);
+    assert!(!c.around(&account(0), date(3, 15)) && c.around(&account(0), date(3, 26)));
+}
+
+#[test]
+fn an_ending_is_four_to_six_digits() {
+    let rows = [app_paid(1, 10, 4_000, "x-551010"), bank(2, 11, 4_000)];
+    for (ending, known) in [("", false), ("0", false), ("10", false), ("010", false), ("1010", true), ("51010", true), ("551010", true), ("0551010", false)] {
+        let said = Said { endings: vec![(ending.to_owned(), account(0))], ..Said::default() };
+        assert_eq!(of(&run(&rows, &said), 1) != Some(Link::NoSource), known, "{ending}");
+    }
+    let said = Said { endings: vec![("10".to_owned(), account(0))], ..Said::default() };
+    assert_eq!(of(&run(&[app_paid(1, 10, 4_000, "x-10")], &said), 1), Some(Link::NoSource));
+    // In a bank text: the same lengths, and the ending of one account only.
+    let speaker = load(1, 10, -5_000);
+    let text = |word: &str| Charge { digits: vec![word.to_owned()], ..bank(2, 11, 5_000) };
+    for (ending, word) in [("123", "XX123"), ("1234567", "1234567"), ("9999", "XX9998")] {
+        let said = Said { endings: vec![(ending.to_owned(), account(9))], ..Said::default() };
+        assert!(open(&run(&[speaker.clone(), text(word)], &said), 2), "{word}");
+    }
+    let one = Said { endings: vec![("9999".to_owned(), account(9))], ..Said::default() };
+    assert_eq!(of(&run(&[speaker.clone(), text("XX9999")], &one), 2), pair(1, Relation::Load, false));
+    let two = Said { endings: vec![("9999".to_owned(), account(9)), ("9999".to_owned(), account(12))], ..Said::default() };
+    assert!(open(&run(&[speaker, text("9999")], &two), 2));
+}
+
+#[test]
+fn a_later_answer_about_one_word_replaces_the_earlier() {
+    let answer = |number, to: &[usize], not: &[usize]| PaidFrom {
+        number,
+        about: Ok(account(9)),
+        through: Some("x-7777".to_owned()),
+        to: to.iter().map(|&n| account(n)).collect(),
+        not_from: not.iter().map(|&n| account(n)).collect(),
+    };
+    let other = Charge { account: account(1), ..bank(3, 11, 4_000) };
+    let rows = [app_paid(1, 10, 4_000, "x-7777"), bank(2, 11, 4_000), other];
+    for answers in [vec![answer(1, &[0], &[]), answer(2, &[1], &[0])], vec![answer(2, &[1], &[0]), answer(1, &[0], &[])]] {
+        let got = run(&rows, &Said { paid_from: answers, ..Said::default() });
+        assert_eq!(of(&got, 1), pair(3, Relation::Behind, true));
+        assert_eq!(of(&got, 2), None);
+    }
+    // A later answer that does not name an account leaves what was said of it.
+    let got = run(&rows, &Said { paid_from: vec![answer(1, &[0], &[]), answer(2, &[1], &[])], ..Said::default() });
+    assert!(open(&got, 1), "both accounts, and a row on each");
+}
+
+/// Two accounts of one known source on the silent side are not paired in order.
+#[test]
+fn rows_on_two_possible_accounts_are_asked() {
+    let both = PaidFrom { number: 1, about: Ok(account(9)), through: Some("x".to_owned()), to: vec![account(0), account(1)], not_from: vec![] };
+    let other = Charge { account: account(1), ..bank(4, 21, 4_000) };
+    let rows = [app_paid(1, 10, 4_000, "x"), app_paid(2, 20, 4_000, "x"), bank(3, 11, 4_000), other];
+    let got = run(&rows, &Said { paid_from: vec![both.clone()], ..Said::default() });
+    assert_eq!(of(&got, 1), pair(3, Relation::Behind, true));
+    let close = [app_paid(1, 10, 4_000, "x"), app_paid(2, 11, 4_000, "x"), bank(3, 11, 4_000), Charge { account: account(1), ..bank(4, 12, 4_000) }];
+    let got = run(&close, &Said { paid_from: vec![both], ..Said::default() });
+    assert!((1..=4).all(|n| open(&got, n)));
+}
+
+#[test]
+fn same_money_is_taken_only_as_far_as_it_can_be() {
+    let said = |same: &[[usize; 2]]| Said {
+        endings: vec![("1010".to_owned(), account(0))],
+        same: same.iter().map(|p| p.map(charge_id)).collect(),
+        ..Said::default()
+    };
+    let far = |n, amount| Charge { day: Some(date(5, 1)), ..bank(n, 1, amount) };
+    let rows = [app_paid(1, 10, 4_000, "x-1010"), far(2, 4_000)];
+    // One about a charge that is gone is no answer.
+    assert_eq!(of(&run(&rows, &said(&[[1, 77], [1, 2]])), 2), pair(1, Relation::Behind, false));
+    // Two about one charge give neither.
+    let three = [rows[0].clone(), far(2, 4_000), far(3, 4_000)];
+    let got = run(&three, &said(&[[1, 2], [1, 3]]));
+    assert!(!matches!(of(&got, 1), Some(Link::Pair { .. })));
+    // A larger or an opposite bank row is not it; nor a hold, a held charge or one of its own account.
+    for row in [far(2, 4_001), far(2, -4_000), Charge { kind: Kind::Hold, ..far(2, 4_000) }, Charge { held: true, ..far(2, 4_000) }, Charge { account: account(9), ..far(2, 4_000) }] {
+        let got = run(&[rows[0].clone(), row], &said(&[[1, 2]]));
+        assert!(!matches!(of(&got, 1), Some(Link::Pair { .. })));
+    }
+    // Nor do two opposite or unequal amounts of a load make a pair.
+    let got = run(&[load(1, 10, -5_000), far(2, 4_000)], &said(&[[1, 2]]));
+    assert_eq!(of(&got, 1), Some(Link::Alone(Alone::Moved)), "a part is only of a payment behind the app");
+}
+
+/// "Part of it was paid from the app's own balance": the app row counts in full, the bank row is
+/// its twin. The same for a fee taken from the balance.
+#[test]
+fn a_payment_split_over_balance_and_bank_counts_once_by_his_word() {
+    let endings = vec![("1010".to_owned(), account(0))];
+    let rows = [app_paid(1, 10, 8_000, "x-1010"), bank(2, 11, 5_000)];
+    let mut said = Said { endings, ..Said::default() };
+    let got = run(&rows, &said);
+    assert_eq!((of(&got, 1), of(&got, 2)), (Some(Link::Alone(Alone::NotShown(vec![account(0)]))), None));
+    said.same = vec![[charge_id(2), charge_id(1)]];
+    let got = run(&rows, &said);
+    assert_eq!(of(&got, 1), pair(2, Relation::Behind, true));
+    assert_eq!(of(&got, 2), pair(1, Relation::Behind, false));
+    // Not on an account that cannot be the source.
+    let elsewhere = Charge { account: account(1), ..bank(2, 11, 5_000) };
+    assert_eq!(of(&run(&[rows[0].clone(), elsewhere], &said), 2), None);
+    let part = |n, amount| Charge { reference: Some("R1".to_owned()), ..app_paid(n, 10, amount, "x-1010") };
+    let got = run(&[part(1, 5_000), part(3, 150), bank(2, 11, 5_000)], &said);
+    assert_eq!(of(&got, 3), pair(2, Relation::Behind, true));
+}
+
+/// A card list may not say whether money back is a refund or his payment.
+#[test]
+fn a_refund_without_the_cards_payment_row_is_not_money_moved() {
+    let refund = Charge { speaks: Some(Relation::Card), ..charge(1, 4, 10, -20_000, Kind::PaymentOrCredit) };
+    let rows = [refund, bank(2, 11, 20_000)];
+    let paper = |last| [statement(4, Some(date(2, 1)), last, [0, 0]), statement(0, Some(date(1, 1)), date(6, 30), [0, 0])];
+    let got = settle(&rows, &route(&[4]), &cover(&paper(date(3, 20)), &[], &[], date(9, 1)));
+    assert!(open(&got, 1) && open(&got, 2), "his payment may be on the next statement");
+    let got = settle(&rows, &route(&[4]), &cover(&paper(date(3, 31)), &[], &[], date(9, 1)));
+    assert_eq!(of(&got, 2), pair(1, Relation::Card, false));
+    // The card says which row is the payment, and that bank row went to another card: the refund
+    // must not take this one.
+    let said_to = |n: usize, on: usize, day: u8| Charge { speaks: Some(Relation::Card), ..charge(n, on, day, -20_000, Kind::Payment) };
+    let week = [
+        Charge { speaks: Some(Relation::Card), ..charge(1, 4, 10, -20_000, Kind::PaymentOrCredit) },
+        said_to(3, 4, 7),
+        bank(2, 10, 20_000),
+        bank(4, 5, 20_000),
+    ];
+    let got = run(&week, &route(&[4]));
+    assert!(!matches!(of(&got, 1), Some(Link::Pair { .. })), "the refund is not moved");
+}
+
+#[test]
+fn no_amount_stops_the_program() {
+    for amount in [i64::MIN, i64::MAX] {
+        let card = Charge { speaks: Some(Relation::Card), ..charge(1, 4, 10, amount, Kind::Payment) };
+        let out = Charge { fee: Some(cents(amount)), ..load(2, 10, i64::MAX) };
+        let part = |n| Charge { reference: Some("R".to_owned()), ..app_paid(n, 10, amount, "x-1010") };
+        let got = run(&[card, out, part(3), part(4), bank(5, 10, 1)], &route(&[4, 9]));
+        assert_eq!(of(&got, 1), Some(Link::Alone(Alone::Moved)));
+    }
+}
+
+/// Speed is timed in `ledger_speed`; here only that nothing is dropped.
+#[test]
+fn thousands_of_equal_amounts_are_all_asked() {
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    let day = |i: usize| 1 + (i % 28) as u8;
+    let rows: Vec<Charge> = (0..3_000)
+        .flat_map(|i| [app_paid(2 * i, day(i), 5_000, "x-1010"), bank(2 * i + 1, day(i * 7), 5_000)])
+        .collect();
+    let got = settle(&rows, &said, &all_covered());
+    assert_eq!(got.len(), 6_000);
+    let Some(Link::Open(others)) = of(&got, 0) else { panic!("open") };
+    assert_eq!(others.len(), 3_000);
 }
 
 // ---- F5: coverage
@@ -496,6 +693,25 @@ fn balances_that_do_not_chain_are_a_break() {
 }
 
 #[test]
+fn statements_that_are_not_neighbours_are_no_break() {
+    let month = |m: u8, last: u8, b| statement(0, Some(date(m, 1)), date(m, last), b);
+    let twice = [month(1, 31, [0, 100]), month(1, 31, [0, 100])];
+    let closed = NoPaper { account: account(0), from: date(2, 1), to: None };
+    assert_eq!(cover(&twice, &[closed], &[], date(9, 1)).missing(2025), vec![]);
+    let year = statement(0, Some(date(1, 1)), date(12, 31), [0, 900]);
+    let beside = [month(1, 31, [0, 100]), month(2, 28, [100, 150]), year];
+    let later = Date { year: 2026, month: 3, day: 1 };
+    let breaks = cover(&beside, &[], &[], later).missing(2025).into_iter().filter(|m| matches!(m, Missing::Break(..))).count();
+    assert_eq!(breaks, 0);
+    // The month after the year's end chains to December, not to the yearly statement beside it.
+    let january = Date { year: 2026, month: 1, day: 1 };
+    let next = statement(0, Some(january), Date { year: 2026, month: 1, day: 31 }, [150, 200]);
+    let year = statement(0, Some(date(1, 1)), date(12, 31), [0, 900]);
+    let c = cover(&[month(12, 31, [100, 150]), year, next], &[], &[], later);
+    assert!(!c.missing(2026).iter().any(|m| matches!(m, Missing::Break(..))));
+}
+
+#[test]
 fn lists_that_chain_cover_the_days_between() {
     let chain = [list(0, date(1, 3), date(2, 2), [0, 100]), list(0, date(4, 20), date(6, 29), [100, 300])];
     assert_eq!(gaps(&cover(&chain, &[], &[], date(7, 8)), 2025), vec![]);
@@ -550,6 +766,7 @@ fn kind_of(t: Type) -> Kind {
         Type::Payment => Kind::Payment,
         Type::Credit => Kind::Credit,
         Type::Transfer => Kind::Transfer,
+        Type::PaymentOrCredit => Kind::PaymentOrCredit,
     }
 }
 
@@ -594,7 +811,10 @@ fn cover_of(h: &Household) -> Cover {
             balances: p.balances.map(|b| b.map(cents)),
         })
         .collect();
-    cover(&papers, &[], &[], Date { year: 2026, month: 3, day: 1 })
+    // Looked at soon after the last row, so the days beside a list are assumed covered.
+    let last = h.rows.iter().map(|r| r.day).max().map_or(date(12, 31), day_of);
+    let soon = if last.month < 12 { Date { month: last.month + 1, day: 12, ..last } } else { Date { year: last.year + 1, month: 1, day: 12 } };
+    cover(&papers, &[], &[], soon)
 }
 
 /// What he answers. The papers' own endings are always there.
@@ -612,9 +832,12 @@ fn said_of(answers: Answers) -> Said {
         said.endings.extend(ending.map(|e| (e.to_owned(), account(n))));
     }
     said.endings.push((hh::SECOND_CARD.to_owned(), account(hh::CARD_A)));
+    // Endings too short to name anything.
+    said.endings.extend([(String::new(), account(hh::SAVINGS)), ("10".to_owned(), account(hh::CARD_B))]);
     if matches!(answers, Answers::Sources | Answers::All) {
         for (on, through) in [(hh::APP, Some(hh::DEBIT_WORD)), (hh::PAY_LIST, None)] {
             said.paid_from.push(PaidFrom {
+                number: 1,
                 about: Ok(account(on)),
                 through: through.map(str::to_owned),
                 to: vec![account(hh::CHECKING)],
@@ -631,13 +854,18 @@ fn said_of(answers: Answers) -> Said {
 
 const ALL_ANSWERS: [Answers; 4] = [Answers::Nothing, Answers::Sources, Answers::Routes, Answers::All];
 
-/// Files every row that is not held, moved or a twin as a cost, and compares money with the truth:
-/// no payment counts twice, and none is hidden that is not held or shown as waiting.
+/// Who was paid, from which account, the year and the amount.
+type Payment = (&'static str, usize, i32, i64);
+
+/// Files every row that is not held, moved or a twin as a cost, and compares each with its own
+/// truth: no payment counts twice, and none is hidden that is not held or shown as waiting.
 ///
-/// Money is compared for each amount, since two equal payments are the same money.
+/// Two payments are told apart by who was paid, from which account, the year and the amount.
+/// Payments alike in all four may change places: no total he sees can differ. So may the twins of
+/// two app rows that both stand, since a twin counts nowhere.
 fn careless(h: &Household, links: &HashMap<TransactionId, Link>) -> Result<(), String> {
-    // For each amount: cents counted; payments on the papers; of those, with a row held or waiting.
-    let mut classes: BTreeMap<i64, (i64, i64, i64)> = BTreeMap::new();
+    // For each such payment: cents counted; payments on the papers; of those, with a row held or waiting.
+    let mut classes: BTreeMap<Payment, (i64, i64, i64)> = BTreeMap::new();
     for (e, event) in h.events.iter().enumerate() {
         let rows: Vec<(usize, &Row)> = h.rows.iter().enumerate().filter(|(_, r)| r.event == e).collect();
         let speaks = rows.iter().any(|(_, r)| r.speaks.is_some());
@@ -651,6 +879,8 @@ fn careless(h: &Household, links: &HashMap<TransactionId, Link>) -> Result<(), S
                 Some(_) => shown = true,
             }
         }
+        // Without the row that names it, a payment is what its bank row shows.
+        let amount = if speaks { event.cents } else { rows.iter().map(|(_, r)| r.cents).sum() };
         match event.meaning {
             // He files each side as moved.
             Meaning::Own => {}
@@ -664,27 +894,36 @@ fn careless(h: &Household, links: &HashMap<TransactionId, Link>) -> Result<(), S
             }
             Meaning::Real if rows.is_empty() => {}
             Meaning::Real => {
-                let c = classes.entry(event.cents).or_default();
+                let year = rows[0].1.day.0;
+                let c = classes.entry((event.payee, event.from, year, amount)).or_default();
                 c.0 += counted;
                 c.1 += 1;
                 c.2 += i64::from(shown);
             }
         }
     }
-    for (amount, (counted, payments, shown)) in classes {
-        let sign = amount.signum();
-        if counted * sign > payments * amount.abs() {
-            return Err(format!("{amount}: counted {counted} for {payments} payments: twice"));
+    for (key, (counted, payments, shown)) in classes {
+        let (sign, amount) = (key.3.signum(), key.3.abs());
+        if counted * sign > payments * amount {
+            return Err(format!("{key:?}: counted {counted} for {payments} payments: twice"));
         }
-        if counted * sign < (payments - shown) * amount.abs() {
-            return Err(format!("{amount}: counted {counted} for {payments} payments, {shown} shown: hidden"));
+        if counted * sign < (payments - shown) * amount {
+            return Err(format!("{key:?}: counted {counted} for {payments} payments, {shown} shown: hidden"));
         }
     }
     Ok(())
 }
 
+fn parts(h: &Household) -> Vec<[TransactionId; 2]> {
+    h.split_payments().iter().map(|&(app, bank)| [charge_id(app), charge_id(bank)]).collect()
+}
+
 fn check(h: &Household, answers: Answers, what: &str) {
-    let links = settle(&charges_of(h), &said_of(answers), &cover_of(h));
+    // Whatever else he answers, he has said which payments were paid partly from the balance:
+    // nothing else can count those once.
+    let mut said = said_of(answers);
+    said.same = parts(h);
+    let links = settle(&charges_of(h), &said, &cover_of(h));
     if let Err(why) = careless(h, &links) {
         panic!("{what}, {answers:?}: {why}");
     }
@@ -704,6 +943,23 @@ fn no_payment_counts_twice_and_none_is_hidden() {
     assert!(paired > 0, "nothing was matched, so nothing was tried");
 }
 
+/// After "part of it was paid from the app's own balance" for every split payment.
+#[test]
+fn nor_after_part_from_the_balance() {
+    let mut split = 0;
+    for seed in SEED..SEED + households(100) {
+        let h = household(seed, 2025, 3, 1);
+        let mut said = said_of(Answers::All);
+        said.same = parts(&h);
+        let links = settle(&charges_of(&h), &said, &cover_of(&h));
+        if let Err(why) = careless(&h, &links) {
+            panic!("household {seed}: {why}");
+        }
+        split += said.same.iter().filter(|p| matches!(links.get(&p[0]), Some(Link::Pair { .. }))).count();
+    }
+    assert!(split > 0);
+}
+
 #[test]
 fn nor_with_any_paper_left_out() {
     let mut held = 0;
@@ -715,6 +971,8 @@ fn nor_with_any_paper_left_out() {
                 check(&less, answers, &format!("household {seed} without paper {paper}"));
             }
             held += settle(&charges_of(&less), &said_of(Answers::All), &cover_of(&less)).len();
+            // The same with the bank downloaded as lists, looked at later.
+            check(&less.as_lists(), Answers::All, &format!("household {seed} as lists without paper {paper}"));
         }
     }
     assert!(held > 0);
@@ -735,6 +993,7 @@ fn nor_after_none_of_these() {
         said.paid_from = said_of(Answers::All).paid_from;
         said.paid_from[0].to = vec![];
         said.paid_from[0].not_from = (0..7).map(account).collect();
+        said.same = parts(&h);
         let links = settle(&charges_of(&h), &said, &cover_of(&h));
         if let Err(why) = careless(&h, &links) {
             panic!("household {seed}: {why}");

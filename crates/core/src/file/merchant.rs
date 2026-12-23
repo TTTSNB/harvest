@@ -12,6 +12,36 @@ static SLASHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9]{2}/[0-9]{2
 static DASHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[^0-9])[0-9]{2}-[0-9]{2}($|[^0-9])").expect("a pattern"));
 const STATES: &str = "AL AK AZ AR CA CO CT DC DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY";
 
+/// Words that say how money moved and name nobody; the key is what follows them.
+const LEADS: [&str; 16] = [
+    "ACH DEBIT", "ACH CREDIT", "ACH PAYMENT", "CHECKCARD", "DEBIT CARD PURCHASE", "PAYPAL", "POS DEBIT", "POS PURCHASE",
+    "PURCHASE AUTHORIZED ON", "VENMO", "ZELLE PAYMENT FROM", "ZELLE PAYMENT TO", "ZELLE FROM", "ZELLE TO", "ZELLE", "ACH",
+];
+
+/// A capital without its accent, so that composed and decomposed letters are one; `None` for a
+/// combining mark.
+fn plain(c: char) -> Option<char> {
+    Some(match c {
+        '\u{300}'..='\u{36f}' => return None,
+        'À'..='Å' | 'Ā' | 'Ă' | 'Ą' => 'A',
+        'Ç' | 'Ć' | 'Č' => 'C',
+        'È'..='Ë' | 'Ē' | 'Ė' | 'Ę' | 'Ě' => 'E',
+        'Ì'..='Ï' | 'Ī' | 'Į' => 'I',
+        'Ñ' | 'Ń' | 'Ň' => 'N',
+        'Ò'..='Ö' | 'Ø' | 'Ō' | 'Ő' => 'O',
+        'Ŕ' | 'Ř' => 'R',
+        'Ś' | 'Š' => 'S',
+        'Ù'..='Ü' | 'Ū' | 'Ů' | 'Ű' | 'Ų' => 'U',
+        'Ý' | 'Ÿ' => 'Y',
+        'Ź' | 'Ż' | 'Ž' => 'Z',
+        other => other,
+    })
+}
+
+fn is_state(word: &str) -> bool {
+    STATES.split(' ').any(|s| s == word)
+}
+
 fn has_digit(word: &str) -> bool {
     word.chars().any(|c| c.is_ascii_digit())
 }
@@ -32,10 +62,19 @@ impl fmt::Debug for Key {
 
 /// `None` if no word without a digit is left.
 pub fn key(text: &str) -> Option<Key> {
-    let text = text.to_uppercase().replace(['\'', '\u{2019}'], "");
+    let capitals = text.to_uppercase();
+    let text: String = capitals.chars().filter(|c| !matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{2bc}')).filter_map(plain).collect();
     let text = SLASHED.replace_all(&text, " ");
     let text = DASHED.replace_all(&text, "$1 $2").replace('*', " * ");
-    let words: Vec<&str> = text.split(|c: char| !(c.is_alphanumeric() || c == '&' || c == '*')).filter(|w| !w.is_empty()).collect();
+    let all: Vec<&str> = text.split(|c: char| !(c.is_alphanumeric() || c == '&' || c == '*')).filter(|w| !w.is_empty()).collect();
+    let mut words = &all[..];
+    while let Some(lead) = LEADS.iter().find(|lead| words.len() >= lead.split(' ').count() && lead.split(' ').zip(words).all(|(a, b)| a == *b)) {
+        words = &words[lead.split(' ').count()..];
+        // What follows may begin with a code.
+        while words.first().is_some_and(|w| *w == "*" || has_digit(w)) {
+            words = &words[1..];
+        }
+    }
     let first = words.iter().position(|w| !has_digit(w) && w.chars().any(char::is_alphabetic))?;
     // Numbers after the first word are store numbers and codes; a short one directly after it stays.
     let mut kept: Vec<&str> = words
@@ -47,7 +86,9 @@ pub fn key(text: &str) -> Option<Key> {
     while kept.last() == Some(&"*") {
         kept.pop();
     }
-    if kept.len() > 2 && kept.last().is_some_and(|w| STATES.split(' ').any(|s| s == *w)) {
+    // Two words must remain, `&` and `*` not counted: `SMITH & CO` is no shop in Colorado.
+    let remain = kept.iter().filter(|w| !matches!(**w, "&" | "*")).count().saturating_sub(1);
+    if remain >= 2 && kept.last().is_some_and(|w| is_state(w)) {
         kept.pop();
     }
     Some(Key(kept.join(" ")))
@@ -56,7 +97,7 @@ pub fn key(text: &str) -> Option<Key> {
 /// Each check stands alone.
 pub fn is_check(k: &Key) -> bool {
     let mut words: Vec<&str> = k.0.split(' ').collect();
-    while words.last().is_some_and(|w| w.bytes().all(|b| b.is_ascii_digit())) {
+    while words.last().is_some_and(|w| w.bytes().all(|b| b.is_ascii_digit()) || is_state(w)) {
         words.pop();
     }
     matches!(words[..], ["CHECK"] | ["CHECK", "PAID" | "NO"])

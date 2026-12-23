@@ -41,6 +41,7 @@ fn settle_and_cover_within_budget() {
                 Type::Payment => Kind::Payment,
                 Type::Credit => Kind::Credit,
                 Type::Transfer => Kind::Transfer,
+                Type::PaymentOrCredit => Kind::PaymentOrCredit,
             },
             speaks: r.speaks.map(|s| match s {
                 Speaks::Load => Relation::Load,
@@ -85,4 +86,39 @@ fn settle_and_cover_within_budget() {
     times.sort();
     println!("{} charges: 95th percentile {:?}", charges.len(), times[18]);
     assert!(times[18] <= Duration::from_millis(15), "{:?}", times[18]);
+}
+
+/// 3,000 equal amounts on each side within one month, every one a candidate of hundreds.
+#[test]
+#[ignore = "a timing: run in release"]
+fn equal_amounts_within_a_second() {
+    let charge = |n: usize, on: usize, day: usize| Charge {
+        id: TransactionId::parse(&format!("https://github.com/TTTSNB/harvest/id/t/{n:032x}")).unwrap(),
+        account: account(on),
+        day: Some(date((2025, 3, 1 + (day % 28) as u8))),
+        printed: Money::from_cents(5_000),
+        fee: None,
+        kind: Kind::Paid,
+        speaks: None,
+        through: None,
+        merchant: None,
+        digits: vec![],
+        filed: None,
+        held: false,
+        reference: None,
+    };
+    let charges: Vec<Charge> = (0..3_000)
+        .flat_map(|i| {
+            let app = Charge { speaks: Some(Relation::Behind), through: Some("x-1010".to_owned()), ..charge(2 * i, 3, i) };
+            [app, charge(2 * i + 1, 0, i * 7)]
+        })
+        .collect();
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    let covered = cover(&[], &[], &[], Date { year: 2026, month: 3, day: 1 });
+    let start = Instant::now();
+    let links = settle(&charges, &said, &covered);
+    let took = start.elapsed();
+    assert_eq!(links.len(), 6_000);
+    println!("3,000 equal amounts a side: {took:?}");
+    assert!(took <= Duration::from_secs(1), "{took:?}");
 }
