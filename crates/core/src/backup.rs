@@ -1065,7 +1065,7 @@ mod tests {
         {
             let mut model = home.live.0.borrow_mut();
             let file = Doc { sha256, name: "card 2025-06.pdf", bytes: 27, media_type: "application/pdf", pages: Some(1) };
-            let intake = model::Intake { file, reading: &reading, account: model::Account::ByRule, pairs: &[] };
+            let intake = model::Intake { file, reading: &reading, account: model::Account::ByRule, pairs: &[], accepted: None, click: None };
             let built = model::statement_change(&model, &intake, &mut Context { now: model::lit::Time(1_767_607_200), mint: &mut Random }).unwrap().unwrap();
             model.commit(built).unwrap();
         }
