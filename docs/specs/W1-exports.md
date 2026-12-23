@@ -1,6 +1,6 @@
 # W1-exports: read exports of payment apps, a bank account and a card
 
-Plan: `docs/plan/PLAN.md` D5, D14, section 3 (Readers, Transfers), section 4 (1 to 4), gates G1b, G1c, G2, G5. Builds on `W0-reader`, `W0-model` and `W1-intake`. Written 2026-12-23. This file is public. Every example in it is invented, and layouts are named by shape.
+Plan: `docs/plan/PLAN.md` D5, D14, section 3 (Readers, Transfers), section 4 (1 to 4), gates G1b, G1c, G2, G5. Builds on `W0-reader`, `W0-model` and `W1-intake`. Written 2026-12-23, reworked once the same day after an independent review. This file is public. Every example in it is invented, and layouts are named by shape.
 
 **Questions for the owner: none.** In `pay-list` a minus is money he paid (confirmed by the maintainer on the real file).
 
@@ -10,7 +10,7 @@ A CSV export files into the records like a statement: each amount leads back to 
 | Part | What | Needs on `main` |
 |---|---|---|
 | **A. Reader** (sections 3 to 5) | table reader, six layouts, proof, generator, command | `W0-reader` |
-| **B. Model** (6 to 8) | cells as places, new proofs and kinds, pairing of exports, accounts, acceptance | Part A, `W0-model` |
+| **B. Model** (6 to 8) | cells as places, new proofs and kinds, pairing of exports, accounts, acceptance | Part A with E10b done; `W0-model` merged and its fix task closed. The builder reads `check.rs` and `pair.rs` again and reports any difference from section 7 before writing tests |
 | **C. Questions** (9) | queue, wording, "are these the same account?" | Part B, `W1-intake` Part B |
 
 One builder takes one part. Tests come first and are seen to fail on their assertion.
@@ -66,7 +66,7 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 | `card-list` | `Transaction Date`, `Post Date`, `Description`, `Category`, `Type`, `Amount`, `Memo` | 7 | `-40.00`; `03/04/2025` |
 | `pay-list` | `Date`, `Type`, `Description`, `Amount` | 4 | `-40.000000`; `March 4, 2025` |
 
-- **Forms are exact for each layout.** Commas may group by three. `bank-list` drops zeros at the end, so there two, one or no decimals are read. `pay-list` must have six decimals, the last four zero. Elsewhere two decimals are required. The `$` is as shown. Everything goes through one function, `read::printed(layout, text)`, which `check::all` uses too.
+- **Forms are exact for each layout.** Commas may group by three. `bank-list` drops zeros at the end, so there two, one or no decimals are read. `pay-list` must have six decimals, the last four zero. Elsewhere two decimals are required. The `$` is as shown. Balances have a form of their own: in `app-month` `$1,250.00` or `-$40.00`, in `app-running` as the amount. Everything goes through one function, `read::printed(layout, cell, text)`, which `check::all` uses too.
 - **Days** are the printed day. A time zone is never applied.
 - In `app-running` any other column is allowed, because the user picks columns there and the running balance proves the amounts. Headings are matched whole, so a second `Balance …` column is not confused with `Balance`.
 
@@ -81,7 +81,7 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 
 **Special rows**
 - `app-month`: the title row holds his name in the app between `(@` and `)`; this is `Draft::holder`, required. The first row after the heading holds the beginning balance and no id. The last holds the ending balance, the fees and the disclaimer. Both are required, so this layout cannot be cut without notice. A row without an id elsewhere is `UnreadRow`.
-- **Fees.** A fee that is not zero is a line of its own, of kind `Fee`, with the same day and id and the place of the fee cell. The other line carries the rest. In `app-month` the printed total already holds the fee, the tip and the tax (measured: only then does the balance fit), so total = other line + fee line. Tip and tax make no line.
+- **Fees.** In `app-running` and `app-list` a fee that is not zero is a line of its own, of kind `Fee`, with the same day and id and the place of the fee cell; the other line carries the amount before the fee. In `app-month` a fee makes no line: the printed total already holds fee, tip and tax (measured: only then does the balance fit), and the line is that total. Its fee cell, if not zero, is kept on the line as `fee`, for W2. Tip and tax are not kept.
 - **Zero.** An export row whose amount and fee are both zero changes nothing. It is set aside. A file without any line is `NoRows`.
 - **Row sum.** Where a net or total column exists, amount plus signed fee must equal it, else `RowSum`. `app-list` prints the fee without a sign; it always lowers the net.
 - **Other currencies.** Only `USD` rows become lines. In `app-running` rows of another currency are set aside, and their own balance must continue too. In the other layouts a currency that is not `USD` is `UnknownWord`.
@@ -105,6 +105,7 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 - **An unknown type** does not refuse the file: the balance or his acceptance covers the amount, and no rule may file `Other`. **An unknown status** does: it says whether money moved at all. Known: `Complete`, `Issued`; `Completed`, `Pending`; `COMPLETE`. Anything else is `UnknownWord`.
 - A bank row is `Paid` or `Received` even if its text looks like a card payment. No name is ever used here; W2 finds the other side.
 - `Kind::asks()` is false for `Transfer`, `Hold` and `Pending`. They have their own slots in `year_totals`, are never in "Needs review", and are never filed by a rule. This is behaviour 2 of the plan.
+- **Not final for good.** A charge is *left pending* while all its current lines are `Pending`, he has not filed it, and no line of the account with the same id has a kind that asks. Each account with such charges has one item: "2 payments in *App* were not final when you downloaded. Download a newer export to count them." A transfer that is pending is a `Transfer` and is not in it.
 
 **Paid straight from a bank or a card.** Some app payments never touch the app's balance. The paper names the other account: in `app-month` as `Funding Source` or `Destination`, in `app-list` as an `Account` ending in a space and four digits. That cell is kept on the line as `through`. The cell that decides in `app-month` is `Funding Source` when money goes out and `Destination` when it comes in. If it is blank or ends in ` balance`, the row moves the app's balance and `through` is empty; if it names something else, the row does not, and `through` is that name. The other of the two cells never decides: a transfer out names the bank in `Destination` and leaves `Funding Source` blank.
 
@@ -112,7 +113,7 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 
 | Proof | Layouts | Must hold | What it cannot see |
 |---|---|---|---|
-| `Balanced` | `app-month` | beginning balance + lines without `through` = ending balance | an altered row that has `through` |
+| `Balanced` | `app-month` | beginning balance + lines without `through` = ending balance | an altered row that has `through`; an altered fee, tip or tax cell |
 | `Running` | `app-running` | for each currency, each balance = the one before + net, in file order | rows cut off cleanly at either end; the first row's amount, unless a net column repeats it |
 | `Listed` | `app-list`, `bank-list`, `card-list`, `pay-list` | each row reads exactly, and row sums hold | rows cut or altered anywhere |
 
@@ -134,37 +135,46 @@ A failed step in `Running` is `BrokenChain` at the later row. There is one formu
 | `h:method "table"` | an export. In the model, `Paper::export` |
 | `h:proof "running"`, `"listed"` | section 5 |
 | six words of `h:printedKind` | `paid`, `received`, `transfer`, `hold`, `pending`, `other` |
+| `h:fee` | fact of a line: the fee inside an `app-month` total. No total rests on it |
 | `h:through` | on a line, text: the account that paid, as printed |
 | `h:firstBalance` | fact of a statement: the balance printed on the first USD row of a running export. `h:newBalance` is the last one |
 | `h:accountName` | fact of a statement: his name in the app, as printed |
-| `h:Acceptance` | answer about a document: "this file is complete" |
-| `h:TwoAccounts` | answer about an account, `h:to` another: "these are two" |
+| `h:Acceptance` | answer about a document: "this file is complete", with the figures he saw: `h:rows`, `h:out`, `h:into` (both money without a sign) |
+| `h:NotAccount` | answer about a document, `h:to` an account: "this file is not from that account" |
+| `h:by "rule"` | on an `h:AccountChoice` made by rule 3 of section 7 (reserved in `W0-model`) |
 
-**Shapes.** The lists of methods, proofs and kinds grow. `Acceptance` is about one document. `TwoAccounts` is about one account and to one other. `h:through` is at most one and not blank. New, in the form of `OwnFiling`:
+**Shapes.** The lists of methods, proofs, kinds and `h:by` grow. `Acceptance` is about one document and has its three figures once each. `NotAccount` is about one document and to one account. `h:through` is at most one and not blank. New, with target `h:Reading`, in the form of `OwnFiling`:
 ```sparql
 # AcceptedList      h:reads ( h:proof ), ( h:under rdf:type )
 SELECT $this WHERE { $this h:proof "listed" . FILTER NOT EXISTS { $this h:under ?a . ?a a h:Acceptance } }
 ```
 Message: "A list without a total needs his word that it is complete."
 
-**`check::all`.** Printed text is read back with `read::printed` for the layout and compared after the turn of sign. Sums: `Balanced` leaves out lines with `h:through`. For `Running`, first balance plus the lines below the first line's row equals the new balance. `Listed` has no sum.
+**`check::all`.** In a reading of method `table`, each amount, fee, previous, new and first balance is read back with `read::printed` for its layout and cell, and compared after the turn of sign. For method `text` the rule stays as it is. Sums: `Balanced` leaves out lines with `h:through`. For `Running`, first balance plus the lines below the first line's row equals the new balance. `Listed` has no sum.
 
 ## 7. Filing an export
 **Account.** In this order; the first that applies decides.
 1. His choice, or the account the document already has.
 2. *A name is printed* (`app-month`). An account whose papers in force print this name and this layout: that one. No account with this layout: a new one. Otherwise `WhichAccount`.
-3. *Nothing is printed.* Candidates are the accounts that ever had a paper of a *kin* layout. None: a new account. One or more: `WhichAccount`, even for one, because a second account of the same service is common and a wrong guess joins two real charges into one.
+3. *Nothing is printed.* Candidates are the accounts that ever had a paper of a *kin* layout. None: a new account. Otherwise the file's lines are tried against each candidate by pairing rule 2. It is that account, by rule, when all of this holds; else `WhichAccount`, even for one candidate, because a second account of the same service is common:
+   - at least 3 lines pair with one candidate, and none with another;
+   - they are at least two thirds of the file's lines on the days that both cover;
+   - the file does not reach the threshold of section 9 against any other account, kin or not.
 
-The kin of a layout is itself; `card-list` and the three card layouts are kin of each other. Rule 3 asks often, so the queue groups it (section 9). **One change for statements:** today `by_rule` asks about every account that shows no ending. It now leaves out accounts whose papers are all exports of layouts that are not kin, or each new card would be asked about once an app is in the records.
+   The rule writes an `h:AccountChoice` with `h:by "rule"`. The document shows it, and he can undo it or choose another. After an undo the rule is not tried on that file again: he is asked.
 
-**Acceptance.** For `Listed`, when the account is settled and the intake does not say `accepted`: `NotProven`, with the number of rows, first and last day, money out, money in, and the last row. Otherwise an `h:Acceptance` is written, and the reading is `h:under` it. So undoing the answer takes the file out again, and a new reading of the same bytes keeps it: no new mechanism.
+The kin of a layout is itself; `card-list` and the three card layouts are kin of each other. **One change for statements:** today `by_rule` asks about every account that shows no ending. It now leaves out accounts whose papers are all exports of layouts that are not kin, or each new card would be asked about once an app is in the records.
 
-**Pairing.** Rules 1 to 3 of `W0-model` section 5 hold as they are. Around them:
+**Acceptance.** For `Listed`, when the account is settled: `NotProven`, with the figures of section 9, if the document has no live acceptance with exactly the `rows`, `out` and `into` of this reading and the intake does not say `accepted`. With `accepted`, an `h:Acceptance` with these figures is written and takes the place of an older one in `h:under`. So undoing it takes the file out, a new reading with the same figures is not asked about, and one with other figures leaves the old reading in force until he answers.
+
+**Pairing.** Rules 1 to 3 of `W0-model` section 5 hold, with these changes:
+- **Classes.** `Hold` pairs only with `Hold`, `Transfer` only with `Transfer`, and every other kind only with every other kind. `may_consider` refuses the rest, so no rule and no question joins them. The type decides `Transfer` and `Hold` before the status is looked at. So a transfer that is `Pending` in one export and `Completed` in the next is a `Transfer` in both, and a pending payment and its final row are in one class.
+- **Pending rows.** A pending row and its final row in a later export pair by id, else by day. Rules a, b and c each run first where line and charge are both pending or both not, then for the rest. Otherwise, with one pending and one final row of 40.00 on a day, the final row of the other export could take the pending charge and count a second time.
+- **Order of a transaction's lines:** those whose kind asks first, then by proof (`balanced`, `running`, `total-only`, `listed`), then by number. `Row::kind` is the first line's, so a charge stops being pending as soon as one paper says so.
 - *The table of periods* applies only when neither paper is an export and both have the same proof. Exports are never "apart" and never refused as `Replaces` or `Overlaps`.
-- **`report-disagrees`** applies to every other pair of papers of one account whose days meet: export and statement, export and report, two exports. Each paper has *sure days*. For a statement and a report they are as today. For an export they are the days after its first and before its last, because it may begin or end in the middle of a day. A line that pairs with nothing on the other paper is asked about if its day is a sure day of the other paper, or if the other side has an unpaired line that day. Lines whose references are both printed and differ are never offered as one charge and do not count here.
-- Lines of kind `Hold` and `Pending` are never asked about: they come and go between two exports.
-- A pending row and its final row in a later export have one id and pair by it. **Order of a transaction's lines:** those that are not `Pending` first, then by proof (`balanced`, `running`, `total-only`, `listed`), then by number. So a charge stops being pending as soon as one paper says so. `Row::kind` is the first line's.
-- Fees: a fee line and its payment have one id but different amounts. If the amounts are equal, both files list the payment first, so each finds its own.
+- **`report-disagrees`** stays as it is for a statement and a report. It now also applies to every pair of papers of one account in which one is an export and whose days meet. There `sure(paper)` gives the days a paper surely covers: for a statement and a report as today; for an export the days after its first and before its last, because it may begin or end in the middle of a day. For a paper that prints only the day made, its last 10 days are left out too. A line is *alone against one other paper* when its charge has no current line on that paper; the result is kept per pair of papers, not per reading. It is asked about if its day is a sure day of the other paper, or if that paper has a line that day which is alone against this one. Lines of different classes, or with two references that differ, are never offered as one charge and do not count here.
+- Lines of kind `Hold` and `Pending` are never asked about: they come and go between two exports. Nor is a line whose amount and day stand on the other paper as a `Hold` that is alone: the hold became the payment.
+- If a fee equals its payment, both have one id and one amount. Both files list the payment first, so each finds its own.
 
 **The cases of the plan**
 
@@ -178,7 +188,7 @@ The kin of a layout is itself; `card-list` and the three card layouts are kin of
 
 **What he can see of it.** `DocRow` gains `known` (lines whose charge another paper in force shows) and `aside`: "139 rows: 120 were already here, 19 are new. 2 rows are not counted." So no row vanishes by being paired.
 
-**Speed.** One list can hold a year. On the Mac's figure in `W0-model`, 700 lines are about 0.2 s of checks, so perhaps 0.75 s on Windows, once per file. That is above the 150 ms for a 60-line statement and is accepted. E16 measures it. If it passes 1.5 s, the change must be split, and that is a new design: stop and report.
+**Speed.** For an export, candidates of a line are looked for by its day, its reference and the undated lines, as `candidates` does today for a line with two days, and not by amount over all years. This is safe while no layout prints only a posting day. A list can hold a year: 700 lines are about 0.2 s of checks on the Mac by the figure in `W0-model`, so perhaps 0.75 s on Windows, once per file. That is accepted. If E16 passes 1.5 s the change must be split, which is a new design: stop and report.
 
 **Between accounts: what W2 must do.** Nothing in this task links two accounts.
 
@@ -188,6 +198,7 @@ The kin of a layout is itself; `card-list` and the three card layouts are kin of
 | App to the bank | app `Transfer`, positive | bank `Received`, the opposite amount | both as `Transfer` |
 | Card payment | card `Payment`, negative | bank `Paid`, the opposite amount | both as `Transfer` |
 | App payment straight from a bank or card | app line with `through`, 50.00 | bank or card line, also 50.00 | the app line stands; the other is `SetAside` |
+| `pay-list` payment | `pay-list` `Paid`, 50.00 | bank `Paid`, also 50.00 | the `pay-list` line stands; the other is `SetAside` |
 
 1. Same amount to the cent, two accounts of one entity, at most 5 days apart, one line to one line. More than one possible partner, or `through` digits that fit another account: ask.
 2. `through` names the account: its last four digits are compared with the endings of the accounts. For an account without an ending he says once which one is meant.
@@ -209,28 +220,31 @@ pub enum Method { Text, Table }
 pub enum Proof { Balanced, Running, TotalOnly, Listed }                      // in the order of trust
 pub enum Kind { /* the eight */ Paid, Received, Transfer, Hold, Pending, Other }
 impl Kind { pub fn asks(self) -> bool; }
-pub struct Line { /* as before */ pub through: Option<Traced<String>> }
+pub struct Line { /* as before */ pub through: Option<Traced<String>>, pub fee: Option<Traced<Money>> }
 pub struct Step { pub currency: String, pub net: Money, pub balance: Traced<Money> }
 pub struct Draft { /* as before */ pub holder: Option<Traced<String>>, pub steps: Vec<Step> }   // steps: every row of app-running, not turned
 pub enum Refusal { /* as before */ NoRows, CutShort, BadTable(Region), Resaved, TooLarge, UnknownWord(Region), RowSum(Region), BrokenChain(Region) }
 impl Reading { pub fn method(&self) -> Method; pub fn holder(&self) -> Option<&Traced<String>>; pub fn first_balance(&self) -> Option<&Traced<Money>>; }
 pub fn read_table(bytes: &[u8]) -> Result<Reading, Refusal>;                 // `read(pages)` stays for PDF
-pub fn printed(layout: &str, text: &str) -> Option<Money>;                   // as printed, not turned
+pub enum Cell { Amount, Fee, Net, Balance }
+pub fn printed(layout: &str, cell: Cell, text: &str) -> Option<Money>;       // as printed, not turned
 pub fn kin(layout: &str) -> &'static [&'static str];
 
 // model
-pub struct Intake<'a> { /* as before */ pub accepted: bool, pub click: Option<&'a ClickId> }     // one click over several files
-pub struct Listing { pub rows: u32, pub from: Date, pub to: Date, pub out: Money, pub into: Money, pub last: u32 }   // last: a line's number
-// BuildError gains NotProven(Listing) and SameAccount; Refused gains NotProven, name "not-proven"
-// Decision gains TwoAccounts(AccountId, AccountId)
+pub struct Intake<'a> { /* as before */ pub accepted: bool, pub click: Option<&'a ClickId> }     // one click over several files, each its own change
+/// Files again under `to`, all in one change set and one click. The error names the file; nothing is written.
+pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context) -> Result<Built, (usize, BuildError)>;
+pub struct Listing { pub rows: u32, pub out: Money, pub into: Money, pub ends: [u32; 2] }        // rows: lines; ends: first and last line in the file, the earlier day first
+// BuildError gains NotProven(Listing) and OwnAccount; Refused gains NotProven, name "not-proven"
+// Decision gains NotAccount(DocumentId, AccountId)
 // Source gains Cell { document, line, row: u32, column: u32, text: String }
-// DocRow gains known: u32, aside: u32, method: Option<Method>, proof: Option<Proof>
+// DocRow gains known: u32, aside: u32, pending: u32 (charges left pending), method: Option<Method>, proof: Option<Proof>
 
 // model/same.rs (Part C)
-pub struct LookAlike { pub accounts: [AccountId; 2], pub days: [Date; 2], pub same: u32, pub lines: [u32; 2], pub examples: Vec<[TransactionId; 2]> }  // at most 5
-fn look_alikes(&self) -> Result<Vec<LookAlike>, QueryError>;                 // Model
+pub struct LookAlike { pub file: DocumentId, pub accounts: [AccountId; 2], pub days: [Date; 2], pub same: u32, pub lines: [u32; 2], pub examples: Vec<[TransactionId; 2]> }  // the file's account first; at most 5
+fn look_alikes(&self, touched: &[AccountId]) -> Result<Vec<LookAlike>, QueryError>;                 // Model
 ```
-`SameAccount`: `TwoAccounts` was given one account twice. `read::VERSION` goes to 2 with Part A, and `readings.txt` gets its line. `Paper::total_only` becomes `proof` and `export`; every place that asks `total_only` is gone over by hand (`pair`, `intake`, `check`, `state`).
+`OwnAccount`: `NotAccount` was given the account the file is on. `read::VERSION` goes to 2 with Part A, and `readings.txt` gets its line. `Paper::total_only` becomes `proof` and `export`; every place that asks `total_only` is gone over by hand (`pair`, `intake`, `check`, `state`).
 
 **Refusals in plain words**
 
@@ -239,28 +253,31 @@ fn look_alikes(&self) -> Result<Vec<LookAlike>, QueryError>;                 // 
 | `unknown-layout` | HARVEST does not know this kind of table yet. The file is kept. You can report it, so that it can be added. |
 | `resaved`, and `bad-date` in a table | This file seems to have been opened and saved in a spreadsheet program, which changes numbers and dates. Please download it again and add it without opening it. |
 | `cut-short` | This file stops in the middle of a row. Please download it again. |
-| `bad-table`, `bad-amount`, `unread-row` | Row 14 of this file cannot be read safely. Nothing from it was counted. |
-| `unknown-word` | Row 14 uses a word HARVEST does not know, so it cannot tell whether the money moved. |
-| `row-sum`, `broken-chain`, `balance` | The amounts in this file do not add up at row 14 (for `balance`: to the balance it prints). Please download it again. |
+| `bad-table`, `bad-amount`, `unread-row` | Row 14 of this file cannot be read safely. Nothing from it was counted. + |
+| `unknown-word` | Row 14 uses a word HARVEST does not know, so it cannot tell whether the money moved. + |
+| `row-sum`, `broken-chain`, `balance` | The amounts in this file do not add up at row 14 (for `balance`: to the balance it prints). + |
 | `no-rows`; `too-large` | This file has no payments in it. This table is too large to read. |
+
+`+` stands for: "The file is kept. Please download it again. If a fresh download gives the same message, you can report it."
 
 **Command.** `harvest-cli read` also tries files for which `looks_like_text` holds. Such a file that is `UnknownLayout` counts as `not-pdf`, as today, because folders hold many texts. The fixed list gains `exports-passed` and `exports-listed` after `reports-passed`. Both count toward `pass`. The rule on output stands: no name, date, amount or text.
 
 ## 9. Part C: questions
 **Kinds of file.** The `W1-intake` class "Read now" gains text for which `looks_like_text` holds. An unknown table is stored, gets its refused reading, and shows as waiting. The queue's list of questions gains `not-proven`.
 
-**Which account, grouped.** Questions about one layout without a printed name are one question: "Which account are these 5 files from?" It lists the files, all ticked. He picks an account or "A new one", and can untick files. All answers carry one `h:click`, so one undo takes back all. When the layout has had one account so far, that one is preselected. It is never chosen for him.
+**Which account, grouped.** Rule 3 of section 7 asks often. Questions about one layout without a printed name are one question: "Which account are these 5 files from?" It lists the files, all ticked. He picks an account or "A new one", and can untick files. All answers carry one `h:click`, so one undo takes back all. When the layout has had one account so far, that one is preselected.
 
-**Is it complete.** Shown together with the account, when both are open: "This file prints no total, so HARVEST cannot check that nothing is missing. It has 139 rows, from 3 January to 20 December. Paid 8,410.20, received 9,000.00. The last row is 20 December, PRAIRIE GAS, 40.50. Is this the whole file?" Answers: **Yes, count it** and **Leave it out**. The last row is shown because a cut inside the last amount (`- $40.5` for `- $40.55`) cannot be seen in any other way.
+**Is it complete.** Shown together with the account, when both are open: "This file prints no total, so HARVEST cannot check it. It has 139 rows: paid 8,410.20, received 9,000.00. Look at the same list on the website. Does it run from 3 January, RIVER HARDWARE, 12.00, to 20 December, PRAIRIE GAS, 40.50?" Answers: **Yes, count it**, **No, leave it out**, **Ask me later**. Both ends of the file are shown, because a cut inside the last amount (`- $40.5` for `- $40.55`) cannot be seen in any other way.
 
 **Are these the same account?** The owner's safety net. If one account stands in the records twice, every charge counts twice.
-- **When.** Two accounts, not yet answered with a live `TwoAccounts` in either order; and all papers in force of at least one of them print no ending. The days compared are those that papers of both cover, by `h:from` and `h:to`. Lines with `through` are left out: their twin on another account is expected. A line matches one line of the other account with the same signed amount and a like day equal (made with made, or posted with posted; else any of one's days with any of the other's).
-- **Threshold.** Ask when at least two thirds of the lines *of each account* on those days match, and at least 3 match. If an account has fewer than 3 lines there, all lines of both must match, one at least.
+- **What is compared.** One paper in force that prints no account ending, against each other account, unless a live `NotAccount` says it is not from there. This finds a whole account that exists twice, and also one list put on the wrong one of two cards that both have statements. The days are those that the file and papers of the other account both cover, by `h:from` and `h:to`. Lines of every kind count except `Hold` and `Pending`. Lines with `through` are left out: their twin on another account is expected. A line matches one line of the other account with the same signed amount and a like day equal (made with made, or posted with posted; else any of one's days with any of the other's).
+- **Threshold.** Ask when at least two thirds of the lines *of each side* on those days match, and at least 3 match. If a side has fewer than 3 lines there, all lines of both must match, one at least.
 - **Why two thirds.** Papers of one account show nearly all the same rows. An app that is fed by a card looks alike too: each payment stands on both, with the same sign. But the app also prints the money coming in, with the opposite sign, so at most half of its lines can match. Two thirds lies between one half and nearly all. "Of each" keeps out a busy card beside a quiet app. Transfers have opposite signs and never match.
 - **Why not one equal charge.** Two round amounts on one day are common between a bank and an app. Such a question every week would teach him to click it away. One equal line asks only when it is all there is.
-- **A question, never a block.** Both papers are filed. The question is worked out when the queue is empty and something was filed, answered or undone, and is not stored. While it is open, no rule files a line of either account.
-- **He reads:** "18 of 19 payments on your account *App* are also on *Card 4417*, with the same day and amount. Are these the same account?" with up to five examples side by side.
-- **Yes:** the documents of the account without a printed ending are filed again under the other one (`Account::Existing`), oldest first, with one click for all. The rules of section 7 pair them. A question that arises on the way is shown as usual. If neither has an ending, the account with fewer papers moves. **No:** `TwoAccounts`, and it is not asked again unless he undoes it.
+- **A question, never a block.** Both papers are filed. The question is not stored. It is worked out when the queue is empty and something was filed, answered or undone, only for pairs with an account that was touched, in one pass over each account's lines keyed by day and amount. While it is open, no rule files a line of either account.
+- **He reads:** "18 of 19 rows in *list-2025.csv*, which is on your account *Card 4417*, are also on *Card 8820*, with the same day and amount. Is this file from *Card 8820*?" with up to five examples side by side. Several files between the same two accounts are one question: "Are these the same account?"
+- **Yes:** the files asked about are filed again under the other account with `move_change`, one click for all. If no paper of their account prints an ending, and none that shares days with the other account stays under the threshold, its other files move along. No line is `parted` because of a paper that moves in the same change (as for `filing.old`), or two overlapping lists would leave a question on every row. If either account could move, the one with fewer papers does; with equal numbers, the one whose first paper was added later.
+- **No:** one `NotAccount` for each file asked about, in one click. It is about the file and not the account: two cards are two accounts, and a later list can still land on the wrong one.
 
 ## 10. Generator
 `harvest_synth::table::make(&TablePlan) -> Made`, seeded, with the truth beside the bytes: each row's day, signed amount, kind, id, cells, and whether it is set aside. The truth is written from the plan, never by reading the file. People, shops and handles come from the generator's invented lists.
@@ -268,8 +285,8 @@ fn look_alikes(&self) -> Result<Vec<LookAlike>, QueryError>;                 // 
 | Part of a plan | Values |
 |---|---|
 | Shape | `AppMonth` (19 or 22 columns), `AppRunning` (10, 15 or 41), `AppList`, `BankList`, `CardList`, `PayList` |
-| Traits | `Bom`, `Crlf`, `NoLastLineEnd`, `BreakInNote`, `QuotesInNote`, `Emoji`, `FormulaInNote`, `Fee`, `Tip`, `PaidByBank`, `PaidByCard`, `TransferOut`, `Hold`, `Pending`, `Conversion`, `ZeroRow`, `NoId`, `RepeatedId`, `EqualRows`, `UnknownType`, `YearTurn`, `BlankLineAtEnd` |
-| Flaws | `CutInRow`, `CutInQuote`, `CutAfterRow(n)`, `RowMissing(n)`, `AmountChanged(n)`, `IdsRounded`, `DatesReformatted`, `Windows1252`, `Semicolons`, `BareQuote`, `ExtraCell(n)`, `UnknownStatus(n)`, `NetWrong(n)`, `HeadingRenamed`, `HeadingTwice`, `NoClosingRow` |
+| Traits | `Bom`, `Crlf`, `NoLastLineEnd`, `BreakInNote`, `QuotesInNote`, `Emoji`, `FormulaInNote`, `Fee`, `Tip`, `PaidByBank`, `PaidByCard`, `TransferOut`, `Hold`, `Pending`, `Conversion`, `ConversionAlone`, `ConversionTwoPartners`, `ZeroRow`, `NoId`, `RepeatedId`, `EqualRows`, `UnknownType`, `YearTurn`, `BlankLineAtEnd` |
+| Flaws | `CutInRow`, `CutInQuote`, `CutAfterRow(n)`, `RowMissing(n)`, `AmountChanged(n)`, `IdsRounded`, `DatesReformatted`, `Windows1252`, `Semicolons`, `Tabs`, `BareQuote`, `ExtraCell(n)`, `UnknownStatus(n)`, `NetWrong(n)`, `HeadingRenamed`, `HeadingTwice`, `NoClosingRow` |
 | Families | `card_family`: statements, a yearly report and a list of the same charges. `split`: one running export cut by days into parts that overlap or not, with or without ids. `fed_app`: an app, and the card and bank that feed it |
 
 ## 11. Tests
@@ -281,25 +298,26 @@ All model tests end with the shared check of `W0-model`: the journal loaded agai
 |---|---|---|
 | E1 | `the_table_reader_by_hand` | the cases of section 12 and: mark at the start; CRLF and LF mixed; `"a ""b"" c"`; a break in quotes; row numbers after a title, a blank line and a break. Exact cells, numbers and refusals |
 | E2 | `any_table_comes_back`, property | 2,000 seeded tables of odd texts, written with quotes where needed: the same cells |
-| E3 | `each_layout_reads_whole` | each shape and width, each trait: lines, days, amounts, kinds, ids, `through`, cells and set-aside rows equal the truth. The text of the cell at each region, from `table::rows`, is the value's `text` |
-| E4 | `each_flaw_has_its_name` | `CutInRow`, `CutInQuote`: `cut-short`. `CutAfterRow`: `missing-label` for `app-month`, a reading for the others. `RowMissing`, `AmountChanged`: `broken-chain` at that row, `balance` for `app-month`, a reading for lists. `IdsRounded`, `Windows1252`, `Semicolons`: `resaved`. `DatesReformatted`: `bad-date`. `ExtraCell`, `BareQuote`: `bad-table`. `UnknownStatus`: `unknown-word`. `NetWrong`: `row-sum`. `HeadingRenamed`, `HeadingTwice`: `unknown-layout`. `NoClosingRow`: `missing-label` |
-| E5 | `no_single_change_passes_unseen`, property | one digit of one amount, fee or balance changed, or one inner row removed, in 500 files with a balance: refused each time, unless the row has `through`, is set aside, or is the first of a running export |
-| E6 | `amount_forms` | per layout, by hand: `- $40.5` is 40.50 only for `bank-list`; `-40.123400` is refused; `+ $1,250.00`; `=1+1`, `$-4.00`, an empty cell refused |
+| E3 | `each_layout_reads_whole` | each shape and width, each trait that fits it (`NoId` not on `AppMonth`): lines, days, amounts, kinds, ids, `through`, `fee`, cells and set-aside rows equal the truth. The text of the cell at each region, from `table::rows`, is the value's `text`. `AppMonth` with `Fee`: no `Fee` line. A conversion with no partner or two: `Other` |
+| E4 | `each_flaw_has_its_name` | `CutInRow`, `CutInQuote`: `cut-short`. `CutAfterRow`: `missing-label` for `app-month`, a reading for the others. `RowMissing`, `AmountChanged`: `broken-chain` at that row, `balance` for `app-month`, a reading for lists. `IdsRounded`, `Windows1252`, `Semicolons`, `Tabs`: `resaved`. `DatesReformatted`: `bad-date`. `ExtraCell`, `BareQuote`: `bad-table`. `UnknownStatus`: `unknown-word`. `NetWrong`: `row-sum`. `HeadingRenamed`, `HeadingTwice`: `unknown-layout`. `NoClosingRow`: `missing-label`. `NoId` on `app-month`: `unread-row` |
+| E5 | `no_single_change_passes_unseen`, property | one digit of one amount, fee or balance changed, or one inner row removed, in 500 files with a balance: refused each time, unless the row has `through`, is set aside, is the first of a running export, or the digit is in a fee, tip or tax cell of `app-month` |
+| E6 | `amount_forms` | per layout, by hand: `- $40.5` is 40.50 only for `bank-list`; `-40.123400` is refused; `+ $1,250.00`; `=1+1`, `$-4.00`, an empty cell refused. The balance and fee forms of each layout; a bare `$40.00` is a balance in `app-month` and not an amount |
 | E7 | `rows_paid_elsewhere_do_not_move_the_balance` | with `PaidByBank` and `TransferOut` together: it proves, `through` on the first only |
 | E8 | `every_pdf_reads_as_before` | what is read from the PDF fixtures alone still hashes to the version 1 line of `readings.txt` |
 | E9 | `the_command_says_only_counts` | exact output for a folder with one of each; planted words appear nowhere |
-| E10 | `private_exports`, `#[ignore]`, on the maintainer's Mac | for each real file, the multiset of (day, amount before the turn of sign) over lines without fee lines, plus set-aside rows, equals the prototype's rows. Prints counts and layout names only |
+| E10 | `private_exports`, `#[ignore]`, on the maintainer's Mac | for each real file, the multiset of (day, amount before the turn of sign) over lines without fee lines, plus set-aside rows, equals the prototype's rows, and no line is `Other`. Prints layout names and counts, for each kind too |
+| E10b | `private_list_beside_statements`, `#[ignore]`, same place | list rows that have a statement line with equal amount, day made and posting day. Prints matched, unmatched and the layout names only |
 
 **Part B**
 
 | Id | Test | Expect |
 |---|---|---|
 | E11 | `overlap_counts_once` for exports (G1c), property | `card_family`: statements, report, list, in every order and each subset that covers the year: the same count and sum per month. `split`: parts in any order equal the whole, with ids, and without them when cut between days |
-| E12 | `exports_by_hand`, counts written by hand | the table of section 7, row by row. Two exports that meet within a day, other ids: 2 charges, no question. Pending, then final: one charge, kind `Paid`. The same in the other order: the same. A hold gone in the later export: no question |
-| E13 | `accounts_of_exports` | first app: new, no question. Same printed name: by rule. Another name: asked. A second bank list: asked, with one candidate. A card list beside one card: asked. A new card's statement when only an app and a bank list are known: a new account, no question. Undo of the choice: out |
-| E14 | `a_list_waits_for_his_word` | `NotProven` with exact figures, and nothing written. Accepted: in. Undo: out, totals as before. Redo: in. A new `VERSION`: still in, not asked. `h:Acceptance` left out of the change set: `Rejected` by `AcceptedList` |
-| E15 | `kinds_that_do_not_ask` | a year with transfers, holds and pending rows: each in its own slot; the sum of all slots equals the lines added in whole cents |
-| E16 | `check_a_year_list`, `#[ignore]`, release | 700 lines on 12,000 transactions: prints median and 95th percentile; under 1.5 s on the Windows runner |
+| E12 | `exports_by_hand`, counts written by hand | the table of section 7, row by row. Two exports that meet within a day, other ids: 2 charges, no question. Pending, then final: one charge, kind `Paid`. The same in the other order: the same. A hold gone in the later export: no question. **Without ids:** a hold of 40.00 in the earlier export and a payment of 40.00 that day in the later one: two charges, the payment is `Paid` and in review, no question. A transfer out and a payment of one amount on one day, in two files that meet: two charges. One pending and one final row of 40.00 in one export, only the final row in the other, in either order: one `Paid`, one `Pending`. A transfer `Pending`, then `Completed`: one charge, `Transfer` |
+| E13 | `accounts_of_exports` | first app: new, no question. Same printed name: by rule. Another name: asked. A second bank list: asked, with one candidate. A card list that shares no day with its one card: asked. One with 3 of 4 lines on that card: by rule, shown as such; undone: out, then asked and not taken by rule again. With 2 pairs, with 3 of 5, with a pair on a second card, or with the threshold of section 9 reached on another account: asked. A new card's statement when only an app and a bank list are known: a new account, no question. Undo of the choice: out |
+| E14 | `a_list_waits_for_his_word` | `NotProven` with exact figures, and nothing written. Accepted: in. Undo: out, totals as before. Redo: in. A new `VERSION` with the same figures: still in, not asked. With other figures: `NotProven`, the old reading stays in force; accepted, then undone: the old reading again. `h:Acceptance` left out of the change set: `Rejected` by `AcceptedList` |
+| E15 | `kinds_that_do_not_ask` | a year with transfers, holds and pending rows: each in its own slot; the sum of all slots equals the lines added in whole cents. A pending payment and no later file: `pending` is 1; after the later file, or once he files it: 0. A pending transfer: 0 |
+| E16 | `check_a_year_list`, `#[ignore]`, release | on 12,000 transactions in 8 accounts: 700 lines of `app-running` with 20 amounts that repeat, building and checking, under 1.5 s; `look_alikes` for one touched account under 300 ms. 95th percentile, Windows runner; prints the median too |
 | E17 | `every_amount_leads_to_its_cell` (G5), property | each `Source::Cell` read again from the bytes gives `text`, and `read::printed` gives the amount after the turn |
 | E18 | `each_new_rule_breaks_once` | T1 to T4 of `W0-model` with the new terms and shapes; `whole_check` finds a changed amount on a line without `through` for `Balanced` and `Running` |
 
@@ -307,8 +325,8 @@ All model tests end with the shared check of `W0-model`: the journal loaded agai
 
 | Id | Test | Expect |
 |---|---|---|
-| E19 | `one_account_twice_is_asked` | a card list filed under a new account beside its statements: one `LookAlike` with exact numbers. "Yes": totals equal those of the statements alone plus uncovered months; one undo brings both accounts back. "No": never again; undo: asked again |
-| E20 | `different_accounts_are_left_alone`, property | 300 `fed_app` families, all payments fed by one card or bank, with and without `through`: no question. One equal round amount among 20 lines: none. One line each, equal: asked |
+| E19 | `one_account_twice_is_asked` | a card list filed under a new account beside its statements: one `LookAlike` with exact numbers. "Yes": totals equal those of the statements alone plus uncovered months; one undo brings both accounts back. "No": not again for this file; undo: asked again. A list on the wrong one of two cards that both have statements: asked about that file, Yes moves that file only; after a "No" to an earlier file, a later wrong one is still asked about. Two overlapping lists on the wrong account: after Yes no charge is `not-answered`, slot `Held` is unchanged, one undo restores both. Equal numbers of papers: the later account moves |
+| E20 | `different_accounts_are_left_alone`, property | 300 `fed_app` families, read from generated files, all payments fed by one card or bank, with and without `through`: no question. One equal round amount among 20 lines: none. One line each, equal: asked. A `pay-list` beside its bank with other bank rows: none |
 | E21 | `grouped_questions` | five lists of one layout: one question; one click, five answers, one undo |
 | E22 | `the_question_is_not_a_block` | with a `LookAlike` open, filing, answering and undo work, and both papers are in |
 
@@ -317,13 +335,13 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked -p harvest-core -p harvest-synth -p harvest-cli
 cargo test --locked --release -p harvest-core --test model_exports check_a_year_list -- --ignored --nocapture
 HARVEST_PRIVATE_ROWS=<folder outside the repo> cargo test --locked -p harvest-core --test private_exports -- --ignored
-cargo llvm-cov --locked -p harvest-core --fail-under-lines 95
+cargo llvm-cov --locked -p harvest-core --fail-under-lines 95 --fail-under-file-lines 95
 python3 tools/privacy_guard.py --all --require-denylist
 ```
 
 **Done when**
-- **A:** E1 to E9 pass on both systems, and the maintainer reports E10 as equal for every file, or each exception by layout and reason. New files have 95% line coverage.
-- **B:** E11 to E15, E17 and E18 pass; E16 is measured on Windows and added to `docs/measurements/store-and-shapes.md`; every test of `W0-model` passes with no expected value changed.
+- **A:** E1 to E9 pass on both systems. E10 is equal for every file; an exception needs a named reason and the maintainer's decision. **E10b reports 0 unmatched in months that have a statement, or the pairing rule for `card-list` is revised before Part B starts: stop and report.** New files have 95% line coverage each.
+- **B:** E11 to E15, E17 and E18 pass; E16 is measured on Windows and added to `docs/measurements/store-and-shapes.md`; every test of `W0-model` passes with no expected value changed, else stop and report.
 - **C:** E19 to E22 pass, and the wording of sections 8 and 9 is in the contract files of `W1-intake`.
 - The privacy guard's private list holds the service names of these layouts, and passes.
 
@@ -340,12 +358,12 @@ python3 tools/privacy_guard.py --all --require-denylist
 | last row too short | error | error, by width |
 
 - 20 MB, 312,500 rows: 0.08 s. A cell overlaps itself by 1 and its neighbours by 0 with the formula in `intake.rs`.
-- Measured earlier on real files, by the maintainer's script: the running balance continues on every pair of USD rows. The monthly equation holds for every file.
-- **Not verified:** nothing here has been compiled against the model; the new SPARQL shape has not been run; the speed for 700 lines is worked out, not timed.
+- Measured on real files, by the maintainer's script: the running balance continues on every pair of USD rows. The monthly equation holds for every file. Where a card's list and a statement overlap, amounts and days made agree.
+- **Not verified:** whether the posting days of a card's list equal those of its statements (E10b); nothing here has been compiled against the model; the new SPARQL shape has not been run; the speed for 700 lines is worked out, not timed.
 
 **Risks**
 - *The rule for the monthly balance* was run on every real file as written in section 5, and fits all of them. E10 repeats it with the finished code.
 - *Forms not seen.* The one bank list shows only money going out. Money coming in is read as `$40.5` or `+ $40.5`; both can only mean one thing. No fee other than zero was seen in `app-list`; its row sum decides, and another sign is refused.
 - *Two equal charges on one day at the seam of two lists without ids*, one in each file, become one charge. It needs an export that ends in the middle of a day. `known` on the document shows it, and "two" can be said of the line.
-- *Not noticed at once:* a list cut cleanly at a row (only he can see it in the question, later the coverage calendar), and an altered row with `through` (until W2 finds no partner for it).
+- *Not noticed at once:* a list cut cleanly at a row (only he can see it in the question, later the coverage calendar), and an altered row with `through` (until W2 finds no partner for it), or an altered fee in `app-month`.
 - *Day of an app payment.* If a service prints times in another zone, a payment late on 31 December can fall into the next year. His correction of the date is the way out.
