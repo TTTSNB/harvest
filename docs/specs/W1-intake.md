@@ -3,7 +3,7 @@
 Plan: `docs/plan/PLAN.md` D7, D9, D14 to D20, section 3 (Records, Documents, Backups, Intake), section 4, gates G6 to G8. Builds on `W0-shell` (keys, worker), `W0-reader` and `W0-model`; `W1-updater` uses its backup. Written and reworked 2026-12-22, after an independent review. This file is public. Every example in it is invented.
 
 **Questions for the owner: none.** Two points for the maintainer:
-- PLAN section 3 says a changed file is always asked about. Here he is asked only when the new content collides with something in force (`Replaces`, `Overlaps`, `MayRepeat`, `ReportDisagrees`). Many people save every month under the same name. Nothing can count twice without a question.
+- A changed file: he is asked only when the new content collides with something in force (`Replaces`, `Overlaps`, `MayRepeat`, `ReportDisagrees`). Many people save every month under the same name. Nothing can count twice without a question.
 - `trash` 5.4.2, which moves inbox files to the Recycle Bin, calls itself its final release. Section 3 says why it is still the right choice.
 
 ## 1. Goal and parts
@@ -283,7 +283,9 @@ pub fn head_at(&self, length: i64) -> Option<[u8; 32]>;    pub fn mend_slot(&mut
 
 **Changes and restarts**
 - **A changed file** has another hash, so it is a new document and the old one stays in force. If they collide, the question above names both; if not, both count. If the earlier content was never in force (a half-finished download), nothing is asked. **A copy** such as `name (1).pdf`, and a **renamed or moved** file, is known by its hash if equal; if not, the same rule holds. **A removed** file changes nothing; its `seen` entry goes only after a sweep in which the whole folder could be listed.
-- **Restart.** `Docs::look`, adopt orphans, then the queue as worked out from the records. Nothing asks him anything.
+- **After an update** nothing here writes to the records until the update is proved (`W1-updater`, section 5): no orphan is adopted, nothing is taken in, read or backed up. So an update that never shows a screen can be taken back.
+
+**Restart.** `Docs::look`, adopt orphans, then the queue as worked out from the records. Nothing asks him anything.
 - **For the updater:** `Intake::rest()` takes nothing new, ends the file in hand, and answers when all threads are quiet.
 - **Failures.** Disk full: intake pauses, `disk_full`, tried each minute. `Stale`: build again, once. `Rejected`: `refused_change` with the rule. `Broken` or a journal error: intake stops and the problem screen `io` appears.
 
