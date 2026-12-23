@@ -327,6 +327,22 @@ fn v9_missing_record_tables_are_damage_not_an_empty_store() {
 }
 
 #[test]
+fn v9_a_name_in_other_letter_case_is_still_the_records() {
+    // Windows and macOS usually ignore case in file names. Elsewhere the file cannot be opened,
+    // but it must never look like an empty folder.
+    let s = Memory::default();
+    let (d, _) = made(&s);
+    std::fs::rename(d.path().join(DB), d.path().join("Records.harvest")).unwrap();
+    let v = vault(d.path());
+    assert_eq!(failed(v.begin()), VaultError::WrongState);
+    if d.path().join(DB).exists() {
+        assert!(opened(v.start(&s)).records.export().unwrap().contains("91.37"));
+    } else {
+        assert_eq!(failed(v.start(&s)), VaultError::Io);
+    }
+}
+
+#[test]
 fn v10_one_holder_and_no_step_out_of_order() {
     let (d, s) = (dir(), Memory::default());
     let inside = d.path().join("made").join("here");
@@ -432,6 +448,20 @@ fn v15_a_missing_sheet_slot_is_reported_not_fatal() {
     s.lose();
     assert_eq!(failed(v.start(&s)), VaultError::NoKeyPossible);
     assert_eq!(failed(v.recover(&typed, &s)), VaultError::NoKeyPossible);
+}
+
+#[test]
+fn v16_set_up_writes_the_version_1_tables() {
+    let d = dir();
+    drop(create(&vault(d.path()), &Memory::default()));
+    let c = db(d.path());
+    for (name, column) in [("store", "id   BLOB NOT NULL"), ("keyslot", "body BLOB NOT NULL")] {
+        let made = table(&c, &format!("SELECT sql FROM sqlite_schema WHERE name='{name}'"));
+        let Value::Text(sql) = &made[0][0] else { panic!("no table {name}") };
+        let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").replace(" (", "(");
+        assert_eq!(plain(sql), plain(&format!("CREATE TABLE {name}(one INTEGER PRIMARY KEY CHECK(one=1), {column}, nonce BLOB NOT NULL, proof BLOB NOT NULL) STRICT")));
+    }
+    assert_eq!(table(&c, "PRAGMA user_version"), vec![vec![Value::Integer(1)]]);
 }
 
 #[test]

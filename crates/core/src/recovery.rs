@@ -45,16 +45,16 @@ impl RecoveryCode {
         let mut bytes = Zeroizing::new([0u8; 16]);
         bytes[5..15].copy_from_slice(self.0.as_ref());
         bytes[15] = checksum(&self.0);
-        let n = u128::from_be_bytes(*bytes);
-        std::array::from_fn(|i| LIST.lines().nth((n >> (77 - 11 * i)) as usize & 0x7ff).unwrap_or_default())
+        let n = Zeroizing::new(u128::from_be_bytes(*bytes));
+        std::array::from_fn(|i| LIST.lines().nth((*n >> (77 - 11 * i)) as usize & 0x7ff).unwrap_or_default())
     }
 
     pub fn parse(typed: &str) -> Result<Self, CodeError> {
         let count = tokens(typed).count();
         if count != 8 { return Err(CodeError::Count(count)); }
-        let mut n = 0u128;
+        let mut n = Zeroizing::new(0u128);
         for (i, t) in tokens(typed).enumerate() {
-            n = (n << 11) | index(t).ok_or(CodeError::Word(i + 1))? as u128;
+            *n = (*n << 11) | index(t).ok_or(CodeError::Word(i + 1))? as u128;
         }
         let bytes = Zeroizing::new(n.to_be_bytes());
         let mut e = Zeroizing::new([0u8; 10]);

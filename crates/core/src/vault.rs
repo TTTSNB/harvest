@@ -263,7 +263,8 @@ impl Vault {
 
     fn has(&self, name: &str) -> Result<bool, VaultError> {
         let names = (self.steps.list)(&self.dir).map_err(|_| VaultError::Io)?;
-        Ok(names.iter().any(|n| n == name))
+        // Windows and macOS usually ignore case, so another spelling can be the same file.
+        Ok(names.iter().any(|n| n.to_str().is_some_and(|n| n.eq_ignore_ascii_case(name))))
     }
     /// Tries again for up to three seconds while the file is busy.
     fn retry(&self, mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
@@ -353,7 +354,7 @@ impl Vault {
         (self.steps.build)(&self.dir, p)?;
         if !save_key(s, &p.id, &p.key) { return Err(VaultError::Store(StoreError::Unavailable)); }
         let (new, path) = (self.dir.join(NEW), self.dir.join(DB));
-        (self.steps.flush)(&new).map_err(|_| VaultError::Io)?;
+        self.retry(|| (self.steps.flush)(&new)).map_err(|_| VaultError::Io)?;
         // A hard link fails if the name is taken, so records are never replaced.
         match self.retry(|| (self.steps.link)(&new, &path)) {
             Ok(()) => Ok(()),
@@ -361,7 +362,7 @@ impl Vault {
             Err(e) if sharing(&e) => Err(VaultError::Io),
             // No hard links on this file system: rename replaces, so look first.
             Err(_) => {
-                if self.has(DB)? { return Err(VaultError::WrongState); }
+                if self.has(DB)? || fs::symlink_metadata(&path).is_ok() { return Err(VaultError::WrongState); }
                 self.retry(|| (self.steps.rename)(&new, &path)).map_err(|_| VaultError::Io)
             }
         }
@@ -475,6 +476,15 @@ mod tests {
     }
 
     #[test]
+    fn v17_one_leftover_that_stays_does_not_save_the_others() {
+        let mut r = Run::new();
+        for name in UNFINISHED { std::fs::write(r.dir.path().join(name), b"old").unwrap(); }
+        r.vault.steps.remove = |p| if p.ends_with("records.harvest.new") { broken() } else { (REAL.remove)(p) };
+        assert!(matches!(r.vault.start(&r.store), Ok(Start::FirstRun)));
+        assert_eq!(UNFINISHED.map(|name| r.has(name)), [true, false, false, false]);
+    }
+
+    #[test]
     fn v17_after_the_link_nothing_is_undone() {
         // The old name cannot be removed: left for the next start.
         let mut r = Run::new();
@@ -529,6 +539,12 @@ mod tests {
         assert_eq!(r.finish(), Ok(()));
         assert_eq!(seen(&WAITS), 1);
 
+        // So is the flush, the first step after the new file was closed.
+        let mut r = Run::new();
+        r.vault.steps.flush = |p| if count(&CALLS) <= 2 { sharing() } else { (REAL.flush)(p) };
+        assert_eq!(r.finish(), Ok(()));
+        assert_eq!((seen(&CALLS), seen(&WAITS)), (3, 2));
+
         // For three seconds, and no longer.
         let mut r = Run::new();
         r.vault.steps.link = |_, _| sharing();
@@ -564,6 +580,14 @@ mod tests {
         r.vault.steps.rename = counted_rename;
         assert_eq!(r.finish(), Err(VaultError::WrongState));
         assert_eq!(std::fs::read(r.dir.path().join("records.harvest")).unwrap(), b"theirs");
+        assert_eq!(seen(&RENAMES), 0);
+
+        // Records under a name in other letter case are the same file on Windows and macOS.
+        let mut r = Run::new();
+        r.vault.steps.link = |a, b| { std::fs::write(b.with_file_name("Records.harvest"), b"theirs").unwrap(); unsupported(a, b) };
+        r.vault.steps.rename = counted_rename;
+        assert_eq!(r.finish(), Err(VaultError::WrongState));
+        assert_eq!(std::fs::read(r.dir.path().join("Records.harvest")).unwrap(), b"theirs");
         assert_eq!(seen(&RENAMES), 0);
 
         // The folder cannot be read to make sure: do not rename.

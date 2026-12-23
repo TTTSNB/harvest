@@ -15,7 +15,7 @@ One builder takes one part. Part A lands first and alone, because it fixes the b
 
 **What this closes.** Of S5: install, key, shell. Of G6: "the recovery code alone reopens the store". **Still open in S5:** read a statement, show a total, export, self-update, and one more check: before release, the S1 opening-time check on a large invented store (under 5 seconds and 1 GB) is repeated on the owner's PC.
 
-**Shared files.** Every cargo command names its packages. When `Cargo.lock` conflicts, take the one from `main` and run `cargo metadata --format-version 1 > /dev/null` without `--locked`, so only missing packages are added; never merge it by hand. Then rerun the part's done-list. No part changes `ci.yml`: its `core` job already runs clippy, tests and coverage for `harvest-core` on both systems, and coverage is measured only there.
+**Shared files.** Every cargo command names its packages. When `Cargo.lock` conflicts, take the one from `main` and run `cargo metadata --format-version 1 > /dev/null` without `--locked`, so only missing packages are added; never merge it by hand. Then rerun the part's done-list. No part changes `ci.yml`, except that Part A made it use the pinned Rust version: its `core` job already runs clippy, tests and coverage for `harvest-core` on both systems, and coverage is measured only there.
 
 **Tests come first.** Land stubs that compile and return an error, so each test fails on its assertion. Record that red run in the pull request.
 
@@ -26,7 +26,7 @@ Checked 2026-12-22 against crates.io, npm and GitHub tags. The whole Rust set, P
 
 | Part | What | Version |
 |---|---|---|
-| A | Rust | stable, `rust-version = "1.92"` in the workspace, inherited by each crate (`tauri` needs 1.92; `File::try_lock` 1.89) |
+| A | Rust | 1.98.1, pinned in `rust-toolchain.toml` for every machine and CI; `rust-version = "1.92"` in the workspace, inherited by each crate (`tauri` needs 1.92; `File::try_lock` 1.89) |
 | A | `argon2` | 0.6.0, `default-features = false`, features `alloc`, `zeroize` |
 | A | in core already, unchanged | `chacha20poly1305` 0.10.1, `sha2` 0.10.9, `getrandom` 0.3.4, `rusqlite` 0.37.0, `oxigraph` 0.5.14 |
 | B | `tauri`, `tauri-build`, `tauri-plugin-single-instance` | 2.13.1, 2.8.1, 2.5.5 (3.0 is alpha; do not use) |
@@ -57,7 +57,7 @@ Checked 2026-12-22 against crates.io, npm and GitHub tags. The whole Rust set, P
 | Page memory cannot be wiped. A program running as the same user can read slot 1, or open the web view's debugging port | The page drops the words after set-up. The rest is accepted, because D9 ties opening to the sign-in |
 | WebView2 collects "required" diagnostic data whatever the Windows setting; PLAN section 3 lists only three network uses | Section 3, item 2 |
 
-**Notes for W1.** A backup is a whole-file SQLite online backup, so both rows of section 8 travel in it unchanged; W1 must refuse to call a backup good unless both equal the live ones. Slot 1 is never in a backup. A plain file copy is complete only after a clean close.
+**Notes for W1.** A backup is a whole-file SQLite online backup, so both rows of section 8 travel in it unchanged; W1 must refuse to call a backup good unless both equal the live ones. Slot 1 is never in a backup. A plain file copy is complete only after a clean close, and an older or empty copy opens without a warning. W1's journal task must empty the log into the main file after each commit, so that `records.harvest` alone is always complete, and must not write to a file it then calls damaged.
 
 ## 5. Out of scope
 Reading documents, totals, export, the inbox, backups and restore, the other four set-up steps, changing the recovery code or repairing slot 2, the "How it works" page, settings, the updater (section 24 is its design), code signing, a published release, a Mac release, bundling PDFium, Windows on ARM.
@@ -163,6 +163,8 @@ impl Vault {
 The file steps of `start` and `finish` (list, build the new file, flush, link, rename, remove, flush the folder, wait) go through one private table of functions. Unit tests in `vault.rs` replace entries to make a step fail.
 
 ## 10. Behaviours
+**Names.** Windows and macOS usually ignore letter case, so every check for a file name in the folder ignores ASCII case. `Records.harvest` is the records file, never an empty folder.
+
 **Lock.** `acquire` holds an exclusive `File::try_lock` on `harvest.lock` for the life of the `Vault`; if it is taken, `Busy`. The operating system frees it after a crash.
 
 **Start.**
@@ -182,7 +184,7 @@ The file steps of `start` and `finish` (list, build the new file, flush, link, r
 
 Any failure before the link removes the `.new` files, and the same `Pending` can be used again. From the link on, nothing is undone: a `.new` name that cannot be removed is left for the next start, and any other failure is `Io`, after which `start` opens the finished store. A crash after step 3 leaves one unused credential and no records file, so set-up starts again with a new sheet.
 
-**Busy files on Windows.** A virus scanner may hold a file just closed. On a sharing violation or access denied, retry the link, the rename and any removal of a `.new` file every 200 ms for up to 3 seconds.
+**Busy files on Windows.** A virus scanner may hold a file just closed. On a sharing violation or access denied, retry the flush, the link, the rename and any removal of a `.new` file every 200 ms for up to 3 seconds.
 
 **Recovery.** No limit on attempts; the derivation cost is the limit. It never leads to first run, never makes a new key for an existing file and never deletes anything. Slot 1 is saved and read back only after the code opened slot 2, the store proof held and the journal opened.
 
