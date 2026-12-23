@@ -41,7 +41,7 @@ describe('which account', () => {
     expect(button('Save answer')).toBeDisabled();
     await click(radio(/^Yes\. It is the account ending 1111/));
     await click(button('Save answer'));
-    expect(sent(calls, 'answer')).toEqual([{ id: ACCOUNT.id, answer: { account: 'urn:harvest:account/1' } }]);
+    expect(sent(calls, 'answer')).toEqual([{ id: ACCOUNT.id, ask: ACCOUNT.ask, answer: { account: 'urn:harvest:account/1' } }]);
     await thenUndo(calls);
   });
 
@@ -49,20 +49,20 @@ describe('which account', () => {
     const calls = await ask(ACCOUNT);
     await click(radio(/^No\. It is a different account/));
     await click(button('Save answer'));
-    expect(sent(calls, 'answer')).toEqual([{ id: ACCOUNT.id, answer: { account: 'new' } }]);
+    expect(sent(calls, 'answer')).toEqual([{ id: ACCOUNT.id, ask: ACCOUNT.ask, answer: { account: 'new' } }]);
   });
 });
 
 describe('charges that may repeat', () => {
   it('asks about each line, and keeps a charge already recorded as its own', async () => {
     const calls = await ask(REPEAT);
-    expect(needs()).toHaveTextContent('Mar 4, 2025, $12.50');
+    expect(needs()).toHaveTextContent('Mar 4, 2025, $12.50, INVENTED SHOP');
     expect(needs()).toHaveTextContent('HARVEST counts it separately');
     for (const r of within(needs()).getAllByRole('radio')) expect(r).not.toBeChecked();
     expect(button('Save answer')).toBeDisabled();
-    await click(radio('The same charge as Mar 4, 2025, $12.50. Count it once.'));
+    await click(radio('The same charge as Mar 4, 2025, $12.50, INVENTED SHOP. Count it once.'));
     await click(button('Save answer'));
-    expect(sent(calls, 'answer')).toEqual([{ id: REPEAT.id, answer: { lines: [
+    expect(sent(calls, 'answer')).toEqual([{ id: REPEAT.id, ask: REPEAT.ask, answer: { lines: [
       { line: 3, charge: null, one: 'urn:harvest:txn/1' },
       { line: null, charge: 'urn:harvest:txn/2', one: null },
     ] } }]);
@@ -73,7 +73,7 @@ describe('charges that may repeat', () => {
     const calls = await ask(REPORT);
     await click(radio('Two separate charges. Count both.'));
     await click(button('Save answer'));
-    expect(sent(calls, 'answer')).toEqual([{ id: REPORT.id, answer: { lines: [{ line: 1, charge: null, one: null }] } }]);
+    expect(sent(calls, 'answer')).toEqual([{ id: REPORT.id, ask: REPORT.ask, answer: { lines: [{ line: 1, charge: null, one: null }] } }]);
   });
 
   it('has one answer for a charge already on a paper in force', async () => {
@@ -81,7 +81,7 @@ describe('charges that may repeat', () => {
     const calls = await ask(held);
     expect(within(needs()).queryByRole('radio')).not.toBeInTheDocument();
     await click(button('Yes, count it separately'));
-    expect(sent(calls, 'answer')).toEqual([{ id: held.id, answer: { one: null } }]);
+    expect(sent(calls, 'answer')).toEqual([{ id: held.id, ask: held.ask, answer: { one: null } }]);
   });
 });
 
@@ -95,7 +95,7 @@ describe('two files for the same days', () => {
     expect(needs()).toHaveTextContent('invented.pdf');
     await click(radio(name));
     await click(button('Save answer'));
-    expect(sent(calls, 'answer')).toEqual([{ id: question.id, answer: { replace } }]);
+    expect(sent(calls, 'answer')).toEqual([{ id: question.id, ask: question.ask, answer: { replace } }]);
     await thenUndo(calls);
   });
 });

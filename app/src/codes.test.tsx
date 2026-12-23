@@ -17,8 +17,7 @@ const strings = (value: unknown): string[] =>
   : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
 
 describe('the wording', () => {
-  // `question_changed` comes with the question's token, which the engine does not have yet.
-  const real = new Set([...variants('worker.rs'), ...variants('intake/mod.rs'), 'question_changed']);
+  const real = new Set([...variants('worker.rs'), ...variants('intake/mod.rs')]);
 
   it('has one text for every code of the app and no other', () => {
     expect(real.size).toBeGreaterThan(70);

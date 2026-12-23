@@ -5,13 +5,14 @@ export type Code =
   | 'missing' | 'mismatch' | 'unavailable'
   | 'busy' | 'newer' | 'damaged' | 'no_key_possible' | 'io'
   | 'sheet_wrong' | 'code_count' | 'code_word' | 'code_checksum' | 'wrong_code' | 'store_unavailable' | 'wrong_state'
-  | 'sheet_damaged' | 'key_not_saved' | 'question_changed'
+  | 'sheet_damaged' | 'key_not_saved' | 'question_changed' | 'still_reading'
   | 'records_gone' | 'restored_live' | 'restored_missing' | 'records_fault' | 'restored_unread'
   | 'backup_not_found' | 'backup_place_missing' | 'nothing_chosen' | 'parted' | 'live_unread' | 'file_unread' | 'records_unread'
   // Files and folders.
   | 'empty' | 'too_big' | 'program' | 'archive' | 'shortcut' | 'google_link' | 'in_use' | 'disk_full' | 'folder_missing'
   | 'too_many_files' | 'place_overlap' | 'place_unusable' | 'settings_lost' | 'reader_stuck' | 'bad_name'
   | 'watching' | 'paused' | 'drive_waiting' | 'drive_slow' | 'bin_refused' | 'started'
+  | 'not_found' | 'unreadable' | 'list_unread' | 'list_lost' | 'part_stopped'
   // A stored file.
   | 'filed' | 'to_read' | 'later' | 'export' | 'not_readable' | 'does_not_add_up' | 'rule' | 'locked' | 'damaged_file'
   | 'reader_stopped' | 'document_missing' | 'which_account' | 'may_repeat' | 'report_disagrees' | 'replaces' | 'overlaps' | 'out'
@@ -59,7 +60,8 @@ export type Status = {
   repeated: number;
   adding: boolean;
   now: string | null;
-  not_taken: { name: string; code: Code }[];
+  /** `dismiss`: what "Dismiss" sends back, where the line can be dismissed. */
+  not_taken: { name: string; code: Code; dismiss?: string }[];
   questions: number;
   inbox: Place;
   watched: Place | null;
@@ -89,13 +91,14 @@ export type Question = {
   accounts: AccountChoice[] | null;
   lines: Asked[] | null;
   /** The question as shown, which goes back with the answer. */
-  ask?: string;
+  ask: string;
 };
-/** `kind` and `name` are not in the engine's answer yet. */
-export type AccountChoice = { id: string; ending: string | null; kind?: string | null; name?: string | null };
+/** `kind`: a layout's id, to be worded. `from`, `to`: the days of its papers. */
+export type AccountChoice = { id: string; ending: string | null; kind?: string; name?: string; from?: string; to?: string };
 export type LineReply = { line: number | null; charge: string | null; one: string | null };
 export type Reply = { account: string } | { replace: boolean } | { lines: LineReply[] } | { one: string | null };
-export type Done = { click: string | null } | { code: Code };
+/** With `question`: nothing was written, and this is what is asked now. */
+export type Done = { click: string | null } | { code: Code; question?: Question };
 export type Settings = {
   inbox: string;
   watched: string | null;
@@ -106,8 +109,8 @@ export type Settings = {
 };
 export type Which = 'inbox' | 'watched' | 'backup';
 export type Side = 'backup' | 'here';
-/** `documents` and `only` (what the other side lacks) are not in the engine's answer yet. */
-export type Figures = { rows: number; last: number | null; documents?: number; only?: number };
+/** What is not known is absent. `made`: when a backup's file was made. */
+export type Figures = { rows: number; documents?: number; last?: number; made?: number };
 export type RestoreAnswer =
   | AppState
   | { sheet: string; made: number[] }
@@ -125,13 +128,14 @@ export const choosePlace = (which: Which) => invoke<Settings | { code: Code }>('
 export const forgetPlace = (which: Which) => invoke<Settings | { code: Code }>('forget_place', { which });
 export const setEmptyInbox = (on: boolean) => invoke<Settings | { code: Code }>('set_empty_inbox', { on });
 export const questions = () => invoke<Question[]>('questions');
-export const answer = (id: string, reply: Reply, ask?: string) => invoke<Done>('answer', { id, answer: reply, ask });
-export const countAgain = (id: string) => invoke<Done>('count_again', { id });
+export const answer = (id: string, ask: string, reply: Reply) => invoke<Done>('answer', { id, ask, answer: reply });
+/** `ask`: of the question he was shown, when counting it takes another file out. */
+export const countAgain = (id: string, ask?: string) => invoke<Done>('count_again', { id, ask });
 export const removeDocument = (id: string) => invoke<Done>('remove_document', { id });
 export const undo = (click: string) => invoke<Done>('undo', { click });
 export const backupNow = () => invoke<Status>('backup_now');
 export const checkBackup = () => invoke<Status>('check_backup');
-export const dismissNotTaken = (name: string, code: Code) => invoke<Status>('dismiss_not_taken', { name, code });
+export const dismissDropped = (dismiss: string) => invoke<Status>('dismiss_dropped', { dismiss });
 export const restoreLook = () => invoke<RestoreAnswer>('restore_look');
 export const restore = (made: number, typed: string) => invoke<RestoreAnswer>('restore', { made, typed });
 export const restoreSide = (side: Side) => invoke<RestoreAnswer>('restore_side', { side });

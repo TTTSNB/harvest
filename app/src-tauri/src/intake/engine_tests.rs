@@ -4,7 +4,7 @@ use super::{
     engine::{self, Folders, Intake, Which},
     fixture::{Held, Home},
     places::{Look, OnDisk, Open},
-    questions::{Done, LineReply, Question, Reply},
+    questions::{Done, Known, LineReply, Question, Reply},
     read::Pages,
     settings::Folder,
     take::{self, Waits},
@@ -31,25 +31,25 @@ pub fn engine() -> Engine {
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/pdfium").join(target).join(name));
     Engine::load(&path).expect("PDFium is there: python3 tools/fetch_pdfium.py")
 }
-fn statement(card: u64, month: u8, lines: usize) -> Made {
+pub(super) fn statement(card: u64, month: u8, lines: usize) -> Made {
     make(&Plan { shape: Shape::TwoDateCard, seed: card, closing: (2025, month, 20), lines, flaws: vec![], traits: vec![] })
 }
-fn hash(bytes: &[u8]) -> [u8; 32] { Sha256::digest(bytes).into() }
-fn records(home: &Home) -> PathBuf { home.dir.path().join("records") }
-fn drive(home: &Home) -> PathBuf {
+pub(super) fn hash(bytes: &[u8]) -> [u8; 32] { Sha256::digest(bytes).into() }
+pub(super) fn records(home: &Home) -> PathBuf { home.dir.path().join("records") }
+pub(super) fn drive(home: &Home) -> PathBuf {
     let drive = home.dir.path().join("drive");
     fs::create_dir_all(&drive).expect("makes");
     drive
 }
-fn put(dir: &Path, name: &str, bytes: &[u8]) { fs::write(dir.join(name), bytes).expect("writes") }
-fn open_with(home: &Home, shared: Shared, folders: Folders, pages: Box<dyn Pages + Send + Sync>) -> Arc<Intake> {
+pub(super) fn put(dir: &Path, name: &str, bytes: &[u8]) { fs::write(dir.join(name), bytes).expect("writes") }
+pub(super) fn open_with(home: &Home, shared: Shared, folders: Folders, pages: Box<dyn Pages + Send + Sync>) -> Arc<Intake> {
     let intake = Intake::open(Arc::new(shared), &records(home), home.id, Some(&home.inbox()), pages, folders);
     intake.start();
     intake
 }
-fn open(home: &Home) -> Arc<Intake> { open_with(home, home.shared(), engine::on_disk(), Box::new(engine())) }
+pub(super) fn open(home: &Home) -> Arc<Intake> { open_with(home, home.shared(), engine::on_disk(), Box::new(engine())) }
 /// Every turn, over enough of the given clock for files to settle.
-fn work(home: &Home, intake: &Intake) {
+pub(super) fn work(home: &Home, intake: &Intake) {
     for _ in 0..4 {
         home.pass(10);
         intake.turn_inbox();
@@ -58,7 +58,7 @@ fn work(home: &Home, intake: &Intake) {
         intake.turn_backup();
     }
 }
-fn tree(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, std::time::SystemTime)> {
+pub(super) fn tree(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, std::time::SystemTime)> {
     let mut out = BTreeMap::new();
     for entry in fs::read_dir(dir).expect("lists").map(|e| e.expect("entry")) {
         if entry.path().is_dir() { out.extend(tree(&entry.path())); continue; }
@@ -66,15 +66,24 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, std::time::SystemTime)> {
     }
     out
 }
-fn states(home: &Home) -> Vec<(String, State)> { home.look(|m| m.queue().into_iter().map(|d| (d.name, d.state)).collect()) }
-fn filed(home: &Home) -> usize { states(home).iter().filter(|s| matches!(s.1, State::In(_))).count() }
-fn total(home: &Home) -> i64 { home.look(|m| m.year_totals(2025).expect("totals").values().map(|t| t.1.cents()).sum()) }
+pub(super) fn states(home: &Home) -> Vec<(String, State)> { home.look(|m| m.queue().into_iter().map(|d| (d.name, d.state)).collect()) }
+pub(super) fn filed(home: &Home) -> usize { states(home).iter().filter(|s| matches!(s.1, State::In(_))).count() }
+pub(super) fn total(home: &Home) -> i64 { home.look(|m| m.year_totals(2025).expect("totals").values().map(|t| t.1.cents()).sum()) }
 fn truth(made: &Made) -> i64 { made.truth.lines.iter().map(|l| l.cents.value).sum() }
 fn click(done: Done) -> String {
     match done {
         Done::Click { click: Some(click) } => click,
         other => panic!("expected a click, got {other:?}"),
     }
+}
+
+fn named(status: &engine::Status) -> Vec<(&str, Code)> {
+    status.not_taken.iter().map(|n| (n.name.as_str(), n.code)).collect()
+}
+
+/// What "Dismiss" beside the line of this name sends back.
+fn dismissal(intake: &Intake, name: &str) -> String {
+    intake.status().not_taken.into_iter().find(|n| n.name == name).and_then(|n| n.dismiss).expect("can be dismissed")
 }
 
 #[test]
@@ -93,7 +102,7 @@ fn both_folders_are_taken_in_and_the_status_counts_the_batch() {
     let status = intake.status();
     assert_eq!((status.found, status.stored, status.repeated, status.read, status.to_read), (4, 2, 1, 1, 0), "{status:?}");
     assert!(!status.adding, "a file not taken is done with too: {status:?}");
-    assert_eq!(status.not_taken, [engine::NotTaken { name: "run.pdf".into(), code: Code::Program }]);
+    assert_eq!(named(&status), [("run.pdf", Code::Program)]);
     assert_eq!((status.inbox.state, status.watched.as_ref().map(|w| w.state), status.pause, status.now.clone()), (Code::Watching, Some(Code::Watching), None, None));
     assert_eq!(filed(&home), 1);
     assert!(tree(&drive) == before, "the watched folder is as it was");
@@ -164,11 +173,19 @@ fn what_is_dropped_is_taken_once_it_is_old_enough_and_kept_until_then() {
     drop(intake);
     home.restart();
     let intake = open(&home);
-    assert_eq!(super::locked(&intake.shared.seen).dropped.len(), 2, "kept until taken");
+    assert_eq!(super::locked(&intake.shared.seen).dropped.len(), 3, "kept until taken");
     work(&home, &intake);
     assert_eq!(states(&home).len(), 2, "{:?}", states(&home));
+    // What is not there stays on the list, and after a minute he is told and may dismiss it.
+    let gone = out.join("gone.pdf");
+    assert_eq!(super::locked(&intake.shared.seen).dropped, std::slice::from_ref(&gone));
+    home.pass(60);
+    let dismiss = engine::token(&gone);
+    assert_eq!(named(&intake.status()), [("gone.pdf", Code::NotFound), ("run.exe", Code::Program)]);
+    assert_eq!(dismissal(&intake, "gone.pdf"), dismiss);
+    intake.dismiss(&dismiss);
     assert!(super::locked(&intake.shared.seen).dropped.is_empty());
-    assert_eq!(intake.status().not_taken, [engine::NotTaken { name: "run.exe".into(), code: Code::Program }]);
+    assert_eq!(named(&intake.status()), [("run.exe", Code::Program)]);
     assert!(out.join("new.txt").is_file() && out.join("folder/deep/c.txt").is_file(), "dropped files stay where they are");
     // Dropped again: already here.
     intake.add(vec![out.join("new.txt")]);
@@ -177,7 +194,7 @@ fn what_is_dropped_is_taken_once_it_is_old_enough_and_kept_until_then() {
 }
 
 /// A folder whose files cannot be opened until it is let, or never come back at all.
-struct Stubborn { folder: OnDisk, drive: Drive }
+pub(super) struct Stubborn { folder: OnDisk, drive: Drive }
 impl Look for Stubborn {
     fn list(&self, at: &str) -> io::Result<Vec<Item>> { self.folder.list(at) }
     fn open(&self, at: &str) -> io::Result<Box<dyn Open>> {
@@ -190,15 +207,15 @@ impl Look for Stubborn {
     fn writing(&self, _: &str) -> bool { false }
 }
 #[derive(Default, Clone)]
-struct Drive {
-    refuses: Arc<AtomicBool>,
+pub(super) struct Drive {
+    pub(super) refuses: Arc<AtomicBool>,
     /// While the test holds this, every open waits.
     hangs: Arc<Mutex<Option<Arc<Mutex<()>>>>>,
     opens: Arc<AtomicUsize>,
 }
 impl Drive {
     /// Only the watched folder is this drive.
-    fn folders(&self, drive: &Path) -> Folders {
+    pub(super) fn folders(&self, drive: &Path) -> Folders {
         let this = self.clone();
         let drive = fs::canonicalize(drive).expect("there");
         Box::new(move |root, inbox| {
@@ -382,7 +399,7 @@ fn i7_three_cards_ask_once_for_each_new_ending_and_the_answer_files_them_all() {
         asked += 1;
         assert!(asked <= 2, "{asked} questions");
         assert!(question.ending.is_some() && question.files >= 1 && question.accounts.as_ref().is_some_and(|a| !a.is_empty()), "{question:?}");
-        click(intake.answer(&question.id, Reply::Account("new".into())));
+        click(intake.answer(&question.id, &question.ask, Reply::Account("new".into())));
         work(&home, &intake);
     }
     assert_eq!((asked, filed(&home), intake.status().questions), (2, 36, 0), "{:?}", states(&home));
@@ -399,16 +416,17 @@ fn i7_an_existing_account_can_be_the_answer() {
     assert_eq!(intake.status().questions, 1);
     let question = which_account(&intake).remove(0);
     let account = question.accounts.expect("accounts").remove(0);
-    assert!(account.ending.is_some());
+    assert!(account.ending.is_some() && account.kind.is_some(), "{account:?}");
+    assert!(account.from.is_some() && account.from <= account.to, "{account:?}");
     let wrong = Done::Refused { code: Code::WrongState };
-    assert_eq!(intake.answer(&question.id, Reply::Account("x".into())), wrong);
-    assert_eq!(intake.answer(&question.id, Reply::One(None)), wrong);
-    assert_eq!(intake.answer(&question.id, Reply::Replace(true)), wrong, "nothing to replace");
+    assert_eq!(intake.answer(&question.id, &question.ask, Reply::Account("x".into())), wrong);
+    assert_eq!(intake.answer(&question.id, &question.ask, Reply::One(None)), wrong);
+    assert_eq!(intake.answer(&question.id, &question.ask, Reply::Replace(true)), wrong, "nothing to replace");
     let bad = LineReply { line: None, charge: None, one: None };
-    assert_eq!(intake.answer(&question.id, Reply::Lines(vec![bad])), wrong);
-    click(intake.answer(&question.id, Reply::Account(account.id)));
+    assert_eq!(intake.answer(&question.id, &question.ask, Reply::Lines(vec![bad])), wrong);
+    click(intake.answer(&question.id, &question.ask, Reply::Account(account.id)));
     assert_eq!(filed(&home), 2);
-    assert_eq!(intake.answer("nonsense", Reply::One(None)), wrong);
+    assert_eq!(intake.answer("nonsense", "", Reply::One(None)), wrong);
     assert_eq!(intake.remove_document("nonsense"), wrong);
     assert_eq!(intake.undo("nonsense"), wrong);
 }
@@ -428,12 +446,12 @@ fn i8_a_corrected_statement_counts_only_when_he_says_and_undo_brings_the_old_one
     let question = intake.questions().remove(0);
     assert_eq!((question.code, question.other.as_deref()), (Code::Replaces, Some("card.pdf")), "{question:?}");
     assert_eq!(total(&home), truth(&first));
-    let left = click(intake.answer(&question.id, Reply::Replace(false)));
+    let left = click(intake.answer(&question.id, &question.ask, Reply::Replace(false)));
     assert!(intake.questions().is_empty());
     assert_eq!(total(&home), truth(&first));
     click(intake.undo(&left));
     let question = intake.questions().remove(0);
-    let replaced = click(intake.answer(&question.id, Reply::Replace(true)));
+    let replaced = click(intake.answer(&question.id, &question.ask, Reply::Replace(true)));
     assert_eq!(total(&home), truth(&corrected));
     click(intake.undo(&replaced));
     assert_eq!(total(&home), truth(&first), "the old one is back");
@@ -442,12 +460,30 @@ fn i8_a_corrected_statement_counts_only_when_he_says_and_undo_brings_the_old_one
     assert_eq!(total(&home), 0);
     click(intake.undo(&removed));
     click(intake.remove_document(kept.as_str()));
-    click(intake.count_again(kept.as_str()));
+    click(intake.count_again(kept.as_str(), None));
     assert_eq!(total(&home), truth(&first), "it counts again");
-    assert_eq!(intake.count_again(kept.as_str()), Done::Refused { code: Code::WrongState });
+    assert_eq!(intake.count_again(kept.as_str(), None), Done::Refused { code: Code::WrongState });
+    // Counting the newer copy while the old one counts is a choice between the two, asked first.
+    let newer = home.look(|m| m.queue().into_iter().find(|d| matches!(d.state, State::Out(_))).expect("one").id);
+    let asked = intake.count_again(newer.as_str(), None);
+    let Done::Changed { code: Code::Replaces, question } = asked else { panic!("{asked:?}") };
+    assert_eq!(total(&home), truth(&first), "nothing changes until he chooses");
+    click(intake.count_again(newer.as_str(), Some(&question.ask)));
+    assert_eq!(total(&home), truth(&corrected));
+    // The same for the old one, which the newer copy now stands in place of.
+    let asked = intake.count_again(kept.as_str(), None);
+    let Done::Changed { code: Code::Replaces, question } = asked else { panic!("{asked:?}") };
+    assert_eq!(total(&home), truth(&corrected), "nothing changes until he chooses");
+    let late = intake.count_again(kept.as_str(), Some("another"));
+    assert!(matches!(late, Done::Changed { code: Code::QuestionChanged, .. }), "{late:?}");
+    let chosen = click(intake.count_again(kept.as_str(), Some(&question.ask)));
+    assert_eq!(total(&home), truth(&first), "the one he chose, alone");
+    // And back again.
+    click(intake.undo(&chosen));
+    assert_eq!(total(&home), truth(&corrected));
 }
 
-fn file_reading(home: &Home, n: u8, reading: &harvest_core::read::Reading, account: Option<AccountId>) {
+pub(super) fn file_reading(home: &Home, n: u8, reading: &harvest_core::read::Reading, account: Option<AccountId>) {
     let account = account.map_or(model::Account::New, model::Account::Existing);
     home.look(|m| {
         let file = common::file(n, "paper.pdf");
@@ -455,8 +491,8 @@ fn file_reading(home: &Home, n: u8, reading: &harvest_core::read::Reading, accou
         super::write(m, 0, model::Model::commit, |m, cx| model::statement_change(m, &intake, cx)).expect("files");
     });
 }
-fn two() -> [common::Ln; 2] { [common::on(1_250, (2025, 6, 2)), common::on(700, (2025, 6, 3))] }
-fn june() -> harvest_core::read::Reading { common::card("1111", Some((2025, 5, 21)), (2025, 6, 20), &two()) }
+pub(super) fn two() -> [common::Ln; 2] { [common::on(1_250, (2025, 6, 2)), common::on(700, (2025, 6, 3))] }
+pub(super) fn june() -> harvest_core::read::Reading { common::card("1111", Some((2025, 5, 21)), (2025, 6, 20), &two()) }
 
 #[test]
 fn a_charge_that_may_repeat_is_asked_line_by_line() {
@@ -473,14 +509,14 @@ fn a_charge_that_may_repeat_is_asked_line_by_line() {
         let file = model::File { sha256, name: "report.pdf", bytes: 14, media_type: "application/pdf", pages: None };
         super::write(m, 0, model::Model::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
     });
-    super::locked(&intake.questions.readings).insert(sha256, Arc::new(report));
+    super::locked(&intake.questions.readings).insert(sha256, Known::of("report.pdf", 14, report));
     super::locked(&intake.questions.chosen).insert(sha256, model::Account::Existing(account));
     let id = DocumentId::of(&sha256);
     let question = intake.questions().remove(0);
     let lines = question.lines.clone().expect("lines");
     assert!(!lines.is_empty() && lines.iter().any(|l| !l.may_be.is_empty()), "{question:?}");
     let replies = lines.iter().map(|l| LineReply { line: l.line, charge: l.charge.clone(), one: l.may_be.first().map(|c| c.id.clone()) }).collect();
-    click(intake.answer(id.as_str(), Reply::Lines(replies)));
+    click(intake.answer(id.as_str(), &question.ask, Reply::Lines(replies)));
     assert!(intake.questions().is_empty(), "{:?}", intake.questions());
     assert_eq!(filed(&home), 2);
 }
@@ -504,7 +540,7 @@ fn a_charge_held_as_not_answered_is_asked_and_settled() {
             assert_eq!(question.code, Code::MayRepeat);
             let line = question.lines.expect("a line").remove(0);
             let with = one.then(|| line.may_be[0].id.clone());
-            click(intake.answer(&question.id, Reply::One(with)));
+            click(intake.answer(&question.id, &question.ask, Reply::One(with)));
             asked = intake.questions();
             rounds += 1;
             assert!(rounds <= 4, "{asked:?}");
@@ -734,18 +770,23 @@ impl Pages for Hangs {
 }
 
 /// Takes turns until nothing is left to do.
-fn finish(now: &dyn Fn(), intake: &Intake) {
-    let mut quiet = 0;
-    while quiet < 3 {
+fn finish(home: &Home, now: &dyn Fn(), intake: &Intake) {
+    let (mut quiet, mut known) = (0, 0);
+    // A watched file needs two listings half a minute apart.
+    while quiet < 12 {
         now();
         intake.turn_inbox();
+        for _ in 0..500 { if !intake.turn_watched(0) { break; } }
         let mut read = false;
         while intake.turn_reader() { read = true; }
-        quiet = if read { 0 } else { quiet + 1 };
+        let count = home.look(|m| m.queue().len());
+        quiet = if read || count != known { 0 } else { quiet + 1 };
+        known = count;
     }
 }
 
-/// The process that is killed. It does nothing unless the parent says where.
+/// The process that is killed, running the threads the app runs. It does nothing unless the
+/// parent says where.
 #[test]
 #[ignore = "run by the I3 tests"]
 fn i3_child() {
@@ -759,10 +800,31 @@ fn i3_child() {
     let told = Arc::clone(&clock);
     let shared = Shared::new(docs, Desk::new(Box::new(held)), Box::new(move || told.load(Ordering::SeqCst)));
     let pages = Hangs(engine(), std::env::var_os("HARVEST_I3_HANG").is_some());
+    let (watched, stick) = (dir.join("drive"), dir.join("stick"));
+    for folder in [&watched, &stick] { fs::create_dir_all(folder).expect("makes"); }
     let intake = Intake::open(Arc::new(shared), &dir.join("records"), id, Some(&dir.join("inbox")), Box::new(pages), engine::on_disk());
-    intake.start();
+    intake.choose(Which::Watched, &watched).expect("chosen");
+    intake.choose(Which::Backup, &stick).expect("chosen");
     println!("open");
-    finish(&|| { clock.fetch_add(10, Ordering::SeqCst); }, &intake);
+    let threads = intake.spawn();
+    let began = std::time::Instant::now();
+    let mut still = 0;
+    while still < 15 {
+        assert!(began.elapsed() < Duration::from_secs(150), "the threads never finished");
+        // Not while a file is read: it is not to look stuck because the clock is ours.
+        if super::locked(&intake.shared.reading).is_none() {
+            clock.fetch_add(10, Ordering::SeqCst);
+            intake.look_now();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        let rows = intake.documents();
+        let status = intake.status();
+        let done = rows.len() == 40 && rows.iter().filter(|r| r.code == Code::Filed).count() == 4
+            && status.to_read == 0 && status.backup.code == Code::BackupGood;
+        still = if done { still + 1 } else { 0 };
+    }
+    intake.close();
+    for thread in threads { thread.join().expect("ends"); }
 }
 
 fn child(home: &mut Home, hang: bool) -> (std::process::Child, std::io::Lines<io::BufReader<std::process::ChildStdout>>) {
@@ -770,7 +832,7 @@ fn child(home: &mut Home, hang: bool) -> (std::process::Child, std::io::Lines<io
     let key: String = home.key().iter().map(|b| format!("{b:02x}")).collect();
     let mut command = std::process::Command::new(std::env::current_exe().expect("this test program"));
     command.args(["--exact", "intake::engine_tests::i3_child", "--ignored", "--nocapture", "--test-threads=1"])
-        .env(CHILD, home.dir.path()).env("HARVEST_I3_KEY", key).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+        .env(CHILD, home.dir.path()).env("HARVEST_I3_KEY", key).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::inherit());
     if hang { command.env("HARVEST_I3_HANG", "1"); }
     let mut child = command.spawn().expect("starts");
     let lines = io::BufRead::lines(io::BufReader::new(child.stdout.take().expect("piped")));
@@ -779,16 +841,32 @@ fn child(home: &mut Home, hang: bool) -> (std::process::Child, std::io::Lines<io
 fn wait_for(lines: &mut std::io::Lines<io::BufReader<std::process::ChildStdout>>, word: &str) {
     assert!(lines.by_ref().map_while(Result::ok).any(|l| l.ends_with(word)), "the child never said {word}");
 }
+/// Straight after a kill, before anything else runs: no row is without its sealed file, and no
+/// file has two rows.
+fn check_after_kill(home: &mut Home) {
+    home.restart();
+    let known: Vec<[u8; 32]> = home.look(|m| m.queue().into_iter().map(|d| d.id.sha256()).collect());
+    assert_eq!(known.iter().collect::<BTreeSet<_>>().len(), known.len(), "a row twice");
+    let look = home.docs.look(&known).expect("looks");
+    assert!(look.missing.is_empty(), "{} rows stand without their sealed file", look.missing.len());
+}
 fn finished(home: &mut Home) -> (BTreeSet<(String, String, bool)>, i64, usize) {
     home.restart();
     let intake = open(home);
-    finish(&|| home.pass(10), &intake);
+    // One killed early had not chosen it yet.
+    if intake.status().watched.is_none() {
+        let watched = drive(home);
+        intake.choose(Which::Watched, &watched).expect("chosen");
+    }
+    finish(home, &|| home.pass(10), &intake);
     drop(intake);
     outcome(home)
 }
 fn forty_files(home: &Home) {
-    for month in 3..7 { put(&home.inbox(), &format!("card {month}.pdf"), &statement(1, month, 5).pdf); }
-    for n in 0..36 { put(&home.inbox(), &format!("note {n}.txt"), format!("invented note {n}").as_bytes()); }
+    let watched = drive(home);
+    let folder = |n: u32| if n.is_multiple_of(2) { home.inbox() } else { watched.clone() };
+    for month in 3..7u8 { put(&folder(month.into()), &format!("card {month}.pdf"), &statement(1, month, 5).pdf); }
+    for n in 0..36u32 { put(&folder(n), &format!("note {n}.txt"), format!("invented note {n}").as_bytes()); }
 }
 
 /// 10 seeds as a rule; the 200 of the specification with `HARVEST_I3_SEEDS`, in parts with
@@ -812,6 +890,7 @@ fn i3_a_process_killed_at_any_moment_loses_and_doubles_nothing() {
     let all: Vec<u64> = (from..from + seeds).collect();
     for group in all.chunks(4) {
         let mut homes: Vec<(u64, Home)> = group.iter().map(|seed| (*seed, template.copy())).collect();
+        let before: Vec<_> = homes.iter().map(|(_, home)| tree(&drive(home))).collect();
         std::thread::scope(|scope| {
             for (seed, run) in homes.iter_mut().map(|(seed, home)| (*seed, child(home, false))) {
                 let (mut run, mut lines) = run;
@@ -823,8 +902,10 @@ fn i3_a_process_killed_at_any_moment_loses_and_doubles_nothing() {
                 });
             }
         });
-        for (seed, home) in &mut homes {
+        for ((seed, home), before) in homes.iter_mut().zip(before) {
+            check_after_kill(home);
             assert_eq!(finished(home), whole, "seed {seed}");
+            assert!(tree(&drive(home)) == before, "seed {seed}: the watched folder is as it was");
         }
     }
 }
@@ -840,6 +921,7 @@ fn i3_killed_twice_while_reading_a_file_the_third_start_sets_it_aside_and_reads_
         wait_for(&mut lines, "reading");
         run.kill().expect("kills");
         let _ = run.wait();
+        check_after_kill(&mut ran);
     }
     let done = finished(&mut ran);
     assert_eq!(done.0.iter().filter(|d| d.2).count(), 1, "{done:?}");
@@ -894,11 +976,11 @@ fn a_statement_put_to_an_account_that_has_its_month_asks_again_and_can_replace_i
     work(&home, &intake);
     let question = which_account(&intake).remove(0);
     let account = question.accounts.expect("accounts").remove(0).id;
-    assert_eq!(intake.answer(&question.id, Reply::Account(account)), Done::Refused { code: Code::Replaces });
+    assert_eq!(intake.answer(&question.id, &question.ask, Reply::Account(account)), Done::Refused { code: Code::Replaces });
     let question = intake.questions().remove(0);
     assert_eq!((question.code, question.other.as_deref()), (Code::Replaces, Some("first.pdf")), "{question:?}");
     assert_eq!(total(&home), truth(&first));
-    click(intake.answer(&question.id, Reply::Replace(true)));
+    click(intake.answer(&question.id, &question.ask, Reply::Replace(true)));
     assert_eq!(total(&home), truth(&second));
     assert!(intake.questions().is_empty());
 }
@@ -917,14 +999,14 @@ fn a_statement_whose_charges_a_report_has_asks_about_each_and_one_with_nothing_i
         super::write(m, 0, model::Model::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
     });
     let statement = common::card("1111", Some((2025, 5, 21)), (2025, 6, 20), &[common::made(800, (2025, 6, 3))]);
-    super::locked(&intake.questions.readings).insert(sha256, Arc::new(statement));
+    super::locked(&intake.questions.readings).insert(sha256, Known::of("june.pdf", 14, statement));
     super::locked(&intake.questions.chosen).insert(sha256, model::Account::Existing(account));
     let question = intake.questions().remove(0);
     let lines = question.lines.clone().expect("lines");
     assert_eq!((lines.len(), lines[0].line, lines[0].may_be.len()), (1, Some(1), 1), "{question:?}");
     // A reading with nothing in its way is filed by the next round, without him.
     let other = common::card("2222", Some((2025, 6, 21)), (2025, 7, 20), &[common::made(100, (2025, 7, 3))]);
-    super::locked(&intake.questions.readings).insert(sha256, Arc::new(other));
+    super::locked(&intake.questions.readings).insert(sha256, Known::of("june.pdf", 14, other));
     super::locked(&intake.questions.chosen).insert(sha256, model::Account::New);
     intake.shared.changed.store(false, Ordering::Relaxed);
     assert!(intake.questions()[0].lines.is_none());
@@ -959,7 +1041,11 @@ fn an_answer_that_cannot_be_written_says_why_and_a_stuck_reader_is_not_waited_fo
     let other = b"%PDF- other".to_vec();
     let sha256 = hash(&other);
     home.docs.put(&sha256, other, "other.pdf", 1).expect("puts");
-    assert_eq!(intake.answer(DocumentId::of(&sha256).as_str(), Reply::Account("new".into())), Done::Refused { code: Code::ReaderStuck });
+    home.look(|m| {
+        let file = model::File { sha256, name: "other.pdf", bytes: 11, media_type: "application/pdf", pages: None };
+        super::write(m, 0, model::Model::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
+    });
+    assert_eq!(intake.answer(DocumentId::of(&sha256).as_str(), "", Reply::Account("new".into())), Done::Refused { code: Code::ReaderStuck });
 }
 
 #[test]
@@ -1133,6 +1219,22 @@ fn r1_a_file_stays_while_the_backup_is_behind_or_lacks_it() {
 }
 
 #[test]
+fn r1_a_file_a_question_is_about_stays() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    let first = statement(1, 3, 5);
+    let ending = |m: &Made| m.truth.account.as_ref().expect("an ending").value.clone();
+    let corrected = (2..).map(|seed| statement(seed, 3, 6)).find(|m| ending(m) == ending(&first)).expect("one");
+    put(&home.inbox(), "newer.pdf", &corrected.pdf);
+    home.pass(1);
+    work(&home, &intake);
+    assert_eq!(intake.questions()[0].code, Code::Replaces);
+    back_up(&intake, &stick);
+    assert!(!empty(&home, &intake), "one is asked about, the other is what it is asked against");
+    assert!(home.inbox().join("card.pdf").exists() && home.inbox().join("newer.pdf").exists());
+}
+
+#[test]
 fn r1_nothing_dropped_is_moved_and_a_changed_file_stays() {
     let home = Home::new();
     let (intake, _, stick) = with_a_bin(&home);
@@ -1156,9 +1258,8 @@ fn r1_what_a_stop_left_aside_is_brought_back_and_a_refusal_shows_once() {
     full.store(true, Ordering::SeqCst);
     assert!(!empty(&home, &intake));
     assert!(home.inbox().join("card.pdf").exists() && !aside.exists());
-    let refused = engine::NotTaken { name: "card.pdf".into(), code: Code::BinRefused };
-    assert_eq!(intake.status().not_taken, [refused]);
-    intake.dismiss("card.pdf", Code::BinRefused);
+    assert_eq!(named(&intake.status()), [("card.pdf", Code::BinRefused)]);
+    intake.dismiss(&dismissal(&intake, "card.pdf"));
     full.store(false, Ordering::SeqCst);
     assert!(!empty(&home, &intake), "not tried again in this run");
     assert_eq!(intake.status().not_taken, []);
@@ -1171,7 +1272,7 @@ fn a_dismissed_file_is_listed_again_when_it_is_offered_again() {
     put(&home.inbox(), "run.pdf", b"MZ");
     work(&home, &intake);
     assert_eq!(intake.status().not_taken.len(), 1);
-    intake.dismiss("run.pdf", Code::Program);
+    intake.dismiss(&dismissal(&intake, "run.pdf"));
     work(&home, &intake);
     assert_eq!(intake.status().not_taken, []);
     fs::remove_file(home.inbox().join("run.pdf")).expect("removes");

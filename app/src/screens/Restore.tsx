@@ -117,7 +117,7 @@ export function Restore({ system, apply, lost, back }: Props) {
           <p className="lead">{codeText(choose.code, system)}</p>
           <div className="sides">
             <Side title={say(T.here, system)} figures={choose.here} then={say(T.ifHere, system)} />
-            <Side title={T.backup(dateOf(made))} figures={choose.backup} then={say(T.ifBackup, system)} />
+            <Side title={T.backup(dateOf(choose.backup.made ?? made))} figures={choose.backup} then={say(T.ifBackup, system)} />
           </div>
           <p className="look">{T.kept}</p>
           <p>{T.noWayBack}</p>
@@ -202,8 +202,7 @@ function Side({ title, figures, then }: { title: string; figures: ipc.Figures | 
         <>
           <p className="figure">{T.entries(figures.rows)}</p>
           {figures.documents !== undefined && <p>{T.documents(figures.documents)}</p>}
-          {!!figures.only && <p>{T.only(figures.only)}</p>}
-          <p>{figures.last === null ? T.noDay : T.lastDay(moment(figures.last))}</p>
+          <p>{figures.last === undefined ? T.noDay : T.lastDay(moment(figures.last))}</p>
         </>
       ) : (
         <p>{T.unread}</p>

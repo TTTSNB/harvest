@@ -847,7 +847,7 @@ fn later(mut model: Model, label: &str, seed: u128, at: i64) -> Model {
 }
 fn history(records: &Records, last: i64) -> History {
     let rows = records.len();
-    History { rows, head: records.head_at(rows).expect("a head"), last: Some(last) }
+    History { rows, head: records.head_at(rows).expect("a head"), last: Some(last), documents: None, made: None }
 }
 fn parted() -> Apart {
     let (home, target, old) = behind_the_backup();
@@ -941,14 +941,24 @@ fn r7_figures_that_are_no_longer_true_are_asked_about_again() {
     }
 }
 
-#[cfg(unix)]
-fn lock(path: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+/// Makes a file or folder unreadable, or readable again. Moving it stays possible, as in life.
+fn shut(path: &Path, closed: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = match (closed, path.is_dir()) { (true, _) => 0o000, (_, true) => 0o700, _ => 0o600 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        // Everyone, by number: the name depends on the language of Windows.
+        let rule: &[&str] = if closed { &["/deny", "*S-1-1-0:(RD)"] } else { &["/remove:d", "*S-1-1-0"] };
+        let done = std::process::Command::new("icacls").arg(path).args(rule).output().unwrap();
+        assert!(done.status.success(), "icacls: {}", String::from_utf8_lossy(&done.stdout));
+    }
 }
 
 /// The file he was shown cannot be read when he answers: no older state is put back instead.
-#[cfg(unix)]
 #[test]
 fn r7_the_shown_file_that_cannot_be_read_is_not_stood_in_for() {
     let home = Home::new();
@@ -965,14 +975,13 @@ fn r7_the_shown_file_that_cannot_be_read_is_not_stood_in_for() {
     drop(later(Model::open(opened.records).expect("a model"), "one way", 1 << 40, LATER));
     let found = find(target.path());
     let Some(VaultError::Parted { here, backup }) = vault.restore(&found, &words, &Memory::default(), &|_, _| true).err() else { panic!("expected Parted") };
-    lock(found[0].path(), 0o000);
+    shut(found[0].path(), true);
     let before = without_logs(tree_of_records(dir.path()));
     let done = vault.restore_parted(Side::Backup, &Shown { here: Some(here), backup }, &found, &words, &Memory::default(), &|_, _| true);
     assert_eq!(done.err(), Some(VaultError::FileUnread { file: found[0].clone() }));
     assert!(without_logs(tree_of_records(dir.path())) == before);
-    lock(found[0].path(), 0o600);
+    shut(found[0].path(), false);
 }
-#[cfg(unix)]
 /// The files of the records folder itself.
 fn tree_of_records(dir: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
     tree(dir).into_iter().filter(|(n, _)| n.starts_with(DB)).collect()
@@ -1016,7 +1025,6 @@ fn r10_a_newer_key_row_alone_is_damage_and_both_together_are_newer() {
 }
 
 /// R9: records here that stay unreadable are set aside only when he says so.
-#[cfg(unix)]
 #[test]
 fn r9_unreadable_records_here_are_set_aside_only_on_his_word() {
     let (home, target, _old) = behind_the_backup();
@@ -1025,7 +1033,7 @@ fn r9_unreadable_records_here_are_set_aside_only_on_his_word() {
     let Home { dir, vault, model, words, docs, .. } = home;
     drop((model, docs));
     let live = std::fs::read(dir.path().join(DB)).unwrap();
-    lock(&dir.path().join(DB), 0o000);
+    shut(&dir.path().join(DB), true);
     let found = find(target.path());
     let store = Memory::default();
     let done = vault.restore(&found, &words, &store, &|_, _| true);
@@ -1037,12 +1045,11 @@ fn r9_unreadable_records_here_are_set_aside_only_on_his_word() {
     let done = vault.restore_parted(Side::Backup, &shown, &found, &words, &store, &|_, _| true).expect("restores");
     assert!(export_of(&done.opened) == full);
     let aside = dir.path().join("records.harvest set aside 1");
-    lock(&aside, 0o600);
+    shut(&aside, false);
     assert!(std::fs::read(aside).unwrap() == live);
 }
 
 /// R9: a document that stays unreadable here while the backup has a good one.
-#[cfg(unix)]
 #[test]
 fn r9_an_unreadable_document_is_set_aside_and_fetched() {
     for by_check in [false, true] {
@@ -1053,7 +1060,7 @@ fn r9_an_unreadable_document_is_set_aside_and_fetched() {
         let folder = home.dir.path().join("documents");
         let file = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
         let bytes = std::fs::read(&file).unwrap();
-        lock(&file, 0o000);
+        shut(&file, true);
         // Never silent, though the sizes are the same.
         let good = home.good(target.path(), T0 + 60);
         assert_eq!((good.unread, good.missing), (1, 0));
@@ -1066,13 +1073,12 @@ fn r9_an_unreadable_document_is_set_aside_and_fetched() {
         assert!(home.docs.get(&sha).is_ok());
         let others: Vec<PathBuf> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).filter(|p| *p != file).collect();
         assert_eq!(others.len(), 1, "the file that could not be read is kept");
-        lock(&others[0], 0o600);
+        shut(&others[0], false);
         assert!(std::fs::read(&others[0]).unwrap() == bytes);
         assert_eq!(home.good(target.path(), T0 + 120).unread, 0);
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn r9_an_unreadable_document_the_backup_lacks_is_left_where_it_is() {
     let home = Home::new();
@@ -1081,7 +1087,7 @@ fn r9_an_unreadable_document_the_backup_lacks_is_left_where_it_is() {
     let sha = home.image(1);
     let folder = home.dir.path().join("documents");
     let file = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
-    lock(&file, 0o000);
+    shut(&file, true);
     assert_eq!(home.backup(target.path()).fetch(&home.docs, &sha), Err(BackupError::Unread));
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
     assert!(file.exists());
@@ -1198,10 +1204,8 @@ fn files_of_a_folder_copied_inside_do_not_count_against_his_own() {
 }
 
 /// Folders that may not be read, beside and inside the backup, stop nothing.
-#[cfg(unix)]
 #[test]
 fn what_is_not_ours_is_not_read_and_cannot_fail_anything() {
-    use std::os::unix::fs::PermissionsExt;
     let home = Home::new();
     for n in 0..3 { home.image(n); }
     let target = place();
@@ -1213,9 +1217,9 @@ fn what_is_not_ours_is_not_read_and_cannot_fail_anything() {
         folder.join("private"),
         folder.join("documents").join("zz"),
     ];
-    let mode = |m: u32| closed.iter().for_each(|d| std::fs::set_permissions(d, std::fs::Permissions::from_mode(m)).unwrap());
+    let all = |to: bool| closed.iter().for_each(|d| shut(d, to));
     closed.iter().for_each(|d| std::fs::create_dir(d).unwrap());
-    mode(0);
+    all(true);
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert_eq!(Backup::find(target.path()).expect("finds").len(), 1);
         for i in 1..12 {
@@ -1225,7 +1229,7 @@ fn what_is_not_ours_is_not_read_and_cannot_fail_anything() {
         let found = find(target.path());
         assert_eq!(restored(&found, &home.words).1.missing, 0);
     }));
-    mode(0o700);
+    all(false);
     outcome.expect("nothing fails");
 }
 

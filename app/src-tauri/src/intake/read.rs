@@ -10,7 +10,7 @@ use harvest_core::{
     read::{self, Reading},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::{HashSet, VecDeque}, panic::{catch_unwind, AssertUnwindSafe}, sync::atomic::Ordering};
+use std::{collections::{HashMap, HashSet, VecDeque}, panic::{catch_unwind, AssertUnwindSafe}, sync::atomic::Ordering};
 
 /// A read that lasts longer counts as both starts.
 pub const LONGEST: i64 = 60;
@@ -52,10 +52,12 @@ pub struct InHand {
     since: i64,
     stuck: bool,
 }
-#[cfg(test)]
 impl InHand {
+    /// A read by this reader that starts now.
     pub fn begun(document: [u8; 32], since: i64) -> InHand { InHand { document, version: read::VERSION, since, stuck: false } }
 }
+/// How long until a stored file that could not be opened is tried again.
+const AGAIN: i64 = 60;
 #[derive(Serialize, Deserialize)]
 struct Mark {
     document: [u8; 32],
@@ -70,9 +72,11 @@ pub struct Reader {
     queue: VecDeque<[u8; 32]>,
     /// Documents there is nothing more to do with until the next start.
     passed: HashSet<[u8; 32]>,
+    /// Documents whose sealed file could not be read, and when to try again.
+    later: HashMap<[u8; 32], i64>,
 }
 impl Default for Reader {
-    fn default() -> Self { Reader { version: read::VERSION, queue: VecDeque::new(), passed: HashSet::new() } }
+    fn default() -> Self { Reader { version: read::VERSION, queue: VecDeque::new(), passed: HashSet::new(), later: HashMap::new() } }
 }
 impl Reader {
     /// One that counts readings by this version as done.
@@ -162,7 +166,8 @@ impl Reader {
         if self.queue.is_empty() {
             let version = self.version;
             let mut found = shared.desk.ask(move |m| unread(m, version))?;
-            found.retain(|d| !self.passed.contains(d) && !locked(&shared.missing).contains(d));
+            let now = shared.now();
+            found.retain(|d| !self.passed.contains(d) && !locked(&shared.missing).contains(d) && self.later.get(d).is_none_or(|at| *at <= now));
             // A round without him: something has changed since the questions were asked.
             if found.is_empty() && shared.changed.swap(false, Ordering::Relaxed) {
                 found = shared.desk.ask(|m| asking(m))?;
@@ -187,7 +192,7 @@ impl Reader {
                 if matches!(e, DocError::Missing | DocError::Damaged) {
                     locked(&shared.missing).insert(document);
                 } else {
-                    self.passed.insert(document);
+                    self.later.insert(document, shared.now() + AGAIN);
                 }
                 return true;
             }

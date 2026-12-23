@@ -33,7 +33,8 @@ const button = (label: string, act: Act) => ({ label, act });
 function problems(system: System, status: Status): Problem[] {
   const out: Problem[] = [];
   const { pause, backup: b, inbox, watched } = status;
-  if (pause === 'disk_full' || pause === 'reader_stuck') out.push({ text: codeText(pause, system) });
+  // Those that only closing and opening HARVEST can mend say so, and have no button.
+  if (pause && ['disk_full', 'reader_stuck', 'list_unread', 'list_lost', 'part_stopped'].includes(pause)) out.push({ text: codeText(pause, system) });
   if (pause === 'settings_lost') out.push({ text: codeText(pause, system), button: button(T.openSettings, 'settings') });
   // "Everything else is backed up" is said only when it is.
   if (b.missing && b.code === 'backup_good') out.push({ text: codeText('documents_missing', system, { n: b.missing }) });
@@ -87,6 +88,8 @@ type Props = {
 };
 
 export function Documents({ system, status, refresh, rows, asked, reload, openSettings }: Props) {
+  // What he is asked before "Count again" takes another file out.
+  const [rival, setRival] = useState<Question | null>(null);
   const [settings, askSettings] = useAsk(ipc.settings);
   useEffect(askSettings, [askSettings]);
   const root = useRef<HTMLDivElement>(null);
@@ -101,8 +104,16 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
   const opener = useRef<string | null>(null);
   const names = useRef(new Map<string, HTMLButtonElement>());
 
+  // A file still being read is asked about again shortly.
+  useEffect(() => {
+    if (!asked?.some((q) => q.code === 'still_reading')) return;
+    const timer = setTimeout(reload, 1500);
+    return () => clearTimeout(timer);
+  }, [asked, reload]);
+
   const select = (id: string) => {
     opener.current = id;
+    setRival(null);
     setRefused(null);
     setSelected(id);
   };
@@ -134,8 +145,12 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
     call().then(
       (answer) => {
         setBusy(false);
-        if ('code' in answer) setRefused(answer.code);
-        else {
+        if ('code' in answer) {
+          // From "Count again": the question itself, to be shown beside the file.
+          if (answer.question && !question) setRival(answer.question);
+          setRefused(answer.code === 'replaces' && !question ? null : answer.code);
+        } else {
+          setRival(null);
           setOpen(null);
           if (question) answered.current = question;
           setNote({ text: done, click: answer.click });
@@ -212,11 +227,11 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
         select={select}
         busy={busy}
         refused={open ? refused : null}
-        reply={(question, reply) => act(() => ipc.answer(question.id, reply, question.ask), T.answered, question.id)}
+        reply={(question, reply) => act(() => ipc.answer(question.id, question.ask, reply), T.answered, question.id)}
         solve={solve}
         failed={failed}
-        dismiss={(name, code) => {
-          ipc.dismissNotTaken(name, code).then(refresh, () => {});
+        dismiss={(token) => {
+          ipc.dismissDropped(token).then(refresh, () => {});
         }}
       />
       <div className="docs">
@@ -279,6 +294,12 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
             }}
             remove={() => act(() => ipc.removeDocument(row.id), T.removed(row.name))}
             countAgain={() => act(() => ipc.countAgain(row.id), T.countsAgain(row.name))}
+            rival={rival?.id === row.id ? rival : null}
+            choose={(one) => {
+              if (one) return act(() => ipc.countAgain(row.id, rival!.ask), T.countsAgain(row.name));
+              setRival(null);
+              setNote({ text: T.unchanged, click: null });
+            }}
             refused={open ? null : refused}
             busy={busy}
             close={close}
@@ -321,7 +342,7 @@ function Progress({ system, status, rows }: { system: System; status: Status | n
     lines.push(T.reading(...bar));
   }
   // A lost or overfull folder is under "Needs you".
-  if (watched && !['watching', 'folder_missing', 'too_many_files'].includes(watched.state)) {
+  if (watched && !['watching', 'folder_missing', 'too_many_files', 'part_stopped'].includes(watched.state)) {
     lines.push(codeText(watched.state, system, { n: watched.waiting }));
   }
   if (inbox.waiting > 0 || (watched?.state === 'watching' && watched.waiting > 0)) lines.push(T.settling);
@@ -350,7 +371,7 @@ type NeedsProps = {
   busy: boolean;
   refused: Code | null;
   reply: (question: Question, reply: ipc.Reply) => void;
-  dismiss: (name: string, code: Code) => void;
+  dismiss: (token: string) => void;
   solve: (problem: Problem) => void;
   failed: { text: string; code: Code } | null;
 };
@@ -395,12 +416,12 @@ function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy
               {q.files > 1 && ` · ${T.asksFiles(q.files)}`}
             </p>
           </div>
-          <button type="button" className={open === q.id ? 'button' : 'button primary'} data-answer={q.id} aria-expanded={open === q.id} onClick={() => setOpen(open === q.id ? null : q.id)}>
+          {q.code !== 'still_reading' && <button type="button" className={open === q.id ? 'button' : 'button primary'} data-answer={q.id} aria-expanded={open === q.id} onClick={() => setOpen(open === q.id ? null : q.id)}>
             {open === q.id ? T.later : T.answer}
-          </button>
+          </button>}
         </div>
         {/* A question that has changed starts with nothing chosen. */}
-        {open === q.id && <QuestionForm key={q.ask ?? q.code} question={q} rows={rows} system={system} busy={busy} refused={refused} reply={(r) => reply(q, r)} />}
+        {open === q.id && <QuestionForm key={q.ask ?? q.code} question={q} system={system} busy={busy} refused={refused} reply={(r) => reply(q, r)} />}
       </li>
     )),
     ...steps.map((r) => (
@@ -423,9 +444,11 @@ function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy
             <p className="need-what file">{file.name}</p>
             <p className="note">{file.code === 'io' ? T.notCopied : codeText(file.code, system)}</p>
           </div>
-          <button type="button" className="link" aria-label={T.dismissOf(file.name)} onClick={() => dismiss(file.name, file.code)}>
-            {T.dismiss}
-          </button>
+          {file.dismiss && (
+            <button type="button" className="link" aria-label={T.dismissOf(file.name)} onClick={() => dismiss(file.dismiss!)}>
+              {T.dismiss}
+            </button>
+          )}
         </div>
       </li>
     )),
@@ -460,12 +483,14 @@ type DetailsProps = {
   answer: (id: string) => void;
   remove: () => void;
   countAgain: () => void;
+  rival: Question | null;
+  choose: (this_one: boolean) => void;
   refused: Code | null;
   busy: boolean;
   close: () => void;
 };
 
-function Details({ system, row, question, answer, remove, countAgain, refused, busy, close }: DetailsProps) {
+function Details({ system, row, question, answer, remove, countAgain, rival, choose, refused, busy, close }: DetailsProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   // The button he pressed has gone with the status it changed.
@@ -500,6 +525,20 @@ function Details({ system, row, question, answer, remove, countAgain, refused, b
         <p className="error" role="alert">
           {refused && codeText(refused, system)}
         </p>
+        {rival && (
+          <div className="rival">
+            <p>{T.countsNow(rival.other ?? '', rival.name)}</p>
+            <QuestionForm
+              key={rival.ask}
+              question={rival}
+              labels={rival.other === rival.name ? [T.countOut(rival.name), T.countNow(rival.name)] : undefined}
+              system={system}
+              busy={busy}
+              refused={null}
+              reply={(r) => 'replace' in r && choose(r.replace)}
+            />
+          </div>
+        )}
         <div className="details-actions">
           {question && (
             <button type="button" className="button primary" onClick={() => answer(question.id)}>
@@ -511,7 +550,7 @@ function Details({ system, row, question, answer, remove, countAgain, refused, b
               {T.remove}
             </button>
           )}
-          {row.code === 'out' && (
+          {row.code === 'out' && !rival && (
             <button type="button" className="button" disabled={busy} onClick={countAgain}>
               {T.countAgain}
             </button>

@@ -3,7 +3,7 @@
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { isoDate, money, periodText } from '../format';
 import type * as ipc from '../ipc';
-import type { Asked, Code, DocumentRow, Question, System } from '../ipc';
+import type { Asked, Code, Question, System } from '../ipc';
 import { TEXT, codeText } from '../messages';
 
 const T = TEXT.documents;
@@ -12,7 +12,8 @@ const ASKS: Code[] = ['which_account', 'may_repeat', 'report_disagrees', 'replac
 
 type Props = {
   question: Question;
-  rows: DocumentRow[];
+  /** The two choices, where they are not those of a newer copy. */
+  labels?: [string, string];
   system: System;
   busy: boolean;
   refused: Code | null;
@@ -73,15 +74,13 @@ function Form({ ready, busy, button, note, send, children }: { ready: boolean; b
   );
 }
 
-/** What is known of an account: what the engine says of it, and the days its papers cover. */
-function known(account: ipc.AccountChoice, rows: DocumentRow[]): string {
-  const periods = rows.filter((r) => r.account === account.id && r.period).map((r) => r.period!);
-  const from = periods.map((p) => p[0]).sort()[0];
-  const to = periods.map((p) => p[1]).sort().at(-1);
-  return [account.kind, account.name, from && to && T.accountPapers(periodText([from, to]))].filter(Boolean).join(' · ');
+/** What is known of an account. No name is sent yet. */
+function known(a: ipc.AccountChoice): string {
+  const papers = a.from && a.to && T.accountPapers(periodText([a.from, a.to]));
+  return [T.accountKinds[a.kind ?? ''], a.name, papers].filter(Boolean).join(' · ');
 }
 
-function Account({ question, rows, busy, reply }: Props) {
+function Account({ question, busy, reply }: Props) {
   const [chosen, setChosen] = useState<string | null>(null);
   const label = (ending: string | null) => {
     if (!ending) return T.accountPlain;
@@ -94,22 +93,20 @@ function Account({ question, rows, busy, reply }: Props) {
     <Form ready={chosen !== null} busy={busy} button={T.save} note={T.undoAfter} send={() => reply({ account: chosen! })}>
       <fieldset>
         <legend>{T.account}</legend>
-        {question.accounts?.map((a) => choice(a.id, label(a.ending), known(a, rows)))}
+        {question.accounts?.map((a) => choice(a.id, label(a.ending), known(a)))}
         {choice('new', T.accountNew)}
       </fieldset>
     </Form>
   );
 }
 
-function Replace({ question, busy, reply }: Props) {
+function Replace({ question, labels, busy, reply }: Props) {
   const [chosen, setChosen] = useState<boolean | null>(null);
   const other = question.other ?? T.theOther;
   // A corrected statement often has the name of the one it corrects.
   const same = other === question.name;
-  const choices: [boolean, string][] = [
-    [true, same ? T.countNew(question.name) : T.countFile(question.name)],
-    [false, same ? T.countEarlier(other) : T.countFile(other)],
-  ];
+  const [first, second] = labels ?? (same ? [T.countNew(question.name), T.countEarlier(other)] : [T.countFile(question.name), T.countFile(other)]);
+  const choices: [boolean, string][] = [[true, first], [false, second]];
   return (
     <Form ready={chosen !== null} busy={busy} button={T.save} note={T.otherStays} send={() => reply({ replace: chosen! })}>
       <fieldset>

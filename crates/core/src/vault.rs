@@ -65,13 +65,21 @@ pub struct Opened {
 }
 
 /// One side of two records that have gone different ways.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Two sides are the same one by their rows, head and time; the other figures are only shown.
+#[derive(Debug, Clone, Copy, Eq)]
 pub struct History {
     pub rows: i64,
     /// The head of the journal at that many rows.
     pub head: [u8; 32],
     /// The latest time written in the records, in seconds since 1970.
     pub last: Option<i64>,
+    /// How many documents the records name.
+    pub documents: Option<u32>,
+    /// For a side from the backup: when its file was made.
+    pub made: Option<i64>,
+}
+impl PartialEq for History {
+    fn eq(&self, other: &History) -> bool { (self.rows, self.head, self.last) == (other.rows, other.head, other.last) }
 }
 
 /// What he was shown when he was asked to choose.
@@ -125,7 +133,8 @@ struct Keys { id: StoreId, key: DataKey, row: SlotRow, docs: Arc<Docs> }
 
 fn history(records: &Records) -> History {
     let rows = records.len();
-    History { rows, head: records.head_at(rows).unwrap_or_default(), last: model::last_time(records) }
+    let documents = model::hashes(records).ok().and_then(|d| u32::try_from(d.len()).ok());
+    History { rows, head: records.head_at(rows).unwrap_or_default(), last: model::last_time(records), documents, made: None }
 }
 
 /// How many things in a file say it is of a newer version, and the number to say: the version
@@ -739,7 +748,7 @@ impl Vault {
                 return self.keep_here(keys, from, s, step, passed_over);
             }
             // Which holds more of the same history: the records here, or the copy?
-            (Some(here), Some((_, there)), None) => {
+            (Some(here), Some((at, there)), None) => {
                 let (mine, theirs) = (here.len(), there.records().len());
                 if theirs > mine && there.head_at(mine) == here.head_at(mine) {
                     Some(here)
@@ -748,7 +757,7 @@ impl Vault {
                     drop(here);
                     return self.keep_here(keys, from, s, step, passed_over);
                 } else {
-                    let backup = history(there.records());
+                    let backup = History { made: Some(from[*at].made), ..history(there.records()) };
                     drop(loaded);
                     let records = Records::load(here).map_err(graph_error)?;
                     return Err(VaultError::Parted { here: history(&records), backup });
@@ -760,7 +769,7 @@ impl Vault {
         let Some((used, model)) = loaded else {
             return Err(newer.map_or(VaultError::Damaged, VaultError::Newer));
         };
-        let backup = history(model.records());
+        let backup = History { made: Some(from[used].made), ..history(model.records()) };
         let listed = model::hashes(model.records()).map_err(|_| VaultError::Io)?;
         drop(model);
         // One graph at a time: that of the backup is gone before the one here is loaded.
@@ -1323,23 +1332,21 @@ mod tests {
         assert_eq!(done.used.as_ref(), Some(&found[1]));
     }
 
-    #[cfg(unix)]
     #[test]
     fn r9_records_that_cannot_be_set_aside_leave_everything_as_it_was() {
-        use std::os::unix::fs::PermissionsExt;
         let (target, words, _) = backed_up();
         let found = Backup::find(target.path()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut vault = Vault::acquire(dir.path()).unwrap();
         vault.steps.wait = |_| {};
         vault.restore(&found, &words, &One::default(), &|_, _| true).map(drop).unwrap();
-        let mode = |m| fs::set_permissions(dir.path().join(DB), fs::Permissions::from_mode(m)).unwrap();
+        let db = dir.path().join(DB);
         let before = contents(dir.path());
-        mode(0o000);
+        crate::backup::shut(&db, true);
         let Err(VaultError::LiveUnread { backup }) = vault.restore(&found, &words, &One::default(), &|_, _| true) else { panic!("expected LiveUnread") };
         vault.steps.rename = |_, _| Err(io::Error::other("made to fail"));
         let done = vault.restore_parted(Side::Backup, &Shown { here: None, backup }, &found, &words, &One::default(), &|_, _| true);
-        mode(0o600);
+        crate::backup::shut(&db, false);
         assert_eq!(done.err(), Some(VaultError::Io));
         assert!(contents(dir.path()) == before);
     }

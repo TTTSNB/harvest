@@ -35,7 +35,16 @@ pub struct Step { pub done: u32, pub of: u32 }
 
 /// The figures of one side, as he is shown them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Figures { pub rows: i64, pub last: Option<i64> }
+pub struct Figures {
+    pub rows: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub documents: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<i64>,
+    /// The day of the backup's file; the side here has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made: Option<i64>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -64,7 +73,9 @@ pub struct Restoring {
 }
 
 fn refusal(code: Code) -> RestoreAnswer { RestoreAnswer::Refused(Refusal { code, at: None }) }
-fn figures(history: History) -> Figures { Figures { rows: history.rows, last: history.last } }
+fn figures(history: History) -> Figures {
+    Figures { rows: history.rows, documents: history.documents, last: history.last, made: history.made }
+}
 fn why(passed: Passed) -> Why {
     match passed {
         Passed::Damaged => Why::Damaged,

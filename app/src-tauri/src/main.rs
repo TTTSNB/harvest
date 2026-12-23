@@ -108,6 +108,7 @@ fn main() {
             intake_commands::documents,
             intake_commands::add_files,
             intake_commands::look_now,
+            intake_commands::dismiss_dropped,
             intake_commands::set_paused,
             intake_commands::settings,
             intake_commands::choose_place,
@@ -119,8 +120,7 @@ fn main() {
             intake_commands::count_again,
             intake_commands::undo,
             intake_commands::backup_now,
-            intake_commands::check_backup,
-            intake_commands::dismiss_not_taken
+            intake_commands::check_backup
         ])
         .setup(|app| {
             // An error returned from here panics inside `tauri`, where nothing would be seen.

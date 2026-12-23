@@ -10,7 +10,7 @@ import { Heading } from '../shell/Frame';
 
 const T = TEXT.settings;
 const TROUBLE: Code[] = ['backup_none', 'backup_late', 'backup_place_missing', 'backup_full', 'backup_failed', 'backup_no_sheet', 'records_fault'];
-const FOLDER_TROUBLE: Code[] = ['folder_missing', 'too_many_files', 'drive_slow'];
+const FOLDER_TROUBLE: Code[] = ['folder_missing', 'too_many_files', 'drive_slow', 'part_stopped'];
 
 type Props = { system: System; status: Status | null; refresh: () => void };
 

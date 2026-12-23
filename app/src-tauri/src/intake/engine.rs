@@ -14,10 +14,12 @@ use super::{
 };
 use harvest_core::{slot::StoreId, sweep::{self, Sort, Stamp}};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     fs,
-    path::{Path, PathBuf},
+    panic::{catch_unwind, AssertUnwindSafe},
+    path::{Component, Path, PathBuf},
     sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Arc, Condvar, Mutex},
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -32,13 +34,34 @@ const AGAIN: i64 = 600;
 const SEEN_EVERY: i64 = 10;
 /// The two threads of the watched folder.
 pub const SLOTS: usize = 2;
+/// A file that cannot be taken is told of after this long.
+const TOLD: i64 = 60;
+/// Where a file that cannot be taken was met.
+const INBOX: u8 = 0;
+const DROPPED: u8 = 1;
 
 pub type Folders = Box<dyn Fn(&Path, bool) -> Box<dyn Look> + Send + Sync>;
 /// Folders on this computer.
 pub fn on_disk() -> Folders { Box::new(|root, inbox| Box::new(OnDisk { root: root.to_path_buf(), inbox })) }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct NotTaken { pub name: String, pub code: Code }
+pub struct NotTaken {
+    pub name: String,
+    pub code: Code,
+    /// For something dropped or chosen that stays on the list: what "Dismiss" sends back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dismiss: Option<String>,
+}
+/// Stands for a dropped path, which the page is never given.
+pub fn token(path: &Path) -> String {
+    Sha256::digest(path.to_string_lossy().as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+// The same for what did not come by a path of its own.
+fn seen_token(folder: Folder, path: &str) -> String { token(Path::new(&format!("seen {folder:?}/{path}"))) }
+fn dropped_token(name: &str) -> String { token(Path::new(&format!("dropped {name}"))) }
+fn unnamed_token(path: &str) -> String { token(Path::new(&format!("unnamed {path}"))) }
+pub(super) fn bin_token(path: &str) -> String { token(Path::new(&format!("bin {path}"))) }
+fn last(path: &str) -> String { path.rsplit('/').next().unwrap_or(path).to_owned() }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Place { pub label: String, pub state: Code, pub waiting: u32 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -78,9 +101,11 @@ pub struct SettingsView {
 #[serde(rename_all = "snake_case")]
 pub enum Which { Inbox, Watched, Backup }
 
-/// The last two names of a folder, never its path.
+/// The last two names of a folder, never its path, and never a drive's letter.
 pub fn label(path: &Path) -> String {
-    let names: Vec<String> = path.iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != "/" && p != "\\").collect();
+    let names: Vec<String> = path.components()
+        .filter_map(|c| if let Component::Normal(name) = c { Some(name.to_string_lossy().into_owned()) } else { None })
+        .collect();
     names[names.len().saturating_sub(2)..].join(" \u{203a} ")
 }
 
@@ -102,6 +127,10 @@ pub struct Counts {
     hidden: HashSet<String>,
     inbox_waiting: u32,
     inbox_state: Option<Code>,
+    /// Files that cannot be taken yet, by where they were met and their path: why, and since when.
+    stalled: BTreeMap<(u8, String), (Code, i64)>,
+    /// Dropped entries that are not there or cannot be listed whole, and since when.
+    away: BTreeMap<PathBuf, i64>,
 }
 
 impl Counts {
@@ -125,12 +154,14 @@ struct Watched {
     settling: u32,
     /// The folder was changed: what is in hand belongs to the old one.
     epoch: u32,
+    /// The newest listing begun: one that comes back after it says nothing.
+    listing: u32,
 }
 
 /// What a turn holds while it works, so that `rest` can wait for it.
-struct Busy<'a>(&'a AtomicUsize);
+pub(super) struct Busy<'a>(&'a AtomicUsize);
 impl<'a> Busy<'a> {
-    fn on(count: &'a AtomicUsize) -> Busy<'a> {
+    pub(super) fn on(count: &'a AtomicUsize) -> Busy<'a> {
         count.fetch_add(1, Ordering::SeqCst);
         Busy(count)
     }
@@ -142,7 +173,18 @@ impl Drop for Busy<'_> {
 pub struct Intake {
     pub shared: Arc<Shared>,
     pub(super) settings: Mutex<Settings>,
-    pub(super) lost: bool,
+    pub(super) lost: AtomicBool,
+    /// The settings could not be read: nothing is written over them until they have been.
+    unread: AtomicBool,
+    /// The inbox to make when none has been chosen.
+    inbox: Option<PathBuf>,
+    /// Dropped files with a time ahead of the clock: what was seen of each, and when.
+    ahead: Mutex<HashMap<PathBuf, (Stamp, i64)>>,
+    /// Turns begun and not ended, which `rest` waits for.
+    pub(super) turning: AtomicUsize,
+    /// A thread met a panic outside any one file.
+    pub(super) hurt: AtomicBool,
+    aside: AtomicBool,
     pub(super) pages: Box<dyn Pages + Send + Sync>,
     folders: Folders,
     /// The records folder: no other place may lie in it or around it.
@@ -168,21 +210,85 @@ impl Intake {
     /// The intake of records that have just opened. `inbox`: the folder to make and use when none
     /// has been chosen.
     pub fn open(shared: Arc<Shared>, records: &Path, id: StoreId, inbox: Option<&Path>, pages: Box<dyn Pages + Send + Sync>, folders: Folders) -> Arc<Intake> {
-        let (mut kept, lost) = settings::load(&shared.docs);
-        if kept.inbox.is_none() {
-            // One that cannot be made shows as missing.
-            if let Some(path) = inbox.filter(|p| fs::create_dir_all(p).is_ok()) {
-                kept.inbox = settings::place(path, &[records]).ok();
-                let _ = settings::save(&shared.docs, &kept);
-            }
-        }
-        Arc::new(Intake {
-            shared, lost, pages, folders, records: records.to_path_buf(), settings: Mutex::new(kept),
+        let (kept, lost, unread) = match settings::load(&shared.docs) {
+            Ok(kept) => (kept, false, false),
+            Err(settings::Kept::Damaged) => (Settings::default(), true, false),
+            Err(settings::Kept::Unreadable) => (Settings::default(), false, true),
+        };
+        let intake = Arc::new(Intake {
+            shared, pages, folders, records: records.to_path_buf(), settings: Mutex::new(kept),
+            lost: AtomicBool::new(lost), unread: AtomicBool::new(unread), inbox: inbox.map(Path::to_path_buf),
+            ahead: Mutex::default(), turning: AtomicUsize::new(0), hurt: AtomicBool::new(false), aside: AtomicBool::new(false),
             counts: Mutex::default(), inbox_waits: Mutex::default(), inbox_next: Mutex::new(0), watched_waits: Mutex::default(),
             watched: Mutex::default(), handled: Mutex::default(), reader: Mutex::default(), backups: Backups::new(id), emptying: Emptying::default(),
             questions: Questions::default(), busy: AtomicUsize::new(0), resting: AtomicBool::new(false), closed: AtomicBool::new(false),
             wake: (Mutex::new(0), Condvar::new()),
-        })
+        });
+        // Before anything can be written over them.
+        if lost { intake.keep_aside("settings.sealed"); }
+        intake.keep_lost_list();
+        if !unread { intake.default_inbox(); }
+        intake
+    }
+
+    /// A copy of a file that cannot be made out, beside it.
+    fn keep_aside(&self, name: &str) {
+        let _ = fs::copy(self.records.join(name), self.records.join(format!("{name}.{}.aside", self.shared.now())));
+    }
+    fn keep_lost_list(&self) {
+        if self.shared.seen_lost.load(Ordering::SeqCst) && !self.aside.swap(true, Ordering::SeqCst) {
+            self.keep_aside("seen.sealed");
+        }
+    }
+    fn default_inbox(&self) {
+        let mut settings = locked(&self.settings);
+        if settings.inbox.is_some() { return; }
+        // One that cannot be made shows as missing.
+        if let Some(path) = self.inbox.as_deref().filter(|p| fs::create_dir_all(p).is_ok()) {
+            settings.inbox = settings::place(path, &[&self.records]).ok();
+            let _ = settings::save(&self.shared.docs, &settings);
+        }
+    }
+    /// Another try at what could not be read.
+    fn reload(&self) {
+        self.shared.reload_seen();
+        self.keep_lost_list();
+        if !self.unread.load(Ordering::SeqCst) { return; }
+        match settings::load(&self.shared.docs) {
+            Ok(kept) => {
+                *locked(&self.settings) = kept;
+                self.unread.store(false, Ordering::SeqCst);
+                self.default_inbox();
+            }
+            Err(settings::Kept::Damaged) => {
+                self.keep_aside("settings.sealed");
+                self.lost.store(true, Ordering::SeqCst);
+                self.unread.store(false, Ordering::SeqCst);
+                self.default_inbox();
+            }
+            Err(settings::Kept::Unreadable) => {}
+        }
+    }
+    /// Nothing of his settings is changed while they have not been read.
+    fn writable_settings(&self) -> Result<(), Code> {
+        self.reload();
+        if self.unread.load(Ordering::SeqCst) { Err(Code::Io) } else { Ok(()) }
+    }
+
+    /// Notes a file that could not be taken, or forgets the note.
+    fn stall(&self, area: u8, path: &str, taken: Taken) {
+        let code = match taken {
+            Taken::Not(Code::InUse) | Taken::Later => Some(Code::InUse),
+            Taken::Unread => Some(Code::Unreadable),
+            _ => None,
+        };
+        let now = self.shared.now();
+        let mut counts = locked(&self.counts);
+        let key = (area, path.to_owned());
+        match code {
+            Some(code) => counts.stalled.entry(key).or_insert((code, now)).0 = code,
+            None => { counts.stalled.remove(&key); }
+        }
     }
 
     /// The first thing: orphans are adopted, missing documents noted and questions counted.
@@ -223,12 +329,12 @@ impl Intake {
     }
 
     fn save_seen(&self) {
-        // `seen` only saves reading: a failure costs a second look.
-        let _ = settings::save_seen(&self.shared.docs, &locked(&self.shared.seen));
+        self.shared.save_seen(&locked(&self.shared.seen));
     }
 
     /// The inbox and what was dropped. `false`: nothing was done.
     pub fn turn_inbox(&self) -> bool {
+        let _turning = Busy::on(&self.turning);
         if !self.may_work() { return false; }
         let now = self.shared.now();
         {
@@ -237,22 +343,32 @@ impl Intake {
             *next = now + INBOX_EVERY;
         }
         let _busy = Busy::on(&self.busy);
+        self.reload();
         let inbox = locked(&self.settings).inbox.clone();
         if let Some(root) = inbox {
             let folder = (self.folders)(&root, true);
             let plan = take::plan(&self.shared, Folder::Inbox, &*folder, &self.inbox_waits);
-            {
+            let fresh = {
                 let mut counts = locked(&self.counts);
-                (counts.inbox_waiting, counts.inbox_state) = (plan.waiting, plan.state);
+                if let Some(listed) = &plan.listed {
+                    counts.stalled.retain(|(area, path), _| *area != INBOX || listed.contains(path));
+                }
+                // A file that has been met and not taken waits; it is not found again.
+                let fresh = plan.due.iter().filter(|f| !counts.stalled.contains_key(&(INBOX, f.0.clone()))).count();
+                let again = u32::try_from(plan.due.len() - fresh).unwrap_or(u32::MAX);
+                (counts.inbox_waiting, counts.inbox_state) = (plan.waiting.saturating_add(again), plan.state);
                 counts.listed(true, plan.unnamed);
-            }
-            self.found(plan.due.len());
+                fresh
+            };
+            self.found(fresh);
             let mut saved = now;
             let any = !plan.due.is_empty();
             for (path, stamp) in plan.due {
                 if !self.may_work() { break; }
                 let taken = take::take(&self.shared, &*folder, &path, Some(stamp), &self.inbox_waits);
                 take::note(&self.shared, Folder::Inbox, &path, stamp, taken);
+                self.emptying.forget(&path);
+                self.stall(INBOX, &path, taken);
                 self.counted(taken);
                 if self.shared.now() - saved >= SEEN_EVERY {
                     self.save_seen();
@@ -274,15 +390,26 @@ impl Intake {
         let mut finished = Vec::new();
         for entry in &entries {
             if !self.may_work() { break; }
+            // Not there may mean not there yet: it stays, and he can dismiss it.
             let Ok(found) = fs::symlink_metadata(entry) else {
-                finished.push(entry.clone());
+                self.away(entry);
                 continue;
             };
             let (root, files, mut all) = if found.is_dir() {
                 let folder = (self.folders)(entry, false);
-                let Ok(listing) = sweep::walk(|at| folder.list(at)) else { continue };
+                let Ok(listing) = sweep::walk(|at| folder.list(at)) else {
+                    self.away(entry);
+                    continue;
+                };
                 for name in listing.unnamed { locked(&self.counts).dropped.insert(name, Code::BadName); }
-                (entry.clone(), listing.files, listing.complete)
+                if listing.too_many {
+                    // There will never be more of it: he is told, and what was listed is taken.
+                    let name = entry.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    locked(&self.counts).dropped.insert(name, Code::TooManyFiles);
+                }
+                let whole = listing.complete || listing.too_many;
+                if whole { locked(&self.counts).away.remove(entry); } else { self.away(entry); }
+                (entry.clone(), listing.files, whole)
             } else {
                 let parent = entry.parent().map_or_else(PathBuf::new, Path::to_path_buf);
                 let (name, text) = places::named(entry.file_name().unwrap_or_default().to_owned());
@@ -292,6 +419,7 @@ impl Intake {
                     finished.push(entry.clone());
                     continue;
                 }
+                locked(&self.counts).away.remove(entry);
                 let stamp = Stamp { size: found.len(), changed: changed(&found) };
                 let files = if sweep::passed_over(&name, sort) { Vec::new() } else { vec![(name, stamp)] };
                 (parent, files, true)
@@ -300,16 +428,18 @@ impl Intake {
             let handled = |path: &str| locked(&self.handled).contains(&root.join(path));
             let new: Vec<(String, Stamp)> = files.into_iter().filter(|f| !handled(&f.0)).collect();
             let now = self.shared.now();
-            let ready: Vec<&(String, Stamp)> = new.iter().filter(|f| sweep::settled(f.1.changed / 1_000_000_000, now)).collect();
+            let ready: Vec<&(String, Stamp)> = new.iter().filter(|f| self.still(root.join(&f.0), f.1, now)).collect();
             all &= ready.len() == new.len();
             self.found(ready.len());
             for (path, _) in ready {
                 let taken = take::take(&self.shared, &*folder, path, None, &waits);
                 self.counted(taken);
                 let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+                let full = root.join(path);
+                self.stall(DROPPED, &full.to_string_lossy(), taken);
                 match taken {
                     Taken::Stored(_) | Taken::Here(_) => { locked(&self.counts).dropped.remove(&name); }
-                    Taken::Not(code) => { locked(&self.counts).dropped.insert(name, code); }
+                    Taken::Not(code) if code != Code::InUse => { locked(&self.counts).dropped.insert(name, code); }
                     _ => {}
                 }
                 if matches!(taken, Taken::Stored(_) | Taken::Here(_)) || matches!(taken, Taken::Not(c) if c != Code::InUse) {
@@ -321,14 +451,70 @@ impl Intake {
             if all { finished.push(entry.clone()); }
         }
         if finished.is_empty() { return; }
-        // Dropping it again later takes it again.
-        locked(&self.handled).retain(|p| !finished.iter().any(|f| p.starts_with(f)));
-        locked(&self.shared.seen).dropped.retain(|d| !finished.contains(d));
+        self.off_the_list(&finished);
+    }
+
+    fn away(&self, entry: &Path) {
+        let now = self.shared.now();
+        locked(&self.counts).away.entry(entry.to_path_buf()).or_insert(now);
+    }
+    /// A dropped file is taken once it has not changed for a while. One with a time ahead of the
+    /// clock has no age: it is taken when two looks find it the same.
+    fn still(&self, path: PathBuf, stamp: Stamp, now: i64) -> bool {
+        let changed = stamp.changed / 1_000_000_000;
+        if sweep::settled(changed, now) { return true; }
+        if changed <= now { return false; }
+        let mut ahead = locked(&self.ahead);
+        match ahead.get(&path) {
+            Some((then, since)) if *then == stamp && *since <= now => now - since >= sweep::STILL,
+            _ => {
+                ahead.insert(path, (stamp, now));
+                false
+            }
+        }
+    }
+    /// Forgets dropped entries. Dropping one again later takes it again.
+    fn off_the_list(&self, entries: &[PathBuf]) {
+        let under = |p: &Path| entries.iter().any(|e| p.starts_with(e));
+        locked(&self.handled).retain(|p| !under(p));
+        locked(&self.ahead).retain(|p, _| !under(p));
+        {
+            let mut counts = locked(&self.counts);
+            counts.away.retain(|p, _| !under(p));
+            counts.stalled.retain(|(area, path), _| *area != DROPPED || !under(Path::new(path)));
+        }
+        locked(&self.shared.seen).dropped.retain(|d| !entries.contains(d));
         self.save_seen();
+    }
+    /// His "Dismiss", for whatever line carried this. The same file offered again is listed again.
+    pub fn dismiss(&self, token_of: &str) {
+        let entries: Vec<PathBuf> = locked(&self.shared.seen).dropped.iter().filter(|e| token(e) == token_of).cloned().collect();
+        if !entries.is_empty() { return self.off_the_list(&entries); }
+        {
+            let mut seen = locked(&self.shared.seen);
+            for folder in [Folder::Inbox, Folder::Watched] {
+                for (path, file) in seen.folder_mut(folder) {
+                    if seen_token(folder, path) == token_of { file.dismissed = true; }
+                }
+            }
+        }
+        self.save_seen();
+        self.emptying.dismiss(token_of);
+        let mut counts = locked(&self.counts);
+        counts.dropped.retain(|name, _| dropped_token(name) != token_of);
+        let unnamed: Vec<String> = counts.unnamed.values().flatten().filter(|p| unnamed_token(p) == token_of).map(|p| last(p)).collect();
+        counts.hidden.extend(unnamed);
+    }
+
+    /// Inbox paths that could not be taken at the last look.
+    pub(super) fn stalled_in_inbox(&self) -> HashSet<String> {
+        locked(&self.counts).stalled.keys().filter(|k| k.0 == INBOX).map(|k| k.1.clone()).collect()
     }
 
     /// Takes dropped or chosen files; they are kept until taken in.
     pub fn add(&self, paths: Vec<PathBuf>) {
+        // Offered again, so looked at again even while its entry is still on the list.
+        locked(&self.handled).retain(|p| !paths.iter().any(|a| p.starts_with(a)));
         {
             let mut seen = locked(&self.shared.seen);
             for path in paths {
@@ -344,6 +530,7 @@ impl Intake {
 
     /// One thread's turn at the watched folder: list it, or take one file.
     pub fn turn_watched(&self, slot: usize) -> bool {
+        let _turning = Busy::on(&self.turning);
         if !self.may_work() { return false; }
         let (root, paused) = {
             let settings = locked(&self.settings);
@@ -355,15 +542,16 @@ impl Intake {
             let mut watched = locked(&self.watched);
             let job = match watched.queue.pop_front() {
                 Some(file) => Some(file),
-                // One thread lists at a time.
-                None if now >= watched.next && !watched.busy.iter().flatten().any(|b| b.0.is_none()) => {
+                // One thread lists at a time. One that has hung does not stop the listing.
+                None if now >= watched.next && !watched.busy.iter().flatten().any(|b| b.0.is_none() && now - b.1 <= SLOW) => {
                     watched.next = now + WATCHED_EVERY;
+                    watched.listing = watched.listing.wrapping_add(1);
                     None
                 }
                 None => return false,
             };
             watched.busy[slot] = Some((job.as_ref().map(|f| f.0.clone()), now));
-            (job, watched.epoch)
+            (job, (watched.epoch, watched.listing))
         };
         let _busy = Busy::on(&self.busy);
         let folder = (self.folders)(&root, false);
@@ -372,7 +560,7 @@ impl Intake {
             Some((path, stamp)) => {
                 let taken = take::take(&self.shared, &*folder, &path, Some(stamp), &self.watched_waits);
                 let mut watched = locked(&self.watched);
-                if watched.epoch == epoch {
+                if watched.epoch == epoch.0 {
                     if taken == Taken::Unread {
                         watched.drive.insert(path.clone(), self.shared.now() + AGAIN);
                     } else {
@@ -391,12 +579,14 @@ impl Intake {
         true
     }
 
-    fn list_watched(&self, folder: &dyn Look, epoch: u32) {
+    fn list_watched(&self, folder: &dyn Look, epoch: (u32, u32)) {
         let plan = take::plan(&self.shared, Folder::Watched, folder, &self.watched_waits);
         let now = self.shared.now();
         let due = {
             let mut watched = locked(&self.watched);
-            if watched.epoch != epoch { return; }
+            if (watched.epoch, watched.listing) != epoch { return; }
+            // A file that has gone from the folder is no longer waited for.
+            if let Some(listed) = &plan.listed { watched.drive.retain(|path, _| listed.contains(path)); }
             (watched.state, watched.settling) = (plan.state, plan.waiting);
             if plan.state == Some(Code::FolderMissing) { return; }
             let busy: Vec<String> = watched.busy.iter().flatten().filter_map(|b| b.0.clone()).collect();
@@ -413,8 +603,12 @@ impl Intake {
 
     /// Reads one document. `false`: there was nothing to read.
     pub fn turn_reader(&self) -> bool {
-        if !self.may_work() || !self.pages.works() { return false; }
+        let _turning = Busy::on(&self.turning);
+        if !self.may_work() { return false; }
         let _busy = Busy::on(&self.busy);
+        // What he is waiting to be asked about goes first.
+        if self.serve() { return true; }
+        if !self.pages.works() { return false; }
         let mut reader = locked(&self.reader);
         let read = reader.step(&self.shared, &*self.pages);
         let pending = u32::try_from(reader.pending()).unwrap_or(u32::MAX);
@@ -444,7 +638,9 @@ impl Intake {
             settings.watched.as_deref().map(|path| {
                 let state = match watched.state {
                     _ if settings.paused => Code::Paused,
-                    _ if watched.busy.iter().all(slow) => Code::DriveSlow,
+                    _ if self.hurt.load(Ordering::SeqCst) => Code::PartStopped,
+                    // A listing that does not come back, or both threads held.
+                    _ if watched.busy.iter().all(slow) || watched.busy.iter().any(|b| slow(b) && b.as_ref().is_some_and(|b| b.0.is_none())) => Code::DriveSlow,
                     Some(state) => state,
                     None if waiting > 0 => Code::DriveWaiting,
                     None => Code::Watching,
@@ -470,6 +666,7 @@ impl Intake {
             inbox: Place {
                 label: settings.inbox.as_deref().map(label).unwrap_or_default(),
                 state: match counts.inbox_state {
+                    _ if self.hurt.load(Ordering::SeqCst) => Code::PartStopped,
                     Some(state) => state,
                     None if settings.inbox.is_none() => Code::FolderMissing,
                     None => Code::Watching,
@@ -478,7 +675,12 @@ impl Intake {
             },
             watched,
             backup,
-            pause: trouble.or((stuck || !self.pages.works()).then_some(Code::ReaderStuck)).or(self.lost.then_some(Code::SettingsLost)),
+            pause: trouble
+                .or(self.hurt.load(Ordering::SeqCst).then_some(Code::PartStopped))
+                .or((stuck || !self.pages.works()).then_some(Code::ReaderStuck))
+                .or((self.unread.load(Ordering::SeqCst) || self.shared.seen_unread.load(Ordering::SeqCst)).then_some(Code::ListUnread))
+                .or(self.shared.seen_lost.load(Ordering::SeqCst).then_some(Code::ListLost))
+                .or(self.lost.load(Ordering::SeqCst).then_some(Code::SettingsLost)),
         }
     }
 
@@ -489,42 +691,42 @@ impl Intake {
             for folder in [Folder::Inbox, Folder::Watched] {
                 for (path, file) in seen.folder(folder) {
                     if let (settings::Outcome::NotTaken(code), false) = (&file.outcome, file.dismissed) {
-                        let code = *code;
-                        out.push(NotTaken { name: path.rsplit('/').next().unwrap_or(path).to_owned(), code });
+                        let dismiss = Some(seen_token(folder, path));
+                        out.push(NotTaken { name: last(path), code: *code, dismiss });
                     }
                 }
             }
         }
+        let now = self.shared.now();
+        let dropped = locked(&self.shared.seen).dropped.clone();
+        let entry_of = |path: &Path| dropped.iter().find(|e| path.starts_with(e)).map(|e| token(e));
+        let name_of = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let counts = locked(&self.counts);
-        out.extend(counts.dropped.iter().map(|(name, code)| NotTaken { name: name.clone(), code: *code }));
+        out.extend(counts.dropped.iter().map(|(name, code)| {
+            NotTaken { name: name.clone(), code: *code, dismiss: Some(dropped_token(name)) }
+        }));
         for path in counts.unnamed.values().flatten() {
-            let name = path.rsplit('/').next().unwrap_or(path).to_owned();
-            if !counts.hidden.contains(&name) { out.push(NotTaken { name, code: Code::BadName }); }
+            let name = last(path);
+            if !counts.hidden.contains(&name) {
+                out.push(NotTaken { name, code: Code::BadName, dismiss: Some(unnamed_token(path)) });
+            }
         }
         for path in self.emptying.refused() {
-            out.push(NotTaken { name: path.rsplit('/').next().unwrap_or(&path).to_owned(), code: Code::BinRefused });
+            out.push(NotTaken { name: last(&path), code: Code::BinRefused, dismiss: Some(bin_token(&path)) });
+        }
+        for ((area, path), (code, since)) in &counts.stalled {
+            if now - since < TOLD { continue; }
+            let path = Path::new(path);
+            let dismiss = if *area == DROPPED { entry_of(path) } else { None };
+            out.push(NotTaken { name: name_of(path), code: *code, dismiss });
+        }
+        for (entry, since) in &counts.away {
+            if now - since >= TOLD {
+                out.push(NotTaken { name: name_of(entry), code: Code::NotFound, dismiss: Some(token(entry)) });
+            }
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
-    }
-
-    /// He has read why a file was not taken. It is listed again if it is offered again.
-    pub fn dismiss(&self, name: &str, code: Code) {
-        if code == Code::BinRefused { return self.emptying.dismiss(name); }
-        {
-            let mut seen = locked(&self.shared.seen);
-            for folder in [Folder::Inbox, Folder::Watched] {
-                for (path, file) in seen.folder_mut(folder) {
-                    if file.outcome == settings::Outcome::NotTaken(code) && path.rsplit('/').next() == Some(name) {
-                        file.dismissed = true;
-                    }
-                }
-            }
-        }
-        self.save_seen();
-        let mut counts = locked(&self.counts);
-        if counts.dropped.get(name) == Some(&code) { counts.dropped.remove(name); }
-        if code == Code::BadName { counts.hidden.insert(name.to_owned()); }
     }
 
     /// Looks at the folders at once.
@@ -546,12 +748,16 @@ impl Intake {
             paused: s.paused,
             backup: s.backup.as_deref().map(label),
             empty_inbox: s.empty_inbox,
-            code: self.lost.then_some(Code::SettingsLost),
+            code: match () {
+                () if self.unread.load(Ordering::SeqCst) => Some(Code::ListUnread),
+                () => self.lost.load(Ordering::SeqCst).then_some(Code::SettingsLost),
+            },
         }
     }
 
     /// Changes the settings and keeps them.
     pub(super) fn change(&self, change: impl FnOnce(&mut Settings)) -> Result<SettingsView, Code> {
+        self.writable_settings()?;
         {
             let mut settings = locked(&self.settings);
             change(&mut settings);
@@ -569,6 +775,7 @@ impl Intake {
     /// # Errors
     /// `place_unusable` or `place_overlap`.
     pub fn choose(&self, which: Which, chosen: &Path) -> Result<SettingsView, Code> {
+        self.writable_settings()?;
         let now = locked(&self.settings).clone();
         let mut others = vec![self.records.as_path()];
         let places = [(Which::Inbox, &now.inbox), (Which::Watched, &now.watched), (Which::Backup, &now.backup)];
@@ -600,10 +807,12 @@ impl Intake {
             *watched = Watched { epoch, busy, ..Watched::default() };
         }
         *locked(&self.watched_waits) = Waits::default();
+        locked(&self.counts).unnamed.remove(&false);
         locked(&self.shared.seen).folder_mut(Folder::Watched).clear();
         self.save_seen();
     }
     pub fn forget_watched(&self) -> Result<SettingsView, Code> {
+        self.writable_settings()?;
         self.drop_watched();
         self.change(|s| (s.watched, s.paused) = (None, false))
     }
@@ -620,7 +829,8 @@ impl Intake {
     pub fn rest(&self, longest: Duration) -> bool {
         self.resting.store(true, Ordering::SeqCst);
         let began = Instant::now();
-        while self.busy.load(Ordering::SeqCst) > 0 {
+        // A turn counts from before it asks whether it may work, so none is missed.
+        while self.turning.load(Ordering::SeqCst) > 0 {
             if began.elapsed() >= longest { return false; }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -645,11 +855,21 @@ impl Intake {
         *locked(&self.wake.0) += 1;
         self.wake.1.notify_all();
     }
+    /// One turn. A panic that is not one file's leaves a state he can see, and the thread goes on.
+    pub(super) fn guarded(&self, watched: Option<usize>, turn: impl FnOnce() -> bool) -> bool {
+        catch_unwind(AssertUnwindSafe(turn)).unwrap_or_else(|_| {
+            self.hurt.store(true, Ordering::SeqCst);
+            *locked(&self.shared.in_hand) = None;
+            if let Some(slot) = watched { locked(&self.watched).busy[slot] = None; }
+            self.backups.stopped();
+            false
+        })
+    }
     /// Takes turns until the app closes, waiting while there is nothing to do.
-    fn run(&self, turn: impl Fn() -> bool) {
+    fn run(&self, watched: Option<usize>, turn: impl Fn() -> bool) {
         while !self.closed.load(Ordering::SeqCst) {
             let before = *locked(&self.wake.0);
-            if !turn() {
+            if !self.guarded(watched, &turn) {
                 let guard = locked(&self.wake.0);
                 if *guard == before {
                     drop(self.wake.1.wait_timeout(guard, Duration::from_secs(1)));
@@ -661,6 +881,7 @@ impl Intake {
     /// One thread for the inbox, two for the watched folder, one reader, and one for backups and
     /// the Recycle Bin.
     pub fn spawn(self: &Arc<Intake>) -> Vec<std::thread::JoinHandle<()>> {
+        self.questions.threaded.store(true, Ordering::SeqCst);
         let thread = |work: fn(&Intake)| {
             let intake = Arc::clone(self);
             std::thread::spawn(move || work(&intake))
@@ -669,16 +890,21 @@ impl Intake {
             thread(|i| {
                 // Before anything is taken in: the records may not yet be writable.
                 while !i.shared.desk.ready() && !i.closed.load(Ordering::SeqCst) { std::thread::sleep(Duration::from_millis(100)); }
-                if !i.closed.load(Ordering::SeqCst) { i.start(); }
-                i.run(|| {
+                if !i.closed.load(Ordering::SeqCst) {
+                    i.guarded(None, || {
+                        i.start();
+                        true
+                    });
+                }
+                i.run(None, || {
                     i.tick();
                     i.turn_inbox()
                 });
             }),
-            thread(|i| i.run(|| i.turn_watched(0))),
-            thread(|i| i.run(|| i.turn_watched(1))),
-            thread(|i| i.run(|| i.turn_reader())),
-            thread(|i| i.run(|| {
+            thread(|i| i.run(Some(0), || i.turn_watched(0))),
+            thread(|i| i.run(Some(1), || i.turn_watched(1))),
+            thread(|i| i.run(None, || i.turn_reader())),
+            thread(|i| i.run(None, || {
                 let made = i.turn_backup();
                 i.turn_bin() || made
             })),

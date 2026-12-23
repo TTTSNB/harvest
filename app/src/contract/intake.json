@@ -76,6 +76,15 @@
       {
         "name": "invented 10.bin",
         "code": "bin_refused"
+      },
+      {
+        "name": "invented 11.bin",
+        "code": "unreadable"
+      },
+      {
+        "name": "invented gone.pdf",
+        "code": "not_found",
+        "dismiss": "00112233aabbccdd"
       }
     ],
     "questions": 3,
@@ -261,6 +270,35 @@
     "watched": {
       "label": "My Drive › HARVEST",
       "state": "too_many_files",
+      "waiting": 0
+    },
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": {
+      "label": "My Drive › HARVEST",
+      "state": "part_stopped",
       "waiting": 0
     },
     "backup": {
@@ -621,5 +659,80 @@
       "missing": 0
     },
     "pause": "settings_lost"
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": "list_unread"
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": "list_lost"
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": "part_stopped"
   }
 ]

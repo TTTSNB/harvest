@@ -59,10 +59,10 @@ describe('the status bar on one line', () => {
 
 describe('an entry without a stored file', () => {
   it('can be dismissed, and is gone', async () => {
-    let left = [{ name: 'a.zip', code: 'archive' as const }, { name: 'b.gdoc', code: 'google_link' as const }];
+    let left = [{ name: 'a.zip', code: 'archive' as const, dismiss: 'a1' }, { name: 'b.gdoc', code: 'google_link' as const, dismiss: 'b2' }];
     const calls = backend(opened({
       intake_status: () => quiet({ not_taken: left }),
-      dismiss_not_taken: () => {
+      dismiss_dropped: () => {
         left = left.slice(1);
         return quiet({ not_taken: left });
       },
@@ -70,7 +70,7 @@ describe('an entry without a stored file', () => {
     start();
     await go(/^Documents/);
     await go('Dismiss a.zip');
-    expect(sent(calls, 'dismiss_not_taken')).toEqual([{ name: 'a.zip', code: 'archive' }]);
+    expect(sent(calls, 'dismiss_dropped')).toEqual([{ dismiss: 'a1' }]);
     await vi.waitFor(() => expect(screen.queryByText('a.zip')).not.toBeInTheDocument(), { timeout: 3000 });
     expect(screen.getByText('b.gdoc')).toBeInTheDocument();
   });

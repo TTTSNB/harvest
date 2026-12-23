@@ -314,3 +314,4 @@ progress { display: block; width: 100%; height: 6px; margin: 2px 0 4px; accent-c
 @media (max-width: 800px) {
   .drop .hint, .status-bar:not(:focus) > .lock { display: none; }
 }
+.rival { display: flex; flex-direction: column; gap: 8px; }

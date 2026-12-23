@@ -13,6 +13,7 @@ function place(p: Place): string {
     case 'drive_waiting': return T.waiting(p.waiting);
     case 'drive_slow': return T.slow;
     case 'too_many_files': return T.many;
+    case 'part_stopped': return T.stopped;
     default: return T.watching;
   }
 }
@@ -40,6 +41,7 @@ const warn = (is: boolean) => (is ? 'warn' : undefined);
 export function progress(s: Status): string | null {
   if (s.pause === 'disk_full') return T.diskFull;
   if (s.pause === 'reader_stuck') return T.stuck;
+  if (s.pause === 'part_stopped') return T.partStopped;
   if (s.adding) return T.adding(s.stored, s.found);
   return s.to_read > 0 ? T.reading(s.read, s.read + s.to_read) : null;
 }

@@ -17,6 +17,16 @@ pub fn store_change(m: &Model, f: &File, cx: &mut Context) -> Result<Option<Buil
     Ok(Some(work.finish()))
 }
 
+/// An account as its papers in force show it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccountPapers {
+    /// The layout of the newest of them.
+    pub kind: String,
+    pub ending: Option<String>,
+    pub from: Date,
+    pub to: Date,
+}
+
 /// The hash of every file the records name, sound or not.
 ///
 /// # Errors
@@ -176,6 +186,38 @@ impl Model {
         out.sort();
         out.dedup();
         out
+    }
+
+    /// What the papers in force say of an account.
+    pub fn account_papers(&self, account: &ids::AccountId) -> Option<AccountPapers> {
+        let node = account.node();
+        let papers = facts::papers(view::View(self.records.store(), None)).ok()?;
+        let own: Vec<_> = papers.into_iter().filter(|p| p.account == node).collect();
+        let newest = own.iter().max_by_key(|p| p.to)?;
+        Some(AccountPapers {
+            kind: newest.layout.clone(),
+            ending: own.iter().find_map(|p| p.ending.clone()),
+            from: own.iter().map(|p| p.from).min()?,
+            to: newest.to,
+        })
+    }
+
+    /// The description a paper prints for a charge, row by row; `None` if no paper prints one.
+    pub fn charge_text(&self, t: &ids::TransactionId) -> Option<String> {
+        let v = view::View(self.records.store(), None);
+        for line in facts::current_lines(v, &self.charge(t).ok()?).ok()? {
+            let mut rows: Vec<(u32, String)> = v.pointing(vocab::OF, &line.id).ok()?.into_iter()
+                .filter_map(|node| {
+                    let row = node.as_str().rsplit('/').next()?.parse().ok()?;
+                    Some((row, v.text(&node, vocab::DESCRIPTION).ok()??))
+                })
+                .collect();
+            if !rows.is_empty() {
+                rows.sort();
+                return Some(rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(" "));
+            }
+        }
+        None
     }
 
     /// The ending a statement in force prints for this account.

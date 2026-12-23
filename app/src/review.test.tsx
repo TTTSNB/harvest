@@ -53,12 +53,11 @@ describe('01R1: two versions of his records', () => {
     expect(page()).toContain('HARVEST itself cannot switch back later.');
   });
 
-  it('shows the number of documents and what only one side has, once the engine says so', async () => {
+  it('shows the number of documents', async () => {
     const [parted] = restore.choose;
-    await choose({ ...parted, here: { ...parted.here, documents: 41, only: 2 } });
+    await choose({ ...parted, here: { ...parted.here, documents: 41 } });
     const here = screen.getByRole('region', { name: 'On this PC' });
     expect(here).toHaveTextContent('41 documents');
-    expect(here).toHaveTextContent('2 documents the other does not have');
   });
 
   it.each([
@@ -141,12 +140,12 @@ describe('01R3 and 01R4: questions in his words', () => {
   }
 
   it('asks whether it is an account he has, and shows what is known of it', async () => {
-    const account = { ...ACCOUNT, ask: 'a1', accounts: [{ id: 'urn:harvest:account/1', ending: '1111', kind: 'Card', name: 'AN INVENTED NAME' }] };
-    const paper = { ...ROWS[0], account: 'urn:harvest:account/1' };
-    const calls = await ask(account, [paper]);
+    const account = { ...ACCOUNT, ask: 'a1', accounts: [{ id: 'urn:harvest:account/1', ending: '1111', kind: 'two-date-card', from: '2025-02-21', to: '2025-03-20' }] };
+    const calls = await ask(account);
     const list = await needs();
     expect(list).toHaveTextContent('This statement shows a number ending 4417 that HARVEST has not seen before. Is it one of your accounts?');
-    expect(list).toHaveTextContent('Card · AN INVENTED NAME · Papers from Feb 21 to Mar 20, 2025');
+    expect(list).toHaveTextContent('Card · Papers from Feb 21 to Mar 20, 2025');
+    expect(list).not.toHaveTextContent('two-date-card');
     expect(list).toHaveTextContent('You can undo this straight afterwards.');
     expect(screen.getByRole('button', { name: 'Save answer' })).toHaveAccessibleDescription('Choose one first.');
     await userEvent.click(screen.getByRole('radio', { name: /^Yes\. It is the account ending 1111, under a new number\./ }));
@@ -165,7 +164,7 @@ describe('01R3 and 01R4: questions in his words', () => {
     await userEvent.click(screen.getByRole('radio', { name: pick }));
     expect(sent(calls, 'answer')).toEqual([]);
     await go('Save answer');
-    expect(sent(calls, 'answer')).toEqual([{ id: question.id, answer: { replace } }]);
+    expect(sent(calls, 'answer')).toEqual([{ id: question.id, ask: question.ask, answer: { replace } }]);
   });
 
   it('tells two files of one name apart', async () => {
@@ -220,7 +219,7 @@ describe('01R5: stop counting, count again, and the Drive folder', () => {
     expect(await screen.findByText(`${ROWS[0].name} is no longer counted. HARVEST keeps the stored copy.`)).toBeInTheDocument();
     await go(ROWS[1].name);
     await userEvent.click(within(panel()).getByRole('button', { name: 'Count again' }));
-    expect(sent(calls, 'count_again')).toEqual([{ id: ROWS[1].id }]);
+    expect(sent(calls, 'count_again')).toEqual([{ id: ROWS[1].id, ask: undefined }]);
   });
 
   it('says what Pause and stopping do', async () => {
@@ -285,5 +284,78 @@ describe('01R7 to 01R9', () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(8);
     await go('Show all 12');
     expect(within(list).getAllByRole('listitem')).toHaveLength(12);
+  });
+});
+
+describe('what the engine says now', () => {
+  const line = (name: string) => screen.getByText(name).closest('li')!;
+
+  it('offers Dismiss only where the line carries it, and sends that back', async () => {
+    const calls = backend(opened({
+      intake_status: () => quiet({ not_taken: [{ name: 'held.pdf', code: 'unreadable' }, { name: 'gone.pdf', code: 'not_found', dismiss: 'aa11' }] }),
+      dismiss_dropped: () => quiet(),
+    }));
+    start();
+    await go(/^Documents/);
+    await needs();
+    expect(within(line('held.pdf')).queryByRole('button')).not.toBeInTheDocument();
+    expect(line('held.pdf')).toHaveTextContent(CODES.unreadable);
+    expect(line('gone.pdf')).toHaveTextContent(CODES.not_found);
+    await userEvent.click(within(line('gone.pdf')).getByRole('button', { name: /Dismiss/ }));
+    expect(sent(calls, 'dismiss_dropped')).toEqual([{ dismiss: 'aa11' }]);
+  });
+
+  it.each(['list_unread', 'list_lost', 'part_stopped'] as const)('%s: says what is safe and what to do', async (pause) => {
+    backend(opened({ intake_status: () => quiet({ pause }) }));
+    start();
+    await go('Documents, 1 needs you');
+    const list = await needs();
+    expect(list).toHaveTextContent(CODES[pause]);
+    expect(list).toHaveTextContent('Your stored documents and records are safe.');
+    expect(list).toHaveTextContent(/Close HARVEST and open it again\. If this comes back, tell the person who looks after HARVEST\./);
+    expect(page()).not.toContain('has been added.');
+  });
+
+  it('gives no Answer button while the file is still read, and asks again', async () => {
+    let question: object = { ...ACCOUNT, code: 'still_reading', accounts: null };
+    backend(opened({ questions: () => [question] }));
+    start();
+    await go(/^Documents/);
+    expect(await needs()).toHaveTextContent(CODES.still_reading);
+    expect(screen.queryByRole('button', { name: 'Answer' })).not.toBeInTheDocument();
+    question = ACCOUNT;
+    expect(await screen.findByRole('button', { name: 'Answer' }, { timeout: 4000 })).toBeInTheDocument();
+  });
+
+  async function countAgain(name: string, other: string) {
+    const row = { ...ROWS[0], name, code: 'out' as const };
+    const question = { ...REPLACES, id: row.id, name, other, ask: 'q1' };
+    const calls = backend(opened({
+      documents: () => [row],
+      count_again: (args) => ((args as { ask?: string }).ask ? { click: 'urn:harvest:click/1' } : { code: 'replaces', question }),
+    }));
+    start();
+    await go(/^Documents/);
+    await go(name);
+    await go('Count again');
+    expect(await screen.findByText(`${other} counts now in place of ${name}. Only one of them can count.`)).toBeInTheDocument();
+    return { calls, id: row.id };
+  }
+
+  it('asks which of the two counts before anything is taken out', async () => {
+    const { calls, id } = await countAgain('May.pdf', 'May, corrected.pdf');
+    await userEvent.click(screen.getByRole('radio', { name: 'Count May.pdf' }));
+    expect(sent(calls, 'count_again')).toHaveLength(1);
+    await go('Save answer');
+    expect(sent(calls, 'count_again')[1]).toEqual({ id, ask: 'q1' });
+    expect(await screen.findByText('May.pdf counts again.')).toBeInTheDocument();
+  });
+
+  it('changes nothing when he keeps the one that counts', async () => {
+    const { calls } = await countAgain('May.pdf', 'May.pdf');
+    await userEvent.click(screen.getByRole('radio', { name: 'Count May.pdf (the one counting now)' }));
+    await go('Save answer');
+    expect(sent(calls, 'count_again')).toHaveLength(1);
+    expect(await screen.findByText('Nothing was changed.')).toBeInTheDocument();
   });
 });

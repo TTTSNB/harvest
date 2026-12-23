@@ -1,9 +1,9 @@
 //! Which inbox files may leave the inbox (section 11); `recycle` moves them. Only a file whose
 //! document is counted, asks nothing and is in the last backup. Whatever cannot be decided stays.
-use super::{engine::Intake, locked, read::QUESTIONS, settings::{Folder, Outcome}};
+use super::{engine::{bin_token, Intake}, locked, read::QUESTIONS, settings::{Folder, Outcome}};
 use crate::recycle::{self, Bin, Moved};
 use harvest_core::{backup::Backup, model::{ids::DocumentId, Model, State}};
-use std::{collections::{BTreeMap, HashSet}, fs, path::PathBuf, sync::{Mutex, OnceLock}};
+use std::{collections::{BTreeMap, HashSet}, fs, path::PathBuf, sync::{atomic::Ordering, Mutex, OnceLock}};
 
 const EVERY: i64 = 10;
 
@@ -21,10 +21,14 @@ impl Emptying {
     pub fn refused(&self) -> Vec<String> {
         locked(&self.refused).iter().filter(|r| !r.1).map(|r| r.0.clone()).collect()
     }
-    pub fn dismiss(&self, name: &str) {
+    pub fn dismiss(&self, token_of: &str) {
         for (path, dismissed) in locked(&self.refused).iter_mut() {
-            if path.rsplit('/').next() == Some(name) { *dismissed = true; }
+            if bin_token(path) == token_of { *dismissed = true; }
         }
+    }
+    /// The inbox has taken a file at this path again: it is a new one to the bin.
+    pub fn forget(&self, path: &str) {
+        locked(&self.refused).remove(path);
     }
 }
 
@@ -67,7 +71,12 @@ impl Intake {
         let Some(inbox) = &settings.inbox else { return false };
         recycle::recover(inbox);
         // Lost settings: what he had chosen is not known.
-        if self.lost || !settings.empty_inbox { return false; }
+        if self.lost.load(Ordering::SeqCst) || !settings.empty_inbox { return false; }
+        // Nor what he dropped, without the list; and a part that failed is not trusted to judge.
+        let shared = &self.shared;
+        if shared.seen_unread.load(Ordering::SeqCst) || shared.seen_lost.load(Ordering::SeqCst) || self.hurt.load(Ordering::SeqCst) {
+            return false;
+        }
         let (Some(place), Some(good)) = (&settings.backup, &settings.good) else { return false };
         if !place.is_dir() { return false; }
         let (files, dropped) = {
@@ -82,6 +91,9 @@ impl Intake {
             let dropped: Vec<PathBuf> = seen.was_dropped.iter().chain(&seen.dropped).cloned().collect();
             (files, dropped)
         };
+        // Not found or not readable at the last look: whatever is at that path now stays.
+        let stalled = self.stalled_in_inbox();
+        let files: Vec<(String, [u8; 32])> = files.into_iter().filter(|f| !stalled.contains(&f.0)).collect();
         if files.is_empty() { return false; }
         let (length, head) = (good.length, good.head);
         let wanted: Vec<[u8; 32]> = files.iter().map(|f| f.1).collect();
