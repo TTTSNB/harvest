@@ -44,8 +44,13 @@ fn a_baseline_beyond_the_tolerance_starts_a_row() {
 #[test]
 fn a_space_or_a_wide_gap_starts_a_word() {
     assert_eq!(one(&[run(100, 1_000, "ab cd")]), ["ab", "cd"]);
-    assert_eq!(one(&[run(100, 1_000, "ab"), run(1_100 + H / 4, 1_000, "cd")]), ["abcd"]);
-    assert_eq!(one(&[run(100, 1_000, "ab"), run(1_101 + H / 4, 1_000, "cd")]), ["ab", "cd"]);
+    // A gap of 0.12 of the height stays inside a word; up to 0.15 does.
+    for gap in [H * 12 / 100, H * 15 / 100] {
+        assert_eq!(one(&[run(100, 1_000, "ab"), run(1_100 + gap, 1_000, "cd")]), ["abcd"], "{gap}");
+    }
+    for gap in [H * 15 / 100 + 1, H / 5] {
+        assert_eq!(one(&[run(100, 1_000, "ab"), run(1_100 + gap, 1_000, "cd")]), ["ab", "cd"], "{gap}");
+    }
 }
 
 #[test]

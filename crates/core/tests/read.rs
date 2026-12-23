@@ -444,16 +444,171 @@ fn hyphen_at_line_end_is_kept() {
 
 #[test]
 fn merchant_code_is_not_description() {
+    // Only the two-date card prints one, followed by `MERCHANT ZIP:`.
+    let (_, reading) = exact(&with(Shape::TwoDateCard, 1, 8, &[Trait::MerchantCode, Trait::Wrapped]));
+    let coded: Vec<_> = reading.lines().iter().filter(|l| l.merchant_code.is_some()).collect();
+    assert!(coded.iter().any(|l| l.description.len() == 2) && coded.len() > 1);
+    let words = |d: &Traced<String>| d.value.contains("MCC") || d.value.contains("ZIP");
+    assert!(!reading.lines().iter().flat_map(|l| &l.description).any(words));
+}
+
+#[test]
+fn a_merchant_code_over_a_page_break_stays_with_its_line() {
+    for lines in [1, 6] {
+        let (_, reading) = exact(&with(Shape::TwoDateCard, 1, lines, &[Trait::CodeAcrossPages]));
+        let split = reading.lines().iter().filter(|l| {
+            l.merchant_code.as_ref().is_some_and(|c| c.region.page == l.amount.region.page + 1)
+        });
+        assert!(split.count() > 0);
+    }
+}
+
+#[test]
+fn several_cards_have_their_own_totals_and_endings() {
+    let (_, reading) = exact(&with(Shape::TwoDateCard, 1, 12, &[Trait::SeveralCards, Trait::Credits]));
+    let endings = reading.lines().iter().filter_map(|l| l.card.as_ref());
+    let mut cards: Vec<&str> = endings.map(|c| c.value.as_str()).collect();
+    cards.dedup();
+    assert_eq!(cards, ["7788", "3152", "6094"]);
+}
+
+#[test]
+fn block_totals_leave_out_fees_and_finance_charges() {
+    let plan = with(Shape::TwoDateCard, 1, 4, &[Trait::Interest, Trait::FeeNoReference]);
+    let (made, reading) = exact(&plan);
+    let account: Vec<_> =
+        reading.lines().iter().filter(|l| l.card.is_none()).map(|l| (l.kind, l.amount.value.cents())).collect();
+    let payments: i64 = account.iter().filter(|l| l.0 == Kind::Payment).map(|l| l.1).sum();
+    assert!(account.iter().any(|l| l.0 == Kind::Fee) && account.iter().any(|l| l.0 == Kind::Interest));
+    // The account block's total is its payments alone.
+    let printed = format!("({}.{:02}-) Tj", -payments / 100, -payments % 100);
+    let file = String::from_utf8_lossy(&made.pdf).replace(',', "").replace("($", "(");
+    assert!(file.contains("(Total) Tj") && file.contains(&printed), "{printed}");
+}
+
+#[test]
+fn no_one_and_several_payments_read() {
+    for (traits, payments, words) in [
+        (&[Trait::NoPayment][..], 0, None),
+        (&[], 1, Some("(Payment received on ")),
+        (&[Trait::SeveralPayments], 3, Some("(Total payments received - thank you) Tj")),
+    ] {
+        let (made, reading) = exact(&with(Shape::TwoDateCard, 1, 4, traits));
+        assert_eq!(reading.lines().iter().filter(|l| l.kind == Kind::Payment).count(), payments);
+        assert_eq!(reading.totals().iter().any(|t| t.0 == Kind::Payment), words.is_some());
+        let file = String::from_utf8_lossy(&made.pdf);
+        match words {
+            Some(words) => assert!(file.contains(words), "{words}"),
+            None => assert!(!file.contains("payment received") && !file.contains("Payment received")),
+        }
+    }
+}
+
+#[test]
+fn a_negative_account_line_is_a_payment() {
+    let (_, reading) = exact(&with(Shape::TwoDateCard, 1, 4, &[Trait::AccountAdjustment]));
+    let adjusted = reading.lines().iter().find(|l| l.description[0].value.contains("ADJUSTMENT")).unwrap();
+    assert!(adjusted.kind == Kind::Payment && adjusted.card.is_none() && adjusted.amount.value.cents() < 0);
+}
+
+#[test]
+fn a_rate_table_is_not_a_total() {
+    for shape in CARDS {
+        let (made, reading) = exact(&with(shape, 1, 4, &[]));
+        let file = String::from_utf8_lossy(&made.pdf);
+        for words in ["(Purchases) Tj", "(Cash advances) Tj", "(15.240% V .04175% 30) Tj", "($1,234.56) Tj"] {
+            assert!(file.contains(words), "{words}");
+        }
+        assert!(reading.totals().iter().all(|t| t.1.value.cents() != 123_456));
+    }
+}
+
+#[test]
+fn text_set_apart_by_position_reads_the_same() {
     for shape in SHAPES {
-        let (_, reading) = exact(&with(shape, 1, 8, &[Trait::MerchantCode, Trait::Wrapped]));
-        assert!(reading.lines().iter().any(|l| l.merchant_code.is_some()));
-        assert!(reading.lines().iter().flat_map(|l| &l.description).all(|d| !d.value.contains("MCC")));
+        for t in [Trait::Tight, Trait::Tracked] {
+            for seed in [1, 3, 6] {
+                same_as_plain(shape, seed, 12, t);
+            }
+        }
+    }
+}
+
+#[test]
+fn order_numbers_and_exchange_rates_continue_their_line() {
+    for (traits, rows) in [(&[Trait::OrderNumber][..], 2), (&[Trait::ExchangeRate], 3)] {
+        for split in [false, true] {
+            let mut traits = traits.to_vec();
+            if split {
+                traits.push(Trait::WrapAcrossPages);
+            }
+            let (_, reading) = exact(&with(Shape::OneDateCard, 1, 6, &traits));
+            let line = reading.lines().iter().find(|l| l.description.len() > 1).unwrap();
+            // `WrapAcrossPages` adds its own row to the line.
+            assert_eq!(line.description.len(), rows + usize::from(split));
+            let pages: Vec<u32> = line.description.iter().map(|d| d.region.page).collect();
+            assert_eq!(pages.first() != pages.last(), split, "{pages:?}");
+            assert!(line.description[1..].iter().any(|d| d.region.left > line.description[0].region.left));
+        }
+    }
+}
+
+#[test]
+fn a_mark_before_the_description_is_dropped() {
+    for seed in [1, 2] {
+        same_as_plain(Shape::OneDateCard, seed, 8, Trait::Mark);
+    }
+}
+
+#[test]
+fn a_points_table_is_set_aside_and_hides_nothing_after_it() {
+    let (made, reading) = exact(&with(Shape::OneDateCard, 1, 60, &[Trait::Points]));
+    let pages = reading.lines().iter().map(|l| l.amount.region.page).max().unwrap();
+    assert!(pages >= 3 && reading.set_aside().len() == pages as usize, "{pages} pages");
+    assert_eq!(reading.set_aside().len(), made.truth.set_aside.len());
+    for (got, drawn) in reading.set_aside().iter().zip(&made.truth.set_aside) {
+        assert_eq!(got.page, drawn.page);
+        for (have, want) in [got.left, got.top, got.right, got.bottom].into_iter().zip(drawn.area) {
+            assert!((have - want).abs() <= 200, "{got:?} against {:?}", drawn.area);
+        }
+    }
+    // A wrong amount in the table changes nothing: it is in no total.
+    let mut wrong = made.pdf.clone();
+    reprint(&mut wrong, "-9.99", 0, "-7.11");
+    let again = outcome(&wrong).expect("the table is not part of the balance");
+    assert_eq!(said(&reading), said(&again));
+}
+
+#[test]
+fn notes_under_an_image_are_an_empty_page() {
+    for shape in SHAPES {
+        same_as_plain(shape, 2, 8, Trait::NotesPage);
+    }
+}
+
+#[test]
+fn report_lines_may_cross_either_year_end() {
+    for seed in [1, 2, 3] {
+        let (_, reading) = exact(&with(Shape::CardYearReport, seed, 8, &[Trait::YearEnds]));
+        let years: Vec<(i32, i32)> = reading
+            .lines()
+            .iter()
+            .map(|l| (l.made.as_ref().unwrap().value.year, l.posted.as_ref().unwrap().value.year))
+            .collect();
+        assert!(years.contains(&(2024, 2025)) && years.contains(&(2025, 2026)), "{years:?}");
     }
 }
 
 #[test]
 fn card_heading_is_not_description() {
-    for shape in SHAPES {
+    // A two-date card always prints headings: its account lines have no card, every other line one.
+    let (_, reading) = exact(&with(Shape::TwoDateCard, 1, 8, &[]));
+    for line in reading.lines() {
+        let account = matches!(line.kind, Kind::Payment | Kind::Fee | Kind::Interest);
+        assert_eq!(line.card.as_ref().map(|c| c.value.as_str()), (!account).then_some("7788"));
+        assert_eq!(line.description.len(), 1);
+    }
+    for shape in [Shape::OneDateCard, Shape::CardYearReport] {
         let (_, reading) = exact(&with(shape, 1, 8, &[Trait::CardHeading]));
         let first = reading.lines().iter().position(|l| l.kind == Kind::Purchase).unwrap();
         assert_eq!(reading.lines()[first].description.len(), 1);
@@ -552,6 +707,9 @@ fn flaws() -> Vec<Flaw> {
         Flaw::Truncated,
         Flaw::TwoLayouts,
         Flaw::UnknownLayout,
+        Flaw::BlockTotalWrong,
+        Flaw::NeitherYear,
+        Flaw::HiddenNotes,
     ];
     for p in [Printed::PreviousBalance, Printed::NewBalance, Printed::Closing, Printed::Account, Printed::Total] {
         all.extend([Flaw::LabelMissing(p), Flaw::LabelConflict(p)]);
@@ -596,6 +754,7 @@ fn is_the_expected_refusal(shape: Shape, flaw: Flaw, t: &Truth, got: &Refused) -
     let Refused::Read(refusal) = got else {
         return match flaw {
             Flaw::HiddenText(_) => *got == Refused::Pdf(PdfError::HiddenText),
+            Flaw::HiddenNotes => *got == Refused::Pdf(PdfError::HiddenText),
             Flaw::NoText => *got == Refused::Pdf(PdfError::NoText),
             Flaw::Truncated => *got == Refused::Pdf(PdfError::Damaged),
             _ => false,
@@ -603,21 +762,24 @@ fn is_the_expected_refusal(shape: Shape, flaw: Flaw, t: &Truth, got: &Refused) -
     };
     let refusal = *refusal;
     match flaw {
-        Flaw::LineOffByCent(i) | Flaw::LineDropped(i) => {
-            refusal == if report { R::Total } else { R::SectionTotal(kind(t.lines[i].kind)) }
-        }
+        // A block's own total catches it first; a two-date block total leaves out what the bank charges.
+        Flaw::LineOffByCent(i) | Flaw::LineDropped(i) => match (shape, kind(t.lines[i].kind)) {
+            (Shape::CardYearReport, _) => refusal == R::Total,
+            (Shape::TwoDateCard, k) if !matches!(k, Kind::Fee | Kind::Interest) => refusal == R::Total,
+            (_, k) => refusal == R::SectionTotal(k),
+        },
+        Flaw::BlockTotalWrong => refusal == R::Total,
         Flaw::SectionTotalWrong => refusal == if report { R::Total } else { R::SectionTotal(Kind::Purchase) },
         Flaw::NewBalanceWrong => refusal == R::Balance,
         Flaw::MinusMissing => match shape {
             Shape::CardYearReport => refusal == R::Total,
             Shape::OneDateCard => refusal == R::Balance,
-            // No sign on the totals: a credit that lost its minus now reads as a purchase.
-            Shape::TwoDateCard => {
-                let credit = t.lines.iter().any(|l| l.kind == "Credit");
-                refusal == R::SectionTotal(if credit { Kind::Purchase } else { Kind::Payment })
-            }
+            // A card's credit that lost its minus no longer fits the card's total. Account lines alone
+            // still fit theirs, and the unsigned summary total tells.
+            Shape::TwoDateCard if t.lines.iter().any(|l| l.kind == "Credit") => refusal == R::Total,
+            Shape::TwoDateCard => refusal == R::SectionTotal(Kind::Payment),
         },
-        Flaw::DateEarly | Flaw::DateLate => matches!(refusal, R::DateOutsidePeriod(_)),
+        Flaw::DateEarly | Flaw::DateLate | Flaw::NeitherYear => matches!(refusal, R::DateOutsidePeriod(_)),
         Flaw::BadDate => matches!(refusal, R::BadDate(_)),
         Flaw::AmountUnreadable | Flaw::AmountTwice | Flaw::GuessedCharacter => matches!(refusal, R::BadAmount(_)),
         Flaw::StrayAmount | Flaw::PageWithoutHeader => matches!(refusal, R::UnreadRow(_)),
@@ -625,7 +787,7 @@ fn is_the_expected_refusal(shape: Shape, flaw: Flaw, t: &Truth, got: &Refused) -
         Flaw::LabelConflict(p) => refusal == R::LabelConflict(label(shape, p)),
         Flaw::TwoLayouts => refusal == R::AmbiguousLayout,
         Flaw::UnknownLayout => refusal == R::UnknownLayout,
-        Flaw::KindSwapped | Flaw::HiddenText(_) | Flaw::NoText | Flaw::Truncated => false,
+        Flaw::KindSwapped | Flaw::HiddenText(_) | Flaw::HiddenNotes | Flaw::NoText | Flaw::Truncated => false,
     }
 }
 

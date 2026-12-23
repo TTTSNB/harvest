@@ -27,11 +27,15 @@ pub enum Font {
 }
 
 pub fn width(text: &str, font: Font) -> i32 {
+    width_at(text, font, SIZE)
+}
+
+pub fn width_at(text: &str, font: Font, size: i32) -> i32 {
     let units: i32 = match font {
         Font::Plain => text.bytes().map(|b| WIDTHS[usize::from(b.clamp(32, 126) - 32)]).sum(),
         Font::Minus | Font::Unmapped => MINUS_WIDTH * text.len() as i32,
     };
-    units * SIZE / 1000
+    units * size / 1000
 }
 
 #[derive(Clone)]
@@ -40,6 +44,8 @@ pub struct Text {
     pub baseline: i32,
     pub text: String,
     pub font: Font,
+    /// In hundredths of a point.
+    pub size: i32,
     /// PDF text rendering mode: 0 fill, 3 invisible, 7 clip only.
     pub mode: u8,
     /// Printed sideways, reading upwards.
@@ -47,8 +53,8 @@ pub struct Text {
 }
 
 /// An area as `[left, top, right, bottom]`.
-pub fn area(x: i32, baseline: i32, width: i32) -> [i32; 4] {
-    [x, baseline - ASCENT * SIZE / 1000, x + width, baseline + DESCENT * SIZE / 1000]
+pub fn area_at(x: i32, baseline: i32, width: i32, size: i32) -> [i32; 4] {
+    [x, baseline - ASCENT * size / 1000, x + width, baseline + DESCENT * size / 1000]
 }
 
 pub enum Item {
@@ -121,7 +127,7 @@ fn content(items: &[Item], frame: Frame) -> String {
                 // Clip-only text stays inside q/Q so that it cannot clip what follows.
                 out += &format!(
                     "q BT /{font} {} Tf {} Tr {a} {b} {c} {d} {} {} Tm ({}) Tj ET Q\n",
-                    num(SIZE),
+                    num(t.size),
                     t.mode,
                     num(x),
                     num(y),

@@ -12,14 +12,27 @@ const LIST: List = List {
     ],
     headings: &[("FEES", Kind::Fee)],
     ends: &["The End"],
+    page_ends: &["Turn over"],
     card: Some("Card"),
     sub_headings: &["Holder"],
     fixed: &["Subtotal"],
+    aside: &["POINTS"],
     code: Some("MCC:"),
+    code_rest: "ZIP:",
+    indent: 200,
+    total: Some("Sum up"),
+    year: Some("Annual"),
     marks: &["&"],
     dates: Dates::MonthDay,
-    kinds: Kinds::Terms { payment: &["PAID"], fee: &["FEE"], interest: &["INTEREST"], combined: false },
+    kinds: Kinds::Terms {
+        payment: &["PAID"],
+        fee: &["FEE"],
+        interest: &["INTEREST"],
+        combined: false,
+        account_first: false,
+    },
     offset: 600,
+    description_lead: 600,
     amount_lead: 4_000,
 };
 
@@ -152,7 +165,10 @@ fn after_the_end_label_only_a_line_like_row_is_refused() {
 fn a_label_value_is_beside_it_or_below_it() {
     let mut page = pages(&[
         &[(WHEN, "Subtotal"), (SUM, "1.00")],
-        &[(WHEN, "Total"), (WHAT, "of"), (14_000, "3"), (SUM, "2.00")],
+        // A plain number or a rate first: a table or running text, passed over.
+        &[(WHEN, "Total"), (WHAT, "of"), (14_000, "3"), (SUM, "7.00")],
+        &[(WHEN, "Total"), (WHAT, "15.240%"), (SUM, "8.00")],
+        &[(WHEN, "Total"), (WHAT, "on"), (14_000, "06/01/25"), (SUM, "2.00")],
         &[(WHEN, "Account"), (WHAT, "XXXX-1234")],
         &[(WHEN, "Account"), (WHAT, "matters")],
     ]);
@@ -193,4 +209,71 @@ fn recognition_needs_the_header_and_two_known_labels() {
     assert!(recognises(&LIST, &pages));
     pages[0].remove(1);
     assert!(!recognises(&LIST, &pages));
+}
+
+#[test]
+fn a_block_total_is_the_lines_since_the_last_one_without_charges() {
+    let total: &[(i32, &str)] = &[(WHEN, "Sum"), (3_000, "up"), (SUM, "1.00")];
+    let fee: &[(i32, &str)] = &[(WHEN, "06/01"), (WHAT, "FEE"), (SUM, "9.00")];
+    let interest: &[(i32, &str)] = &[(WHEN, "06/01"), (WHAT, "INTEREST"), (SUM, "7.00")];
+    assert_eq!(refused(&[LINE, fee, interest, total, LINE, total]), "read");
+    assert_eq!(refused(&[LINE, LINE, total]), "total");
+    // The second total must not count the first block again.
+    assert_eq!(refused(&[LINE, total, total]), "total");
+    assert_eq!(refused(&[LINE, &[(WHEN, "Sum"), (3_000, "up")]]), "unread-row");
+    assert_eq!(refused(&[LINE, &[(WHEN, "Sum"), (3_000, "up"), (WHAT, "1.00"), (SUM, "1.00")]]), "unread-row");
+    // Nothing continues a line past a total.
+    assert_eq!(drafted(&[LINE, total, &[(WHAT, "MORE")]]).unwrap().lines[0].description.len(), 1);
+}
+
+#[test]
+fn rows_of_a_table_set_aside_are_kept_and_are_not_lines() {
+    let heading: &[(i32, &str)] = &[(WHEN, "POINTS")];
+    let end: &[(i32, &str)] = &[(WHEN, "The"), (4_000, "End")];
+    let draft = drafted(&[LINE, heading, LINE, &[(WHAT, "1.00")], end]).unwrap();
+    assert_eq!((draft.lines.len(), draft.set_aside.len()), (1, 1));
+    assert_eq!(draft.set_aside[0].top, 7_200);
+    // It ends with its page: the next one is read again.
+    let mut two = pages(&[LINE, heading, LINE]);
+    let mut next = pages(&[LINE]).remove(0);
+    next.iter_mut().for_each(|r| r.region.page = 2);
+    two.push(next);
+    let draft = walk(&LIST, &two).unwrap();
+    assert_eq!((draft.lines.len(), draft.set_aside.len()), (2, 1));
+    // And at an end label, after which a line-like row is refused again.
+    assert_eq!(refused(&[heading, end, LINE]), "unread-row");
+}
+
+#[test]
+fn a_title_gives_the_years_of_a_report() {
+    let mut page = pages(&[LINE]);
+    page[0].insert(0, row(1, 100, &[(WHEN, "Annual"), (WHAT, "2025")]));
+    page[0].remove(1);
+    let draft = walk(&LIST, &page).unwrap();
+    assert_eq!(draft.opening.map(|d| (d.value.month, d.value.day)), Some((1, 1)));
+    assert_eq!(draft.closing.map(|d| (d.value.year, d.value.month)), Some((2025, 12)));
+    page[0].insert(1, row(1, 300, &[(WHEN, "Annual"), (WHAT, "2024")]));
+    assert_eq!(walk(&LIST, &page).map(|_| ()), Err(Refusal::LabelConflict(Label::Opening)));
+}
+
+#[test]
+fn a_merchant_code_may_be_followed_only_by_the_listed_words() {
+    let code = |rest: &[(i32, &str)]| {
+        let mut words = vec![(WHAT, "MCC:"), (13_000, "5411")];
+        words.extend_from_slice(rest);
+        drafted(&[LINE, &words]).unwrap().lines[0].merchant_code.is_some()
+    };
+    assert!(code(&[(16_000, "ZIP:"), (19_000, "00000")]) && code(&[]));
+    assert!(!code(&[(16_000, "AREA:"), (19_000, "00000")]));
+}
+
+#[test]
+fn a_page_end_closes_the_area_and_the_last_line_goes_on_overleaf() {
+    let turn: &[(i32, &str)] = &[(WHEN, "Turn"), (4_000, "over")];
+    let header: &[(i32, &str)] = &[(WHEN, "When"), (WHAT, "What"), (SUM, "Sum")];
+    let mut two = pages(&[LINE, turn, &[(WHAT, "1.00")]]);
+    two.push(vec![row(2, 1_000, header), row(2, 2_400, &[(WHAT, "MCC:"), (14_000, "5411")])]);
+    let draft = walk(&LIST, &two).unwrap();
+    assert_eq!(draft.lines.len(), 1);
+    assert!(draft.lines[0].merchant_code.as_ref().is_some_and(|c| c.region.page == 2));
 }

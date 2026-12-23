@@ -196,8 +196,13 @@ fn text_under_an_image_is_hidden_even_inside_a_form() {
     // An image in a form, moved over the text by the form's matrix.
     assert_eq!(under(format!("{a}{b}/X Do"), &image(0, 0, 40, 30), "1 0 0 1 90 690"), Ok("B".into()));
     assert_eq!(under(format!("{a}{b}/X Do"), &image(90, 690, 40, 30), "1 0 0 1 200 0"), Ok("AB".into()));
-    // Nothing left to see.
-    assert_eq!(under(format!("{a}{}", image(0, 0, 612, 792)), "", "1 0 0 1 0 0"), Err(PdfError::HiddenText));
+    // Nothing left to see. Words without a number are an empty page; a number is another program's OCR.
+    let all = image(0, 0, 612, 792);
+    assert_eq!(under(format!("{a}{all}"), "", "1 0 0 1 0 0"), Err(PdfError::NoText));
+    let digit = text(100, 500, "7");
+    assert_eq!(under(format!("{a}{digit}{all}"), "", "1 0 0 1 0 0"), Err(PdfError::HiddenText));
+    // With something else to see, the hidden number is only dropped.
+    assert_eq!(under(format!("{digit}{all}{b}"), "", "1 0 0 1 0 0"), Ok("B".into()));
 }
 
 #[test]

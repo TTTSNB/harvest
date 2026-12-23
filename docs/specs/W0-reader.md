@@ -217,24 +217,28 @@ pub enum Printed { PreviousBalance, NewBalance, Closing, Account, Total }   // T
 pub enum Hiding { Invisible, ClipOnly, OutsidePage, UnderImage }
 pub enum Trait { YearTurn, LeapDay, Wrapped, WrapAcrossPages, FeeNoReference, UndatedFee, Interest, Credits, ReturnedPayment,
     RepeatedCharge, NoActivity, CreditBalance, MerchantCode, CardHeading, SplitRuns, Overprint, SideText, Rotated(u16), CropBox,
-    OutOfOrderText, HangingMinus, MinusSign, SpacedDollar, LineEndHyphen, HiddenCopy, BackgroundImage }
+    OutOfOrderText, HangingMinus, MinusSign, SpacedDollar, LineEndHyphen, HiddenCopy, BackgroundImage, SeveralCards, NoPayment,
+    SeveralPayments, AccountAdjustment, CodeAcrossPages, Tight, Tracked, OrderNumber, ExchangeRate, Mark, Points, NotesPage, YearEnds }
 pub enum Flaw { LineOffByCent(usize), LineDropped(usize), SectionTotalWrong, NewBalanceWrong, MinusMissing, KindSwapped,
     DateEarly, DateLate, BadDate, AmountUnreadable, AmountTwice, GuessedCharacter, StrayAmount, PageWithoutHeader,
-    LabelMissing(Printed), LabelConflict(Printed), HiddenText(Hiding), NoText, Truncated, TwoLayouts, UnknownLayout }
+    LabelMissing(Printed), LabelConflict(Printed), HiddenText(Hiding), NoText, Truncated, TwoLayouts, UnknownLayout,
+    BlockTotalWrong, NeitherYear, HiddenNotes }
 pub struct Plan { pub shape: Shape, pub seed: u64, pub closing: (i32, u8, u8), pub lines: usize, pub flaws: Vec<Flaw>, pub traits: Vec<Trait> }
 pub struct Drawn<T> { pub value: T, pub text: String, pub page: u32, pub area: [i32; 4] }   // left, top, right, bottom, as in Region
 pub struct TruthLine { pub kind: &'static str, pub made: Option<Drawn<(i32, u8, u8)>>, pub posted: Option<Drawn<(i32, u8, u8)>>,
     pub description: Vec<Drawn<String>>, pub cents: Drawn<i64>, pub reference: Option<Drawn<String>>,
     pub merchant_code: Option<Drawn<String>>, pub card: Option<Drawn<String>> }           // kind: the name of a Kind
 pub struct Truth { pub lines: Vec<TruthLine>, pub totals: Vec<(&'static str, Drawn<i64>)>, pub report_total: Option<Drawn<i64>>,
-    pub previous: Option<Drawn<i64>>, pub new: Option<Drawn<i64>>, pub period: [(i32, u8, u8); 2], pub account: Option<Drawn<String>> }
+    pub previous: Option<Drawn<i64>>, pub new: Option<Drawn<i64>>, pub period: [(i32, u8, u8); 2], pub account: Option<Drawn<String>>,
+    pub set_aside: Vec<Drawn<String>> }   // the rows of the points table; a value printed twice points at its first place
 pub struct Made { pub pdf: Vec<u8>, pub truth: Truth }   // truth: the statement before any flaw
 pub fn fits(shape: Shape, flaw: &Flaw) -> bool;
 pub fn make(plan: &Plan) -> Made;                        // panics on a flaw that does not fit
 ```
 - PDFs use Helvetica with a `/Widths` table, right-aligned amounts and uncompressed streams, so the privacy guard can read them. Every page says `SYNTHETIC - INVENTED DATA`. The unusual minus signs come from a second font whose `/Differences` names code 45 `/minus` (U+2212) or `/g45x` (no mapping).
 - Label wording, which totals exist and whether they carry signs match the reader's list, typed again by hand. Merchants, people, account endings, amounts and positions are invented. No bank name is used.
-- Committed set, written by `cargo run -p harvest-synth -- fixtures/synthetic`: for each card shape `<shape>-ordinary.pdf` and `<shape>-year-turn.pdf` (three pages: wraps, credits, a fee with no reference, a repeated charge), and `card-year-report-ordinary.pdf`. In these, every value is drawn as one literal string, never split, kerned or in hex. Flawed files are made in memory and never committed.
+- Each shape is drawn as its layout is printed. `two-date-card`: account block top right; summary with credit limits beside it; account lines and their `Total`, then each card under its heading with its own `Total`, both leaving out fees and finance charges; a payment slip at the foot of page one; the finance charge rate table. `one-date-card`: two-row column header with a centred description heading; section headings; fee and interest period totals under their sections; year-to-date and rate rows; a footer with `Statement Date:` on each page. `card-year-report`: a title on every page, category amounts and the one total on page one, then each category under its own column header with its `Total`.
+- Committed set, written by `cargo run -p harvest-synth -- fixtures/synthetic`: for each card shape `<shape>-ordinary.pdf` and `<shape>-year-turn.pdf` (three pages: wraps, credits, a fee with no reference, a repeated charge; on the two-date card three cards and merchant codes), and `card-year-report-ordinary.pdf`. In these, every value is drawn as one literal string, never split, kerned or in hex. Flawed files are made in memory and never committed.
 
 ### 5.2 Tests
 "Same as plain" means equal to the same plan without the trait, apart from regions and `text`.
@@ -252,7 +256,16 @@ pub fn make(plan: &Plan) -> Made;                        // panics on a flaw tha
 | `hanging_minus_minus_sign_and_spaced_dollar_read_the_same` | same as plain: minus 3 pt from its number, U+2212, lone `$` |
 | `fee_without_reference_is_a_fee`, `undated_fee_is_a_line` | `reference` is `None`; dates are `None` |
 | `wrapped_description_keeps_its_rows`, `wrap_across_pages_joins`, `hyphen_at_line_end_is_kept` | two traced rows; second on the next page; ends in `-` |
-| `merchant_code_is_not_description`, `card_heading_is_not_description` | the code is in its field; the purchase above the heading keeps one row and later lines carry `card` |
+| `merchant_code_is_not_description`, `a_merchant_code_over_a_page_break_stays_with_its_line` | `two-date-card` only: the code is in its field, `MERCHANT ZIP:` in none; also from the next page |
+| `card_heading_is_not_description` | two-date account lines have no `card`, every other line one; on the other shapes the purchase above the heading keeps one row and later lines carry `card` |
+| `several_cards_have_their_own_totals_and_endings`, `block_totals_leave_out_fees_and_finance_charges` | three endings; the account `Total` is the payments alone |
+| `no_one_and_several_payments_read`, `a_negative_account_line_is_a_payment` | no payment row, `Payment received on`, `Total payments received`; a negative account line before the first card is `Payment` |
+| `a_rate_table_is_not_a_total` | rows that repeat label words with a rate are passed over |
+| `text_set_apart_by_position_reads_the_same` | same as plain: no space characters and a gap 0.2 of the height between words; 0.11 between letters |
+| `order_numbers_and_exchange_rates_continue_their_line`, `a_mark_before_the_description_is_dropped` | indented rows join their line, also over a page break; `&` is in no field |
+| `a_points_table_is_set_aside_and_hides_nothing_after_it` | its dated money rows are in `set_aside`; lines on later pages are read; a changed amount in it changes nothing else |
+| `notes_under_an_image_are_an_empty_page` | same as plain |
+| `report_lines_may_cross_either_year_end` | made in December before, or posted in January after: read |
 | `repeated_identical_charges_are_all_kept`, `overprinted_bold_is_one_charge` | equal lines with different regions; one line (copy 0.3 pt to the right, whole and in two runs) |
 | `odd_pages_read_the_same` | same as plain: split runs, out of order, cropped, 90, 180 and 270 degrees, image behind the text |
 | `hidden_copy_is_dropped`, `side_text_is_not_a_line` | same as plain |
@@ -261,6 +274,7 @@ pub fn make(plan: &Plan) -> Made;                        // panics on a flaw tha
 | `one_cent_off_anywhere_is_refused`, `any_dropped_line_is_refused` | each index in turn |
 | `empty_page_then_activity_without_a_header_is_refused` | `NoActivity` with `PageWithoutHeader`, balances equal: `UnreadRow` |
 | `report_is_never_balanced` | `Proof::TotalOnly` |
+| `report_without_a_range_uses_the_year_of_its_first_line` | a title with no year: the period is the first line's year; with no lines, `MissingLabel(Closing)` |
 | `broken_files_never_give_a_wrong_reading` | 1,000 seeded cuts and byte flips: no panic; a `Reading` is allowed only if its amounts and kinds equal `Truth` |
 | `prove.rs`: `lost_minus_is_refused`, `swapped_kinds_are_refused`, `unsigned_totals_are_flipped`, `combined_total_is_one_kind`, `required_total_is_missed_without_lines`, `sums_that_overflow_are_refused` | hand-built drafts, with signed and with unsigned totals, so each rule is tested whatever the real layouts print |
 | `prints_only_the_fixed_lines` | every line matches `^[a-z-]+ \d+$` or `^result (pass\|fail)$` |
@@ -272,18 +286,21 @@ pub fn make(plan: &Plan) -> Made;                        // panics on a flaw tha
 
 | Flaw | What is drawn | Cards | Report |
 |---|---|---|---|
-| `LineOffByCent(i)`, `LineDropped(i)` | line `i` one cent higher, or missing | `SectionTotal` of its kind | `Total` |
-| `SectionTotalWrong` | purchases total, or report total, one cent higher | `SectionTotal(Purchase)` | `Total` |
+| `LineOffByCent(i)`, `LineDropped(i)` | line `i` one cent higher, or missing | `one-date-card`, and a two-date fee or finance charge: `SectionTotal` of its kind; any other two-date line: `Total` | `Total` |
+| `SectionTotalWrong` | summary purchases total, or report total, one cent higher | `SectionTotal(Purchase)` | `Total` |
+| `BlockTotalWrong` | the first `Total` under a block of lines one cent higher | `two-date-card`: `Total`; - on `one-date-card` | `Total` |
 | `NewBalanceWrong` | one cent higher | `Balance` | - |
-| `MinusMissing` | negative lines, and negative totals of payments and credits, without the minus; the report total stays right | `Balance`; where totals carry no sign, `SectionTotal` of the first such kind | `Total` |
-| `KindSwapped` | a payment under the credits heading | `SectionTotal(Payment)`; - unless both have a heading and a total | - |
+| `MinusMissing` | negative lines, block totals, and negative summary totals of payments and credits, without the minus; the report total stays right | `Balance`; `two-date-card`: `Total` when a card has a credit, else `SectionTotal(Payment)` | `Total` |
+| `KindSwapped` | a payment under the credits heading | - unless both have a heading and a total | - |
 | `DateEarly`, `DateLate` | one day outside what is allowed; use closing day 20 | `DateOutsidePeriod` | same |
+| `NeitherYear` | made in December before and posted in January after | - | `DateOutsidePeriod` |
 | `BadDate`; `AmountUnreadable` | `02/30`; letter O for a zero | `BadDate`; `BadAmount` | same |
 | `AmountTwice`; `GuessedCharacter` | two values in the amount band; a minus with no mapping | `BadAmount` | same |
 | `StrayAmount` | an undated amount among the purchases | `UnreadRow` | same |
 | `PageWithoutHeader` | a last page with no column header, holding a payment and its equal return | `UnreadRow` | same |
 | `LabelMissing(p)`, `LabelConflict(p)` | that label and value left out, or printed again with another value | same name, with that `Label` | `Total` only: `ReportTotal` |
 | `HiddenText(h)`, `NoText`; `Truncated` | all text hidden, or none; the first 100 bytes | `PdfError` of the same name; `Damaged` | same |
+| `HiddenNotes` | a last page whose text, a number among it, lies under an image | `PdfError::HiddenText` | same |
 | `TwoLayouts`; `UnknownLayout` | header and labels of a second shape on one more page; header and label words replaced | `AmbiguousLayout`; same name | same |
 
 ### 5.4 Part B is done when

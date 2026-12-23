@@ -324,11 +324,28 @@ mod tests {
         assert_eq!(refusal(&rules, Draft::default()), Some(Refusal::MissingLabel(Label::ReportTotal)));
         let nothing = Draft { report_total: Some(money(0)), ..Draft::default() };
         assert_eq!(refusal(&rules, nothing), Some(Refusal::MissingLabel(Label::Closing)));
-        let mut wide = report(2_000);
-        wide.lines[0].posted = Some(traced(Date { year: 2026, month: 1, day: 1 }));
-        assert!(matches!(refusal(&rules, wide), Some(Refusal::DateOutsidePeriod(_))));
+        // The second line's dates, the first giving the year. `None` is a reading.
+        let dated = |made: (i32, u8, u8), posted: (i32, u8, u8)| {
+            let at = |(year, month, day)| Some(traced(Date { year, month, day }));
+            let mut wide = report(2_000);
+            (wide.lines[1].made, wide.lines[1].posted) = (at(made), at(posted));
+            refusal(&rules, wide)
+        };
+        let outside = |got| matches!(got, Some(Refusal::DateOutsidePeriod(_)));
+        // Posted up to 60 days after the year, or made up to 60 days before it.
+        assert_eq!(dated((2025, 12, 31), (2026, 3, 1)), None);
+        assert!(outside(dated((2025, 12, 31), (2026, 3, 2))));
+        assert_eq!(dated((2024, 11, 2), (2025, 1, 1)), None);
+        assert!(outside(dated((2024, 11, 1), (2025, 1, 1))));
+        // One of the two must lie in the year, and a date made never after it.
+        assert!(outside(dated((2024, 12, 20), (2026, 1, 10))));
+        assert!(outside(dated((2026, 1, 1), (2025, 12, 31))));
+        assert!(outside(dated((2024, 12, 20), (2024, 12, 31))));
         let mut ranged = report(2_000);
+        // A range given by the draft: posted inside it is enough, neither date inside it is not.
         (ranged.opening, ranged.closing) = (Some(date(6, 2)), Some(date(6, 30)));
+        assert_eq!(refusal(&rules, ranged.clone()), None);
+        ranged.opening = Some(date(6, 3));
         assert!(matches!(refusal(&rules, ranged), Some(Refusal::DateOutsidePeriod(_))));
         let mut huge = report(2_000);
         huge.lines = vec![line(Kind::Purchase, i64::MAX), line(Kind::Purchase, 1)];
