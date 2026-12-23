@@ -28,6 +28,7 @@ A Windows app for one non-technical owner of a small rental business. He drops d
 | D18 | "Report a problem" opens an email to the maintainer. He sees exactly what it holds first. No amount, name or file goes in unless he adds it. |
 | D19 | "Start over" in Settings makes a backup, asks him to type a word, then clears his answers. Stored documents stay and are read again. Files in Drive are not touched. |
 | D20 | The installer comes from one simple public download page. The getting-started email goes out when the app works from end to end; the maintainer is there for the first install. |
+| D21 | A learned rule may file by itself when it is right at least 90% of the time (2026-12-23; it was 95%). The other conditions of G4 stay. |
 
 Notes. D3: every form type is recognised, dated to a tax year and put on the checklist; its boxes are read and proposed beside the page, and a box value counts only after he confirms it. D5: a merchant files itself only after it passes G4 or he has said "always". D6: the layout is the 2024 workbook's; totals are formulas. D10: the form is chosen once in set-up, with "ask your accountant" as the default.
 
@@ -74,7 +75,7 @@ Protocol: gates cite a frozen corpus snapshot; rules for a year are learned only
 | G2a sources | Each workbook line is paired by year, account or vendor, and amount, or classed as missing document, carried over, or typed by hand. the maintainer signs the unpaired and weak lists |
 | G2b result | For 2023 and 2024 each exported category and summary total equals the workbook's, or the difference is itemized to the cent and signed. 2025 is reported against the lines entered that year |
 | G3 audit | Lines with no source in their own year are all reported as unsupported, and no line with a source is |
-| G4 filing | Labels come from the owner's own decisions, never from amount matching. Business-or-personal and category are scored apart, by count and dollars, against "file nothing". A merchant auto-files only when the lower bound on precision is at least 95% over a set of at least 150 checked rows and 40 merchants, or he said "always". Never for merchants that changed sides |
+| G4 filing | Labels come from the owner's own decisions, never from amount matching. Business-or-personal and category are scored apart, by count and dollars, against "file nothing". A merchant auto-files only when the lower bound on precision is at least 90% (D21) over a set of at least 150 checked rows and 40 merchants, or he said "always". Never for merchants that changed sides |
 | G5 trace | Every exported number resolves to a region whose text reads back as that value, to an entry he made with a reason, or to a sum of those |
 | G6 records | 1,000 killed writes lose nothing committed; the recovery code alone reopens the store; a restore gives the same graph hash and document hashes; Mac and Windows backups open on each other |
 | G7 privacy | Fixtures come only from the seeded generator; every push and release is scanned on the maintainer's machine, including text inside PDFs, workbooks, images and installers; logs hold no names, text or amounts; the network test sees only the allowed uses |
