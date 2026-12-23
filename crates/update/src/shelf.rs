@@ -139,6 +139,34 @@ impl Shelf {
             .find_map(|path| hold_file(path, kept))
     }
 
+    /// The installer to go back to if an update starts now, for `hand_over`. `None`: none is
+    /// kept, and the running version's own has to be fetched first.
+    pub fn way_back(&self, running: &Version, state: &State) -> Option<Kept> {
+        if let Some(pending) = &state.pending {
+            return Some(pending.back.clone());
+        }
+        // The version that runs was not seen to work, and an older one still lies here: that one
+        // stays the way back. Its record is gone, so it is taken as it is on the disk.
+        if state.proved.as_ref() != Some(running) {
+            let older = self.programs().ok().and_then(|programs| {
+                programs
+                    .into_iter()
+                    .filter(|p| p.back && p.version < *running)
+                    .map(|p| p.version)
+                    .max()
+            });
+            if let Some(version) = older {
+                let data = fs::read(self.top(&version, true)).ok()?;
+                return Some(Kept {
+                    version,
+                    size: data.len() as u64,
+                    sha256: Sha256::digest(&data).into(),
+                });
+            }
+        }
+        state.own.clone().filter(|k| k.version == *running)
+    }
+
     /// At the hand-over: the running version's installer gets its "Go back" name and the new one
     /// moves up beside it. Nothing moves unless both are there and right.
     pub fn move_up(&self, new: &Kept, back: &Kept) -> io::Result<()> {
@@ -168,19 +196,20 @@ impl Shelf {
         self.rename(&right(new)?, &self.top(&new.version, false))
     }
 
-    /// Puts the names right for what `state` says. Called at each start and once an update is
-    /// proved, also after a crash between two renames.
-    pub fn tidy(&self, state: &State) -> io::Result<()> {
+    /// Puts the names right for what `state` says. Called at each start and after `judge`, also
+    /// after a crash between two renames. With neither a pending update nor `running` recorded as
+    /// proved, nothing is touched: nothing is deleted or taken out of sight on a guess.
+    pub fn tidy(&self, running: &Version, state: &State) -> io::Result<()> {
         let pending = state.pending.as_ref();
+        if pending.is_none() && state.proved.as_ref() != Some(running) {
+            return Ok(());
+        }
         let back = pending.map(|p| &p.back);
         // The version he has, and what is known of its installer.
-        let mine = match pending {
-            Some(p) => Some(&p.to),
-            None => state.own.as_ref().map(|k| &k.version),
-        };
-        let own = state.own.as_ref().filter(|k| mine == Some(&k.version));
+        let mine = pending.map_or(running, |p| &p.to);
+        let own = state.own.as_ref().filter(|k| k.version == *mine);
         let here = |v: &Version| self.places(v).iter().any(|p| p.is_file());
-        let mine_here = mine.filter(|v| here(v));
+        let mine_here = Some(mine).filter(|v| here(v));
 
         let programs = self.programs()?;
         // Which `HARVEST` file stays up: his own, or if that is nowhere, the newest there is.
@@ -198,16 +227,18 @@ impl Shelf {
             }
         }
         for p in programs.iter().filter(|p| p.back) {
-            match (pending, mine_here) {
-                (Some(pending), _) if p.version != pending.back.version => self.step_down(p)?,
-                (Some(_), _) => {}
+            match back {
+                // Only when the pending way back is really here does another one make room.
+                Some(back) => {
+                    if p.version != back.version && here(&back.version) {
+                        self.step_down(p)?;
+                    }
+                }
                 // It is his own installer; it gets its own name back below.
-                (None, Some(mine)) if p.version == *mine => {}
+                None if p.version == *mine => {}
                 // Proved: from now on the new version may write what the old one cannot open.
-                (None, Some(mine)) if p.version < *mine => self.remove(&p.path(self))?,
-                (None, _) if up.is_some() => self.step_down(p)?,
-                // His only program: he must be able to find it by hand.
-                (None, _) => self.rename(&p.path(self), &self.top(&p.version, false))?,
+                None if p.version < *mine => self.remove(&p.path(self))?,
+                None => self.step_down(p)?,
             }
         }
         if let Some(back) = back {
@@ -217,7 +248,10 @@ impl Shelf {
         if let Some(mine) = mine_here {
             self.bring(mine, own, false)?;
         }
-        self.sweep(state)
+        if pending.is_none() {
+            self.sweep(running)?;
+        }
+        Ok(())
     }
 
     /// Gives the installer of `version` its name in the folder he sees: the copy that is known to
@@ -237,16 +271,12 @@ impl Shelf {
         }
     }
 
-    /// Removes half downloads, and installers older than any that is in use.
-    fn sweep(&self, state: &State) -> io::Result<()> {
-        let oldest = match &state.pending {
-            Some(p) => Some(&p.back.version),
-            None => state.own.as_ref().map(|k| &k.version),
-        };
+    /// Removes installers and half downloads of versions older than the proved one. A newer
+    /// `.part` may be arriving at this moment.
+    fn sweep(&self, proved: &Version) -> io::Result<()> {
         for name in names(&self.internal())? {
-            let part = name.starts_with("HARVEST ") && name.ends_with(".part");
-            let old = named(&name, ".setup").is_some_and(|v| Some(&v) < oldest);
-            if part || old {
+            let version = named(&name, ".setup").or_else(|| named(&name, ".part"));
+            if version.is_some_and(|v| v < *proved) {
                 self.remove(&self.internal().join(name))?;
             }
         }

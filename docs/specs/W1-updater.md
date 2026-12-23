@@ -95,7 +95,7 @@ Every GitHub release has exactly three files: `HARVEST-setup.exe`, `update.json`
 5. `app` is ours. `format` above 1: `by_hand`.
 6. `version` and `from` are plain `x.y.z`; `made` is a date; `commit` and `sha256` are hex of their length; `size` is 1 byte to 300 MB; 1 to 8 notes of at most 200 characters, without control characters. The page shows them as text, never as HTML.
 
-**Decision**, a pure function, first match wins:
+**Decision**, first match wins. The same function writes the version of every signed list it is given into `newest`, whatever it answers, so that no caller can forget it:
 
 | Case | Answer |
 |---|---|
@@ -126,12 +126,12 @@ Folder `HARVEST Updates`, beside `HARVEST Records` in `%LOCALAPPDATA%`, so that 
 | `HARVEST 0.1.2.exe` | the version he has; from the hand-over on, the new one |
 | `Go back to HARVEST 0.1.1.exe` | the one before; only from the hand-over until the new version is proved |
 
-Everything else is in its subfolder `internal`: `state.json`, the download until the hand-over, `before <version>` (section 10). At the hand-over the running version's installer gets its "Go back" name and the new one moves up beside it. `tidy`, at each start, puts the names right for what `Pending` says, also after a crash between the two. Proved deletes the "Go back" file: from then on the new version may write what the old one cannot open.
+Everything else is in its subfolder `internal`: `state.json`, the download until the hand-over, `before <version>` (section 10). At the hand-over the running version's installer gets its "Go back" name and the new one moves up beside it. `tidy`, at each start and after `judge`, puts the names right for what `Pending` says, also after a crash between the two. Proved deletes the "Go back" file: from then on the new version may write what the old one cannot open. **Proved is written, never inferred:** `proved` names the version that was seen to work. With neither `Pending` nor `proved` equal to the running version (a damaged field, a lost `state.json`), `tidy` touches nothing, and nothing is deleted or taken out of sight.
 
 **`state.json`** is always written by one version and read by another. It holds versions, hashes, times and release notes only, and is not sealed, because it is read before the records are. It is replaced by write, flush, rename.
 - `format` is 1. A higher number is never an error.
 - Each field is read on its own: a damaged one becomes its default, the others stay. Fields a version does not know are kept and written back.
-- `newest`, `taken_back`, `failed` and `pending`, with all fields inside `pending`, never change name, form or meaning. New needs get new fields.
+- `newest`, `taken_back`, `failed`, `proved` (a version) and `pending`, with all fields inside `pending`, never change name, form or meaning. New needs get new fields.
 - `fixtures/state-1.json` is written by the first release and never edited; every later version must read it. `tests/frozen_1.rs` is a copy of the first release's reader, never edited either; it must read what today's code writes.
 
 ```rust
@@ -141,13 +141,14 @@ pub enum ListError { TooBig, Unreadable, NotSigned, WrongName, WrongApp, ByHand,
 pub fn read(update_json: &[u8], keys: &[&str]) -> Result<Release, ListError>;
 // state.rs. All times are given by the caller, here and in the app's loop
 pub struct State { pub format: u32, pub newest: Option<Version>, pub taken_back: Option<Version>, pub failed: Option<(Version, u32)>,
+    pub proved: Option<Version>,
     pub checked: Option<i64>, pub check_failed: Option<i64>, pub own: Option<Kept>, pub pending: Option<Pending>, pub note: Option<Note>,
     pub other: serde_json::Map<String, Value> /* unknown fields */ }
 pub struct Kept { pub version: Version, pub size: u64, pub sha256: [u8; 32] }     pub struct Note { pub version: Version, pub notes: Vec<String> }
 pub struct Pending { pub from: Version, pub to: Version, pub back: Kept, pub screen: String, pub starts: u32, pub going_back: bool }
 // decide.rs
 pub enum Verdict { UpToDate, Older, ByHand(Release), GaveUp(Release), Ready(Release) }
-pub fn decide(running: &Version, state: &State, records_newer: bool, found: Release) -> Verdict;
+pub fn decide(running: &Version, state: &mut State, records_newer: bool, found: Release) -> Verdict;      // records `newest`
 pub fn check_due(state: &State, now: i64) -> bool;      // 24 hours; 1 hour after a failure; a last check in the future counts as due
 // fetch.rs
 pub trait Source { fn get(&self, url: &str, limit: u64, to: &mut dyn Write, go_on: &dyn Fn(u64) -> bool) -> Result<(), FetchError>; }
@@ -159,12 +160,15 @@ impl Shelf {
     pub fn load(&self) -> State;    pub fn save(&self, s: &State) -> io::Result<()>;
     pub fn fetch(&self, r: &Release, from: &dyn Source, go_on: &dyn Fn(u64) -> bool) -> Result<Kept, FetchError>;
     pub fn hold(&self, k: &Kept) -> Option<Held>;        // hashed now, and kept open so that nobody can change it
-    pub fn move_up(&self, new: &Kept, back: &Kept) -> io::Result<()>;    pub fn tidy(&self, s: &State) -> io::Result<()>;
+    pub fn way_back(&self, running: &Version, s: &State) -> Option<Kept>;      // for `hand_over`; an older "Go back" file counts while `running` is not proved
+    pub fn move_up(&self, new: &Kept, back: &Kept) -> io::Result<()>;    pub fn tidy(&self, running: &Version, s: &State) -> io::Result<()>;
 }
 // start.rs
 pub enum Started { Normal, First, Again { back: Kept }, NotInstalled { wanted: Version }, WentBack }
 pub fn on_start(running: &Version, state: &mut State) -> Started;      // unproved exactly while state.pending is there afterwards
-pub fn judge(running: &Version, screen: &str, state: &mut State) -> bool;      // proved
+pub fn hand_over(state: &mut State, running: &Version, new: Kept, back: Kept, screen: &str, notes: &[String]) -> Kept;
+pub fn try_again(state: &mut State);      // "No, try again": drops a chosen going back
+pub fn judge(running: &Version, screen: &str, state: &mut State) -> bool;      // proved, and written
 ```
 
 **How the app knows it is healthy.** `Pending` is written before the hand-over. At each start, first thing in `setup` (order: `W1-intake` section 2), `on_start` compares:
@@ -172,12 +176,12 @@ pub fn judge(running: &Version, screen: &str, state: &mut State) -> bool;      /
 | Found | Meaning | What happens |
 |---|---|---|
 | running = `to`, first start | just updated | starts, unproved |
-| running = `to`, a later start, still unproved | it did not get as far as a screen, or going back did not work | Windows message box, before the web view is made: "HARVEST 0.1.2 did not open properly last time. Nothing has been deleted. Go back to HARVEST 0.1.1?" **Yes** / **No**, which tries again and is the default |
+| running = `to`, a later start, still unproved | it did not get as far as a screen, or going back did not work | Windows message box, before the web view is made: "HARVEST 0.1.2 did not open properly last time. Nothing has been deleted. Go back to HARVEST 0.1.1?" **Yes** / **No**, which tries again, drops a going back that was chosen and had failed, and is the default. The running version can then be proved as usual |
 | running = `back`, and going back was chosen | it is back | `to` is marked as taken back; `Pending` is cleared; `went_back` |
 | running = `from` | not installed, or put back by hand | `failed` counts `to`; `Pending` is cleared; `not_installed`. If `from` was itself unproved, it stays so, with the same `back` |
 | anything else | another version, installed by hand | `Pending` is cleared |
 
-**Proved** when the page has drawn itself, called `app_drawn()`, and the worker's screen is `open` or the same as before the update. It is judged again when the screen changes. Until then the page also shows a button, "Go back to HARVEST 0.1.1".
+**Proved** when the page has drawn itself, called `app_drawn()`, and the worker's screen is `open` or the same as before the update. It is judged again when the screen changes. Proved is written into `proved`. With no `Pending` (its record lost) only `open` writes it. Until then the page also shows a button, "Go back to HARVEST 0.1.1".
 
 **The hold.** While an update is unproved nothing writes to the records. It is named in one place: `Worker::background(job)` refuses with `Held` until `Worker::release()`, which only `judge` causes. Intake, automatic backups and any later background work use `background` and nothing else, and start when released. Opening the records writes nothing. His own answers go the ordinary way; they cannot come before the page has drawn. So the version number of the records is still the old one whenever going back is offered.
 
@@ -214,11 +218,12 @@ The files stay in `~/harvest-releases/0.1.2/`. Needed on his Mac: `gh` (2.62 is 
 | Command | All of these hold |
 |---|---|
 | all | `gh` is signed in; the working tree is clean; the version is `x.y.z`, 0.1.0 or above |
+| `fetch`, `draft`, `publish`, `confirm` | the tag's commit is checked out, so that the check and the signer that run are the released ones: `git fetch origin tag v0.1.2 && git switch --detach v0.1.2`, and afterwards `git switch main` |
 | `prepare` | the version is above every tag and release, drafts included; immutable releases and the tag rule are on |
 | `tag` | `HEAD` equals `origin/main`; `ci` and `app` are green for that commit (one that was cancelled by a later merge: `gh run rerun`); `Cargo.toml` and the notes fit; the tag does not exist |
-| `fetch` | the newest run of `release.yml` for that tag has this commit, came from a push of the tag and is green; the downloaded archive has the SHA-256 that GitHub states for that run's artifact; the installer fits `SHA256SUMS.txt`; the privacy scan finds nothing (a match under five letters counts only in readable text, because compressed bytes hold every short word by chance) |
-| `draft` | the installer still has the checksum of `fetch`; he types the version he tried; the signing key is one of the two in that commit; `examples/check.rs` accepts the finished files. If there is a draft already: equal files, done; other files, it stops and names the command that removes the draft |
-| `publish` | the draft has exactly the three files; downloaded again, they are byte for byte those of `draft` |
+| `fetch` | the newest run of `release.yml` for that tag has this commit, came from a push of the tag and is green; the downloaded archive has the SHA-256 that GitHub states for that run's artifact; the installer fits `SHA256SUMS.txt`; the privacy scan finds nothing (a match under five letters counts only in readable text, because compressed bytes hold every short word by chance); no other installer of this version was fetched before (the same bytes: done; other bytes: it names the folder to move away) |
+| `draft` | the installer still has the checksum of `fetch` and fits `SHA256SUMS.txt`; it shows the first 8 digits of the checksum and the date fetched, and he types the version he tried; the signing key is one of the two in that commit; `examples/check.rs` accepts the finished files. If there is a draft already: equal files, done; other files, it stops and names the command that removes the draft |
+| `publish` | the two settings are still on; the draft has exactly the three files; downloaded again, they are byte for byte those of `draft` |
 
 `confirm` changes nothing: it fetches through the newest address, compares, and says "public and right" or what differs. GitHub may need some minutes.
 

@@ -23,7 +23,7 @@ fn release(version: Version, from: Version) -> Release {
 fn offer(running: &str, state: &State, records_newer: bool, version: &str) -> Verdict {
     decide(
         &v(running),
-        state,
+        &mut state.clone(),
         records_newer,
         release(v(version), v("0.1.0")),
     )
@@ -83,7 +83,18 @@ fn d1_ready_is_never_something_it_must_not_be() {
             ..State::default()
         };
         let records_newer = rng.below(4) == 0;
-        if let Verdict::Ready(r) = decide(&running, &state, records_newer, found.clone()) {
+        let mut after = state.clone();
+        let verdict = decide(&running, &mut after, records_newer, found.clone());
+        // Whatever the answer, what was seen is written down and nothing else changes.
+        let newest = state.newest.clone().max(Some(found.version.clone()));
+        assert_eq!(
+            after,
+            State {
+                newest,
+                ..state.clone()
+            }
+        );
+        if let Verdict::Ready(r) = verdict {
             ready += 1;
             assert_eq!(r, found);
             assert!(r.version > running);
@@ -101,11 +112,11 @@ fn d2_from_above_the_running_version_is_by_hand() {
     let found = release(v("0.3.0"), v("0.2.0"));
     let blank = State::default();
     assert_eq!(
-        decide(&v("0.1.9"), &blank, false, found.clone()),
+        decide(&v("0.1.9"), &mut blank.clone(), false, found.clone()),
         Verdict::ByHand(found.clone())
     );
     assert_eq!(
-        decide(&v("0.2.0"), &blank, false, found.clone()),
+        decide(&v("0.2.0"), &mut blank.clone(), false, found.clone()),
         Verdict::Ready(found)
     );
 }
@@ -138,4 +149,15 @@ fn d2_when_a_check_is_due() {
     assert!(at(None, Some(now), now - 1));
     assert!(at(Some(i64::MAX), None, i64::MIN));
     assert!(at(Some(i64::MIN), None, i64::MAX));
+}
+
+#[test]
+fn d1_a_list_that_was_only_seen_counts() {
+    let mut state = State::default();
+    let ask = |state: &mut State, version: &str| {
+        decide(&v("0.1.1"), state, false, release(v(version), v("0.1.0")))
+    };
+    assert!(matches!(ask(&mut state, "0.1.3"), Verdict::Ready(_)));
+    assert_eq!(ask(&mut state, "0.1.2"), Verdict::Older);
+    assert_eq!(state.newest, Some(v("0.1.3")));
 }

@@ -11,21 +11,21 @@ pub enum Started {
     WentBack,
 }
 
+/// The installer known as his own, and the note, are of the version that runs, or of none.
+fn forget_others(running: &Version, state: &mut State) {
+    if state.own.as_ref().is_some_and(|k| k.version != *running) {
+        state.own = None;
+    }
+    if state.note.as_ref().is_some_and(|n| n.version != *running) {
+        state.note = None;
+    }
+}
+
 /// Called first thing at each start. The update is unproved exactly while `state.pending` is
 /// there afterwards.
 pub fn on_start(running: &Version, state: &mut State) -> Started {
-    // The installer known as his own is that of the version that runs, or of none.
-    let own = |state: &mut State, back: &Kept| {
-        if back.version == *running {
-            state.own = Some(back.clone());
-        } else if state.own.as_ref().is_some_and(|k| k.version != *running) {
-            state.own = None;
-        }
-        if state.note.as_ref().is_some_and(|n| n.version != *running) {
-            state.note = None;
-        }
-    };
     let Some(mut pending) = state.pending.take() else {
+        forget_others(running, state);
         return Started::Normal;
     };
     if *running == pending.to {
@@ -40,7 +40,10 @@ pub fn on_start(running: &Version, state: &mut State) -> Started {
         };
     }
     let back = pending.back;
-    own(state, &back);
+    if back.version == *running {
+        state.own = Some(back.clone());
+    }
+    forget_others(running, state);
     if pending.going_back && *running == back.version {
         state.newest = state.newest.take().max(Some(pending.to.clone()));
         state.taken_back = Some(pending.to);
@@ -69,13 +72,24 @@ pub fn on_start(running: &Version, state: &mut State) -> Started {
     Started::NotInstalled { wanted: pending.to }
 }
 
-/// The page has drawn itself on `screen`. True when that proves the update.
+/// "No, try again": a going back that was chosen is dropped, so that the version that runs can be
+/// proved after all.
+pub fn try_again(state: &mut State) {
+    if let Some(pending) = &mut state.pending {
+        pending.going_back = false;
+    }
+}
+
+/// The page has drawn itself on `screen`. True when that proves the version that runs, which is
+/// then written down. With no pending update (also when its record was lost) only `open` does.
 pub fn judge(running: &Version, screen: &str, state: &mut State) -> bool {
-    let proved = state.pending.as_ref().is_some_and(|p| {
-        *running == p.to && !p.going_back && (screen == "open" || screen == p.screen)
-    });
+    let proved = match &state.pending {
+        Some(p) => *running == p.to && !p.going_back && (screen == "open" || screen == p.screen),
+        None => screen == "open" && state.proved.as_ref() != Some(running),
+    };
     if proved {
         state.pending = None;
+        state.proved = Some(running.clone());
     }
     proved
 }
@@ -93,9 +107,16 @@ pub fn hand_over(
 ) -> Kept {
     let (back, screen) = match state.pending.take() {
         Some(older) => (older.back, older.screen),
+        // A way back older than the version that runs means that this one was never seen to
+        // work, and its screen is not known: only `open` will prove the next.
+        None if back.version < *running => (back, "open".to_owned()),
         None => (back, screen.to_owned()),
     };
     state.newest = state.newest.take().max(Some(new.version.clone()));
+    // Installed anew, it has to be seen to work anew.
+    if state.proved.as_ref() == Some(&new.version) {
+        state.proved = None;
+    }
     state.note = Some(Note {
         version: new.version.clone(),
         notes: notes.to_vec(),

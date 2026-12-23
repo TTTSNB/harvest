@@ -3,6 +3,7 @@ mod common;
 use common::*;
 use harvest_update::{
     shelf::Shelf,
+    start::{hand_over, judge, on_start},
     state::{Kept, Pending, State},
 };
 use std::fs;
@@ -67,12 +68,20 @@ fn own(version: &str) -> State {
     }
 }
 
-fn tidied(names: &[&str], state: &State) -> Vec<String> {
+/// As `own`, with the version seen to work.
+fn proved(version: &str) -> State {
+    State {
+        proved: Some(v(version)),
+        ..own(version)
+    }
+}
+
+fn tidied(names: &[&str], running: &str, state: &State) -> Vec<String> {
     let (folder, shelf) = holding(names);
-    shelf.tidy(state).unwrap();
+    shelf.tidy(&v(running), state).unwrap();
     // A second time changes nothing.
     let once = files(folder.path());
-    shelf.tidy(state).unwrap();
+    shelf.tidy(&v(running), state).unwrap();
     assert_eq!(files(folder.path()), once);
     for name in &once {
         // Whatever was renamed still holds its own bytes.
@@ -249,7 +258,7 @@ fn tidy_puts_the_names_right_for_a_pending_update() {
             "internal/HARVEST 0.1.2.setup",
         ],
     ] {
-        assert_eq!(tidied(&names, &state), want, "{names:?}");
+        assert_eq!(tidied(&names, "0.1.2", &state), want, "{names:?}");
     }
     // Not installed, while the one before it was not proved either.
     assert_eq!(
@@ -259,6 +268,7 @@ fn tidy_puts_the_names_right_for_a_pending_update() {
                 "HARVEST 0.1.3.exe",
                 "internal/HARVEST 0.1.2.setup"
             ],
+            "0.1.2",
             &state
         ),
         [
@@ -275,6 +285,7 @@ fn tidy_puts_the_names_right_for_a_pending_update() {
                 "HARVEST 0.1.3.exe",
                 "HARVEST 0.1.4.exe"
             ],
+            "0.1.2",
             &state
         ),
         [
@@ -292,9 +303,24 @@ fn tidy_puts_the_names_right_for_a_pending_update() {
                 "Go back to HARVEST 0.1.0.exe",
                 "internal/HARVEST 0.1.2.setup"
             ],
+            "0.1.2",
             &state
         ),
-        ["Go back to HARVEST 0.1.1.exe", "HARVEST 0.1.2.exe"]
+        // Kept out of sight, not deleted: nothing is while the update is unproved.
+        [
+            "Go back to HARVEST 0.1.1.exe",
+            "HARVEST 0.1.2.exe",
+            "internal/HARVEST 0.1.0.setup"
+        ]
+    );
+    // A way back that is pending but nowhere: the one that is there stays in sight.
+    assert_eq!(
+        tidied(
+            &["Go back to HARVEST 0.1.0.exe", "HARVEST 0.1.2.exe"],
+            "0.1.2",
+            &state
+        ),
+        ["Go back to HARVEST 0.1.0.exe", "HARVEST 0.1.2.exe"]
     );
     // A damaged copy under the "Go back" name gives way to the right one; so does a right one
     // that is already there, to the second copy under the plain name.
@@ -305,7 +331,7 @@ fn tidy_puts_the_names_right_for_a_pending_update() {
             "HARVEST 0.1.2.exe",
         ]);
         fs::write(folder.path().join(damaged), b"damaged").unwrap();
-        shelf.tidy(&state).unwrap();
+        shelf.tidy(&v("0.1.2"), &state).unwrap();
         let back = shelf.hold(&kept("0.1.1")).expect("the right one is kept");
         assert_eq!(
             back.path(),
@@ -332,7 +358,8 @@ fn tidy_without_a_pending_update() {
                 "HARVEST 0.1.2.exe",
                 "internal/HARVEST 0.1.0.setup"
             ],
-            &own("0.1.2")
+            "0.1.2",
+            &proved("0.1.2")
         ),
         ["HARVEST 0.1.2.exe"]
     );
@@ -340,49 +367,47 @@ fn tidy_without_a_pending_update() {
     assert_eq!(
         tidied(
             &["Go back to HARVEST 0.1.1.exe", "HARVEST 0.1.2.exe"],
-            &own("0.1.1")
+            "0.1.1",
+            &proved("0.1.1")
         ),
         ["HARVEST 0.1.1.exe", "internal/HARVEST 0.1.2.setup"]
     );
-    // Nothing known about what he has: nothing is deleted.
     assert_eq!(
-        tidied(
-            &[
-                "Go back to HARVEST 0.1.1.exe",
-                "HARVEST 0.1.2.exe",
-                "internal/HARVEST 0.1.0.setup"
-            ],
-            &State::default()
-        ),
-        [
-            "HARVEST 0.1.2.exe",
-            "internal/HARVEST 0.1.0.setup",
-            "internal/HARVEST 0.1.1.setup"
-        ]
-    );
-    // His only program stays one he can open by hand.
-    assert_eq!(
-        tidied(&["Go back to HARVEST 0.1.1.exe"], &State::default()),
+        tidied(&["Go back to HARVEST 0.1.1.exe"], "0.1.1", &proved("0.1.1")),
         ["HARVEST 0.1.1.exe"]
     );
-    assert_eq!(
-        tidied(&["Go back to HARVEST 0.1.1.exe"], &own("0.1.5")),
-        ["HARVEST 0.1.1.exe"]
-    );
-    assert_eq!(
-        tidied(
-            &["HARVEST 0.1.1.exe", "HARVEST 0.1.2.exe"],
-            &State::default()
-        ),
-        ["HARVEST 0.1.2.exe", "internal/HARVEST 0.1.1.setup"]
-    );
-    // A way back newer than what he has is not thrown away.
+    // A way back newer than what is proved is not thrown away.
     assert_eq!(
         tidied(
             &["Go back to HARVEST 0.1.3.exe", "HARVEST 0.1.2.exe"],
-            &own("0.1.2")
+            "0.1.2",
+            &proved("0.1.2")
         ),
         ["HARVEST 0.1.2.exe", "internal/HARVEST 0.1.3.setup"]
+    );
+}
+
+#[test]
+fn tidy_deletes_and_hides_nothing_unless_the_running_version_is_proved() {
+    let names = [
+        "Go back to HARVEST 0.1.1.exe",
+        "HARVEST 0.1.2.exe",
+        "internal/HARVEST 0.1.0.setup",
+    ];
+    // A blank state, a state that lost `pending`, and one that records another version.
+    for state in [
+        State::default(),
+        own("0.1.2"),
+        proved("0.1.1"),
+        proved("0.1.3"),
+    ] {
+        assert_eq!(tidied(&names, "0.1.2", &state), names, "{state:?}");
+    }
+    let two = ["HARVEST 0.1.1.exe", "HARVEST 0.1.2.exe"];
+    assert_eq!(tidied(&two, "0.1.2", &State::default()), two);
+    assert_eq!(
+        tidied(&["Go back to HARVEST 0.1.1.exe"], "0.1.5", &own("0.1.5")),
+        ["Go back to HARVEST 0.1.1.exe"]
     );
 }
 
@@ -390,9 +415,12 @@ fn tidy_without_a_pending_update() {
 fn tidy_clears_what_a_crash_left_and_leaves_other_files() {
     let folder = tempfile::tempdir().unwrap();
     let shelf = Shelf::new(folder.path().join("not there yet"));
-    shelf.tidy(&State::default()).unwrap();
+    shelf.tidy(&v("0.1.2"), &State::default()).unwrap();
     let shelf = Shelf::new(folder.path());
     put(folder.path(), "HARVEST 0.1.2.exe", &installer("0.1.2"));
+    put(folder.path(), "internal/HARVEST 0.1.1.part", b"half");
+    // May be arriving right now.
+    put(folder.path(), "internal/HARVEST 0.1.2.part", b"half");
     put(folder.path(), "internal/HARVEST 0.1.3.part", b"half");
     put(
         folder.path(),
@@ -401,14 +429,215 @@ fn tidy_clears_what_a_crash_left_and_leaves_other_files() {
     );
     put(folder.path(), "HARVEST setup.exe", b"not a name of ours");
     put(folder.path(), "HARVEST 0.1.2-rc.exe", b"not a name of ours");
-    shelf.tidy(&own("0.1.2")).unwrap();
+    shelf.tidy(&v("0.1.2"), &proved("0.1.2")).unwrap();
     assert_eq!(
         files(folder.path()),
         [
             "HARVEST 0.1.2-rc.exe",
             "HARVEST 0.1.2.exe",
             "HARVEST setup.exe",
+            "internal/HARVEST 0.1.2.part",
+            "internal/HARVEST 0.1.3.part",
             "internal/before 0.1.2/records.harvest"
         ]
     );
+}
+
+/// Every installer kept anywhere, by its bytes.
+fn installers(folder: &Path) -> std::collections::BTreeSet<Vec<u8>> {
+    files(folder)
+        .iter()
+        .filter(|n| n.ends_with(".exe") || n.ends_with(".setup"))
+        .map(|n| fs::read(folder.join(n)).unwrap())
+        .collect()
+}
+
+fn visible(folder: &Path) -> Vec<String> {
+    files(folder)
+        .into_iter()
+        .filter(|n| n.ends_with(".exe"))
+        .collect()
+}
+
+/// A moment of an update: what is on the disk, what runs, and the way back if the version that
+/// runs is in truth unproved.
+struct Moment {
+    folder: tempfile::TempDir,
+    shelf: Shelf,
+    running: &'static str,
+    unproved: Option<&'static str>,
+}
+
+/// `over` an update that was itself installed and never proved. The steps: marked, handed over,
+/// installed and started, started again, going back chosen, gone back, proved before `tidy`.
+fn moment(over: bool, step: usize) -> Moment {
+    let (folder, shelf) = holding(&["HARVEST 0.1.0.exe"]);
+    let mut state = proved("0.1.0");
+    let go = |state: &mut State, from: &str, to: &str| {
+        put(
+            folder.path(),
+            &format!("internal/HARVEST {to}.setup"),
+            &installer(to),
+        );
+        let back = shelf
+            .way_back(&v(from), state)
+            .unwrap_or_else(|| kept(from));
+        hand_over(state, &v(from), kept(to), back, "open", &[])
+    };
+    let (from, to) = if over {
+        ("0.1.1", "0.1.2")
+    } else {
+        ("0.1.0", "0.1.1")
+    };
+    if over {
+        let back = go(&mut state, "0.1.0", "0.1.1");
+        shelf.move_up(&kept("0.1.1"), &back).unwrap();
+        on_start(&v("0.1.1"), &mut state);
+    }
+    let back = go(&mut state, from, to);
+    let mut running = from;
+    let mut unproved = over.then_some("0.1.0");
+    if step > 0 {
+        shelf.move_up(&kept(to), &back).unwrap();
+    }
+    if step > 1 {
+        running = to;
+        unproved = Some("0.1.0");
+        on_start(&v(to), &mut state);
+    }
+    match step {
+        3 => {
+            on_start(&v(to), &mut state);
+        }
+        4 => state.pending.as_mut().unwrap().going_back = true,
+        5 => {
+            state.pending.as_mut().unwrap().going_back = true;
+            running = "0.1.0";
+            unproved = None;
+        }
+        6 => {
+            assert!(judge(&v(to), "open", &mut state));
+            unproved = None;
+        }
+        _ => {}
+    }
+    shelf.save(&state).unwrap();
+    Moment {
+        folder,
+        shelf,
+        running,
+        unproved,
+    }
+}
+
+const DAMAGE: [&str; 21] = [
+    "the file lost",
+    "the file cut",
+    "format",
+    "newest",
+    "taken_back",
+    "failed",
+    "proved",
+    "checked",
+    "check_failed",
+    "own",
+    "pending",
+    "note",
+    "pending/from",
+    "pending/to",
+    "pending/back",
+    "pending/screen",
+    "pending/starts",
+    "pending/going_back",
+    "pending/back/version",
+    "pending/back/size",
+    "pending/back/sha256",
+];
+
+/// Damages the saved state: one field, or the whole file.
+fn damage(folder: &Path, what: &str) {
+    let file = folder.join("internal/state.json");
+    match what {
+        "the file lost" => fs::remove_file(file).unwrap(),
+        "the file cut" => fs::write(file, b"{\"format\":1,\"pen").unwrap(),
+        path => {
+            let mut value: serde_json::Value =
+                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            let mut at = &mut value;
+            for name in path.split('/') {
+                if at.is_null() {
+                    return;
+                }
+                at = &mut at[name];
+            }
+            *at = serde_json::json!("damaged");
+            fs::write(file, value.to_string()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn any_one_damaged_field_or_a_lost_state_keeps_every_installer_that_was_visible() {
+    for over in [false, true] {
+        for step in 0..=6 {
+            for what in DAMAGE {
+                let m = moment(over, step);
+                let path = m.folder.path();
+                damage(path, what);
+                let at = format!("over {over}, step {step}, {what}");
+                let (seen, all) = (visible(path), installers(path));
+                let running = v(m.running);
+                let mut state = m.shelf.load();
+                on_start(&running, &mut state);
+                m.shelf.save(&state).unwrap();
+                m.shelf.tidy(&running, &state).unwrap();
+                if state.pending.is_some() || state.proved.as_ref() != Some(&running) {
+                    assert_eq!(installers(path), all, "{at}: nothing is deleted");
+                    for name in seen.iter().filter(|n| n.starts_with("Go back")) {
+                        assert!(
+                            visible(path).contains(name),
+                            "{at}: {name} {:?}",
+                            visible(path)
+                        );
+                    }
+                }
+                if let Some(back) = m.unproved {
+                    // Once the new version is installed, nothing he sees changes at all. Before
+                    // that, `tidy` may still put away the one that did not install.
+                    if (2..=4).contains(&step) {
+                        assert_eq!(visible(path), seen, "{at}");
+                    }
+                    // And an update started now keeps the same way back.
+                    assert_eq!(m.shelf.way_back(&running, &state), Some(kept(back)), "{at}");
+                }
+                assert!(!visible(path).is_empty(), "{at}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_way_back_is_the_pending_one_the_one_on_disk_or_his_own() {
+    let (_folder, shelf) = holding(&["Go back to HARVEST 0.1.1.exe", "HARVEST 0.1.2.exe"]);
+    let way = |running: &str, state: &State| shelf.way_back(&v(running), state);
+    assert_eq!(
+        way("0.1.2", &pending("0.1.2", "0.1.0")),
+        Some(kept("0.1.0"))
+    );
+    assert_eq!(way("0.1.2", &State::default()), Some(kept("0.1.1")));
+    assert_eq!(way("0.1.2", &own("0.1.2")), Some(kept("0.1.1")));
+    assert_eq!(way("0.1.2", &proved("0.1.2")), Some(kept("0.1.2")));
+    assert_eq!(way("0.1.1", &proved("0.1.1")), Some(kept("0.1.1")));
+    assert_eq!(way("0.1.1", &State::default()), None);
+    // Over a way back that is older than the version that runs, only an `open` screen proves.
+    let mut state = State::default();
+    hand_over(
+        &mut state,
+        &v("0.1.2"),
+        kept("0.1.3"),
+        kept("0.1.1"),
+        "problem",
+        &[],
+    );
+    assert_eq!(state.pending.unwrap().screen, "open");
 }

@@ -3,6 +3,7 @@
   "newest": "0.1.2",
   "taken_back": "0.1.1",
   "failed": { "version": "0.1.1", "count": 2 },
+  "proved": "0.1.0",
   "checked": 1930000000,
   "check_failed": 1929990000,
   "own": { "version": "0.1.2", "size": 18, "sha256": "198647eb41b4f2a6f5c682aa01ea3206471b2914a3ee90550a19ae5cdedec61f" },

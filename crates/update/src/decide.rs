@@ -11,8 +11,21 @@ pub enum Verdict {
     Ready(Release),
 }
 
-/// A pure function: the first row that matches wins.
-pub fn decide(running: &Version, state: &State, records_newer: bool, found: Release) -> Verdict {
+/// The first row that matches wins. Every signed list that reaches this is written into
+/// `state.newest`, whatever the answer, so that no caller can forget it: save the state after.
+pub fn decide(
+    running: &Version,
+    state: &mut State,
+    records_newer: bool,
+    found: Release,
+) -> Verdict {
+    let seen = found.version.clone();
+    let verdict = verdict(running, state, records_newer, found);
+    state.newest = state.newest.take().max(Some(seen));
+    verdict
+}
+
+fn verdict(running: &Version, state: &mut State, records_newer: bool, found: Release) -> Verdict {
     let version = &found.version;
     if version <= running {
         Verdict::UpToDate

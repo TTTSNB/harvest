@@ -17,6 +17,7 @@ fn expected() -> State {
         newest: Some(v("0.1.2")),
         taken_back: Some(v("0.1.1")),
         failed: Some((v("0.1.1"), 2)),
+        proved: Some(v("0.1.0")),
         checked: Some(1_930_000_000),
         check_failed: Some(1_929_990_000),
         own: Some(kept("0.1.2", b"invented installer")),
@@ -98,7 +99,7 @@ fn damaged(path: &[&str], with: Value) -> State {
 fn w1_one_damaged_field_loses_only_that_one() {
     let all = expected();
     let pending = all.pending.clone().unwrap();
-    let cases: [(&str, State); 9] = [
+    let cases: [(&str, State); 10] = [
         (
             "format",
             State {
@@ -124,6 +125,13 @@ fn w1_one_damaged_field_loses_only_that_one() {
             "failed",
             State {
                 failed: None,
+                ..all.clone()
+            },
+        ),
+        (
+            "proved",
+            State {
+                proved: None,
                 ..all.clone()
             },
         ),

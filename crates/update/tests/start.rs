@@ -4,7 +4,7 @@ use common::*;
 use harvest_update::{
     decide::{decide, Verdict},
     signed::Release,
-    start::{hand_over, judge, on_start, Started},
+    start::{hand_over, judge, on_start, try_again, Started},
     state::{Note, Pending, State},
 };
 use semver::Version;
@@ -18,6 +18,7 @@ fn settled(version: &str) -> State {
     State {
         own: Some(kept(version)),
         newest: Some(v(version)),
+        proved: Some(v(version)),
         ..State::default()
     }
 }
@@ -57,8 +58,10 @@ fn t1_update_first_start_proved() {
     // A screen that is neither `open` nor the one before proves nothing.
     assert!(!judge(&v("0.1.1"), "problem", &mut s));
     assert!(!judge(&v("0.1.0"), "open", &mut s));
+    assert_eq!(s.proved, Some(v("0.1.0")));
     assert!(judge(&v("0.1.1"), "open", &mut s));
     assert_eq!(s.pending, None);
+    assert_eq!(s.proved, Some(v("0.1.1")));
     assert_eq!(
         s.note,
         Some(Note {
@@ -122,6 +125,60 @@ fn t1_going_back_that_fails_stays_unproved() {
     );
     assert_eq!(s.pending, pending("0.1.0", "0.1.1", "0.1.0", 2, true));
     assert_eq!(s.taken_back, None);
+}
+
+#[test]
+fn t1_no_try_again_drops_a_going_back_that_failed() {
+    let mut s = settled("0.1.0");
+    update(&mut s, "0.1.0", "0.1.1");
+    on_start(&v("0.1.1"), &mut s);
+    s.pending.as_mut().unwrap().going_back = true;
+    assert_eq!(
+        on_start(&v("0.1.1"), &mut s),
+        Started::Again {
+            back: kept("0.1.0")
+        }
+    );
+    assert!(!judge(&v("0.1.1"), "open", &mut s));
+    try_again(&mut s);
+    assert_eq!(s.pending, pending("0.1.0", "0.1.1", "0.1.0", 2, false));
+    assert!(judge(&v("0.1.1"), "open", &mut s));
+    assert_eq!(s.proved, Some(v("0.1.1")));
+    // Without a pending update there is nothing to drop.
+    try_again(&mut s);
+    assert_eq!(s.pending, None);
+}
+
+#[test]
+fn t1_proved_is_written_only_for_a_screen_that_was_seen() {
+    // The record of the update is gone; the version that runs is not taken to be proved.
+    let mut s = settled("0.1.0");
+    update(&mut s, "0.1.0", "0.1.1");
+    s.pending = None;
+    assert_eq!(on_start(&v("0.1.1"), &mut s), Started::Normal);
+    assert_eq!(s.proved, Some(v("0.1.0")));
+    assert!(!judge(&v("0.1.1"), "needs_code", &mut s));
+    assert_eq!(s.proved, Some(v("0.1.0")));
+    assert!(judge(&v("0.1.1"), "open", &mut s));
+    assert_eq!(s.proved, Some(v("0.1.1")));
+    assert!(!judge(&v("0.1.1"), "open", &mut s));
+}
+
+#[test]
+fn t1_installing_a_version_that_was_proved_before_starts_it_unproved() {
+    let mut s = settled("0.1.0");
+    s.proved = Some(v("0.1.1"));
+    update(&mut s, "0.1.0", "0.1.1");
+    assert_eq!(s.proved, None);
+}
+
+#[test]
+fn t1_on_start_forgets_another_versions_installer_and_note() {
+    let mut s = settled("0.1.0");
+    update(&mut s, "0.1.0", "0.1.1");
+    s.pending = None;
+    assert_eq!(on_start(&v("0.1.0"), &mut s), Started::Normal);
+    assert_eq!((s.own, s.note), (None, None));
 }
 
 #[test]
@@ -251,7 +308,7 @@ fn t2_random_orders_of_starts_crashes_proofs_hand_installs_and_lost_state() {
                 // An update that is really offered.
                 0 | 1 => {
                     let to = number(1 + rng.below(8));
-                    let verdict = decide(&v(&running), &state, false, release(&v(&to)));
+                    let verdict = decide(&v(&running), &mut state, false, release(&v(&to)));
                     if matches!(verdict, Verdict::GaveUp(_)) {
                         gave_up += 1;
                     }
@@ -276,7 +333,10 @@ fn t2_random_orders_of_starts_crashes_proofs_hand_installs_and_lost_state() {
                         offered += 1;
                         assert_eq!(Some(back.version.to_string()), worked, "seed {seed}");
                         assert!(back.version < v(&running), "seed {seed}");
-                        if rng.below(3) == 0 {
+                        assert_ne!(state.proved, Some(v(&running)), "seed {seed}");
+                        if rng.below(6) == 0 {
+                            try_again(&mut state);
+                        } else if rng.below(3) == 0 {
                             state.pending.as_mut().unwrap().going_back = true;
                             if rng.below(3) != 0 {
                                 running = back.version.to_string();

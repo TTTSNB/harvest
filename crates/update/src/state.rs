@@ -9,6 +9,9 @@ pub struct State {
     pub newest: Option<Version>,
     pub taken_back: Option<Version>,
     pub failed: Option<(Version, u32)>,
+    /// The version that was seen to work. Written, never inferred: without it nothing is
+    /// deleted or hidden.
+    pub proved: Option<Version>,
     pub checked: Option<i64>,
     pub check_failed: Option<i64>,
     pub own: Option<Kept>,
@@ -48,6 +51,7 @@ impl Default for State {
             newest: None,
             taken_back: None,
             failed: None,
+            proved: None,
             checked: None,
             check_failed: None,
             own: None,
@@ -60,11 +64,12 @@ impl Default for State {
 
 /// More than this is not a state file.
 pub(crate) const STATE_LIMIT: u64 = 1024 * 1024;
-const KNOWN: [&str; 9] = [
+const KNOWN: [&str; 10] = [
     "format",
     "newest",
     "taken_back",
     "failed",
+    "proved",
     "checked",
     "check_failed",
     "own",
@@ -83,6 +88,7 @@ impl State {
             newest: version(&take("newest")),
             taken_back: version(&take("taken_back")),
             failed: failed(&take("failed")),
+            proved: version(&take("proved")),
             checked: take("checked").as_i64(),
             check_failed: take("check_failed").as_i64(),
             own: kept(&take("own")),
@@ -106,6 +112,7 @@ impl State {
                     .as_ref()
                     .map(|(v, n)| json!({ "version": v.to_string(), "count": n })),
             ),
+            ("proved", self.proved.as_ref().map(text)),
             ("checked", self.checked.map(Value::from)),
             ("check_failed", self.check_failed.map(Value::from)),
             ("own", self.own.as_ref().map(kept_value)),

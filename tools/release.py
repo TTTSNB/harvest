@@ -255,7 +255,7 @@ class Release:
             kinds = {r.get("type") for r in rule.get("rules", [])}
             if (rule.get("target") == "tag" and rule.get("enforcement") == "active"
                     and set(names.get("include", [])) & {"refs/tags/v*", "~ALL"} and not names.get("exclude")
-                    and "deletion" in kinds and kinds & {"update", "non_fast_forward"}):
+                    and "deletion" in kinds and kinds & {"update", "non_fast_forward"} and not rule.get("bypass_actors")):
                 return
         raise Refused("there is no active tag rule that keeps v* tags from being changed and deleted")
 
@@ -300,7 +300,10 @@ class Release:
         self.notes(head, version)
         self.keys(head)
         tag = f"v{version}"
-        if tag in text(["git", "tag", "-l"]).split() or tag in self.remote_tags():
+        here, there = tag in text(["git", "tag", "-l"]).split(), tag in self.remote_tags()
+        if here and not there:
+            raise Refused(f"the tag {tag} already exists here and was never pushed: git tag -d {tag}, then run tag again")
+        if here or there:
             raise Refused(f"the tag {tag} already exists; that version number is used up")
         self.write_run(["git", "tag", tag, head])
         push = ["git", "push", "origin", f"refs/tags/{tag}"]
@@ -309,6 +312,15 @@ class Release:
         elif run(push, cwd=ROOT)[0]:
             must(["git", "tag", "-d", tag])
             raise Refused("the push of the tag did not work; no tag was left")
+
+    def at_the_tag(self, version):
+        """The tag's commit, which must be what is checked out: the check and the signer that run are
+        then those of the version being released."""
+        commit, tag = self.tagged(version), f"v{version}"
+        if text(["git", "rev-parse", "HEAD"]) != commit:
+            raise Refused(f"check out the tag first:\n  git fetch origin tag {tag} && git switch --detach {tag}\n"
+                          f"then run this again, and afterwards:  git switch main")
+        return commit
 
     def build_of(self, version, commit):
         """The newest run of release.yml for the tag, waited for."""
@@ -329,7 +341,7 @@ class Release:
         return int(newest["databaseId"])
 
     def fetch(self, version):
-        commit = self.tagged(version)
+        commit = self.at_the_tag(version)
         number = self.build_of(version, commit)
         artifacts = gh_json(["api", f"repos/{self.repo}/actions/runs/{number}/artifacts"])["artifacts"]
         found = [a for a in artifacts if a["name"] == ARTIFACT and not a["expired"]
@@ -356,10 +368,19 @@ class Release:
         if problems:
             raise Refused("the privacy scan found: " + "; ".join(problems))
         folder = self.folder(version)
-        self.write_file(folder / SETUP, installer)
-        self.write_file(folder / SUMS, sums)
-        self.write_file(folder / "fetched.json", json.dumps(
-            {"version": version, "commit": commit, "sha256": sha(installer), "run": number}).encode())
+        have, record = folder / SETUP, folder / "fetched.json"
+        noted = json.loads(record.read_bytes()) if record.is_file() else None
+        if (have.is_file() and have.read_bytes() != installer) or (
+                noted and (noted.get("commit"), noted.get("sha256")) != (commit, sha(installer))):
+            raise Refused(f"another installer of {version} was fetched before and is never written over. "
+                          f"To start again with this one, move this folder away: {folder}")
+        if not have.is_file():
+            self.write_file(have, installer)
+        if not (folder / SUMS).is_file() or (folder / SUMS).read_bytes() != sums:
+            self.write_file(folder / SUMS, sums)
+        if not noted:
+            self.write_file(record, json.dumps({"version": version, "commit": commit, "sha256": sha(installer),
+                                                "run": number, "fetched": today()}).encode())
         print(f"SHA-256 of the installer: {sha(installer)}\n"
               f"Now install exactly this file on a Windows machine and open it: {folder / SETUP}")
 
@@ -371,19 +392,23 @@ class Release:
             raise Refused(saying) from e
 
     def draft(self, version):
-        commit, tag, folder = self.tagged(version), f"v{version}", self.folder(version)
+        commit, tag, folder = self.at_the_tag(version), f"v{version}", self.folder(version)
         self.keys(commit)
         again = "run fetch again: there is no installer here that fetch checked"
         files = self.local(version, [SETUP, SUMS, "fetched.json"], again)
         fetched = json.loads(files["fetched.json"])
         if (fetched.get("commit"), fetched.get("sha256")) != (commit, sha(files[SETUP])):
             raise Refused(again)
+        if files[SUMS].decode(errors="replace").split() != [sha(files[SETUP]), SETUP]:
+            raise Refused(f"{SUMS} does not fit the installer; run fetch again")
         releases = self.releases()
         if tag in releases:
             if not releases[tag]:
                 raise Refused(f"{tag} is already published")
             return self.same_draft(version, commit)
         notes = self.notes(commit, version)
+        print(f"The installer to be signed: SHA-256 begins {sha(files[SETUP])[:8]}, "
+              f"fetched {fetched.get('fetched', 'at an unknown date')}.")
         if ask("Type the version you installed and tried on Windows: ") != version:
             raise Refused("that is not the version that was to be tried")
         key = pathlib.Path(self.key or ask("Path of the signing key (main.key): ")).expanduser()
@@ -449,7 +474,7 @@ class Release:
             return str(e)
 
     def publish(self, version):
-        commit, tag = self.tagged(version), f"v{version}"
+        commit, tag = self.at_the_tag(version), f"v{version}"
         releases = self.releases()
         if tag not in releases:
             raise Refused(f"there is no draft of {tag}: run draft")
@@ -458,11 +483,12 @@ class Release:
         different = self.differences(version, commit)
         if different:
             raise Refused(different)
+        self.settings_are_on()
         self.write_run(["gh", "release", "edit", tag, "-R", self.repo, "--draft=false", "--latest"])
         print(f"Now: release.py confirm {version}")
 
     def confirm(self, version):
-        commit = self.tagged(version)
+        commit = self.at_the_tag(version)
         local = self.local(version, [SETUP, LIST, SUMS], "the files of the draft are not here to compare with")
         base = f"https://github.com/{self.repo}/releases"
         places = [(f"{base}/latest/download/{LIST}", LIST, LIST_LIMIT),
@@ -492,6 +518,9 @@ class Release:
                             (ROOT / "Cargo.toml").read_text(encoding="utf-8"))[1]
         major, minor, patch = version_of(current)
         version = f"{major}.{minor}.{patch + 1}"
+        earlier = RELEASES.expanduser() / f"rehearsal-{repo.replace('/', '-')}" / version
+        if earlier.exists():
+            raise Refused(f"files of an earlier rehearsal are there; move this folder away: {earlier}")
         if self.dry:
             print(f"would make two throwaway keys and a copy of the source\n"
                   f"would push that copy to {url}\n"
@@ -579,6 +608,9 @@ def main(argv):
         getattr(release, command)(word)
     except Refused as e:
         print(f"refused: {e}")
+        return 1
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError) as e:
+        print(f"refused: an answer or a file was not what was expected ({type(e).__name__}: {e})")
         return 1
     return 0
 

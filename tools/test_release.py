@@ -480,6 +480,71 @@ class Fetch(Base):
             self.refused("fetch", V, saying="word list")
 
 
+class Again(Base):
+    """A second fetch, another commit, and answers that are not what was expected."""
+
+    def test_fetch_never_replaces_a_fetched_installer(self):
+        self.fetched()
+        files = self.tree()
+        with mock.patch.object(tool, "today", lambda: "2031-04-01"):
+            self.done("fetch", V)
+        self.assertEqual(self.tree(), files, "the same bytes: done, and the first date stays")
+        other = INSTALLER + b"another build"
+        self.world.files = {"HARVEST-setup.exe": other, "SHA256SUMS.txt": sums(other)}
+        self.refused("fetch", V, saying=str(self.folder()))
+        self.assertIn("move", self.out)
+        # Also when only the note of what was fetched is left, or only the installer.
+        kept = (self.folder() / "HARVEST-setup.exe").read_bytes()
+        (self.folder() / "HARVEST-setup.exe").unlink()
+        self.refused("fetch", V, saying=str(self.folder()))
+        (self.folder() / "HARVEST-setup.exe").write_bytes(kept)
+        (self.folder() / "fetched.json").unlink()
+        self.refused("fetch", V, saying=str(self.folder()))
+
+    def test_draft_shows_which_file_and_when_it_was_fetched(self):
+        self.fetched()
+        self.answers = [V]
+        with mock.patch.object(tool, "today", lambda: "2031-04-01"):
+            self.done("draft", V, "--key", str(self.key))
+        shown = self.out + " ".join(self.asked)
+        self.assertIn(sha(INSTALLER)[:8], shown)
+        self.assertIn("2031-03-09", shown)
+
+    def test_the_four_steps_run_only_at_the_tags_commit(self):
+        self.published()
+        self.world.head = "d4" * 20
+        for command in ("fetch", "draft", "publish", "confirm"):
+            self.refused(command, V, saying=f"git switch --detach v{V}")
+            self.assertIn("git switch main", self.out)
+
+    def test_a_tag_that_was_never_pushed_is_named(self):
+        self.world.local_tags[f"v{V}"] = HEAD
+        self.refused("tag", V, saying=f"git tag -d v{V}")
+
+    def test_an_answer_that_is_not_expected_is_a_refusal(self):
+        self.fetched()
+        (self.folder() / "fetched.json").write_text("{")
+        self.refused("draft", V, saying="not what was expected")
+        self.world.build = [{"databaseId": 31}]
+        self.refused("fetch", V, saying="not what was expected")
+        self.world.api = lambda path: (0, b"<html>")
+        self.refused("prepare", "0.2.0", saying="not what was expected")
+
+    def test_publish_looks_at_the_settings_again(self):
+        self.drafted()
+        self.world.immutable = False
+        self.refused("publish", V, saying="immutable")
+        self.world.immutable = True
+        self.world.rule = {**self.world.rule, "bypass_actors": [{"actor_type": "RepositoryRole"}]}
+        self.refused("publish", V, saying="tag rule")
+
+    def test_draft_checks_the_checksum_file_again(self):
+        self.fetched()
+        (self.folder() / "SHA256SUMS.txt").write_bytes(sums(b"other"))
+        self.answers = [V]
+        self.refused("draft", V, "--key", str(self.key), saying="SHA256SUMS")
+
+
 class Draft(Base):
     def setUp(self):
         super().setUp()
@@ -496,7 +561,7 @@ class Draft(Base):
         self.assertEqual(self.draft("fetch"), [])
 
     def test_the_tag_has_not_moved_since(self):
-        self.world.tags[f"v{V}"] = "d4" * 20
+        self.world.tags[f"v{V}"] = self.world.head = "d4" * 20
         self.assertEqual(self.draft("fetch"), [])
 
     def test_he_types_the_version_he_tried(self):

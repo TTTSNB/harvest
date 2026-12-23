@@ -80,7 +80,7 @@ impl Pc {
         self.state = self.shelf.load();
         on_start(&v(self.running), &mut self.state);
         self.shelf.save(&self.state).unwrap();
-        self.shelf.tidy(&self.state).unwrap();
+        self.shelf.tidy(&v(self.running), &self.state).unwrap();
         self.check(at);
     }
 
@@ -140,7 +140,7 @@ impl Pc {
             }
         }
         self.shelf.save(&self.state).unwrap();
-        let _ = self.shelf.tidy(&self.state);
+        let _ = self.shelf.tidy(&v(self.running), &self.state);
     }
 }
 
@@ -150,6 +150,7 @@ fn pc(unproved: bool) -> (tempfile::TempDir, Pc) {
     fs::write(folder.path().join("HARVEST 0.1.0.exe"), data("0.1.0")).unwrap();
     let state = State {
         own: Some(kept("0.1.0")),
+        proved: Some(v("0.1.0")),
         ..State::default()
     };
     let mut pc = Pc {
