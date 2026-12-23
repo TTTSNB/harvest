@@ -134,6 +134,16 @@ impl<'a> Work<'a> {
         }
     }
 
+    /// One click over several files: this change's answers share the one given.
+    pub fn use_click(&mut self, click: NamedNode) {
+        self.click = Some(click);
+    }
+
+    /// Who answered: him, unless a rule did.
+    pub fn answered_by(&mut self, answer: &NamedNode, by: &str) -> Read<()> {
+        self.set(answer, vocab::BY, vec![lit::text(by).into()])
+    }
+
     /// An answer of one class; everything answered in this change shares its click.
     pub fn answer(&mut self, cx: &mut Context, kind: &str, about: Option<&NamedNode>, reason: Option<&str>) -> Result<NamedNode, BuildError> {
         let click = self.click(cx)?;

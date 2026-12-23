@@ -79,6 +79,8 @@ jobs:
       - run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture
       # Money between accounts: 12,000 charges, and 3,000 equal amounts on each side.
       - run: cargo test --locked --release -p harvest-core --test ledger_speed -- --ignored --nocapture
+      # The same for an export of one year.
+      - run: cargo test --locked --release -p harvest-core --test model_exports check_a_year_list -- --ignored --nocapture
   restore:
     needs: core
     strategy:

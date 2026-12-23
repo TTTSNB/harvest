@@ -1237,7 +1237,8 @@ fn report_title(sheet: &mut Sheet, plan: &Plan) {
 }
 
 /// Draws the statement: the pages and what is true of them.
-fn draw(plan: &Plan) -> (Vec<Vec<Item>>, Truth) {
+/// `given` replaces the lines the plan would make.
+fn draw(plan: &Plan, given: Option<Vec<Entry>>) -> (Vec<Vec<Item>>, Truth) {
     let mut rng = SplitMix(plan.seed);
     let shape = plan.shape;
     let two = shape == Shape::TwoDateCard;
@@ -1245,7 +1246,7 @@ fn draw(plan: &Plan) -> (Vec<Vec<Item>>, Truth) {
     let report = shape == Shape::CardYearReport;
     let flawed = |f: Flaw| plan.flaws.contains(&f);
     let unknown = flawed(Flaw::UnknownLayout);
-    let entries = entries(plan, &mut rng);
+    let entries = given.unwrap_or_else(|| entries(plan, &mut rng));
     let previous = if has(plan, Trait::CreditBalance) { -5_000 } else { OPENING_BALANCE };
     let new = previous + entries.iter().map(|e| e.cents).sum::<i64>();
     let ending = format!("{:04}", 1_000 + rng.below(9_000));
@@ -1550,7 +1551,7 @@ pub fn make(plan: &Plan) -> Made {
     for flaw in &plan.flaws {
         assert!(fits(plan.shape, flaw), "{flaw:?} does not fit {:?}", plan.shape);
     }
-    let (mut pages, truth) = draw(plan);
+    let (mut pages, truth) = draw(plan, None);
     restyle(plan, &mut pages);
     hide(&plan.flaws, &mut pages);
     if has(plan, Trait::NotesPage) {
@@ -1569,4 +1570,35 @@ pub fn make(plan: &Plan) -> Made {
         bytes.truncate(100);
     }
     Made { pdf: bytes, truth }
+}
+
+/// The yearly report of the charges of these statements, in the order given: each line with the day
+/// it was made, printed as its posting day too where a statement prints none.
+pub fn report_of(statements: &[&Truth], year: i32, seed: u64) -> Made {
+    let plan = Plan { shape: Shape::CardYearReport, seed, closing: (year, 12, 31), lines: 0, flaws: vec![], traits: vec![] };
+    let mut kept: Vec<Entry> = statements
+        .iter()
+        .flat_map(|t| &t.lines)
+        .filter_map(|line| {
+            let made = line.made.as_ref()?.value;
+            let cents = line.cents.value;
+            Some(Entry {
+                kind: if cents < 0 { "PaymentOrCredit" } else { "Purchase" },
+                made: Some(made),
+                posted: Some(line.posted.as_ref().map_or(made, |d| d.value)),
+                description: line.description.iter().take(1).map(|d| (d.value.clone(), 0)).collect(),
+                cents,
+                reference: None,
+                code: None,
+                card: None,
+                group: 0,
+            })
+        })
+        .collect();
+    for (i, e) in kept.iter_mut().enumerate() {
+        e.group = i % CATEGORIES.len();
+    }
+    kept.sort_by_key(|e| e.group);
+    let (pages, truth) = draw(&plan, Some(kept));
+    Made { pdf: pdf::write(&pages, Frame { rotate: 0, crop: false }), truth }
 }

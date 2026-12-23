@@ -1,14 +1,14 @@
 //! What is checked before a change is written, and on the whole store before a backup.
 use super::{
     facts::{self, Line, Paper},
-    pair::{relation, Relation},
+    pair::{class as class_of, relation, Relation},
     lit, place, shapes,
     query::QueryError,
     view::{iri, Papers, Read, View},
     vocab::{self, class},
     Model,
 };
-use crate::{money::Money, read::Date};
+use crate::{money::Money, read::{printed, Cell, Date, Kind, Proof}};
 use oxigraph::model::{NamedNode, NamedOrBlankNode};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -101,7 +101,7 @@ pub(crate) fn table(v: View<'_>, papers: &[Paper], focus: &BTreeSet<String>) -> 
             }
         }
         let same_account = papers.iter().filter(|o| o.account == paper.account && o.document != paper.document);
-        for other in same_account.filter(|o| o.total_only == paper.total_only) {
+        for other in same_account.filter(|o| o.proof == paper.proof && !o.export && !paper.export) {
             let broken = match relation(paper.period(), other.period()) {
                 Relation::Overlapping => true,
                 Relation::Same => transactions(&shown(v, other)?) != charges,
@@ -142,7 +142,17 @@ struct Unpaired {
 
 /// The sides already worked out, by reading. One report meets every statement of its year.
 #[derive(Default)]
-pub(crate) struct Sides(HashMap<NamedNode, Rc<Sided>>);
+pub(crate) struct Sides {
+    /// What a statement or a report holds that no paper of the other kind shows.
+    alone: HashMap<NamedNode, Rc<Sided>>,
+    /// For pairs with an export: each line of a reading and the readings that show its charge.
+    shown: HashMap<NamedNode, Rc<Whole>>,
+}
+
+struct Whole {
+    lines: Vec<(Line, NamedNode, HashSet<NamedNode>)>,
+    made_only: bool,
+}
 
 fn sided(v: View<'_>, in_force: &InForce<'_>, paper: &Paper) -> Read<Sided> {
     let mut alone = vec![];
@@ -153,7 +163,7 @@ fn sided(v: View<'_>, in_force: &InForce<'_>, paper: &Paper) -> Read<Sided> {
         }
         let tx = facts::membership(v, &id)?;
         let others = current(v, in_force, &tx)?;
-        if others.iter().any(|o| o.1.total_only != paper.total_only) {
+        if others.iter().any(|o| !o.1.export && (o.1.proof == Proof::TotalOnly) != (paper.proof == Proof::TotalOnly)) {
             continue;
         }
         let mut answered = false;
@@ -169,12 +179,31 @@ fn sided(v: View<'_>, in_force: &InForce<'_>, paper: &Paper) -> Read<Sided> {
 
 impl Sides {
     fn of(&mut self, v: View<'_>, in_force: &InForce<'_>, paper: &Paper) -> Read<Rc<Sided>> {
-        if let Some(known) = self.0.get(&paper.reading) {
+        if let Some(known) = self.alone.get(&paper.reading) {
             return Ok(Rc::clone(known));
         }
         let side = Rc::new(sided(v, in_force, paper)?);
-        self.0.insert(paper.reading.clone(), Rc::clone(&side));
+        self.alone.insert(paper.reading.clone(), Rc::clone(&side));
         Ok(side)
+    }
+
+    fn whole(&mut self, v: View<'_>, in_force: &InForce<'_>, paper: &Paper) -> Read<Rc<Whole>> {
+        if let Some(known) = self.shown.get(&paper.reading) {
+            return Ok(Rc::clone(known));
+        }
+        let mut lines = vec![];
+        let mut made_only = true;
+        for id in facts::lines_of_reading(v, &paper.reading)? {
+            let line = facts::line(v, &id)?;
+            made_only &= line.posted.is_none();
+            let tx = facts::membership(v, &id)?;
+            let on = current(v, in_force, &tx)?.into_iter().map(|o| o.1.reading.clone()).collect();
+            lines.push((line, tx, on));
+        }
+        lines.sort_by_key(|s| s.0.place());
+        let whole = Rc::new(Whole { lines, made_only });
+        self.shown.insert(paper.reading.clone(), Rc::clone(&whole));
+        Ok(whole)
     }
 }
 
@@ -192,9 +221,80 @@ pub(crate) fn same_day(a: &Line, b: &Line) -> bool {
     }
 }
 
-/// The rule `report-disagrees` for one statement and one yearly report of an account.
+/// The days a paper surely covers. An export may begin or end in the middle of a day; and where
+/// only the day made is printed, the last days of a paper may be on the next one.
+fn sure(paper: &Paper, made_only: bool) -> (i64, i64) {
+    let (mut first, mut last) = (paper.from.number(), paper.to.number());
+    if paper.export {
+        (first, last) = (first + 1, last - 1);
+    } else if paper.proof != Proof::TotalOnly {
+        first = paper.opening.map_or(paper.to.number() - MONTH, Date::number);
+    }
+    if made_only {
+        last = last.min(paper.to.number() - LATE);
+    }
+    (first, last)
+}
+
+/// A line one paper shows whose charge the other does not, with the day it stands on.
+struct Lone {
+    line: Line,
+    day: Date,
+    answered: bool,
+}
+
+fn lone(v: View<'_>, whole: &Whole, paper: &Paper, other: &Paper) -> Read<Vec<Lone>> {
+    let mut out = vec![];
+    for (line, tx, on) in &whole.lines {
+        if on.contains(&other.reading) {
+            continue;
+        }
+        let mut answered = false;
+        for id in facts::lines_of(v, tx)? {
+            // Said of one line of the charge, it is said of the charge.
+            answered |= facts::answered(v, &id)?.is_some() && facts::line(v, &id)?.current;
+        }
+        out.push(Lone { line: line.clone(), day: line.posted.or(line.made).unwrap_or(paper.to), answered });
+    }
+    Ok(out)
+}
+
+/// The rule for two papers of one account of which one is an export.
+fn between_exports(v: View<'_>, in_force: &InForce<'_>, sides: &mut Sides, a: &Paper, b: &Paper) -> Read<Vec<Asked>> {
+    let (left, right) = (sides.whole(v, in_force, a)?, sides.whole(v, in_force, b)?);
+    let (on_a, on_b) = (lone(v, &left, a, b)?, lone(v, &right, b, a)?);
+    let comes_and_goes = |kind: Kind| matches!(kind, Kind::Hold | Kind::Pending);
+    let one_charge = |x: &Line, y: &Line| {
+        class_of(x.kind) == class_of(y.kind) && x.reference.as_ref().zip(y.reference.as_ref()).is_none_or(|(x, y)| x == y) && same_day(x, y)
+    };
+    let mut out = vec![];
+    for (mine, theirs, paper, whole) in [(&on_a, &on_b, b, &right), (&on_b, &on_a, a, &left)] {
+        let (first, last) = sure(paper, whole.made_only);
+        // A hold on the other paper became a payment of its amount on its day: one hold, one line.
+        let mut holds: Vec<&Lone> = theirs.iter().filter(|h| h.line.kind == Kind::Hold).collect();
+        for s in mine.iter().filter(|s| !comes_and_goes(s.line.kind)) {
+            if let Some(at) = holds.iter().position(|h| h.line.amount == s.line.amount && h.day == s.day) {
+                holds.swap_remove(at);
+                continue;
+            }
+            if s.answered {
+                continue;
+            }
+            let same: Vec<Line> = theirs.iter().filter(|o| one_charge(&s.line, &o.line)).map(|o| o.line.clone()).collect();
+            if (first..=last).contains(&s.day.number()) || !same.is_empty() {
+                out.push(Asked { line: s.line.clone(), same_day: same });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The rule `report-disagrees` for two papers of an account that `meet`.
 pub(crate) fn disagreements(v: View<'_>, papers: &[Paper], sides: &mut Sides, statement: &Paper, report: &Paper) -> Read<Vec<Asked>> {
     let in_force = by_reading(papers);
+    if statement.export || report.export {
+        return between_exports(v, &in_force, sides, statement, report);
+    }
     let (left, right) = (sides.of(v, &in_force, statement)?, sides.of(v, &in_force, report)?);
     let late = |d: Date, only_made: bool| only_made && d.number() > statement.to.number() - LATE;
     let core = statement.opening.map_or(statement.to.number() - MONTH, Date::number);
@@ -222,11 +322,13 @@ pub(crate) fn disagreements(v: View<'_>, papers: &[Paper], sides: &mut Sides, st
     Ok(out)
 }
 
-/// Whether two papers are one statement and one report of one account whose days meet.
+/// Whether two papers of one account whose days meet are one statement and one report, given in
+/// that order, or one of them is an export.
 pub(crate) fn meet<'a>(a: &'a Paper, b: &'a Paper) -> Option<(&'a Paper, &'a Paper)> {
-    let (statement, report) = match (a.total_only, b.total_only) {
+    let (statement, report) = match (a.proof == Proof::TotalOnly, b.proof == Proof::TotalOnly) {
         (false, true) => (a, b),
         (true, false) => (b, a),
+        _ if (a.export || b.export) && a.document != b.document => (a, b),
         _ => return None,
     };
     let overlap = statement.from <= report.to && report.from <= statement.to;
@@ -278,13 +380,31 @@ fn totals(v: View<'_>, paper: &Paper, out: &mut Vec<Finding>) -> Read<()> {
     for id in facts::lines_of_reading(v, &paper.reading)? {
         lines.push(facts::line(v, &id)?);
     }
-    let sum = lines.iter().try_fold(Money::ZERO, |a, l| a.checked_add(l.amount));
-    let adds = if paper.total_only {
-        sum.is_some() && value(vocab::REPORT_TOTAL)? == sum
-    } else {
-        let previous = value(vocab::PREVIOUS_BALANCE)?;
-        let new = value(vocab::NEW_BALANCE)?;
-        new.is_some() && previous.zip(sum).and_then(|(p, s)| p.checked_add(s)) == new
+    let previous = value(vocab::PREVIOUS_BALANCE)?;
+    let new = value(vocab::NEW_BALANCE)?;
+    // A monthly export's balance leaves out what was paid from elsewhere; a running one starts on
+    // the row of its first line.
+    let (start, moved) = match paper.proof {
+        Proof::Balanced if paper.export => {
+            let mut moved = vec![];
+            for line in &lines {
+                if v.text(&line.id, vocab::THROUGH)?.is_none() {
+                    moved.push(line);
+                }
+            }
+            (previous, moved)
+        }
+        Proof::Running => {
+            let top = lines.iter().map(|l| l.region.top).min();
+            (value(vocab::FIRST_BALANCE)?, lines.iter().filter(|l| Some(l.region.top) != top).collect())
+        }
+        _ => (previous, lines.iter().collect()),
+    };
+    let sum = moved.iter().try_fold(Money::ZERO, |a, l| a.checked_add(l.amount));
+    let adds = match paper.proof {
+        Proof::TotalOnly => sum.is_some() && value(vocab::REPORT_TOTAL)? == sum,
+        Proof::Listed => true,
+        Proof::Balanced | Proof::Running => new.is_some() && start.zip(sum).and_then(|(p, s)| p.checked_add(s)) == new,
     };
     let mut sections = true;
     for total in v.pointing(vocab::OF, &paper.statement)? {
@@ -294,22 +414,73 @@ fn totals(v: View<'_>, paper: &Paper, out: &mut Vec<Finding>) -> Read<()> {
         // A layout may print payments without their sign.
         sections &= sum.unsigned_abs() == printed.cents().unsigned_abs();
     }
+    if paper.proof == Proof::Listed {
+        // His word is about the figures of these very lines.
+        let out_of = |sign: i64| lines.iter().map(|l| l.amount.cents() * sign).filter(|c| *c > 0).fold(0i64, i64::saturating_add);
+        let figures = (i64::try_from(lines.len()).ok(), Some(Money::from_cents(out_of(1))), Some(Money::from_cents(out_of(-1))));
+        for answer in facts::under(v, &paper.reading)? {
+            if v.is_a(&answer, class::ACCEPTANCE)? && (v.int(&answer, vocab::ROWS)?, v.money(&answer, vocab::OUT)?, v.money(&answer, vocab::INTO)?) != figures {
+                out.push(Finding { what: "acceptance", node: answer.into_string() });
+            }
+        }
+    }
     if !(adds && sections) {
         out.push(Finding { what: "totals", node: paper.statement.as_str().to_owned() });
     }
     Ok(())
 }
 
-/// The printed text of each amount reads back as the value.
+const MONEY: [(&str, Cell); 7] = [
+    (vocab::AMOUNT, Cell::Amount),
+    (vocab::FEE, Cell::Fee),
+    (vocab::PREVIOUS_BALANCE, Cell::Balance),
+    (vocab::NEW_BALANCE, Cell::Balance),
+    (vocab::FIRST_BALANCE, Cell::Balance),
+    (vocab::PRINTED_TOTAL, Cell::Amount),
+    (vocab::REPORT_TOTAL, Cell::Amount),
+];
+
+/// The printed text of each amount reads back as the value. In a table it is read by the form of
+/// its layout and cell, and turned: money that leaves him is positive.
 fn texts(v: View<'_>, out: &mut Vec<Finding>) -> Read<()> {
-    const MONEY: [&str; 5] = [vocab::AMOUNT, vocab::PREVIOUS_BALANCE, vocab::NEW_BALANCE, vocab::PRINTED_TOTAL, vocab::REPORT_TOTAL];
+    // The fee lines of a running or a list export print their amount in the fee cell. Of the lines
+    // of one row, one at most is read that way.
+    let mut fees: HashMap<(NamedNode, i32), usize> = HashMap::new();
     for value in v.all_of(class::VALUE)? {
-        for fact in MONEY {
+        for (fact, cell) in MONEY {
             let Some(money) = v.money(&value, fact)? else { continue };
             let text = v.text(&value, vocab::TEXT)?.unwrap_or_default();
-            if text.replace('\u{2212}', "-").parse() != Ok(money) {
+            let owner = v.node(&value, vocab::OF)?;
+            let reading = match &owner {
+                Some(owner) => v.node(owner, vocab::PROV_GENERATED_BY)?,
+                None => None,
+            };
+            let table = match &reading {
+                Some(reading) => v.text(reading, vocab::METHOD)?.as_deref() == Some("table"),
+                None => false,
+            };
+            let right = match reading.filter(|_| table) {
+                None => text.replace('\u{2212}', "-").parse() == Ok(money),
+                Some(reading) => {
+                    let layout = v.text(&reading, vocab::LAYOUT)?.unwrap_or_default();
+                    let is = |cell| printed(&layout, cell, &text).map(|m| -m) == Some(money);
+                    // A monthly export prints every amount of a row in one form.
+                    let fee_line = fact == vocab::AMOUNT && !is(cell) && is(Cell::Fee);
+                    if fee_line {
+                        let row = facts::region(v, &value)?.map_or(0, |r| r.top);
+                        *fees.entry((reading, row)).or_default() += 1;
+                    }
+                    is(cell) || fee_line
+                }
+            };
+            if !right {
                 out.push(Finding { what: "text", node: value.as_str().to_owned() });
             }
+        }
+    }
+    for ((reading, _), found) in fees {
+        if found > 1 {
+            out.push(Finding { what: "text", node: reading.into_string() });
         }
     }
     Ok(())
