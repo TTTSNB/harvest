@@ -53,6 +53,7 @@ All additive. If no records exist when Part B merges, the terms join model versi
 | `h:SameMoney`, `h:NotSame`, answers about a charge | `h:to` a charge | these two papers show one payment; they do not |
 | `h:NoStatement`, answer about an account | `h:from`, `h:to` (0 or 1) | there is nothing more for these days; without an end the account is closed |
 | `h:Learned`, answer about nothing, `h:by "history"` | `h:use` (`"business"`, `"personal"`), `h:since` | HARVEST files this side from history. Written by HARVEST |
+| `h:Limit`, answer about nothing | `h:atLeast` (90, 95, 99, 100) | how sure HARVEST must be before it files from history; 100 is never. None: 90 |
 | on `h:Filing` | `h:payee` (text, 0 or 1), `h:offered` (`"usual"`, 0 or 1) | who a check was written to; he accepted it from the suggested list |
 | on `h:Filing` and `h:Part` with use `"transfer"` | `h:to` an account (0 or 1) | where the money went |
 
@@ -109,7 +110,7 @@ All additive. If no records exist when Part B merges, the terms join model versi
 **The source of a `Behind` row** is the account, or accounts, it was paid from. The first that applies:
 1. a live `PaidFrom` about the charge; 2. one about its account with the same `through` (for `pay-list`: without one);
 3. digits at the end of `through` that are the ending of exactly one account, or of a card printed on charges of exactly one account. An app often prints the number of a debit card, which no statement shows; then nothing fits.
-4. Otherwise the source is *not known*: every row with this word is held, and he is asked **once**: "*App* paid with an account ending 5678. Which of yours is it?", with "None of these". That writes all accounts shown into `h:notFrom`; the rows then count, and an item says "an account ending 5678 is not here". The question comes again only when an account that is in neither list has a candidate for one of these rows.
+4. Otherwise the source is *not known*: every row with this word is held, and he is asked **once**: "*App* paid with an account ending 5678. Which of yours is it?", with "None of these". That writes all accounts shown into `h:notFrom`; the rows then count, and an item says "an account ending 5678 is not here". The question comes again only when an account that is in neither list has a candidate for one of these rows; every row with the word is then held again for this question.
 
 **A route** says which accounts a silent merchant pays: `Always`, `"transfer"`. It exists only by his word.
 
@@ -123,9 +124,9 @@ All additive. If no records exist when Part B merges, the terms join model versi
 It has **evidence** if it is at most 5 days apart and an account is named: for `Behind`, the source is known; for `Load` and `Card`, the silent merchant has a route to the speaker's account, or its text has a word whose digits, without leading `X`, are the ending (4 to 6 digits) of that account and of no other.
 
 **Settling**
-1. A live `SameMoney` is a pair, if both charges have a source and fitting amounts. Both leave the search.
-2. A charge that has a candidate with evidence loses those without.
-3. Charges connected by the remaining candidates form a *cluster*. It is **settled** if every candidate has evidence, it has one relation, one account on each side and equally many charges on each side, and the pairs taken in order of day (then IRI) are all within 5 days. If any full pairing exists, this one is one, and all give the same totals.
+1. A live `SameMoney` is a pair, if both charges have a source and fitting amounts. Both leave the search. A charge named in two of them gets neither.
+2. A candidate without evidence is dropped if both its charges have one with evidence, or if one has and no route or ending names the account for it. So a bank row 6 to 15 days late, beside an equal purchase within 5 days, keeps all of them in one open cluster; dropping it would count that payment twice. The cost: in 500 invented households, after all answers, 7,509 of 47,459 rows are held instead of 5,497.
+3. Charges connected by the remaining candidates form a *cluster*. It is **settled** if every candidate has evidence, it has one relation, one account on each side and equally many charges on each side, and the pairs taken in order of day (then IRI) are all candidates (a `NotSame` can break one) and within 5 days. For `Behind`, the silent account must also be covered from 5 days before to 15 days after each payment's day, the span in which its own row may still come, or an equal purchase would stand in for a row on a paper not added yet; some pairs at the ends of the papers are asked about until the next paper comes. If any full pairing exists, this one is one, and all give the same totals.
 4. Every other cluster is **open**: all its charges are held, also those he has filed, and he is asked.
 
 **What a pair means**
@@ -218,7 +219,7 @@ A silent charge with a route that is held in step 4 leaves that place when he fi
 
 **When it may file (G4 with D21), for business and personal apart**
 - *Checked rows* are charges he filed himself, whole, as business or personal, one at a time or in a group he ticked himself. Filings with `h:offered`, rule filings and workbook rows are never checked rows: they agree with HARVEST by construction, or reach a charge by its amount. Each checked row is tried with `fits` as if only his filings of *other years* were known. If it fits, the row is right when side and category are what he said.
-- *A side passes* with at least 150 checked rows from at least 40 merchants and an exact one-sided 95% lower bound (Clopper-Pearson) over rows of at least 90%:
+- *A side passes* with at least 150 checked rows from at least 40 merchants and an exact one-sided 95% lower bound (Clopper-Pearson) over rows of at least his limit, 90% unless he changed it. For 90%:
 
 | Checked rows | under 150 | 150 | 200 | 300 | 400 | 600 |
 |---|---|---|---|---|---|---|
@@ -231,6 +232,7 @@ A rule that is right 94 times in 100 passes more often than not from 200 rows, a
 **Until then only "always" and "only personal" file by themselves.** One tick for each regular shop does more than any learned rule. Part C builds `fits` and `Record` as a report; nothing is filed by it.
 
 **Part E switches it on.** The build setting `LEARNED_MAY_START` is false until P3 is signed.
+- *His setting (D22),* in Settings under "Filing by itself": "How sure must HARVEST be before it files a charge from history?" with "90% (as set up)", "95%", "99%", and "Never: only suggest". Below it stands what was measured: "Personal: right in 236 of 250 past cases, sure to be above 90%. Business: too few cases yet." The 150 rows and 40 merchants stay whatever he picks. The choice is an answer, `h:Limit`, about nothing, with `h:atLeast` (90, 95, 99, or 100 for never); the last one counts and can be undone. It is read by the function that decides *passes*, so a side that no longer passes stops at once and its filings fall back to not filed. Before he saves he sees what changes, for each year (`preview`): "This takes back 212 filings in 2026." A lower limit starts nothing by itself: a side that stopped starts again only when he switches it on. "Always" is his own word and is not touched by this setting.
 - *Start:* when a side passes for the first time, HARVEST writes a `Learned`, from 1 January of the year he is sorting, with a click of its own. He reads: "HARVEST now files personal charges of shops it knows. It was right in 236 of 250 past cases. See them. Switch off."
 - *Marked:* "Filed by HARVEST from your history: 7 times Personal, never otherwise." *One list* shows all of them for a year. "Not right" sends one back, and its merchant files nothing more from history.
 - *Off:* he undoes the `Learned`, or, when a side falls below the limit, HARVEST writes that undo and tells him. All of it is then not filed, but suggested. **Once off, it stays off until he switches it on himself**, which is possible only while the side passes. A charge he corrects counts as checked and wrong, one he leaves alone as nothing.
@@ -250,7 +252,7 @@ Up to 10 uncovered days beside an export count as covered, with the note "The li
 - for an account whose newest paper is a statement: on the last closing day that can be out: the newest closing day plus whole months, at least 10 days ago. So nothing is missing before it can have been printed;
 - for any other: 10 days ago. An account that he only named is expected from its first to its last payment.
 
-A month is *covered*, *in part* or a *gap* by its expected days, *not expected* without any, and *later* while they can still come.
+A month is *covered*, *in part* or a *gap* by its expected days, *not expected* without any, and *later* while they can still come: it has none yet, lies after the last one and ended less than 10 days ago or not at all. An account that he only named is *not expected* after its last payment.
 
 **Items**, one line each, never one per payment: a run of gap days ("*Card 4417*: August is missing. 2 payments went to it."); two neighbouring balanced statements whose balances do not chain; an account that papers name but nobody knows; "*Card 4417* was paid 12 times from an account you have not added". He adds the paper, or says "There is no paper for these days" or "This account is closed". A payment on a route that falls into such days brings the item back.
 
@@ -289,11 +291,14 @@ A group is one merchant in one year, with charges of an unanswered card apart. *
 // file/merchant.rs
 pub struct Key(String);                                                      // no text in Debug
 pub fn key(text: &str) -> Option<Key>;      pub fn is_check(k: &Key) -> bool;
+pub fn common(keys: &[Key]) -> Vec<Vec<String>>;   // of one account
+impl Key { pub fn as_str(&self) -> &str; }
 pub fn alike(a: &Key, b: &Key, common: &[Vec<String>]) -> bool;              // "Same shop?"; common: leading words of 10 or more keys
 
 // file/links.rs
 pub struct Charge { pub id: TransactionId, pub account: AccountId, pub day: Option<Date>, pub printed: Money, pub fee: Option<Money>, pub kind: Kind,
-    pub speaks: Option<Relation>, pub through: Option<String>, pub merchant: Option<u32>, pub digits: Vec<String>, pub filed: Option<Filing> }   // digits: words of its texts that may be an ending
+    pub speaks: Option<Relation>, pub through: Option<String>, pub merchant: Option<u32>, pub digits: Vec<String>, pub filed: Option<Filing>,
+    pub held: bool, pub reference: Option<String> }   // held: by the model; reference: joins a payment and its fee row; digits: words of its texts that may be an ending
 pub enum Relation { Load, Card, Behind }
 pub struct Said { pub endings: Vec<(String, AccountId)>, pub paid_from: Vec<PaidFrom>, pub routes: HashMap<u32, Vec<AccountId>>, pub same: Vec<[TransactionId; 2]>, pub not_same: Vec<[TransactionId; 2]> }  // live only; endings: of accounts and of cards on charges
 pub struct PaidFrom { pub about: Result<AccountId, TransactionId>, pub through: Option<String>, pub to: Vec<AccountId>, pub not_from: Vec<AccountId> }
@@ -306,7 +311,8 @@ pub struct PaperDays { pub account: AccountId, pub export: bool, pub opening: Op
 pub struct NoPaper { pub account: AccountId, pub from: Date, pub to: Option<Date> }
 pub fn cover(papers: &[PaperDays], said: &[NoPaper], named: &[(AccountId, [Date; 2])], today: Date) -> Cover;          // covered, expected and excused day runs for each account
 pub enum Month { Covered, Part, Gap, NotExpected, Later }     pub enum Missing { Days(AccountId, Date, Date), Break(AccountId, Date, Date) }
-impl Cover { pub fn month(&self, a: &AccountId, year: i32, month: u8) -> Month; pub fn missing(&self, year: i32) -> Vec<Missing>; pub fn around(&self, a: &AccountId, d: Date) -> bool; }
+impl Cover { pub fn month(&self, a: &AccountId, year: i32, month: u8) -> Month; pub fn missing(&self, year: i32) -> Vec<Missing>; pub fn around(&self, a: &AccountId, d: Date) -> bool;
+    pub fn no_paper(&self, a: &AccountId, d: Date) -> bool; pub fn list_ends(&self, year: i32) -> Vec<(AccountId, Date)>; }
 
 // file/history.rs
 pub enum Side { Business(CategoryId), Personal }      pub struct Past { pub year: i32, pub text: String, pub side: Side }
@@ -377,7 +383,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 | F2 | A | `links_by_hand` | each row of both tables of section 5. Evidence at 5 days, none at 6, no candidate at 16. One cent off: none. Two loads of 50.00 and two bank rows in one week, with a route: two pairs in order of day. Two bank rows, one load: 3 held. A fee of 1.75 in a transfer of 100.00: partner 98.25, and 1.75 not filed |
 | F3 | A | `sources_and_routes` | a debit card ending on no statement: all its rows held, one question; after the answer the bank row is `Twin`. "None of these": the rows count; a new account with an equal amount: asked again; one without: not. Digits that fit two accounts: asked. Two cards, one text, 6 payments each: after one answer all 12 pairs settle; an equal amount to both in one week: 4 held, one question. A plumber paid the same amount in that week: an ordinary charge |
 | F4 | A | `any_order_gives_the_same`, property | 500 households, rows shuffled: equal results; the pairing in order of day is full whenever any is (all permutations, up to 5 a side) |
-| F5 | A | `cover_by_hand` | opening printed or not; exports that chain and do not; a list from 3 January to 20 December: covered, a note at the end; one that ends on 28 November: a gap, gone after "nothing more"; first balance not zero: gaps before; closed. Last statement closed 13 November: on 10 December nothing is missing, on 24 December it is. December covered by the statement that closes in January |
+| F5 | A | `cover_by_hand` | opening printed or not; exports that chain and do not; a list from 3 January to 20 December, looked at on 8 January: covered, a note at the end (nine days; on a later day the run is longer than 10 and a gap); one that ends on 28 November: a gap, gone after "nothing more"; first balance not zero: gaps before; closed. Last statement closed 13 November: on 10 December nothing is missing, on 24 December it is. December covered by the statement that closes in January |
 | F6 | A, C | `ledger_speed`, `#[ignore]`, release | the budgets of section 11, Part A's first; started by hand on the Windows runner before each merge; figures go into `docs/measurements/store-and-shapes.md` |
 | F7 | B | `answers_and_shapes` | T1 to T4 of `W0-model` with the new terms; each new `BuildError` once; graphs as in section 3, also after the charge a rule points to changes its year; an accepted suggestion wins over an older "send back" |
 | F8 | B | `undo_restores_exactly`, property | T14 of `W0-model` with the new answers in the chains |
