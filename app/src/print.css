@@ -1,0 +1,16 @@
+/* Printing gives one page with the recovery sheet and nothing else. */
+@media print {
+  @page { margin: 18mm; }
+  html, body, #root { height: auto; overflow: visible; background: #fff; }
+  body :not(:has(.sheet)):not(.sheet):not(.sheet *) { display: none !important; }
+  body :has(.sheet) {
+    display: block; width: auto; height: auto; min-height: 0; margin: 0; padding: 0;
+    border: 0; background: none; overflow: visible;
+  }
+  .sheet { max-width: none; border: 1pt solid #000; background: #fff; padding: 24pt; color: #000; }
+  .sheet-title { font-size: 16pt; color: #000; }
+  .words { font-size: 18pt; line-height: 30pt; margin: 18pt 0; }
+  .sheet-number { font-size: 12pt; }
+  .warning { margin-top: 18pt; font-size: 12pt; }
+  .print-only { display: block; margin-top: 8pt; font-size: 12pt; }
+}

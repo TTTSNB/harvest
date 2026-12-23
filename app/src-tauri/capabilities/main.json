@@ -1,0 +1,7 @@
+{
+  "identifier": "main",
+  "description": "The page may print, and nothing else. Only macOS turns window.print() into a command.",
+  "windows": ["main"],
+  "platforms": ["macOS"],
+  "permissions": ["core:webview:allow-print"]
+}

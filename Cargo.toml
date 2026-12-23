@@ -1,5 +1,7 @@
 [workspace]
-members = ["crates/core"]
+members = ["crates/core", "app/src-tauri"]
+# The app needs its front end built first, so a plain cargo command leaves it out.
+default-members = ["crates/core"]
 resolver = "2"
 
 [workspace.package]
