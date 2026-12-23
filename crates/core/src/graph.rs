@@ -1,7 +1,8 @@
 //! The records as an RDF graph, rebuilt in memory from the journal. Each journal row is a small
 //! change set: N-Quads to remove, then N-Quads to add.
-use crate::journal::{Error as JournalError, Journal};
+use crate::journal::{self, Error as JournalError, Journal};
 use oxigraph::{io::{RdfFormat, RdfParser, RdfSerializer}, model::Quad, store::Store};
+use std::{collections::{hash_map::RandomState, HashSet}, hash::BuildHasher};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -27,25 +28,23 @@ impl Change {
         let (r, a) = (write(&self.remove)?, write(&self.add)?);
         Ok([&(r.len() as u64).to_be_bytes()[..], &r, &a].concat())
     }
-    fn decode(seq: i64, bytes: &[u8]) -> Result<Self, Error> {
-        let bad = || Error::Change(seq);
-        let (n, rest) = bytes.split_at_checked(8).ok_or_else(bad)?;
-        let n = usize::try_from(u64::from_be_bytes(n.try_into().map_err(|_| bad())?)).map_err(|_| bad())?;
-        let (r, a) = rest.split_at_checked(n).ok_or_else(bad)?;
-        let read = |b: &[u8]| RdfParser::from_format(RdfFormat::NQuads).for_slice(b).collect::<Result<Vec<_>, _>>().map_err(|_| bad());
-        Ok(Change { remove: read(r)?, add: read(a)? })
-    }
+}
+/// What a row removes and what it adds, still as N-Quads.
+fn sections(seq: i64, bytes: &[u8]) -> Result<(&[u8], &[u8]), Error> {
+    let bad = || Error::Change(seq);
+    let (n, rest) = bytes.split_first_chunk::<8>().ok_or_else(bad)?;
+    let n = usize::try_from(u64::from_be_bytes(*n)).map_err(|_| bad())?;
+    rest.split_at_checked(n).ok_or_else(bad)
+}
+fn parse(seq: i64, nquads: &[u8]) -> impl Iterator<Item = Result<Quad, Error>> + '_ {
+    RdfParser::from_format(RdfFormat::NQuads).for_slice(nquads).map(move |q| q.map_err(|_| Error::Change(seq)))
 }
 
 pub struct Records { journal: Journal, store: Store }
 impl Records {
     pub fn load(journal: Journal) -> Result<Self, Error> {
-        let store = Store::new().map_err(graph)?;
-        let mut failed = None;
-        journal.replay(|seq, b| {
-            if failed.is_none() { failed = Change::decode(seq, b).and_then(|c| apply(&store, &c)).err(); }
-        })?;
-        match failed { Some(e) => Err(e), None => Ok(Records { journal, store }) }
+        let store = loaded(&journal)?;
+        Ok(Records { journal, store })
     }
     /// Saves the change first, then shows it: the graph never holds something the file does not.
     pub fn commit(&mut self, change: &Change) -> Result<i64, Error> {
@@ -60,6 +59,55 @@ impl Records {
         lines.sort();
         Ok(lines.join("\n"))
     }
+}
+/// The graph that applying every row in turn would give, built with the bulk loader, which cannot
+/// remove. So whatever some row removes from is set aside and applied in order afterwards. A
+/// removal is matched by subject, predicate and graph, never by its text: the store holds one form
+/// of a number, so a row may remove `91.3` where an earlier one added `91.30`.
+fn loaded(journal: &Journal) -> Result<Store, Error> {
+    /// Statements between two commits of the bulk loader, which bounds its memory.
+    const COMMIT_EVERY: usize = 200_000;
+    let hasher = RandomState::new();
+    // Two places with one hash only mean that a statement more is applied in order.
+    let place = |q: &Quad| hasher.hash_one((&q.subject, &q.predicate, &q.graph_name));
+    // First every row is checked and its removals noted. The rows stay compressed meanwhile.
+    let (mut rows, mut removed) = (Vec::new(), HashSet::new());
+    journal.payloads(|seq, payload| {
+        let change = journal::unpack(seq, &payload)?;
+        let removes = parse(seq, sections(seq, &change)?.0).collect::<Result<Vec<_>, _>>()?;
+        removed.extend(removes.iter().map(&place));
+        rows.push((seq, payload, removes));
+        Ok::<_, Error>(())
+    })?;
+    let store = Store::new().map_err(graph)?;
+    let (mut in_order, mut loader, mut pending) = (Vec::new(), None, 0);
+    for (seq, payload, removes) in rows {
+        let change = journal::unpack(seq, &payload)?;
+        in_order.extend(removes.into_iter().map(|q| (false, q)));
+        let mut bad = None;
+        let adds = parse(seq, sections(seq, &change)?.1).map_while(|q| q.map_err(|e| bad = Some(e)).ok()).filter_map(|q| {
+            if !removed.contains(&place(&q)) {
+                pending += 1;
+                return Some(q);
+            }
+            in_order.push((true, q));
+            None
+        });
+        loader.get_or_insert_with(|| store.bulk_loader()).load_quads(adds).map_err(graph)?;
+        if let Some(e) = bad { return Err(e); }
+        if pending >= COMMIT_EVERY {
+            if let Some(full) = loader.take() { full.commit().map_err(graph)?; }
+            pending = 0;
+        }
+    }
+    if let Some(last) = loader.take() { last.commit().map_err(graph)?; }
+    drop(loader);
+    let mut t = store.start_transaction().map_err(graph)?;
+    for (add, q) in &in_order {
+        if *add { t.insert(q); } else { t.remove(q); }
+    }
+    t.commit().map_err(graph)?;
+    Ok(store)
 }
 fn apply(store: &Store, c: &Change) -> Result<(), Error> {
     let mut t = store.start_transaction().map_err(graph)?;
