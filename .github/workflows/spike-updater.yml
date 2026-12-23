@@ -1,0 +1,66 @@
+# Throwaway: trials of docs/specs/W1-updater.md section 3, on this branch only.
+name: spike-updater
+on:
+  push: { branches: [spike/updater-windows] }
+permissions: { contents: read }
+concurrency: { group: spike-updater, cancel-in-progress: true }
+jobs:
+  trials:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: rustup toolchain install
+      - id: setups
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: setups
+          key: spike-setups-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'app/package-lock.json', 'app/src/**', 'app/src-tauri/**', 'crates/core/src/**') }}
+      - if: steps.setups.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: app-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: app-windows-
+      - run: npm --prefix app ci
+      - name: Build the two installers
+        if: steps.setups.outputs.cache-hit != 'true'
+        run: |
+          New-Item -ItemType Directory -Force setups | Out-Null
+          foreach ($v in '001', '002') {
+            npm --prefix app run tauri -- build --bundles nsis --config "$env:GITHUB_WORKSPACE\spikes\updater\v$v.json"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          foreach ($v in '0.0.1', '0.0.2') { Copy-Item "target/release/bundle/nsis/HARVEST_${v}_x64-setup.exe" "setups/HARVEST $v.exe" }
+      - name: Build the trial program
+        run: cargo build --release --locked --manifest-path spikes/updater/Cargo.toml
+      - name: 0a ureq with Windows TLS compiles
+        if: always()
+        run: ./spikes/updater/trial0.ps1 0a
+      - name: 0b fetch from a real release
+        if: always()
+        run: ./spikes/updater/trial0.ps1 0b
+      - name: 1 hand over from a program that exits
+        if: always()
+        timeout-minutes: 5
+        run: ./spikes/updater/trial1.ps1
+      - name: 2 the held installer
+        if: always()
+        timeout-minutes: 5
+        run: ./spikes/updater/trial2.ps1
+      - name: 4 older over newer, passive
+        if: always()
+        timeout-minutes: 8
+        run: ./spikes/updater/trial4.ps1
+      - name: 4 by hand, the wizard
+        if: always()
+        timeout-minutes: 12
+        run: ./spikes/updater/trial-wizard.ps1
+      - name: Killed while it writes
+        if: always()
+        timeout-minutes: 12
+        run: ./spikes/updater/trial-kill.ps1

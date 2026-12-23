@@ -1,0 +1,12 @@
+# Throwaway trials for docs/specs/W1-updater.md section 3. Never merged.
+[package]
+name = "spike-updater"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+ureq = { version = "=3.6.0", default-features = false, features = ["native-tls-no-default"] }
+sha2 = "=0.10.9"
+
+[workspace]
