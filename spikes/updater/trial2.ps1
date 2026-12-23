@@ -40,6 +40,6 @@ $own = Get-Content $out -Raw
 $own
 $allRefused = ([regex]::Matches($own, ': refused')).Count -eq 4 -and @($other | Where-Object { $_ -match 'refused' }).Count -eq 3
 $controlDid = ([regex]::Matches($control, '([a-z ]+): DONE') | ForEach-Object { $_.Groups[1].Value.Trim() }) -join '+'
-Result '2' ($own -match 'started pid' -and $installed -and $holdingStill -and $allRefused) "started while held=$($own -match 'started pid'), installed 0.0.2 while held=$($installed -and $holdingStill), app restarted=$appeared, all write/rename/delete refused=$allRefused; unheld running installer allowed: '$controlDid'"
+Result '2' ($own -match 'started: pid' -and $installed -and $holdingStill -and $allRefused) "started while held=$($own -match 'started: pid'), installed 0.0.2 while held=$($installed -and $holdingStill), app restarted=$appeared, all write/rename/delete refused=$allRefused; unheld running installer allowed: '$controlDid'"
 Stop-App
 exit [int][bool]$failed
