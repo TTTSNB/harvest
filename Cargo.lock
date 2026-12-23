@@ -1553,6 +1553,8 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "tempfile",
+ "webview2-com",
+ "windows",
  "windows-native-keyring-store",
  "zeroize",
 ]
