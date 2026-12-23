@@ -38,7 +38,7 @@ export function QuestionForm(props: Props) {
         <Lines {...props} />
       )}
       <p className="error" role="alert">
-        {refused && (ASKS.includes(refused) ? T.another : codeText(refused, system))}
+        {refused && (ASKS.includes(refused) ? T.another : codeText(refused, system, { file: question.twin?.files[0] }))}
       </p>
     </div>
   );
@@ -133,7 +133,7 @@ function named(a: ipc.AccountChoice): string {
 
 function Files({ question, busy, reply, later }: Props) {
   const files = question.batch ?? [];
-  const [account, setAccount] = useState<string | null>(question.preselect ?? null);
+  const [account, setAccount] = useState<string | null>(null);
   const [unticked, setUnticked] = useState<Record<string, boolean>>({});
   const [word, setWord] = useState<Record<string, 'yes' | 'no' | 'later'>>({});
   const asksAccount = question.code === 'which_account';
@@ -191,14 +191,14 @@ function Same({ question, busy, reply }: Props) {
   const [chosen, setChosen] = useState<boolean | null>(null);
   const twin = question.twin!;
   const [from, to] = [named(twin.from), named(twin.to)];
-  const choices: [boolean, string][] = [[true, T.twinYes], [false, T.twinNo]];
+  const choices: [boolean, string][] = [[true, T.twinYes], [false, T.twinNo(from, to, twin.files.length, twin.others)]];
   return (
     <Form ready={chosen !== null} busy={busy} button={T.save} note={T.undoAfter} send={() => reply({ same: chosen! })}>
-      <p>{T.twin(twin.same, twin.rows, twin.files, from, to)}</p>
+      <p>{T.twin(twin.same, twin.rows, twin.files, from, to, twin.others, twin.moved)}</p>
       <table className="alike">
         <thead>
           <tr>
-            {T.twinSides(from, to).map((side, i) => (
+            {T.twinSides(from, to, twin.files, twin.others).map((side, i) => (
               <th key={i} scope="col">
                 {side}
               </th>

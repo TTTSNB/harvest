@@ -1,7 +1,7 @@
 //! The reader: one stored document at a time, through `Pages` and `read()`. Nothing else here
 //! opens a PDF. A file that crashes or holds the reader is set aside: a started-mark is kept
 //! while a read is in hand, and a document started twice without an outcome is not started again.
-use super::{locked, write, Code, Failure, Shared};
+use super::{locked, settings::Noted, write, Code, Failure, Shared};
 use harvest_core::{
     docs::{DocError, Small},
     model::{self, BuildError, Model, Refused, State},
@@ -134,6 +134,20 @@ pub(super) fn refusal_of(failure: Failure) -> Result<Refused, Failure> {
     })
 }
 
+/// The account a note stands for. `None`: it is that of another document, which is not filed yet.
+/// A note of an account that is gone counts for nothing.
+pub(super) fn account_of(m: &Model, noted: &Noted, first_waits: bool) -> Option<model::Account> {
+    Some(match noted {
+        Noted::Account(model::Account::Existing(a)) if m.account_papers(a).is_none() => model::Account::ByRule,
+        Noted::Account(account) => account.clone(),
+        Noted::As(first) => match m.rows_of(std::slice::from_ref(first)).pop().and_then(|r| r.account) {
+            Some(a) => model::Account::Existing(a),
+            None if first_waits => return None,
+            None => model::Account::ByRule,
+        },
+    })
+}
+
 /// How a read ended.
 enum End {
     Reading(Box<Reading>),
@@ -153,18 +167,27 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
     let (commit, now) = (shared.commit, shared.now());
     // What he has said of it holds after a restart too.
     let sha256 = stored.sha256;
-    let (account, accepted) = locked(&shared.seen).choice(&sha256);
+    let ((noted, accepted), first_waits) = {
+        let seen = locked(&shared.seen);
+        let chosen = seen.choice(&sha256);
+        let first_waits = matches!(&chosen.0, Noted::As(first) if seen.new_for(&first.sha256()));
+        (chosen, first_waits)
+    };
     let done = shared.desk.ask(move |m| {
         let file = model::File { sha256: stored.sha256, name: &stored.name, bytes: stored.bytes, media_type: stored.media_type, pages: count };
         let why = match end {
             End::Refused(why) => why,
-            End::Reading(reading) => {
-                let intake = model::Intake { file, reading: &reading, account: account.clone(), pairs: &[], accepted, click: None };
+            End::Reading(reading) => match account_of(m, &noted, first_waits) {
+                // Once the other one is filed, this one is read again.
+                None => Refused::WhichAccount,
+                Some(account) => {
+                let intake = model::Intake { file, reading: &reading, account, pairs: &[], accepted, click: None };
                 match write(m, now, commit, |m, cx| model::statement_change(m, &intake, cx)) {
                     Ok(new) => return Ok(new.is_some()),
                     Err(failure) => refusal_of(failure)?,
                 }
-            }
+                }
+            },
         };
         write(m, now, commit, |m, cx| model::refused_change(m, &file, why.clone(), cx)).map(|_| false)
     });

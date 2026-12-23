@@ -6,8 +6,9 @@ use super::{
     fixture::Home,
     Code,
 };
-use harvest_core::model;
-use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+use super::settings::Noted;
+use harvest_core::model::{self, ids::{AccountId, DocumentId}};
+use std::sync::{atomic::{AtomicBool, AtomicI64, Ordering}, Arc};
 
 /// (month, day, cents he spent, status, id)
 pub(super) type Row = (u8, u8, i64, &'static str, &'static str);
@@ -193,7 +194,8 @@ fn five_lists_of_one_layout_are_one_question_one_click_and_one_undo() {
     drop_in(&home, &intake, &months.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect::<Vec<_>>());
     let q = one_question(&intake, Code::WhichAccount);
     let account = accounts_in(&intake).into_iter().next().expect("one");
-    assert_eq!((q.files, q.preselect.as_deref()), (5, Some(account.as_str())));
+    // Nothing is chosen for him, though there is one account only.
+    assert_eq!(q.files, 5);
     assert!(q.batch.iter().flatten().all(|f| f.complete.as_ref().is_some_and(|c| c.rows == 2)), "{q:?}");
     // One left unticked waits.
     let mut four = reply(&q, Some(&account), true);
@@ -251,7 +253,8 @@ fn two_accounts_that_look_like_one_are_asked_about_and_yes_counts_once() {
     assert_eq!((accounts_in(&intake).len(), total(&home), intake.questions().len()), (1, 5_050, 0));
     click(intake.undo(&yes));
     work(&home, &intake);
-    assert_eq!((accounts_in(&intake).len(), one_question(&intake, Code::SameAccount).code), (2, Code::SameAccount));
+    assert_eq!((accounts_in(&intake).len(), total(&home)), (2, 4_750 + 5_050), "as before the yes");
+    one_question(&intake, Code::SameAccount);
 }
 
 #[test]
@@ -306,4 +309,152 @@ fn the_account_he_chose_and_his_yes_survive_a_restart() {
     work(&home, &intake);
     assert_eq!(codes(&intake), [("june.csv".to_owned(), Code::Filed)]);
     assert!(super::locked(&intake.shared.seen).said.is_empty(), "nothing is kept of a filed document");
+}
+
+/// Commits until `left` comes to nothing, then the disk is full until it is armed again.
+macro_rules! fills_up {
+    ($home:ident, $left:ident) => {{
+        let mut shared = $home.shared();
+        shared.commit = |m, b| {
+            if $left.fetch_sub(1, Ordering::SeqCst) != 0 { return m.commit(b); }
+            $left.store(0, Ordering::SeqCst);
+            let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
+            Err(model::WriteError::Journal(e.into()))
+        };
+        open_with(&$home, shared, engine::on_disk(), Box::new(pdf_engine()))
+    }};
+}
+
+/// June on its account, and three more months that ask which account.
+fn three_more(home: &Home, intake: &Arc<Intake>) -> Question {
+    drop_in(home, intake, &[("june.csv", &june())]);
+    let q = one_question(intake, Code::NotProven);
+    click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    let months: Vec<(String, Vec<u8>)> = (7..10).map(month).collect();
+    drop_in(home, intake, &months.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect::<Vec<_>>());
+    one_question(intake, Code::WhichAccount)
+}
+
+/// Rounds until what was noted is filed; the page asks for the questions between them.
+fn settle(home: &Home, intake: &Intake) {
+    for _ in 0..4 {
+        work(home, intake);
+        intake.questions();
+    }
+}
+
+#[test]
+fn a_new_account_for_several_files_is_one_account_after_a_stop() {
+    static LEFT: AtomicI64 = AtomicI64::new(i64::MAX);
+    let mut home = Home::new();
+    let intake = fills_up!(home, LEFT);
+    let q = three_more(&home, &intake);
+    LEFT.store(0, Ordering::SeqCst);
+    assert_eq!(intake.answer(&q.id, &q.ask, reply(&q, Some("new"), true)), Done::Refused { code: Code::DiskFull });
+    drop(intake);
+    home.restart();
+    let intake = open(&home);
+    settle(&home, &intake);
+    assert_eq!((filed(&home), accounts_in(&intake).len()), (4, 2));
+    assert!(super::locked(&intake.shared.seen).said.is_empty());
+}
+
+#[test]
+fn a_click_that_fails_halfway_says_so_and_forgets_only_what_is_in() {
+    static LEFT: AtomicI64 = AtomicI64::new(i64::MAX);
+    let mut home = Home::new();
+    let intake = fills_up!(home, LEFT);
+    let q = three_more(&home, &intake);
+    // One file goes in, and nothing after it.
+    LEFT.store(1, Ordering::SeqCst);
+    let done = intake.answer(&q.id, &q.ask, reply(&q, Some("new"), true));
+    let Done::Partly { click: first, code } = done else { panic!("{done:?}") };
+    assert_eq!((code, filed(&home), super::locked(&intake.shared.seen).said.len()), (Code::DiskFull, 2, 2));
+    assert!(!first.is_empty());
+    drop(intake);
+    home.restart();
+    let intake = open(&home);
+    settle(&home, &intake);
+    assert_eq!((filed(&home), accounts_in(&intake).len()), (4, 2), "the others went to the account that was made");
+}
+
+#[test]
+fn a_noted_account_that_is_gone_is_forgotten_and_the_file_asked_again() {
+    let home = Home::new();
+    let intake = open(&home);
+    drop_in(&home, &intake, &[("june.csv", &june())]);
+    let q = one_question(&intake, Code::NotProven);
+    let gone = AccountId::parse(&format!("{}a/{}", model::vocab::ID, "ab".repeat(16))).expect("a name");
+    let sha256 = DocumentId::parse(&q.id).expect("a document").sha256();
+    super::locked(&intake.shared.seen).note_choice(&sha256, &(Noted::Account(model::Account::Existing(gone)), None));
+    let q = one_question(&intake, Code::NotProven);
+    click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    assert_eq!((filed(&home), intake.questions().len()), (1, 0));
+}
+
+#[test]
+fn a_yes_that_cannot_be_carried_out_writes_nothing_and_says_so() {
+    static REFUSE: AtomicBool = AtomicBool::new(false);
+    let home = Home::new();
+    let mut shared = home.shared();
+    shared.commit = |m, b| {
+        if !REFUSE.load(Ordering::SeqCst) { return m.commit(b); }
+        Err(model::WriteError::Rejected(vec![]))
+    };
+    let intake = open_with(&home, shared, engine::on_disk(), Box::new(pdf_engine()));
+    twice(&home, &intake);
+    let q = one_question(&intake, Code::SameAccount);
+    REFUSE.store(true, Ordering::SeqCst);
+    assert_eq!(intake.answer(&q.id, &q.ask, Reply::Same(true)), Done::Refused { code: Code::NotJoined });
+    assert_eq!((accounts_in(&intake).len(), total(&home)), (2, 4_750 + 5_050));
+}
+
+#[test]
+fn the_answer_does_not_wait_for_a_comparison_under_way() {
+    let home = Home::new();
+    let intake = open(&home);
+    twice(&home, &intake);
+    let q = one_question(&intake, Code::SameAccount);
+    // The reader thread has begun to compare again, and holds what it has.
+    intake.questions.compare.store(true, Ordering::SeqCst);
+    assert!(intake.compare_step());
+    // What was last compared stays shown meanwhile.
+    one_question(&intake, Code::SameAccount);
+    click(intake.answer(&q.id, &q.ask, Reply::Same(true)));
+    assert!(intake.questions().is_empty());
+    assert_eq!(total(&home), 5_050);
+}
+
+// ---- a table that is not read files nothing of itself ----
+
+/// The one file, set aside with `code` at `row`, and nothing of it counted.
+#[track_caller]
+fn nothing_of(bytes: &[u8], code: Code, row: Option<u32>) {
+    let home = Home::new();
+    let intake = open(&home);
+    drop_in(&home, &intake, &[("list.csv", bytes)]);
+    let rows = intake.documents();
+    assert_eq!((rows[0].code, rows[0].row, rows[0].lines), (code, row, 0));
+    assert_eq!((accounts_in(&intake).len(), filed(&home), total(&home), intake.questions().len()), (0, 0, 0, 0));
+}
+
+const CARD_HEADING: &str = "Transaction Date,Post Date,Description,Category,Type,Amount,Memo\n";
+
+#[test]
+fn a_table_with_one_bad_row_files_nothing_of_itself() {
+    let good = "06/02/2025,06/02/2025,PRAIRIE GAS,Gas,Sale,-12.00,\n";
+    let bad = "06/03/2025,06/03/2025,PRAIRIE GAS,Gas,Sale,12.5O,\n";
+    nothing_of(format!("{CARD_HEADING}{good}{bad}{good}").as_bytes(), Code::BadRow, Some(3));
+}
+
+#[test]
+fn a_table_that_is_too_large_files_nothing_and_says_so() {
+    let row = "06/02/2025,06/02/2025,PRAIRIE GAS,Gas,Sale,-12.00,\n";
+    nothing_of(format!("{CARD_HEADING}{}", row.repeat(40_000)).as_bytes(), Code::TableTooLarge, None);
+}
+
+#[test]
+fn a_known_heading_with_foreign_rows_is_refused_with_the_row() {
+    let foreign = "06/09/2025,06/09/2025,INVENTED PAYEE,Shopping,Sale,- $1.00,\n";
+    nothing_of(format!("{CARD_HEADING}{foreign}{foreign}").as_bytes(), Code::BadRow, Some(2));
 }

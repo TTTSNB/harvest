@@ -5,7 +5,7 @@ use super::{
     ids::*,
     intake,
     lit::{self, Time},
-    view::View,
+    view::{self, View},
     vocab::{self, class},
     work::Work,
     Model,
@@ -305,15 +305,17 @@ pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context
     if moved.is_empty() {
         return Err((0, BuildError::Empty));
     }
-    filings_follow(&mut work, cx, &before).map_err(|e| (0, e))?;
+    said_follows(&mut work, cx, &before).map_err(|e| (0, e))?;
     let papers = facts::papers(work.view()).map_err(|e| (0, e.into()))?;
-    for (n, document, lines) in &moved {
-        intake::agrees(work.view(), &papers, document, lines).map_err(|e| (*n, e))?;
+    // Where a report and a list disagree nothing is asked: both rows are counted as before, and
+    // he has said that the account is one. What the records may never hold is still refused.
+    for (n, document, _) in &moved {
+        intake::contradiction(work.view(), &papers, document).map_err(|e| (*n, e))?;
     }
     Ok(work.finish())
 }
 
-/// How he has filed a charge; "review" counts as not filed.
+/// How he has filed a charge, "review" included.
 #[derive(PartialEq, Eq)]
 struct FiledAs {
     used: String,
@@ -323,7 +325,7 @@ struct FiledAs {
 
 fn filed_as(v: View<'_>, tx: &NamedNode) -> Result<Option<(NamedNode, FiledAs)>, BuildError> {
     let Some(answer) = v.winner(tx, class::FILING)? else { return Ok(None) };
-    let Some(used) = v.text(&answer, vocab::USE)?.filter(|u| u != "review") else { return Ok(None) };
+    let used = v.text(&answer, vocab::USE)?.ok_or(BuildError::Graph("a filing says nothing".into()))?;
     let mut parts = vec![];
     for part in facts::parts(v, &answer)? {
         let money = v.money(&part, vocab::AMOUNT)?.ok_or(BuildError::Graph("a part has no amount".into()))?;
@@ -334,10 +336,22 @@ fn filed_as(v: View<'_>, tx: &NamedNode) -> Result<Option<(NamedNode, FiledAs)>,
     Ok(Some((answer, FiledAs { used, category, parts })))
 }
 
-/// A charge that lost every line to another takes his filing there. Where both are filed and
-/// differ, the one that stays goes back to review, so that he is asked. All of it is part of the
-/// click, so that one undo takes it back.
-fn filings_follow(work: &mut Work<'_>, cx: &mut Context, before: &[(NamedNode, NamedNode)]) -> Result<(), BuildError> {
+/// A figure of his on a charge, with the answer that gave it.
+fn corrected<T>(v: View<'_>, tx: &NamedNode, of: impl Fn(View<'_>, &NamedNode) -> view::Read<Option<T>>) -> Result<Option<(NamedNode, T)>, BuildError> {
+    let mut found = None;
+    for answer in v.answers(tx, class::OVERRIDE)? {
+        if let Some(value) = of(v, &answer)? {
+            found = Some((answer, value));
+        }
+    }
+    Ok(found)
+}
+
+/// A charge that lost every line to another takes there what he said of it: how he filed it, and
+/// the amount and date he corrected, each with its reason. Where the charge that stays says
+/// otherwise, it goes back to review. All of it is part of the click, so that one undo takes it
+/// back.
+fn said_follows(work: &mut Work<'_>, cx: &mut Context, before: &[(NamedNode, NamedNode)]) -> Result<(), BuildError> {
     let mut joined = BTreeMap::new();
     for (old, line) in before {
         if !facts::current_lines(work.view(), old)?.is_empty() {
@@ -346,39 +360,77 @@ fn filings_follow(work: &mut Work<'_>, cx: &mut Context, before: &[(NamedNode, N
         for follower in facts::followers(work.view(), line)? {
             let now = facts::membership(work.view(), &follower)?;
             if now != *old && facts::line(work.view(), &follower)?.current {
-                joined.insert(old.as_str().to_owned(), (old.clone(), now));
+                joined.insert((old.as_str().to_owned(), now.as_str().to_owned()), (old.clone(), now));
             }
         }
     }
     let mut touched = vec![];
     for (old, stays) in joined.into_values() {
-        let Some((answer, mine)) = filed_as(work.view(), &old)? else { continue };
-        let reason = work.view().text(&answer, vocab::REASON)?;
-        match filed_as(work.view(), &stays)? {
-            Some((_, theirs)) if theirs == mine => continue,
-            Some(_) => {
-                let asked = work.answer(cx, class::FILING, Some(&stays), reason.as_deref())?;
-                work.state(&asked, vocab::USE, lit::text("review"))?;
-            }
-            None => {
-                let copy = work.answer(cx, class::FILING, Some(&stays), reason.as_deref())?;
-                work.state(&copy, vocab::USE, lit::text(&mine.used))?;
-                if let Some(category) = mine.category {
-                    work.state(&copy, vocab::CATEGORY, category)?;
-                }
-                for (used, category, money) in mine.parts {
-                    let part = work.mint(cx, "p")?;
-                    work.typed(&part, class::PART)?;
-                    work.state(&part, vocab::PART_OF, copy.clone())?;
-                    work.state(&part, vocab::AMOUNT, lit::money(money).ok_or(BuildError::TooLarge)?)?;
-                    work.state(&part, vocab::USE, lit::text(&used))?;
-                    if let Some(category) = category {
-                        work.state(&part, vocab::CATEGORY, category)?;
-                    }
+        let mut review = false;
+        let amount = corrected(work.view(), &old, |v, a| v.money(a, vocab::AMOUNT))?;
+        let date = corrected(work.view(), &old, |v, a| v.date(a, vocab::DATE))?;
+        if let Some((answer, mine)) = amount {
+            match corrected(work.view(), &stays, |v, a| v.money(a, vocab::AMOUNT))? {
+                Some((_, theirs)) => review |= theirs != mine,
+                None => {
+                    let reason = work.view().text(&answer, vocab::REASON)?;
+                    let copy = work.answer(cx, class::OVERRIDE, Some(&stays), reason.as_deref())?;
+                    work.state(&copy, vocab::AMOUNT, lit::money(mine).ok_or(BuildError::TooLarge)?)?;
+                    touched.push(stays.clone());
                 }
             }
         }
-        touched.push(stays);
+        if let Some((answer, mine)) = date {
+            match corrected(work.view(), &stays, |v, a| v.date(a, vocab::DATE))? {
+                Some((_, theirs)) => review |= theirs != mine,
+                None => {
+                    let reason = work.view().text(&answer, vocab::REASON)?;
+                    let copy = work.answer(cx, class::OVERRIDE, Some(&stays), reason.as_deref())?;
+                    work.state(&copy, vocab::DATE, lit::date(mine))?;
+                    touched.push(stays.clone());
+                }
+            }
+        }
+        let mut copy_of = None;
+        if let Some((answer, mine)) = filed_as(work.view(), &old)? {
+            let reason = work.view().text(&answer, vocab::REASON)?;
+            match filed_as(work.view(), &stays)? {
+                None => copy_of = Some((mine, reason)),
+                // The same, but only the one that leaves says why.
+                Some((theirs_answer, theirs)) if theirs == mine => {
+                    if reason.is_some() && work.view().text(&theirs_answer, vocab::REASON)?.is_none() {
+                        copy_of = Some((mine, reason));
+                    }
+                }
+                Some(_) => review = true,
+            }
+        }
+        if review {
+            let why = match filed_as(work.view(), &stays)? {
+                Some((answer, _)) => work.view().text(&answer, vocab::REASON)?,
+                None => None,
+            };
+            let asked = work.answer(cx, class::FILING, Some(&stays), why.as_deref())?;
+            work.state(&asked, vocab::USE, lit::text("review"))?;
+            touched.push(stays.clone());
+        } else if let Some((mine, reason)) = copy_of {
+            let copy = work.answer(cx, class::FILING, Some(&stays), reason.as_deref())?;
+            work.state(&copy, vocab::USE, lit::text(&mine.used))?;
+            if let Some(category) = mine.category {
+                work.state(&copy, vocab::CATEGORY, category)?;
+            }
+            for (used, category, money) in mine.parts {
+                let part = work.mint(cx, "p")?;
+                work.typed(&part, class::PART)?;
+                work.state(&part, vocab::PART_OF, copy.clone())?;
+                work.state(&part, vocab::AMOUNT, lit::money(money).ok_or(BuildError::TooLarge)?)?;
+                work.state(&part, vocab::USE, lit::text(&used))?;
+                if let Some(category) = category {
+                    work.state(&part, vocab::CATEGORY, category)?;
+                }
+            }
+            touched.push(stays);
+        }
     }
     if !touched.is_empty() {
         work.derive(&[], &touched)?;

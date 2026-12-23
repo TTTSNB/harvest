@@ -8,7 +8,7 @@ use super::{
     vocab::{self, class},
     Model, QueryError,
 };
-use crate::read::{Date, Kind};
+use crate::read::{Date, Kind, Reading};
 use oxigraph::model::{NamedNode, NamedNodeRef, NamedOrBlankNode};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -40,6 +40,8 @@ pub struct Twin {
     /// What "yes" files again under `to`: those, and the other files of `from` where nothing
     /// speaks for them staying.
     pub moves: Vec<DocumentId>,
+    /// The files of `to` on the days of those asked about.
+    pub there: Vec<DocumentId>,
     /// What "no" says: each file that looks like the other account of the two, either way round,
     /// so that the same rows are not asked about from the other side.
     pub not_from: Vec<(DocumentId, AccountId)>,
@@ -47,6 +49,8 @@ pub struct Twin {
 
 /// One line of a paper as it is compared.
 struct Item {
+    /// The line's place in its reading, where a move asks.
+    at: usize,
     compared: Compared,
     charge: NamedNode,
     /// Holds and pending rows come and go, and a row paid elsewhere has its twin there on purpose.
@@ -72,6 +76,84 @@ impl Sheet {
     }
 }
 
+/// The one matcher of two sides, for the question and for "Yes": the lines of a file and of the
+/// papers of an account on the days both cover, and which of the one is which of the other.
+/// `others` are the papers of the account that share days with the file.
+fn matched<'a>(from: Date, to: Date, mine: &'a [Item], others: &[(Date, Date, &'a [Item])]) -> (Vec<&'a Item>, Vec<&'a Item>, Vec<Option<usize>>) {
+    let day = |c: &Compared| c.0.or(c.1);
+    let covered = |i: &&Item| {
+        let both = |d: Date| (from..=to).contains(&d) && others.iter().any(|s| (s.0..=s.1).contains(&d));
+        i.counts && day(&i.compared).is_some_and(both)
+    };
+    let mine: Vec<&Item> = mine.iter().filter(covered).collect();
+    let mut seen = HashSet::new();
+    let theirs: Vec<&Item> = others.iter().flat_map(|s| s.2).filter(covered).filter(|i| seen.insert(&i.charge)).collect();
+    let compared = |items: &[&Item]| items.iter().map(|i| i.compared).collect::<Vec<_>>();
+    let pairs = matches(&compared(&mine), &compared(&theirs));
+    (mine, theirs, pairs)
+}
+
+/// One order, so that the same question shows the same rows and "Yes" joins those.
+fn order(items: &mut [Item]) {
+    items.sort_by(|a, b| {
+        let day = |i: &Item| (i.compared.0.map(Date::number), i.compared.1.map(Date::number), i.compared.2);
+        (day(a), a.charge.as_str()).cmp(&(day(b), b.charge.as_str()))
+    });
+}
+
+fn item(v: View<'_>, id: &NamedNode) -> Result<Item, QueryError> {
+    let line = facts::line(v, id)?;
+    let counts = !matches!(line.kind, Kind::Hold | Kind::Pending) && v.text(id, vocab::THROUGH)?.is_none();
+    let charge = facts::membership(v, id)?;
+    Ok(Item { at: 0, compared: (line.made, line.posted, line.amount.cents()), charge, counts })
+}
+
+/// For each line of a file that moves to the account `to`, the charge there it is one with: what
+/// the question counted as the same, each charge taken once. `lines` are the file's, each with the
+/// charge it is on now; `papers` those in force, the moving ones among them.
+pub(super) fn joins(
+    v: View<'_>, papers: &[facts::Paper], to: &NamedNode, moving: &[NamedNode], reading: &Reading, charges: &[Option<NamedNode>],
+) -> Result<Vec<Option<NamedNode>>, QueryError> {
+    let [from, till] = reading.period();
+    let new = iri("urn:harvest:new");
+    let mut mine: Vec<Item> = reading
+        .lines()
+        .iter()
+        .zip(charges)
+        .enumerate()
+        .map(|(at, (line, charge))| Item {
+            at,
+            compared: (line.made.as_ref().map(|d| d.value), line.posted.as_ref().map(|d| d.value), line.amount.value.cents()),
+            charge: charge.clone().unwrap_or_else(|| new.clone()),
+            counts: !matches!(line.kind, Kind::Hold | Kind::Pending) && line.through.is_none(),
+        })
+        .collect();
+    order(&mut mine);
+    let mut there: Vec<&facts::Paper> = papers
+        .iter()
+        .filter(|p| p.account == *to && !moving.contains(&p.document) && p.from <= till && from <= p.to)
+        .collect();
+    there.sort_by(|a, b| a.document.as_str().cmp(b.document.as_str()));
+    let mut theirs = vec![];
+    for paper in there {
+        let mut items = vec![];
+        for id in facts::lines_of_reading(v, &paper.reading)? {
+            items.push(item(v, &id)?);
+        }
+        order(&mut items);
+        theirs.push((paper.from, paper.to, items));
+    }
+    let others: Vec<(Date, Date, &[Item])> = theirs.iter().map(|t| (t.0, t.1, t.2.as_slice())).collect();
+    let (mine, theirs, pairs) = matched(from, till, &mine, &others);
+    let mut out = vec![None; reading.lines().len()];
+    for (line, pair) in mine.iter().zip(pairs) {
+        if let (Some(place), Some(other)) = (out.get_mut(line.at), pair.and_then(|i| theirs.get(i))) {
+            *place = Some(other.charge.clone());
+        }
+    }
+    Ok(out)
+}
+
 /// How many names one unit of a scan takes from the graph.
 const CHUNK: usize = 200;
 /// A line names the reading that wrote it, or one that read it again.
@@ -93,6 +175,8 @@ enum Next {
 /// The lines of the papers in force, read a part at a time so that nothing waits long for it.
 pub struct Scan {
     built_on: i64,
+    /// The two accounts an answer is about; `None`: all.
+    only: Option<[NamedNode; 2]>,
     next: Next,
     documents: Vec<NamedNode>,
     /// The names of the last chunk of lines, not yet read.
@@ -111,18 +195,11 @@ impl Scan {
             return None;
         }
         let day = |c: &Compared| c.0.or(c.1);
-        let covered = |i: &&Item| {
-            let both = |d: Date| (file.from..=file.to).contains(&d) && others.iter().any(|s| (s.from..=s.to).contains(&d));
-            i.counts && day(&i.compared).is_some_and(both)
-        };
-        let mine: Vec<&Item> = file.lines.iter().filter(covered).collect();
-        let mut seen = HashSet::new();
-        let theirs: Vec<&Item> = others.iter().flat_map(|s| &s.lines).filter(covered).filter(|i| seen.insert(&i.charge)).collect();
+        let sides: Vec<(Date, Date, &[Item])> = others.iter().map(|s| (s.from, s.to, s.lines.as_slice())).collect();
+        let (mine, theirs, pairs) = matched(file.from, file.to, &file.lines, &sides);
         if mine.is_empty() || theirs.is_empty() {
             return None;
         }
-        let compared = |items: &[&Item]| items.iter().map(|i| i.compared).collect::<Vec<_>>();
-        let pairs = matches(&compared(&mine), &compared(&theirs));
         let same = pairs.iter().flatten().count();
         if !alike(same, mine.len(), theirs.len()) {
             return None;
@@ -185,7 +262,9 @@ impl Scan {
         let all = !own.iter().any(|s| s.ending) && !own.iter().any(stays);
         let moves = own.iter().filter(|s| all || asked.contains(s.document.as_str()));
         let moves = moves.filter_map(|s| DocumentId::parse(s.document.as_str())).collect();
-        Some(Twin { from, to, files, moves, not_from })
+        let shares = |t: &&&Sheet| own.iter().any(|s| asked.contains(s.document.as_str()) && s.shares_days(t));
+        let there = there.iter().filter(shares).filter_map(|s| DocumentId::parse(s.document.as_str())).collect();
+        Some(Twin { from, to, files, moves, there, not_from })
     }
 }
 
@@ -196,6 +275,7 @@ impl Model {
     /// None; the signature is that of the other reads.
     pub fn scan(&self) -> Result<Scan, QueryError> {
         Ok(Scan {
+            only: None,
             built_on: self.records().len(),
             next: Next::Documents(0),
             documents: vec![],
@@ -206,6 +286,16 @@ impl Model {
         })
     }
 
+    /// The same, of the papers of two accounts only: enough to answer the question about them.
+    ///
+    /// # Errors
+    /// As `scan`.
+    pub fn scan_of(&self, accounts: &[AccountId; 2]) -> Result<Scan, QueryError> {
+        let mut scan = self.scan()?;
+        scan.only = Some([accounts[0].node(), accounts[1].node()]);
+        Ok(scan)
+    }
+
     /// Reads for about `longest`, one unit at least. `true`: all is read. Records that changed
     /// since are read from the start.
     ///
@@ -213,7 +303,9 @@ impl Model {
     /// The records are damaged.
     pub fn scan_on(&self, scan: &mut Scan, longest: Duration) -> Result<bool, QueryError> {
         if scan.built_on != self.records().len() {
+            let only = scan.only.take();
             *scan = self.scan()?;
+            scan.only = only;
         }
         let began = Instant::now();
         loop {
@@ -261,6 +353,9 @@ impl Model {
                 };
                 scan.next = Next::Paper(at + 1);
                 let Some(paper) = facts::in_force(v, document)? else { return Ok(()) };
+                if scan.only.as_ref().is_some_and(|only| !only.contains(&paper.account)) {
+                    return Ok(());
+                }
                 for answer in v.answers(document, class::NOT_ACCOUNT)? {
                     scan.denied.extend(v.node(&answer, vocab::TO)?.map(|a| (document.clone(), a)));
                 }
@@ -283,10 +378,7 @@ impl Model {
                 };
                 if let Some(id) = scan.queued.pop() {
                     if v.is_a(&id, class::LINE)? {
-                        let line = facts::line(v, &id)?;
-                        let counts = !matches!(line.kind, Kind::Hold | Kind::Pending) && v.text(&id, vocab::THROUGH)?.is_none();
-                        let charge = facts::membership(v, &id)?;
-                        sheet.lines.push(Item { compared: (line.made, line.posted, line.amount.cents()), charge, counts });
+                        sheet.lines.push(item(v, &id)?);
                     }
                 } else if by < BY.len() {
                     let (found, more) = self.chunk(BY[by], &sheet.reading, from)?;
@@ -294,11 +386,7 @@ impl Model {
                     let (by, from) = if more { (by, from + CHUNK) } else { (by + 1, 0) };
                     scan.next = Next::Lines { sheet: at, by, from };
                 } else {
-                    // One order, so that the same question shows the same rows.
-                    sheet.lines.sort_by(|a, b| {
-                        let day = |i: &Item| (i.compared.0.map(Date::number), i.compared.1.map(Date::number), i.compared.2);
-                        (day(a), a.charge.as_str()).cmp(&(day(b), b.charge.as_str()))
-                    });
+                    order(&mut sheet.lines);
                     scan.next = Next::Lines { sheet: at + 1, by: 0, from: 0 };
                 }
             }

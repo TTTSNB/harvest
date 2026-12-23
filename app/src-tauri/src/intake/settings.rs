@@ -74,7 +74,21 @@ pub struct Seen {
     pub said: BTreeMap<String, Said>,
 }
 
-/// The account he chose for a document, and his word that a list is complete: its rows and
+/// The account he chose for a document, or the document whose account it is to share.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Noted {
+    Account(model::Account),
+    /// "A new one" for several files is one account: the one the first of them makes.
+    As(DocumentId),
+}
+
+/// What he said of a document, as it is used.
+pub type Chosen = (Noted, Option<model::Listing>);
+
+/// Before the name of the document whose account is shared.
+const AS: &str = "of:";
+
+/// What he said of a document that is not filed yet, as it is kept., and his word that a list is complete: its rows and
 /// what left him and came in, in cents. Kept so that a restart does not lose his answer.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Said {
@@ -102,23 +116,31 @@ impl Seen {
         self.put_back.extend(kept.put_back);
         for (document, said) in kept.said { self.said.entry(document).or_insert(said); }
     }
-    pub fn choice(&self, sha256: &[u8; 32]) -> (model::Account, Option<model::Listing>) {
-        let Some(said) = self.said.get(DocumentId::of(sha256).as_str()) else { return (model::Account::ByRule, None) };
+    pub fn choice(&self, sha256: &[u8; 32]) -> Chosen {
+        let Some(said) = self.said.get(DocumentId::of(sha256).as_str()) else { return (Noted::Account(model::Account::ByRule), None) };
         let account = match said.account.as_deref() {
-            None => model::Account::ByRule,
-            Some("new") => model::Account::New,
-            Some(a) => AccountId::parse(a).map_or(model::Account::ByRule, model::Account::Existing),
+            None => Noted::Account(model::Account::ByRule),
+            Some("new") => Noted::Account(model::Account::New),
+            Some(a) => match a.strip_prefix(AS) {
+                Some(first) => DocumentId::parse(first).map_or(Noted::Account(model::Account::ByRule), Noted::As),
+                None => Noted::Account(AccountId::parse(a).map_or(model::Account::ByRule, model::Account::Existing)),
+            },
         };
         // The ends are not compared: his word is the figures.
         let word = said.word.map(|(rows, out, into)| model::Listing { rows, out: Money::from_cents(out), into: Money::from_cents(into), ends: [1, rows] });
         (account, word)
     }
+    /// Whether a new account is still to be made for this document.
+    pub fn new_for(&self, sha256: &[u8; 32]) -> bool {
+        self.choice(sha256).0 == Noted::Account(model::Account::New)
+    }
     /// Notes what he said; `false`: that was already noted, or there is nothing to note.
-    pub fn note_choice(&mut self, sha256: &[u8; 32], (account, word): &(model::Account, Option<model::Listing>)) -> bool {
+    pub fn note_choice(&mut self, sha256: &[u8; 32], (account, word): &Chosen) -> bool {
         let account = match account {
-            model::Account::ByRule => None,
-            model::Account::New => Some("new".to_owned()),
-            model::Account::Existing(a) => Some(a.as_str().to_owned()),
+            Noted::Account(model::Account::ByRule) => None,
+            Noted::Account(model::Account::New) => Some("new".to_owned()),
+            Noted::Account(model::Account::Existing(a)) => Some(a.as_str().to_owned()),
+            Noted::As(first) => Some(format!("{AS}{}", first.as_str())),
         };
         let said = Said { account, word: word.map(|l| (l.rows, l.out.cents(), l.into.cents())) };
         if said == Said::default() { return false; }

@@ -16,6 +16,10 @@
       "code": "still_reading"
     },
     {
+      "click": "urn:harvest:click/2",
+      "code": "disk_full"
+    },
+    {
       "code": "question_changed",
       "question": {
         "accounts": null,
@@ -200,8 +204,7 @@
       "id": "urn:harvest:document/01",
       "lines": null,
       "name": "invented.pdf",
-      "other": null,
-      "preselect": "urn:harvest:account/1"
+      "other": null
     },
     {
       "accounts": null,
@@ -281,7 +284,11 @@
           "id": "urn:harvest:account/2",
           "kind": "two-date-card",
           "to": "2025-12-20"
-        }
+        },
+        "others": [
+          "invented statement.pdf"
+        ],
+        "moved": 2
       }
     }
   ]

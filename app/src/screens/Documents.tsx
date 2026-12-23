@@ -141,7 +141,7 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
     call().then(
       (answer) => {
         setBusy(false);
-        if ('code' in answer) {
+        if ('code' in answer && !('click' in answer)) {
           // From "Count again": the question itself, to be shown beside the file.
           if (answer.question && !question) setRival(answer.question);
           setRefused(answer.code === 'replaces' && !question ? null : answer.code);
@@ -149,7 +149,8 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
           setRival(null);
           setOpen(null);
           if (question) answered.current = question;
-          setNote({ text: done, click: answer.click });
+          // Some of it may be done and the rest not: both are said, and Undo takes back what was.
+          setNote({ text: 'code' in answer ? codeText(answer.code, system) : done, click: answer.click });
         }
         reload();
         refresh();

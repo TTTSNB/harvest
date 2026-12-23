@@ -1,6 +1,7 @@
 //! One proven statement becomes the nodes of a change set: which account, which charge each line
 //! is, and what has to be asked first.
 use super::{
+    same,
     build::{Account, BuildError, Context, File, Intake, Listing, Pair, Which},
     check,
     facts::{self, Line, Paper},
@@ -48,6 +49,9 @@ struct Placed {
     said: Option<Pair>,
     /// Its own charge, taken along to another account if the file there shows no row for it.
     keeps: Option<NamedNode>,
+    /// Joined to a charge of that account although he has said of it something about another: his
+    /// "Yes" is said of it anew.
+    rejoined: bool,
 }
 
 /// The file's node name, from its bytes.
@@ -864,14 +868,16 @@ fn follow(v: View<'_>, filing: &Filing, against: &Against, old: &[(i64, Line)], 
             place.parted = Some(tx);
             continue;
         }
+        let tx_of_best = tx.clone();
         if place.said.is_none() && !taken.insert(tx.into_string()) {
             continue;
         }
         used.insert(best.id.clone());
         // A file that moves to where another paper has the same charge must be one with it
         // there, or it counts twice. What he has said of the line goes first.
-        if !filing.moving.is_empty() && place.said.is_none() && best.paper.account != against.account && facts::answered(v, &best.id)?.is_none() {
-            place.keeps = Some(best.paired_with.clone());
+        // What he said of it was said of charges of the other account and does not bind here.
+        if !filing.moving.is_empty() && place.said.is_none() && best.paper.account != against.account {
+            place.keeps = Some(tx_of_best);
         } else {
             place.on = Some((best.paired_with.clone(), "follows"));
         }
@@ -925,6 +931,9 @@ fn repeats(open: &[Option<(Side, Vec<Candidate>)>], paired: &[Option<(String, pa
 
 /// Rules 2 and 3 for the lines not yet placed.
 fn others(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, against: &Against, placed: &mut [Placed], taken: &mut HashSet<String>) -> Result<(), BuildError> {
+    if !filing.moving.is_empty() {
+        return moved(work, cx, filing, against, placed);
+    }
     let reading = filing.intake.reading;
     let mut found = Found::default();
     let mut open = vec![];
@@ -946,15 +955,42 @@ fn others(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, against: &Agai
         if let Some((tx, rule)) = found {
             place.on = Some((iri(&tx), rule.name()));
         }
-        if let (None, Some(own)) = (&place.on, &place.keeps) {
-            place.on = Some((own.clone(), "follows"));
-        }
         if place.on.is_none() {
-            let tx = work.mint(cx, "t")?;
-            work.typed(&tx, class::TRANSACTION)?;
-            work.state(&tx, vocab::ACCOUNT, against.account.clone())?;
-            place.on = Some((tx, "new"));
+            place.on = Some((fresh(work, cx, &against.account)?, "new"));
         }
+    }
+    Ok(())
+}
+
+fn fresh(work: &mut Work<'_>, cx: &mut Context, account: &NamedNode) -> Result<NamedNode, BuildError> {
+    let tx = work.mint(cx, "t")?;
+    work.typed(&tx, class::TRANSACTION)?;
+    work.state(&tx, vocab::ACCOUNT, account.clone())?;
+    Ok(tx)
+}
+
+/// The lines of a file that moves to another account. Those the question counted as the same are
+/// joined to the charges it showed beside them; each other line keeps its own charge. No rule asks
+/// anything here: he has said that it is one account.
+fn moved(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, against: &Against, placed: &mut [Placed]) -> Result<(), BuildError> {
+    let charges: Vec<Option<NamedNode>> = placed.iter().map(|p| p.keeps.clone().or_else(|| p.parted.clone())).collect();
+    let joined = same::joins(work.view(), against.in_force, &against.account, filing.moving, filing.intake.reading, &charges)
+        .map_err(|e| BuildError::Graph(e.to_string()))?;
+    for (place, joined) in placed.iter_mut().zip(joined) {
+        if place.on.is_some() || place.said.is_some() {
+            continue;
+        }
+        place.on = Some(match (joined, &place.keeps) {
+            (Some(tx), _) => {
+                place.rejoined = match &place.follows {
+                    Some(old) => facts::answered(work.view(), &old.id)?.is_some(),
+                    None => false,
+                };
+                (tx, "day")
+            }
+            (None, Some(own)) => (own.clone(), "follows"),
+            (None, None) => (fresh(work, cx, &against.account)?, "new"),
+        });
     }
     Ok(())
 }
@@ -1078,7 +1114,7 @@ fn answered_held(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, against
 // ---- what two files in force may not do ----
 
 /// Said as the question he has to answer.
-fn contradiction(v: View<'_>, papers: &[Paper], document: &NamedNode) -> Result<(), BuildError> {
+pub(super) fn contradiction(v: View<'_>, papers: &[Paper], document: &NamedNode) -> Result<(), BuildError> {
     let found = check::table(v, papers, &set_of(std::slice::from_ref(document)))?;
     let has = |what: &str| found.iter().any(|c| c.what == what);
     if has("two-lines") {
@@ -1268,6 +1304,10 @@ pub(super) fn file(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, versi
         touched.push(own.clone());
         if let Some(said) = &place.said {
             touched.extend(say(work, cx, &account, node, said, own)?);
+        }
+        if place.rejoined {
+            let answer = work.answer(cx, class::PAIRING, Some(node), None)?;
+            work.state(&answer, vocab::TO, own.clone())?;
         }
     }
     touched.extend(answered_held(work, cx, filing, &against)?);

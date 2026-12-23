@@ -98,7 +98,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     let asked = |line, held: Option<&str>| Asked { line, charge: held.map(str::to_owned), date: "2025-03-04".to_owned(), amount: "12.50".to_owned(), text: printed(), may_be: vec![charge(1)] };
     let question = |code, other: Option<&str>| Question {
         id: "urn:harvest:document/01".to_owned(), code, name: "invented.pdf".to_owned(), other: other.map(str::to_owned),
-        ending: None, files: 1, accounts: None, lines: None, ask: "0123456789abcdef".to_owned(), other_id: None, batch: None, preselect: None, twin: None,
+        ending: None, files: 1, accounts: None, lines: None, ask: "0123456789abcdef".to_owned(), other_id: None, batch: None, twin: None,
     };
     let questions = [
         Question {
@@ -128,7 +128,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     };
     let mut questions = questions.to_vec();
     questions.push(Question {
-        files: 2, accounts: Some(vec![account(1, "card-list", None)]), preselect: Some("urn:harvest:account/1".to_owned()),
+        files: 2, accounts: Some(vec![account(1, "card-list", None)]),
         batch: Some(vec![listed(1), listed(2)]), ..question(Code::WhichAccount, None)
     });
     questions.push(Question { batch: Some(vec![listed(1)]), ..question(Code::NotProven, None) });
@@ -137,6 +137,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         twin: Some(Box::new(Alike {
             files: vec!["invented.pdf".to_owned()], from: account(1, "card-list", Some("4417")), to: account(2, "two-date-card", Some("8820")),
             same: 18, rows: 19, examples: vec![[charge(1), charge(2)]],
+            others: vec!["invented statement.pdf".to_owned()], moved: 2,
         })),
         ..question(Code::SameAccount, None)
     });
@@ -146,6 +147,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         Done::Refused { code: Code::WrongState },
         Done::Refused { code: Code::ReaderStuck },
         Done::Refused { code: Code::StillReading },
+        Done::Partly { click: "urn:harvest:click/2".to_owned(), code: Code::DiskFull },
         Done::Changed { code: Code::QuestionChanged, question: Box::new(question(Code::Replaces, Some("earlier.pdf"))) },
     ];
     contract("questions.json", serde_json::json!({ "questions": questions, "done": done }));

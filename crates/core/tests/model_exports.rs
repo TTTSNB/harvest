@@ -755,8 +755,8 @@ fn check_a_year_list() {
         if done { break; }
     }
     let read = start.elapsed();
-    let found = scan.twins().len();
-    println!("look-alikes: read {read:?}, longest part {longest:?}, all {:?}, {found} found", start.elapsed());
+    let twins = scan.twins();
+    println!("look-alikes: read {read:?}, longest part {longest:?}, all {:?}, {} found", start.elapsed(), twins.len());
 
     let list = year_rows(2025, 0..700, 0);
     let file = File { sha256: [255; 32], name: "year", bytes: 1, media_type: "text/csv", pages: None };
@@ -774,6 +774,38 @@ fn check_a_year_list() {
     // The budget is the Windows runner's; W0 takes a runner to be 3.6 times slower than the Mac.
     println!("by that ratio the runner's p95 would be {:.0} ms", times[18] * 3.6);
     assert!(times[18] <= 1_500.0, "over budget");
+
+    // The answer to "are these the same account?": the year list of an app, downloaded a second
+    // time and put on an account of its own.
+    let again = year_rows(2025, 0..700, 1);
+    let second = File { sha256: [254; 32], name: "again", bytes: 1, media_type: "text/csv", pages: None };
+    let intake = Intake { file: second, reading: &again, account: Account::New, pairs: &[], accepted: word(&again), click: None };
+    let built = statement_change(&w.model, &intake, &mut Context { now: NOW, mint: &mut w.mint }).expect("builds").expect("new");
+    w.commit(built);
+    let twin = twins(&w)
+        .into_iter()
+        .find(|t| t.moves.contains(&DocumentId::of(&[254; 32])) || t.there.contains(&DocumentId::of(&[254; 32])))
+        .expect("asked");
+    let start = std::time::Instant::now();
+    let mut scan = w.model.scan_of(&[twin.from.clone(), twin.to.clone()]).expect("begins");
+    let mut part = start.elapsed();
+    loop {
+        let step = std::time::Instant::now();
+        let done = w.model.scan_on(&mut scan, std::time::Duration::from_millis(20)).expect("reads");
+        part = part.max(step.elapsed());
+        if done { break; }
+    }
+    assert!(scan.twins().iter().any(|t| t.from == twin.from && t.to == twin.to));
+    let compared = start.elapsed();
+    if twin.moves == [DocumentId::of(&[254; 32])] {
+        let moving = Intake { account: Account::ByRule, accepted: None, ..intake };
+        let built = move_change(&w.model, &[moving], &twin.to, &mut Context { now: NOW, mint: &mut w.mint }).expect("moves");
+        w.commit(built);
+    }
+    let answer = start.elapsed();
+    println!("the answer: compared {compared:?}, longest part {part:?}, moved and done {answer:?}");
+    assert!(part <= std::time::Duration::from_millis(50), "a part of the answer: {part:?}");
+    assert!(answer <= std::time::Duration::from_secs(1), "the answer: {answer:?}");
 }
 
 /// Undoing his word takes a file out; giving it back is checked like any paper that comes back.
@@ -1411,17 +1443,157 @@ fn his_filing_on_a_charge_that_joins_another_moves_with_it() {
 }
 
 #[test]
-fn two_filings_that_differ_go_back_to_him() {
+fn two_filings_that_differ_ask_him_and_undo_returns_both() {
     let mut w = World::new();
     let (list, twin) = two_accounts(&mut w);
     let (stays, old) = (twelve_fifty(&w, 1).id, twelve_fifty(&w, 2).id);
     w.answer(Decision::File(stays, Filing::Whole(Use::Transfer)));
     w.answer(Decision::File(old, Filing::Whole(Use::Personal)));
-    move_them(&mut w, &twin, &[(2, &list)]);
-    let row = twelve_fifty(&w, 1);
-    assert!(!matches!(row.filing, Some(Filing::Whole(_) | Filing::Split(_))), "{:?}", row.filing);
+    assert!(!w.export().contains("\"review\""));
+    let click = move_them(&mut w, &twin, &[(2, &list)]);
+    // Not filed, and by an answer that says so: not because both filings are gone.
+    assert_eq!(twelve_fifty(&w, 1).filing, None);
+    assert!(w.export().contains("\"review\""));
     assert_eq!(charges(&w).len(), 4);
     w.settle();
+    take_back(&mut w, &click);
+    assert_eq!(
+        (twelve_fifty(&w, 1).filing, twelve_fifty(&w, 2).filing),
+        (Some(Filing::Whole(Use::Transfer)), Some(Filing::Whole(Use::Personal)))
+    );
+}
+
+#[test]
+fn a_filing_on_a_charge_that_two_moved_files_share_moves_once() {
+    let mut w = World::new();
+    let list = list_of_june();
+    let longer = card_list(&[((6, 2), 1_250), ((6, 9), 700), ((6, 12), 3_015)]);
+    filed(&mut w, 1, &statement_of_june());
+    apart(&mut w, 2, &list);
+    let other = accounts(&w, 2);
+    try_file(&mut w, 3, &longer, Account::Existing(other), true, &[]).expect("files beside it");
+    let old = twelve_fifty(&w, 2).id;
+    w.answer(Decision::File(old, Filing::Whole(Use::Personal)));
+    let twin = twins(&w).pop().expect("asked");
+    move_them(&mut w, &twin, &[(2, &list), (3, &longer)]);
+    assert_eq!(twelve_fifty(&w, 1).filing, Some(Filing::Whole(Use::Personal)));
+    assert_eq!(charges(&w).len(), 4);
+    w.settle();
+}
+
+// ---- his corrections follow too ----
+
+fn counted(w: &World, cents: i64) -> usize {
+    w.rows(2025).iter().filter(|r| r.amount.cents() == cents).count()
+}
+
+#[test]
+fn his_corrected_amount_and_date_follow_a_charge_that_joins_another() {
+    let mut w = World::new();
+    let (list, twin) = two_accounts(&mut w);
+    let old = twelve_fifty(&w, 2).id;
+    w.answer(Decision::Amount(old.clone(), money(1_300)));
+    w.answer(Decision::Date(old, date((2025, 6, 4))));
+    let click = move_them(&mut w, &twin, &[(2, &list)]);
+    let row = w.rows(2025).into_iter().find(|r| r.amount.cents() == 1_300).expect("his figure stands");
+    assert_eq!((row.date, row.account), (date((2025, 6, 4)), accounts(&w, 1)));
+    assert_eq!((counted(&w, 1_300), counted(&w, 1_250)), (1, 0));
+    w.settle();
+    take_back(&mut w, &click);
+    assert_eq!((counted(&w, 1_300), counted(&w, 1_250)), (1, 1));
+}
+
+#[test]
+fn two_corrections_that_differ_ask_him() {
+    let mut w = World::new();
+    let (list, twin) = two_accounts(&mut w);
+    let (stays, old) = (twelve_fifty(&w, 1).id, twelve_fifty(&w, 2).id);
+    w.answer(Decision::File(stays.clone(), Filing::Whole(Use::Personal)));
+    w.answer(Decision::Amount(stays, money(1_400)));
+    w.answer(Decision::Amount(old, money(1_300)));
+    move_them(&mut w, &twin, &[(2, &list)]);
+    let row = w.rows(2025).into_iter().find(|r| r.amount.cents() == 1_400).expect("the one that stays");
+    assert_eq!(row.filing, None);
+    assert!(w.export().contains("\"review\""));
+    w.settle();
+}
+
+// ---- what was asked is what "Yes" does ----
+
+/// A paper without a printed ending, filed as an account of its own.
+fn unnamed(lines: &[Ln]) -> Reading {
+    card_as(CARD, None, Some((2025, 5, 21)), (2025, 6, 20), lines)
+}
+
+#[test]
+fn yes_joins_exactly_the_rows_the_question_counted_whatever_days_are_printed() {
+    let shapes: [fn(i64, u8) -> Ln; 4] = [
+        |c, d| made(c, (2025, 6, d)),
+        |c, d| posted(c, (2025, 6, d)),
+        |c, d| on(c, (2025, 6, d)),
+        |c, d| Ln { made: Some((2025, 6, d - 1)), ..on(c, (2025, 6, d)) },
+    ];
+    for (a, one) in shapes.iter().enumerate() {
+        for (b, other) in shapes.iter().enumerate() {
+            let rows = |shape: fn(i64, u8) -> Ln| [shape(1_250, 3), shape(700, 9), shape(3_015, 12)];
+            let statement = june(&rows(*one));
+            let list = unnamed(&rows(*other));
+            let mut w = World::new();
+            filed(&mut w, 1, &statement);
+            try_file(&mut w, 2, &list, Account::New, true, &[]).expect("files apart");
+            let before = charges(&w).len();
+            let twin = twins(&w).pop().expect("asked");
+            let readings = [(1, &statement), (2, &list)];
+            let chosen: Vec<&(u8, &Reading)> = readings.iter().filter(|(n, _)| twin.moves.contains(&doc(*n))).collect();
+            let names: Vec<String> = chosen.iter().map(|(n, _)| format!("file-{n}")).collect();
+            let files: Vec<Intake> = chosen
+                .iter()
+                .zip(&names)
+                .map(|((n, r), name)| Intake { file: file(*n, name), reading: r, account: Account::ByRule, pairs: &[], accepted: None, click: None })
+                .collect();
+            let built = move_change(&w.model, &files, &twin.to, &mut Context { now: NOW, mint: &mut w.mint });
+            let built = built.unwrap_or_else(|e| panic!("shapes {a} and {b}: asked, but yes cannot be carried out: {e:?}"));
+            let click = built.click().cloned().expect("a click");
+            w.commit(built);
+            let same: u32 = twin.files.iter().map(|f| f.same).sum();
+            assert_eq!(before - charges(&w).len(), same as usize, "shapes {a} and {b}");
+            w.settle();
+            take_back(&mut w, &click);
+            assert_eq!(charges(&w).len(), before);
+        }
+    }
+}
+
+/// He said "its own" of the list's 5.00 while it stood on the wrong account.
+fn say_its_own(w: &mut World, n: u8) {
+    let account = accounts(w, n);
+    let row = w.rows(2025).into_iter().find(|r| r.amount.cents() == 500 && r.account == account).expect("there");
+    let line = w.model.lines(&row.id).expect("lines")[0].0.clone();
+    w.answer(Decision::Pair(line, Pair::Own));
+}
+
+#[test]
+fn two_equal_charges_of_one_day_stay_two_also_after_its_own() {
+    for on_statement in [1, 2] {
+        let mut lines = vec![on(500, (2025, 6, 3)), on(700, (2025, 6, 9)), on(3_015, (2025, 6, 12)), on(900, (2025, 6, 14))];
+        if on_statement == 2 {
+            lines.push(on(500, (2025, 6, 3)));
+        }
+        let statement = june(&lines);
+        let list = card_list(&[((6, 3), 500), ((6, 3), 500), ((6, 9), 700), ((6, 12), 3_015), ((6, 14), 900)]);
+        let mut w = World::new();
+        filed(&mut w, 1, &statement);
+        apart(&mut w, 2, &list);
+        say_its_own(&mut w, 2);
+        let twin = twins(&w).pop().expect("asked");
+        let click = move_them(&mut w, &twin, &[(2, &list)]);
+        assert_eq!(charges(&w).iter().filter(|c| c.1 == 500).count(), 2, "{on_statement} on the statement");
+        assert_eq!(charges(&w).len(), 5);
+        w.settle();
+        take_back(&mut w, &click);
+        assert_eq!(charges(&w).len(), lines.len() + 5);
+        w.settle();
+    }
 }
 
 // ---- E20 ----

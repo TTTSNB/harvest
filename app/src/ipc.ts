@@ -107,8 +107,6 @@ export type Question = {
   lines: Asked[] | null;
   /** The exports it is about. */
   batch?: ListFile[];
-  /** The only account of this kind there has been. */
-  preselect?: string;
   /** Two accounts that look like one. */
   twin?: Alike;
   /** The question as shown, which goes back with the answer. */
@@ -118,7 +116,7 @@ type End = { date: string; text: string; amount: string };
 /** The figures and both ends of a list that prints no total. No amount has a sign. */
 export type Complete = { rows: number; out: string; into: string; first: End; last: End };
 export type ListFile = { id: string; name: string; ask: string; complete?: Complete };
-export type Alike = { files: string[]; from: AccountChoice; to: AccountChoice; same: number; rows: number; examples: [Charge, Charge][] };
+export type Alike = { files: string[]; from: AccountChoice; to: AccountChoice; same: number; rows: number; examples: [Charge, Charge][]; others: string[]; moved: number };
 export type FileReply = { id: string; ask: string; count: boolean | null };
 /** `kind`: a layout's id, to be worded. `from`, `to`: the days of its papers. */
 export type AccountChoice = { id: string; ending: string | null; kind?: string; name?: string; from?: string; to?: string };
@@ -131,7 +129,9 @@ export type Reply =
   | { files: { account: string | null; files: FileReply[] } }
   | { same: boolean };
 /** With `question`: nothing was written, and this is what is asked now. */
-export type Done = { click: string | null } | { code: Code; question?: Question };
+export type Done = { click: string | null } | { code: Code; question?: Question }
+  /** Some of it was done, as one click, and then `code` stood in the way. */
+  | { click: string; code: Code };
 export type Settings = {
   inbox: string;
   watched: string | null;

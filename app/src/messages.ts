@@ -69,14 +69,14 @@ export const CODES: Record<Code, string> = {
   export: 'Stored safely. HARVEST does not know this kind of table yet. You can report it, so that it can be added.',
   resaved: 'This file seems to have been opened and saved in a spreadsheet program, which changes numbers and dates. Please download it again and add it without opening it.',
   cut_short: 'This file stops in the middle of a row. Please download it again.',
-  bad_row: 'Row {at} of this file cannot be read safely. Nothing from it was counted. The file is kept. Please download it again. If a fresh download gives the same message, you can report it.',
+  bad_row: 'Row {at} of this file cannot be read safely. Nothing from this file was counted. The file is kept. Please download it again. If a fresh download gives the same message, you can report it.',
   unknown_word: 'Row {at} uses a word HARVEST does not know, so it cannot tell whether the money moved. The file is kept. Please download it again. If a fresh download gives the same message, you can report it.',
   table_sum: 'The amounts in this file do not add up at row {at}. The file is kept. Please download it again. If a fresh download gives the same message, you can report it.',
   no_rows: 'This file has no payments in it.',
-  table_too_large: 'This table is too large to read.',
+  table_too_large: 'This file is too large for HARVEST to read, so nothing from it is counted. Download a shorter time, for example one year, and add that file.',
   not_proven: 'This file prints no total, so HARVEST cannot check it.',
   same_account: 'Are these the same account?',
-  not_joined: 'HARVEST cannot put these two together by itself. Nothing was changed. If one file should not count, open it under Documents and choose Stop counting.',
+  not_joined: 'HARVEST could not join them by itself. Nothing was changed, and some payments may be counted twice. To count them once, open {file} under Documents and choose Stop counting.',
   not_readable: 'Stored safely. HARVEST does not know this kind of file.',
   does_not_add_up: 'Not counted. What was read does not match the totals printed on it. Download a fresh copy and add it.',
   rule: 'Not counted. HARVEST made a mistake with this file. Please tell the person who looks after HARVEST.',
@@ -105,7 +105,7 @@ export function say(text: string, system: System): string {
   return system === 'macos' ? text.replaceAll('Windows', 'macOS').replaceAll('this PC', 'this Mac').replaceAll('Recycle Bin', 'Trash') : text;
 }
 
-export type Values = { at?: number | null; sheet?: string; n?: number; ending?: string | null; other?: string | null; name?: string; when?: string; days?: number };
+export type Values = { at?: number | null; file?: string; sheet?: string; n?: number; ending?: string | null; other?: string | null; name?: string; when?: string; days?: number };
 
 export function codeText(code: Code, system: System, values: Values = {}): string {
   let text = CODES[code];
@@ -120,7 +120,7 @@ export function codeText(code: Code, system: System, values: Values = {}): strin
   }
   if (!values.ending && code === 'which_account') text = 'HARVEST cannot tell which account this statement is for. Is it one of these?';
   return say(text, system)
-    .replace('{at}', String(values.at ?? '')).replace('{sheet}', values.sheet ?? '').replace('{n}', String(values.n ?? ''))
+    .replace('{at}', String(values.at ?? '')).replace('{sheet}', values.sheet ?? '').replace('{file}', values.file ?? 'the file that should not count').replace('{n}', String(values.n ?? ''))
     .replace('{ending}', values.ending ?? '').replace('{name}', values.name ?? 'This file').replace('{other}', values.other ?? 'another file')
     .replace('{when}', values.when ?? '').replace('{days}', String(values.days ?? ''));
 }
@@ -130,6 +130,8 @@ export const longDate = (d: Day) => `${MONTHS[d.month - 1]} ${d.day}, ${d.year}`
 
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 const SEASON_NAMES: Record<Season, string> = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
+
+const listed = (names: string[]) => (names.length <= 2 ? names.join(' and ') : `${names[0]} and ${names.length - 1} more files`);
 
 export const TEXT = {
   product: 'HARVEST',
@@ -291,19 +293,26 @@ export const TEXT = {
     whichFiles: (n: number) => `Which account are these ${n} files from?`,
     newAccount: 'A new one. It is a different account.',
     complete: (rows: number, out: string, into: string, first: string, last: string) =>
-      `It has ${rows} rows: paid ${out}, received ${into}. Look at the same list on the website. Does it run from ${first}, to ${last}?`,
-    countIt: 'Yes, count it',
-    leaveIt: 'No, leave it out',
+      `This file lists ${rows === 1 ? '1 payment' : `${rows} payments`}: paid ${out}, received ${into}. Its first is ${first} and its last is ${last}. Look at the same list on the website: are these the first and the last, with none missing?`,
+    countIt: 'Yes, it is complete: count it',
+    leaveIt: 'No, something is missing: do not count it',
     askLater: 'Ask me later',
-    twin: (same: number, rows: number, files: string[], from: string, to: string) => {
-      const what = files.length === 1 ? files[0] : `${files.length} files`;
+    twin: (same: number, rows: number, files: string[], from: string, to: string, others: string[], moved: number) => {
+      // Two accounts that read alike are named by their files.
+      const alike = from === to;
+      const what = files.length === 1 ? files[0] : alike ? listed(files) : `${files.length} files`;
       const is = files.length === 1 ? 'is' : 'are';
+      const found = `${same} of ${rows} rows in ${what}`;
+      const all = moved > files.length ? ` All ${moved} files of that account will be counted with ${alike ? listed(others) : to}.` : '';
+      if (alike) return `${found} ${is} also in ${listed(others)}, with the same day and amount. Do both come from the same account?${all}`;
       const last = files.length === 1 ? `Is this file from ${to}?` : 'Are these the same account?';
-      return `${same} of ${rows} rows in ${what}, which ${is} on your account ${from}, are also on ${to}, with the same day and amount. ${last}`;
+      return `${found}, which ${is} on your account ${from}, are also on ${to}, with the same day and amount. ${last}${all}`;
     },
-    twinSides: (from: string, to: string) => [`On ${from}`, `On ${to}`],
-    twinYes: 'Yes. Count each payment once.',
-    twinNo: 'No. They are two accounts.',
+    twinSides: (from: string, to: string, files: string[], others: string[]) =>
+      from === to ? [`In ${listed(files)}`, `In ${listed(others)}`] : [`On ${from}`, `On ${to}`],
+    twinYes: 'Yes, it is one account. I downloaded it two ways.',
+    twinNo: (from: string, to: string, files: number, others: string[]) =>
+      `No. ${files === 1 ? 'This file is' : 'These files are'} not from ${from === to ? `the account of ${listed(others)}` : to}.`,
     countFile: (name: string) => `Count ${name}`,
     countNew: (name: string) => `Count ${name} (the new one)`,
     countEarlier: (name: string) => `Count ${name} (the earlier one)`,
@@ -316,7 +325,7 @@ export const TEXT = {
       document_missing: 'Copy missing', which_account: 'Needs an answer', may_repeat: 'Needs an answer',
       report_disagrees: 'Needs an answer', replaces: 'Needs an answer', overlaps: 'Needs an answer', out: 'Left out',
       resaved: 'Not counted', cut_short: 'Not counted', bad_row: 'Not counted', unknown_word: 'Not counted', table_sum: 'Not counted',
-      no_rows: 'Stored', table_too_large: 'Stored', not_proven: 'Needs an answer',
+      no_rows: 'Stored', table_too_large: 'Not counted', not_proven: 'Needs an answer',
     } as Record<string, string>,
     todo: {
       export: 'Nothing. The file is kept.',
@@ -326,7 +335,7 @@ export const TEXT = {
       unknown_word: 'Download it again and add the new copy.',
       table_sum: 'Download it again and add the new copy.',
       no_rows: 'Nothing. It is kept.',
-      table_too_large: 'Nothing. It is kept.',
+      table_too_large: 'Download a shorter time and add that file.',
       filed: 'Nothing. If this file should not be in your records, choose Stop counting. HARVEST keeps the stored copy.',
       to_read: 'Nothing. HARVEST reads it by itself.',
       not_readable: 'Nothing. If it should have been a statement, download it again from your bank and add that.',
