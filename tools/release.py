@@ -157,7 +157,7 @@ class Release:
 
     def write_file(self, path, data):
         if self.dry:
-            print(f"would write {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}")
+            print(f"would write {path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path}")
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
