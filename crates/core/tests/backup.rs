@@ -7,7 +7,7 @@ use harvest_core::graph::{Change, Records};
 use harvest_core::journal::{DataKey, SlotRow};
 use harvest_core::model::{check, ids::DocumentId, lit, Account, CategoryKind, Context, Decision, Filing, Intake, Model, Use, Answer, File};
 use harvest_core::slot::StoreId;
-use harvest_core::vault::{Opened, Passed, Restored, SecretStore, Start, StoreError, Vault, VaultError};
+use harvest_core::vault::{History, Opened, Passed, Restored, SecretStore, Shown, Side, Start, StoreError, Vault, VaultError};
 use oxigraph::model::{GraphName, NamedNode, Quad};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -832,29 +832,286 @@ fn review_p1_records_here_that_are_behind_the_backup_give_way() {
     assert!(std::fs::read(dir.path().join("records.harvest set aside 1")).unwrap() == old);
 }
 
-#[test]
-fn records_that_have_gone_different_ways_are_left_for_him_to_choose() {
+/// The two histories of one store: the words, the backup, and a folder that has gone its own way
+/// from an older state. Here the records are longer and later than in the backup.
+struct Apart { dir: tempfile::TempDir, vault: Vault, words: String, target: tempfile::TempDir, here: History, backup: History }
+
+const LATER: i64 = 1_900_000_000;
+
+/// One change, written an hour after the other records.
+fn later(mut model: Model, label: &str, seed: u128, at: i64) -> Model {
+    let mut mint = Counted(seed);
+    let (_, built) = harvest_core::model::category_change(&model, label, CategoryKind::Expense, &mut Context { now: lit::Time(at), mint: &mut mint }).expect("builds");
+    model.commit(built).expect("commits");
+    model
+}
+fn history(records: &Records, last: i64) -> History {
+    let rows = records.len();
+    History { rows, head: records.head_at(rows).expect("a head"), last: Some(last) }
+}
+fn parted() -> Apart {
     let (home, target, old) = behind_the_backup();
-    let Home { dir, vault, model, words, docs, id, .. } = home;
+    let backup = history(home.model.borrow().records(), NOW.0);
+    let Home { dir, vault, model, words, docs, .. } = home;
     drop((model, docs));
     put_back(dir.path(), &old);
-    // Work goes on from the old state: another history.
+    let opened = vault.recover(&words, &Memory::default()).expect("opens");
+    let model = Model::open(opened.records).expect("a model");
+    let model = later(later(later(model, "one way", 1 << 40, LATER), "two ways", 1 << 41, LATER), "three", 1 << 42, LATER);
+    let here = history(model.records(), NOW.0);
+    drop(model);
+    assert!(here.rows > backup.rows);
+    Apart { dir, vault, words, target, here, backup }
+}
+fn without_logs(t: BTreeMap<String, (Vec<u8>, SystemTime)>) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
+    t.into_iter().filter(|(n, _)| !n.ends_with("-shm") && !n.ends_with("-wal")).collect()
+}
+impl Apart {
+    fn answer(&self, side: Side, shown: &Shown, from: &[Found], store: &Memory) -> Result<Restored, VaultError> {
+        self.vault.restore_parted(side, shown, from, &self.words, store, &|_, _| true)
+    }
+    fn shown(&self) -> Shown { Shown { here: Some(self.here), backup: self.backup } }
+}
+
+#[test]
+fn records_that_have_gone_different_ways_are_left_for_him_to_choose() {
+    let apart = parted();
+    let before = without_logs(tree(apart.dir.path()));
     let store = Memory::default();
-    let opened = vault.recover(&words, &store).expect("opens");
-    let other = Home { dir, vault, store, words, id, model: RefCell::new(Model::open(opened.records).unwrap()), docs: opened.docs, mint: RefCell::new(Counted(1 << 40)) };
-    other.category("another way");
-    let here_rows = other.model.borrow().records().len();
-    let Home { dir, vault, model, words, docs, .. } = other;
-    drop((model, docs));
-    let before = tree(dir.path());
-    let store = Memory::default();
-    let done = vault.restore(&find(target.path()), &words, &store, &|_, _| true);
+    let done = apart.vault.restore(&find(apart.target.path()), &apart.words, &store, &|_, _| true);
     let Some(VaultError::Parted { here, backup }) = done.err() else { panic!("expected Parted") };
-    assert_eq!((here.rows, backup.rows), (here_rows, 3));
-    assert_eq!((here.last, backup.last), (Some(NOW.0), Some(NOW.0)));
+    assert_eq!(here, apart.here);
+    assert_eq!(backup, apart.backup);
     assert!(store.0.borrow().is_empty());
-    let without_shm = |t: BTreeMap<String, (Vec<u8>, SystemTime)>| t.into_iter().filter(|(n, _)| !n.ends_with("-shm") && !n.ends_with("-wal")).collect::<BTreeMap<_, _>>();
-    assert!(without_shm(tree(dir.path())) == without_shm(before));
+    assert!(without_logs(tree(apart.dir.path())) == before);
+}
+
+#[test]
+fn r8_keeping_what_is_here_saves_the_key_and_mends_the_sheet() {
+    let apart = parted();
+    let db = Connection::open(apart.dir.path().join(DB)).expect("opens");
+    db.execute("UPDATE keyslot SET proof=zeroblob(16)", []).expect("damaged");
+    drop(db);
+    let backup = tree(apart.target.path());
+    let store = Memory::default();
+    let done = apart.answer(Side::Here, &apart.shown(), &find(apart.target.path()), &store).expect("keeps");
+    assert!(done.kept_live && done.used.is_none() && done.opened.sheet_ok && done.opened.key_saved);
+    assert_eq!(history(&done.opened.records, NOW.0), apart.here);
+    assert_eq!(store.0.borrow().len(), 1);
+    assert!(tree(apart.target.path()) == backup);
+    drop(done);
+    // It opens with the saved key, and the sheet is whole again.
+    let Ok(Start::Open(open)) = apart.vault.start(&store) else { panic!("opens") };
+    assert!(open.sheet_ok);
+}
+
+#[test]
+fn using_the_backup_sets_the_records_here_aside_and_deletes_nothing() {
+    let apart = parted();
+    let live = std::fs::read(apart.dir.path().join(DB)).unwrap();
+    let backup = tree(apart.target.path());
+    let found = find(apart.target.path());
+    let done = apart.answer(Side::Backup, &apart.shown(), &found, &Memory::default()).expect("restores");
+    assert!(!done.kept_live);
+    assert_eq!(done.used.as_ref(), Some(&found[0]));
+    assert_eq!(history(&done.opened.records, NOW.0), apart.backup);
+    assert!(std::fs::read(apart.dir.path().join("records.harvest set aside 1")).unwrap() == live);
+    assert!(tree(apart.target.path()) == backup);
+}
+
+#[test]
+fn r7_figures_that_are_no_longer_true_are_asked_about_again() {
+    let apart = parted();
+    let before = without_logs(tree(apart.dir.path()));
+    let found = find(apart.target.path());
+    let now = VaultError::Parted { here: apart.here, backup: apart.backup };
+    let other = |mut h: History| { h.head[0] ^= 1; h };
+    let longer = |mut h: History| { h.rows += 1; h };
+    for shown in [
+        Shown { here: Some(other(apart.here)), backup: apart.backup },
+        Shown { here: Some(longer(apart.here)), backup: apart.backup },
+        Shown { here: Some(apart.here), backup: other(apart.backup) },
+        Shown { here: Some(apart.here), backup: longer(apart.backup) },
+        Shown { here: None, backup: apart.backup },
+    ] {
+        let store = Memory::default();
+        assert_eq!(apart.answer(Side::Backup, &shown, &found, &store).err(), Some(now.clone()));
+        assert!(store.0.borrow().is_empty());
+        assert!(without_logs(tree(apart.dir.path())) == before);
+    }
+}
+
+#[cfg(unix)]
+fn lock(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// The file he was shown cannot be read when he answers: no older state is put back instead.
+#[cfg(unix)]
+#[test]
+fn r7_the_shown_file_that_cannot_be_read_is_not_stood_in_for() {
+    let home = Home::new();
+    home.image(1);
+    let target = place();
+    home.good(target.path(), T0 - DAY);
+    let old = std::fs::read(home.records()).unwrap();
+    home.image(2);
+    home.good(target.path(), T0);
+    let Home { dir, vault, model, words, docs, .. } = home;
+    drop((model, docs));
+    put_back(dir.path(), &old);
+    let opened = vault.recover(&words, &Memory::default()).expect("opens");
+    drop(later(Model::open(opened.records).expect("a model"), "one way", 1 << 40, LATER));
+    let found = find(target.path());
+    let Some(VaultError::Parted { here, backup }) = vault.restore(&found, &words, &Memory::default(), &|_, _| true).err() else { panic!("expected Parted") };
+    lock(found[0].path(), 0o000);
+    let before = without_logs(tree_of_records(dir.path()));
+    let done = vault.restore_parted(Side::Backup, &Shown { here: Some(here), backup }, &found, &words, &Memory::default(), &|_, _| true);
+    assert_eq!(done.err(), Some(VaultError::FileUnread { file: found[0].clone() }));
+    assert!(without_logs(tree_of_records(dir.path())) == before);
+    lock(found[0].path(), 0o600);
+}
+/// The files of the records folder itself.
+fn tree_of_records(dir: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
+    tree(dir).into_iter().filter(|(n, _)| n.starts_with(DB)).collect()
+}
+
+/// R10: `user_version` alone is damage.
+#[test]
+fn r10_one_flipped_version_bit_in_the_live_file_is_damage() {
+    let (home, target, _old) = behind_the_backup();
+    let full = home.export();
+    let Home { dir, vault, model, words, docs, .. } = home;
+    drop((model, docs));
+    let mut bytes = std::fs::read(dir.path().join(DB)).unwrap();
+    bytes[63] ^= 0x02;
+    put_back(dir.path(), &bytes);
+    let store = Memory::default();
+    assert_eq!(vault.start(&store).err(), Some(VaultError::Damaged));
+    assert_eq!(vault.recover(&words, &store).err(), Some(VaultError::Damaged));
+    let done = vault.restore(&find(target.path()), &words, &store, &|_, _| true).expect("restores");
+    assert!(!done.kept_live && export_of(&done.opened) == full);
+    assert!(std::fs::read(dir.path().join("records.harvest set aside 1")).unwrap() == bytes);
+}
+
+#[test]
+fn r10_a_newer_key_row_alone_is_damage_and_both_together_are_newer() {
+    let (home, target, _old) = behind_the_backup();
+    let Home { dir, vault, model, words, docs, .. } = home;
+    drop((model, docs));
+    let sql = |text: &str| {
+        let db = Connection::open(dir.path().join(DB)).expect("opens");
+        db.execute_batch(text).expect("changed");
+    };
+    sql("UPDATE keyslot SET body = CAST(x'09' || substr(body, 2) AS BLOB)");
+    let store = Memory::default();
+    assert_eq!(vault.start(&store).err(), Some(VaultError::NoKeyPossible));
+    assert_eq!(vault.recover(&words, &store).err(), Some(VaultError::NoKeyPossible));
+    sql("PRAGMA user_version = 3");
+    assert_eq!(vault.start(&store).err(), Some(VaultError::Newer(3)));
+    let found = find(target.path());
+    assert_eq!(vault.restore(&found, &words, &store, &|_, _| true).err(), Some(VaultError::Newer(3)));
+}
+
+/// R9: records here that stay unreadable are set aside only when he says so.
+#[cfg(unix)]
+#[test]
+fn r9_unreadable_records_here_are_set_aside_only_on_his_word() {
+    let (home, target, _old) = behind_the_backup();
+    let held = history(home.model.borrow().records(), NOW.0);
+    let full = home.export();
+    let Home { dir, vault, model, words, docs, .. } = home;
+    drop((model, docs));
+    let live = std::fs::read(dir.path().join(DB)).unwrap();
+    lock(&dir.path().join(DB), 0o000);
+    let found = find(target.path());
+    let store = Memory::default();
+    let done = vault.restore(&found, &words, &store, &|_, _| true);
+    assert_eq!(done.err(), Some(VaultError::LiveUnread { backup: held }));
+    assert!(store.0.borrow().is_empty());
+    let shown = Shown { here: None, backup: held };
+    let kept = vault.restore_parted(Side::Here, &shown, &found, &words, &store, &|_, _| true);
+    assert_eq!(kept.err(), Some(VaultError::Unread));
+    let done = vault.restore_parted(Side::Backup, &shown, &found, &words, &store, &|_, _| true).expect("restores");
+    assert!(export_of(&done.opened) == full);
+    let aside = dir.path().join("records.harvest set aside 1");
+    lock(&aside, 0o600);
+    assert!(std::fs::read(aside).unwrap() == live);
+}
+
+/// R9: a document that stays unreadable here while the backup has a good one.
+#[cfg(unix)]
+#[test]
+fn r9_an_unreadable_document_is_set_aside_and_fetched() {
+    for by_check in [false, true] {
+        let home = Home::new();
+        let sha = home.image(1);
+        let target = place();
+        home.good(target.path(), T0);
+        let folder = home.dir.path().join("documents");
+        let file = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
+        let bytes = std::fs::read(&file).unwrap();
+        lock(&file, 0o000);
+        // Never silent, though the sizes are the same.
+        let good = home.good(target.path(), T0 + 60);
+        assert_eq!((good.unread, good.missing), (1, 0));
+        if by_check {
+            let checked = home.backup(target.path()).check(&home.records(), &home.docs, &home, &|| true).expect("checks");
+            assert_eq!((checked.mended, checked.missing, checked.unread), (1, 0, 0));
+        } else {
+            assert_eq!(home.backup(target.path()).fetch(&home.docs, &sha), Ok(true));
+        }
+        assert!(home.docs.get(&sha).is_ok());
+        let others: Vec<PathBuf> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).filter(|p| *p != file).collect();
+        assert_eq!(others.len(), 1, "the file that could not be read is kept");
+        lock(&others[0], 0o600);
+        assert!(std::fs::read(&others[0]).unwrap() == bytes);
+        assert_eq!(home.good(target.path(), T0 + 120).unread, 0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn r9_an_unreadable_document_the_backup_lacks_is_left_where_it_is() {
+    let home = Home::new();
+    let target = place();
+    home.good(target.path(), T0);
+    let sha = home.image(1);
+    let folder = home.dir.path().join("documents");
+    let file = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
+    lock(&file, 0o000);
+    assert_eq!(home.backup(target.path()).fetch(&home.docs, &sha), Err(BackupError::Unread));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    assert!(file.exists());
+    assert_eq!(home.good(target.path(), T0 + 60).unread, 1);
+}
+
+/// R11: another computer may be writing to the same backup folder now.
+#[test]
+fn r11_unfinished_files_of_others_are_removed_only_after_a_day() {
+    let home = Home::new();
+    home.image(1);
+    let target = place();
+    home.good(target.path(), T0);
+    let folder = target.path().join(format!("HARVEST backup {}", home.id.sheet()));
+    let part = folder.join("documents").join("ab");
+    std::fs::create_dir_all(&part).unwrap();
+    let mark = "0123456789abcdef00000000";
+    let age = |path: &Path, hours: u64| {
+        std::fs::write(path, b"half a file").unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(SystemTime::now() - std::time::Duration::from_secs(hours * 3_600)).unwrap();
+    };
+    let records = |hours: u32| folder.join(format!("records 2026-01-15 1200{hours} 00000001 00000000.{mark}.new"));
+    let document = |first: &str| part.join(format!("ab{}.{mark}.new", first.repeat(62)));
+    let (old, young) = ([records(25), document("1")], [records(23), document("2")]);
+    for path in &old { age(path, 25); }
+    for path in &young { age(path, 23); }
+    home.good(target.path(), T0 + 60);
+    assert!(old.iter().all(|p| !p.exists()));
+    assert!(young.iter().all(|p| p.exists()));
+    assert_eq!(tree(target.path()).keys().filter(|n| n.ends_with(".new")).count(), 2);
 }
 
 /// Review P3: the same file put by four threads at once.

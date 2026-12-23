@@ -105,6 +105,8 @@ pub(crate) struct Files {
     pub copy: fn(&Path, &Path) -> Result<(), Cut>,
     /// Whether two files hold the same bytes, a piece at a time.
     pub same: fn(&Path, &Path) -> io::Result<bool>,
+    /// Reads a whole file, a piece at a time, and keeps nothing.
+    pub through: fn(&Path) -> io::Result<()>,
 }
 pub(crate) const FILES: Files = Files {
     list: |dir| fs::read_dir(dir)?.map(|entry| entry.map(|e| e.file_name())).collect(),
@@ -142,6 +144,12 @@ pub(crate) const FILES: Files = Files {
                 n => to.write_all(&piece[..n]).map_err(Cut::To)?,
             }
         }
+    },
+    through: |path| {
+        let mut file = File::open(path)?;
+        let mut piece = vec![0; PIECE];
+        while filled(&mut file, &mut piece)? > 0 {}
+        Ok(())
     },
     same: |a, b| {
         let (mut a, mut b) = (File::open(a)?, File::open(b)?);
@@ -532,6 +540,7 @@ mod tests {
         wait: |_| {},
         copy: |a, b| if alive() { (FILES.copy)(a, b) } else { Err(Cut::To(io::Error::other("stopped"))) },
         same: |a, b| step(|| (FILES.same)(a, b)),
+        through: |p| step(|| (FILES.through)(p)),
     };
 
     #[test]

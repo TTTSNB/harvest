@@ -189,7 +189,7 @@ Sealed files never change, so only new ones are copied; one large archive would 
 3. Prove that copy: it opens with the data key, its chain is whole, its head equals the live head at that length (`head_at`, asked from the worker), the slot-2 proof holds on it. An equal head proves equal rows, so the same graph; no second graph is built.
 4. Only now ask the worker for the list of documents. It may hold a few more than the copy, never fewer. For each one not at the destination: open it (this proves it), write `<name>.new`, flush, rename, read back, compare. Check that all are there with the right size.
 5. **Rolling check:** open 20 documents of the backup, going on by name from where the last backup stopped. A bad one is copied again.
-6. Copy that file, a piece at a time and compared, to the destination in the same way, last. (Old `.new` files there are removed before step 4.)
+6. Copy that file, a piece at a time and compared, to the destination in the same way, last. Then old `.new` files there are removed: only those more than 24 hours older than the records file just written, because another computer may be writing to the folder now. The time is the folder's own; core has no clock.
 7. Save time, length, head and place in the settings. Keep the newest 10 records files and the newest of each of the last 12 months; delete others of exactly this name form, never the newest one. Documents in the backup are never deleted.
 
 - **A lost document blocks nothing.** If one is missing or damaged both here and in the backup, the rest goes on, the records file is written, and the backup is good for everything it holds. `Good::missing` counts such documents; they show on their own rows and as `documents_missing`, not as a failed backup.
@@ -200,17 +200,21 @@ Sealed files never change, so only new ones are copied; one large archive would 
 - **Nothing in the backup folder is ever opened with SQLite.** SQLite writes beside a file it opens, and fails on a protected disk. Every records file is first copied to `restore.<writer>.new` in the records folder and opened there. `find` reads names only.
 - **Slot repair.** `good_slot` copies records files here, newest first, and returns the first slot-2 row of the same store whose proof stands under the data key. It is a function inside `backup.rs`. The worker writes it through the journal's own connection, so no second writer exists. His paper works again and he does nothing. A new sheet, for when no backup has the row, stays reserved.
 
+**A document that cannot be read here.** `make` reads through every local document it does not open, so that one that cannot be read is counted in `unread` each time, never passed in silence. `fetch` and `check`, when the backup has a proved copy, rename the unreadable file to `<name>.<writer>.aside` (never replace or delete it) and put the good copy in its place; if that fails it gets its name back and stays `unread`.
+
 **Restore.** Offered on the set-up screen ("I have a backup") and on `damaged`, `no_key_possible` and `records_gone`.
-1. He picks the folder and types the eight words. Copy the newest records file to `restore.<writer>.new`; the words open its slot 2 and give the data key. If that file cannot be read, take the next older one.
+1. He picks the folder and types the eight words. Copy the newest records file to `restore.<writer>.new`; the words open its slot 2 and give the data key. **A file of the backup that cannot be read is never passed over in silence,** here or in step 3: the answer is `FileUnread { file }`, and he may go on by leaving that file out of the list.
 2. **The records here first.** If `records.harvest` is here, this key fits its store proof, and it opens with a whole chain, compare its chain with that of the file of step 3, by `head_at`. Nothing is written while looking.
    - The head here is a row of the file's chain and the file has more rows: the file is the same history further on. Go on with steps 4 to 6, which set the records here aside.
    - The file's head is in the chain here (equal included), or no file of the backup loads: only keys were lost. Mend slot 2, save slot 1, fetch missing documents, open the records here.
-   - Neither: the two have gone different ways. Change nothing and answer `Parted { here, backup }`, each with its number of rows and the latest time written in it, so that the screen can ask him.
-3. Check the chain of `restore.<writer>.new`, load the graph (one at a time in memory) and run `check::all`. If anything fails, take the next older file. If every file fails only in `check::all`, take the newest and show `records_fault`. `Restored` says which file was used and names every newer one that was passed over, and why: unread, damaged, newer, faulty.
+   - Neither: the two have gone different ways. Change nothing and answer `Parted { here, backup }`, each with its number of rows, the head at that length and the latest time written in it, so that the screen can ask him.
+   - `records.harvest` is here and cannot be read after the retries: change nothing and answer `LiveUnread { backup }`.
+   - **His answer** is `restore_parted(side, shown, …)`, with the figures he was shown. `Here` keeps the records here: key saved, key row mended, missing documents fetched, opened with his words (`Unread` if they cannot be read). `Backup` sets them aside, unread if need be, and restores; if the rows or the head of either side are no longer those shown, nothing changes and the answer is `Parted` or `LiveUnread` with the new figures. A rename that fails is `Io`.
+3. Check the chain of `restore.<writer>.new`, load the graph (one at a time in memory) and run `check::all`. If anything fails, take the next older file. If every file fails only in `check::all`, take the newest and show `records_fault`. `Restored` says which file was used and names every newer one that was passed over, and why: damaged, newer, faulty.
 
-**A newer version** is believed only when two things say it: in one file both `user_version` and the first byte of the key row, or two files (the one looked at and the next older). One alone may be a flipped bit, so that file is passed over and named. If no file is left to restore from, the answer is `Newer`. The model's version is sealed with the records and is believed by itself. A later format therefore raises both `user_version` and the first byte of the key row.
+**A newer version** is believed only when two things say it: in one file both `user_version` and the first byte of the key row, or two files (the one looked at and the next older). One alone may be a flipped bit, so that file is passed over and named. If no file is left to restore from, the answer is `Newer`. This holds for the live file too: `user_version` or the key row alone is damage, so `start` leads to the way back and `restore` sets the file aside. The model's version is sealed with the records and is believed by itself. A later format therefore raises both `user_version` and the first byte of the key row.
 
-**A file that cannot be read** (busy after the retries, or a read error) is not damaged and its document is not missing: `BackupError::Unread` and `VaultError::Unread` say "could not be read now", and `Good`, `Checked` and `Restored` count such documents as `unread`. A backup with `unread` above 0 is not complete: try again. An unread records file is passed over and named.
+**A file that cannot be read** (busy after the retries, or a read error) is not damaged and its document is not missing: `BackupError::Unread` and `VaultError::Unread` say "could not be read now", and `Good`, `Checked` and `Restored` count such documents as `unread`. A backup with `unread` above 0 is not complete: try again. An unread records file of the backup stops a restore and is named.
 4. Copy each listed document into `documents`, proved. Good ones already there are skipped, so an interrupted restore continues. He sees "12 of 400".
 5. Save slot 1 and read it back. Set aside, each if it exists and in this order, `records.harvest`, `-wal` and `-shm`, as `records.harvest set aside <n>`, `... <n>-wal`, `... <n>-shm`. The main file goes first, because it would open without its log as an older state without a warning. A log found alone gets the number of the last file set aside. Nothing is deleted.
 6. Refuse to go on while any of the three names exists. Then give the copy its name, by link or rename as in `Vault::finish`.
@@ -235,8 +239,14 @@ impl Backup {
 pub struct Found { pub sheet: String, pub made: i64, /* path */ }              // sheet number from the folder's name
 // vault.rs
 pub struct Opened { /* as before */ pub docs: Arc<Docs> }                        // VaultError gains RecordsGone
-pub struct Restored { pub opened: Opened, pub missing: u32, pub kept_live: bool, pub fault: bool }
-impl Vault { pub fn restore(&self, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError>; }
+pub struct Restored { pub opened: Opened, pub missing: u32, pub kept_live: bool, pub fault: bool, pub unread: u32, pub used: Option<Found>, pub passed_over: Vec<(Found, Passed)> }
+pub struct History { pub rows: i64, pub head: [u8; 32], pub last: Option<i64> }
+pub struct Shown { pub here: Option<History>, pub backup: History }   // here: None when the records here could not be read
+pub enum Side { Backup, Here }                                        // VaultError gains Parted { here, backup }, LiveUnread { backup }, FileUnread { file }
+impl Vault {
+    pub fn restore(&self, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError>;
+    pub fn restore_parted(&self, side: Side, shown: &Shown, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError>;
+}
 // journal.rs, and passed through by Records and Model. The heads of all rows stay in memory: 32 bytes each
 pub fn head_at(&self, length: i64) -> Option<[u8; 32]>;    pub fn mend_slot(&mut self, row: &SlotRow) -> Result<(), Error>;
 ```
