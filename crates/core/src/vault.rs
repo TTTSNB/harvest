@@ -1332,23 +1332,21 @@ mod tests {
         assert_eq!(done.used.as_ref(), Some(&found[1]));
     }
 
-    #[cfg(unix)]
     #[test]
     fn r9_records_that_cannot_be_set_aside_leave_everything_as_it_was() {
-        use std::os::unix::fs::PermissionsExt;
         let (target, words, _) = backed_up();
         let found = Backup::find(target.path()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut vault = Vault::acquire(dir.path()).unwrap();
         vault.steps.wait = |_| {};
         vault.restore(&found, &words, &One::default(), &|_, _| true).map(drop).unwrap();
-        let mode = |m| fs::set_permissions(dir.path().join(DB), fs::Permissions::from_mode(m)).unwrap();
+        let db = dir.path().join(DB);
         let before = contents(dir.path());
-        mode(0o000);
+        crate::backup::shut(&db, true);
         let Err(VaultError::LiveUnread { backup }) = vault.restore(&found, &words, &One::default(), &|_, _| true) else { panic!("expected LiveUnread") };
         vault.steps.rename = |_, _| Err(io::Error::other("made to fail"));
         let done = vault.restore_parted(Side::Backup, &Shown { here: None, backup }, &found, &words, &One::default(), &|_, _| true);
-        mode(0o600);
+        crate::backup::shut(&db, false);
         assert_eq!(done.err(), Some(VaultError::Io));
         assert!(contents(dir.path()) == before);
     }
