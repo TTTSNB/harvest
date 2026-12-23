@@ -122,9 +122,9 @@ fn sql_error(e: rusqlite::Error) -> VaultError {
 fn journal_error(e: journal::Error) -> VaultError {
     match e {
         journal::Error::Storage(e) => sql_error(e),
-        journal::Error::Sealed(_) | journal::Error::Order(_) => VaultError::Damaged,
+        journal::Error::Sealed(_) | journal::Error::Order(_) | journal::Error::Damaged(_) => VaultError::Damaged,
         journal::Error::Newer(n) => VaultError::Newer(n),
-        journal::Error::Random => VaultError::Io,
+        journal::Error::Random | journal::Error::TooBig => VaultError::Io,
     }
 }
 fn open_records(path: &Path, key: &DataKey) -> Result<Records, VaultError> {

@@ -18,6 +18,8 @@ shacl-rust = "=0.2.12"
 sha2 = "0.10"
 thiserror = "2"
 zeroize = "1"
+# Compressed journal rows. Exact: 0.13.6 changes the licence.
+zstd = { version = "=0.13.3", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

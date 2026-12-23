@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Download HARVEST for Windows</title>
+<meta name="description" content="HARVEST keeps the papers of a small rental business in order, on your own PC.">
+<style>
+@font-face { font-family: Federo; src: url('federo.woff2') format('woff2'); font-display: swap; }
+:root { color-scheme: light; --ink: #2a1a14; --ink-2: #5a463a; --paper: #f7f2e8; --card: #fff; --rule: #e8decc; --gold: #b98f3f; --accent: #14605f; --accent-dark: #0d4544; --rust: #7a2e17; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/27px 'Segoe UI', system-ui, sans-serif; }
+header, main, footer { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+.word { padding: 18px 0; font: 400 24px/30px Federo, Georgia, serif; letter-spacing: 0.1em; color: var(--rust); border-bottom: 3px double var(--gold); }
+.first { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 48px; align-items: center; padding: 40px 0 48px; }
+h1 { margin: 0 0 14px; font: 400 40px/48px Federo, Georgia, serif; color: var(--rust); }
+h2 { margin: 0 0 8px; font: 400 24px/32px Federo, Georgia, serif; color: var(--rust); }
+p { margin: 0 0 14px; max-width: 64ch; }
+.first p { font-size: 19px; line-height: 30px; }
+.first img { width: 100%; height: 380px; object-fit: cover; object-position: 50% 12%; border-radius: 150px 150px 8px 8px; border: 2px solid var(--gold); display: block; }
+.button { display: inline-block; margin: 10px 0 8px; padding: 14px 28px; border-radius: 5px; background: var(--accent); color: #fff; font-weight: 600; font-size: 19px; text-decoration: none; }
+.button:hover { background: var(--accent-dark); }
+section { padding: 26px 0; border-top: 1px solid var(--rule); }
+ol { margin: 0; padding-left: 26px; max-width: 64ch; }
+li { margin-bottom: 10px; padding-left: 6px; }
+code { font: 15px/22px Consolas, 'Courier New', monospace; background: var(--card); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 6px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+footer { padding-top: 22px; padding-bottom: 48px; font-size: 14px; line-height: 22px; color: var(--ink-2); }
+footer p { max-width: none; margin-bottom: 6px; }
+@media (max-width: 760px) {
+  .first { grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 28px; }
+  .first img { height: 240px; border-radius: 8px; order: 2; }
+  h1 { font-size: 32px; line-height: 40px; }
+}
+</style>
+</head>
+<body>
+<header><div class="word">HARVEST</div></header>
+<main>
+  <div class="first">
+    <div>
+      <h1>HARVEST for Windows</h1>
+      <p>It keeps the papers of a small rental business in order. Your records stay on your PC.</p>
+      <a class="button" href="https://github.com/TTTSNB/harvest/releases/latest/download/HARVEST-setup.exe">Download HARVEST</a>
+    </div>
+    <img src="autumn.jpg" alt="">
+  </div>
+  <section>
+    <h2>Installing it</h2>
+    <p>Please install HARVEST together with the person who looks after it for you. They can check that the file is the right one.</p>
+    <p>Open the downloaded file. No administrator password is needed.</p>
+  </section>
+  <section>
+    <h2>If Windows says “Windows protected your PC”</h2>
+    <p>Windows shows this for programs that few people have downloaded. HARVEST is new and does not have a paid certificate yet. The message does not mean that Windows found something wrong, and it does not mean that Windows has checked it.</p>
+    <p>Go on only when the person who looks after HARVEST says so: choose “More info”, then “Run anyway”. If you are not sure, stop and ask them.</p>
+  </section>
+  <section>
+    <h2>If Smart App Control blocks it</h2>
+    <p>HARVEST cannot be installed on this PC for now. Please leave Smart App Control as it is and tell the person who looks after HARVEST. It will need a certificate first.</p>
+  </section>
+  <section id="by-hand">
+    <h2>If HARVEST does not open after an update</h2>
+    <p>Your records are safe. They are kept in another place.</p>
+    <!-- The same words as docs/specs/W1-updater.md, "By hand". Change both. -->
+    <ol>
+      <li>Press the Windows key and R together. Type <code>%LOCALAPPDATA%\HARVEST Updates</code> and press Enter.</li>
+      <li>Open the file whose name <strong>begins with “HARVEST”</strong>. If it asks how to install, choose “Do not uninstall”, then “Next”, and go on to the end. Open HARVEST.</li>
+      <li>If HARVEST still does not open, do the same with the file that <strong>begins with “Go back”</strong>. Windows will say that a newer version is installed and advise against it. That is expected: choose “Do not uninstall”, then “Next”.</li>
+      <li>If that does not help, call the person who looks after HARVEST. Do not download it again without them.</li>
+    </ol>
+  </section>
+</main>
+<footer>
+  <p>To check the file: its SHA-256 is in <code>SHA256SUMS.txt</code> beside each release. <a href="https://github.com/TTTSNB/harvest/releases">All versions</a></p>
+</footer>
+</body>
+</html>
