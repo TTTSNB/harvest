@@ -170,7 +170,7 @@ The file steps of `start` and `finish` (list, build the new file, flush, link, r
 **Start.**
 1. Remove exactly `records.harvest.new`, `records.harvest.new-wal`, `records.harvest.new-shm` and `records.harvest.new-journal`. These names belong to an unfinished set-up, as do those of an earlier run of the form `records.harvest.new.<writer>` with the same endings (`W1-intake` section 5). Never match by a looser prefix: `records.harvest-wal` holds committed changes. If a removal fails, go on; `finish` tries again.
 2. No `records.harvest`: `FirstRun`. If `records.harvest-wal` exists without it: `Damaged`.
-3. A `records.harvest` of 0 bytes is `Damaged`, and SQLite never opens it: opening an empty database deletes its `-wal`, which may hold the only records. Open without the create flag, with `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` on this connection, and read `user_version` before anything else; above 1 is `Newer`. Read `store`; load slot 1; check the store proof; close this connection; open the journal; load the graph.
+3. A `records.harvest` of 0 bytes is `Damaged`, and SQLite never opens it: opening an empty database deletes its `-wal`, which may hold the only records. Open without the create flag, with `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` on this connection, and read `user_version` before anything else; above 1 is `Newer` when the first byte of the `keyslot` body says newer too, and `Damaged` alone (`W1-intake` section 6). Read `store`; load slot 1; check the store proof; close this connection; open the journal; load the graph.
 4. Check the slot proof. If the proof fails, or the `keyslot` row or table is missing, still open, with `sheet_ok: false`.
 
 **Begin.** Makes the data key, code, store id and random pair number, in memory only. `WrongState` if `records.harvest` or `records.harvest-wal` exists.
@@ -195,7 +195,7 @@ Any failure before the link removes the `.new` files, and the same `Pending` can
 | `start`: store locked or refused | `NeedsCode`, `Unavailable`. Never treated as missing |
 | `start`: no entry, and slot 2 is visibly damaged: absent, wrong length, changed parameters or another store id | `NoKeyPossible` |
 | `recover`: slot 2 is visibly damaged | `NoKeyPossible` |
-| `start`: slot 2 has a version above 1 and slot 1 does not open the store; `recover`: slot 2 has a version above 1 | `Newer` |
+| `start` or `recover`: slot 2 has a version above 1 and so has `user_version` | `Newer`; slot 2 alone counts as visibly damaged |
 | `recover`: the code does not open slot 2 (some damage looks the same) | `WrongCode` |
 | `recover`: the code opens slot 2 but the store proof fails with that key | `Damaged` |
 | `recover`: as above but only the slot proof fails | opens, `sheet_ok: false` |
@@ -228,7 +228,7 @@ The `SecretStore` is in memory and can be told to lose, corrupt, refuse, or fail
 | V8 | edge | saving slot 1 fails, or reads back differently, during `finish`: no records file, and a retry with the same `Pending` works; during `recover`: opens with `key_saved: false`; slot 2 altered while slot 1 is good: opens with `sheet_ok: false` |
 | V9 | edge | a zero-byte, non-SQLite or `store`-less file and a lone `-wal` give `Damaged` and are kept |
 | V9b | edge | a 0-byte or non-SQLite `records.harvest` beside a `-wal`: `Damaged`, and both files keep their bytes. `journal`, `head` or both dropped: `Damaged` |
-| V10 | edge | a second `acquire` gives `Busy`, and works after the first is dropped; `begin` and `finish` with an existing file, and `recover` without one, give `WrongState`; `user_version` 99 gives `Newer(99)` |
+| V10 | edge | a second `acquire` gives `Busy`, and works after the first is dropped; `begin` and `finish` with an existing file, and `recover` without one, give `WrongState`; `user_version` 99 with a newer slot 2 gives `Newer(99)` |
 | V11 | edge | no file in the folder contains the data key bytes, any recovery word pair, or `E` |
 | V12 | edge | a crash image after one commit, plus all four leftover `.new` names: `start` removes exactly those four, and the reopened journal holds the change |
 | V13 | edge | after `finish`, with one change committed through the returned `Opened`: no name in the folder starts with `records.harvest.new`, and a crash image opens with that change |

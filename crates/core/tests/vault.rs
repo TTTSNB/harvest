@@ -357,7 +357,8 @@ fn v10_one_holder_and_no_step_out_of_order() {
     drop(o);
     assert_eq!(failed(v.begin()), VaultError::WrongState);
     assert_eq!(failed(v.finish(&p, &words(&p), false, &s)), VaultError::WrongState);
-    sql(&inside, "PRAGMA user_version=99");
+    // A newer version says so twice: the number and the first byte of the key row.
+    sql(&inside, "PRAGMA user_version=99; UPDATE keyslot SET body=CAST(x'09' || substr(body,2) AS BLOB)");
     assert_eq!(failed(v.start(&s)), VaultError::Newer(99));
     assert_eq!(failed(v.recover(&words(&p), &s)), VaultError::Newer(99));
     drop(v);
@@ -538,19 +539,24 @@ fn v19_the_other_ways_recovery_and_start_can_end() {
         assert_eq!(needs_code(v.start(&s)).0, Why::Unavailable);
         s.fault.set(Fault::None);
     }
-    // A newer slot 2: fine while slot 1 opens the records, otherwise it needs the newer program.
+    // A slot 2 that alone says it is newer is a damaged one: fine while slot 1 opens the records.
     let mut newer = good.clone();
     newer[0] = 2;
     set_slot(d.path(), &newer);
+    assert_eq!(failed(v.recover(&typed, &s)), VaultError::NoKeyPossible);
+    assert_eq!(failed(v.start(&s)), VaultError::NoKeyPossible);
+    s.fault.set(Fault::Refuse);
+    assert_eq!(needs_code(v.start(&s)).0, Why::Unavailable);
+    s.fault.set(Fault::None);
+    // With the version number saying so too, it needs the newer program.
+    sql(d.path(), "PRAGMA user_version=2");
     assert_eq!(failed(v.recover(&typed, &s)), VaultError::Newer(2));
     assert_eq!(failed(v.start(&s)), VaultError::Newer(2));
-    s.fault.set(Fault::Refuse);
-    assert_eq!(failed(v.start(&s)), VaultError::Newer(2));
-    s.fault.set(Fault::None);
+    sql(d.path(), "PRAGMA user_version=1");
     let id: [u8; 16] = good[1..17].try_into().unwrap();
     let id = StoreId::from_bytes(id);
     s.put(&id.hex(), [8; 32]);
-    assert_eq!(failed(v.start(&s)), VaultError::Newer(2));
+    assert_eq!(needs_code(v.start(&s)).0, Why::Mismatch);
     s.put(&id.hex(), key);
     assert!(!opened(v.start(&s)).sheet_ok);
     s.lose();

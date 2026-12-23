@@ -139,7 +139,8 @@ fn a3_no_answer_holds_a_path_a_folder_name_or_an_error_text() {
     let sql = |text: &str| rusqlite::Connection::open(&db).unwrap().execute_batch(text).unwrap();
     sql("DROP TABLE keyslot");
     start("no_key_possible", &mut seen);
-    sql("PRAGMA user_version=9");
+    // A newer version says so twice: the number and the first byte of the key row.
+    sql("CREATE TABLE keyslot(body BLOB NOT NULL, nonce BLOB NOT NULL, proof BLOB NOT NULL); INSERT INTO keyslot VALUES(x'09', x'00', x'00'); PRAGMA user_version=9");
     start("newer", &mut seen);
     fs::write(&db, b"not a database, and long enough to be read as one header of sixteen bytes").unwrap();
     start("damaged", &mut seen);
