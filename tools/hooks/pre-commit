@@ -1,2 +1,7 @@
 #!/bin/sh
+# A merge that is not finished must not be committed.
+if git diff --cached | grep -qE '^\+(<{7}|>{7}) '; then
+  echo "conflict marks are left in the staged files" >&2
+  exit 1
+fi
 exec python3 "$(git rev-parse --show-toplevel)/tools/privacy_guard.py" --staged --require-denylist
