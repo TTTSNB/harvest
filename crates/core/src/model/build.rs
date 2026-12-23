@@ -248,11 +248,11 @@ pub fn statement_change(m: &Model, i: &Intake, cx: &mut Context) -> Result<Optio
             Account::Existing(a) => a.node() == paper.account,
             Account::New => false,
         };
-        if paper.version == i64::from(m.reader_version) && same_account {
+        if paper.version >= i64::from(m.reader_version) && same_account {
             return Ok(None);
         }
     }
-    let filing = intake::Filing { intake: i, document, old: None, reason: None };
+    let filing = intake::Filing { intake: i, document, old: vec![], reason: None, by_amount: m.by_amount() };
     intake::file(&mut work, cx, &filing, m.reader_version)?;
     Ok(Some(work.finish()))
 }
@@ -274,7 +274,9 @@ pub fn replace_change(m: &Model, old: &DocumentId, i: &Intake, reason: Option<&s
     if work.view().kept_out(&document)?.is_some() {
         return Err(BuildError::NotIn);
     }
-    let filing = intake::Filing { intake: i, document, old: Some(old), reason: reason_of(reason) };
+    let mut olds = vec![old.clone()];
+    olds.extend(intake::copies(work.view(), &old, &document)?);
+    let filing = intake::Filing { intake: i, document, old: olds, reason: reason_of(reason), by_amount: m.by_amount() };
     intake::file(&mut work, cx, &filing, m.reader_version)?;
     Ok(work.finish())
 }
@@ -350,7 +352,7 @@ pub fn refused_change(m: &Model, f: &File, why: Refused, cx: &mut Context) -> Re
     let (name, against) = (why.name(), why.against().map(DocumentId::node));
     for reading in facts::readings(work.view(), &document)? {
         let v = work.view();
-        let same = v.int(&reading, vocab::READER_VERSION)? == Some(m.reader_version.into())
+        let same = v.int(&reading, vocab::READER_VERSION)?.is_some_and(|n| n >= i64::from(m.reader_version))
             && v.text(&reading, vocab::REFUSAL)?.as_deref() == Some(name.as_str())
             && v.node(&reading, vocab::AGAINST)? == against;
         if same {

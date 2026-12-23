@@ -93,9 +93,9 @@ An IRI is a name: nothing is ever read out of it, and lists never depend on it w
 - Nothing is in the default graph, and no node has statements in two graphs.
 
 ## 5. One statement
-**Account.** Candidates are the accounts with a statement in force that prints this ending; if there are none, the accounts with a statement of this layout, because the card may have been replaced. No candidate: a new account. One candidate with this ending and this layout: that one. Anything else, or no printed ending: `WhichAccount`, and he chooses. His choice is an `h:AccountChoice`, and the reading made with it is `h:under` that answer. A layout stands for an issuer; an ending alone can belong to two cards.
+**Account.** Candidates are the accounts with a statement in force that prints this ending; if there are none, the accounts with a statement of this layout, because the card may have been replaced. One candidate with this ending and this layout: that one. Anything else is a question, except that a new account is opened without one only if there is no account yet, or if the reading prints an ending, no account has this ending or this layout, and every account has a statement in force that prints an ending. Otherwise `WhichAccount` names every account that could be it: those of this layout, those known only from papers without an ending, and those with no statement in force; a reading without an ending asks with all accounts. So a yearly report without a card number never leads, in either order, to a second account of the same card. His choice is an `h:AccountChoice`, and the reading made with it is `h:under` that answer. A layout stands for an issuer; an ending alone can belong to two cards.
 
-**Seen before.** No change set if the document is out by a live answer; or its current reading has this `VERSION` and he gives no new account; or it was refused by this `VERSION` with the same refusal against the same document. A renamed copy therefore keeps its first name; this is intended.
+**Seen before.** No change set if the document is out by a live answer; or its current reading has this `VERSION` or a later one and he gives no new account; or it was refused by this `VERSION` or a later one with the same refusal against the same document. A renamed copy therefore keeps its first name; this is intended.
 
 **Two documents of one account with the same proof.** Each one is complete for its period, so they can show the same charge only if they are the same statement. The *period* here uses printed days only. `Reading::period` cannot be used as it stands: where no opening day is printed the reader takes 45 days, so each month would overlap the next.
 
@@ -108,22 +108,22 @@ An IRI is a name: nothing is ever read out of it, and lists never depend on it w
 For a yearly report the period is its printed range or its calendar year. A report made in June and one made in December for the same year therefore end in a question, not in a double count. The way out of both refusals is "this one replaces that one" (below).
 
 **Pairing.** A line pairs with at most one transaction, and a transaction with at most one line of each document. `h:pairedBy` keeps the rule, so that a rule found weak later can be traced.
-1. `"follows"`: *the document was read before.* The line takes the place of the old line whose amount region overlaps its own most, on the same page, in the last reading that showed one there. It gets `h:follows` that line and the same `h:pairedWith`. Places hold because the bytes are the same. If the account is now another one and the transaction also has a line of another document, this rule does not apply.
+1. `"follows"`: *the document was read before.* The line takes the place of the old line whose amount region overlaps its own most, on the same page, in the last reading that showed one there. It gets `h:follows` that line and the same `h:pairedWith`. Places hold because the bytes are the same. Only lines shown by a reading whose `h:under` answers are all live are followed: a reading under an answer he took back never was. If the account is now another one and the transaction also has a line of another document, this rule does not apply, and the new line rests on `"parted"`: its transaction is held as `"not-answered"` until he says whether it is one charge or two. Undoing the account choice restores everything. A replacement into another account does the same to the amounts the old statement shared with another paper.
 2. *Another document*, same account, same amount as printed. Candidates are transactions by their current lines; if a transaction has none, by any line it ever had, so a charge whose document was taken out is recognised when another paper shows it. Never compare with a corrected amount. References present on both sides must be equal. A posting day that only the other side prints must lie in this statement's period.
    - a. `"reference"`: both have one. Days are not compared.
    - b. `"day"`: both have a day made, or both a posting day, and every such pair is equal.
    - c. `"undated"`: one is an undated fee or interest line and the other's day (made, else posted) lies in its period; or both are undated, of one kind, in the same period.
 3. `"new"`: a transaction of its own. Two equal charges inside one document stay two.
 - a, b and c run one after the other over all lines, each in reading order. Candidates with a current line come first, then by date, then by place on the page.
-- **`may-repeat`:** a line would be new, but an unpaired transaction that rule 2 may consider has the same amount, and one side has only a day made and the other only a posting day. The error names each line and candidate. He answers "one charge" or "two", and the statement is filed with those `h:Pairing` answers. Such a line rests on `"new"`, so undoing the answer leaves two charges.
+- **`may-repeat`:** a line would be new, but an unpaired transaction that rule 2 may consider has the same amount, and one side has only a day made and the other only a posting day. The error names each line and candidate. He answers "one charge" or "two", and the statement is filed with those `h:Pairing` answers. Such a line rests on `"new"`. Undoing "two" changes no total. Undoing "one" puts the line back on its own transaction, held as `"not-answered"`: nothing counts again until he answers "one" or "two" (`Decision::Pair`) or redoes. This holds for every "one charge" given while a paper was filed (the answer has the number of the reading); a `Decision::Pair` given later and undone goes back to what stood before it.
 
 - **`report-disagrees`:** a yearly report and a statement of one account are both in force, both cover a day, and a line of that day on one side pairs with nothing on the other. The day is the posting day; where a layout prints only the day made, the last 10 days of the statement period are left out, because such a charge may be on the next statement. This is how a corrected amount shows itself. The error names each such line and, on the other side, the unpaired lines of the same day. He answers "one charge" or "two". One charge with two amounts is then held as `"sources-disagree"` until he gives the amount.
   - A line of the paper being filed is named by its number; a line of a paper already in force by its transaction (`Which::Held`). For the latter only "it is a charge of its own" can be said; anything else is refused. It is stored as an ordinary `h:Pairing` about that transaction's first current line, naming the transaction it already belongs to.
-  - The rule passes over every line with a live `h:Pairing` about it or a line it follows, on either side, so an answered question is never asked again, also after a new reading. Undoing the answer changes no total; it is asked again only when one of the two papers is next filed or read again.
+  - The rule passes over every line with a live `h:Pairing` about it or a line it follows, on either side, so an answered question is never asked again, also after a new reading. Undoing "two" changes no total, undoing "one" holds the line as under `may-repeat`; it is asked again when one of the two papers is next filed or read again. A line is named by its number in the reading being filed.
 
 **Read again, nothing new.** If all of a line's facts, texts and regions and its transaction are the same as before, the new reading writes one quad: `h:confirmedBy` on the old line. The same goes for the statement. Only changed or new lines are written.
 
-**Replace and take out.** `replace_change` files the new document in the same change set as an `h:Replacement` about the old one; the new reading is `h:under` that answer. The old document's lines are candidates in rule 2 whatever the periods; the rules in the table are then applied without it. `remove_change` writes an `h:Removal`. Section 6 says what follows.
+**Replace and take out.** `replace_change` files the new document in the same change set as an `h:Replacement` about the old one; the new reading is `h:under` that answer. The old document's lines are candidates in rule 2 whatever the periods; the rules in the table are then applied without it. Every other copy of the old statement in force (same account, same period, every line paired with it) is replaced in the same click, with an `h:Replacement` of its own. `remove_change` writes an `h:Removal`. Section 6 says what follows.
 
 **Dates.** The date in force is his correction; else the first day made on a current line; else the first posting day; else the end of the statement period (`h:to`). `state::date` is the only place that decides this. A paper that adds a day made can so move a charge into another year without an answer; the export task must compare a year with what was exported before.
 
@@ -144,6 +144,7 @@ For a yearly report the period is its printed range or its calendar year. A repo
 | `h:held` (first that applies) | When | Totals | Needs review |
 |---|---|---|---|
 | `"no-source"` | no current line. No date, amount, line or filing is in force; the answers stay | no | no |
+| `"not-answered"` | a current line has no live pairing answer, and either rests on `"parted"` or was filed as "one charge" and that answer was taken back (section 5) | no | yes |
 | `"sources-disagree"` | its lines give different amounts, and he has not corrected the amount | no | yes |
 | `"split-differs"` | the live split does not sum to the amount in force | no | yes |
 
@@ -212,6 +213,8 @@ In the file the IRIs are written in full. `h:reads` tells the walk which paths a
 3. Rust checks on the changed quads: each removal was there and each addition was not; each added quad reads back from the store as the same term; each predicate and class is in `vocab.rs`; a value has exactly one fact and a line one amount; each touched node is in one graph, and in the right one.
 4. Shapes on the touched nodes. Any problem so far: roll back, write nothing, return `Rejected`.
 5. Append the row, then commit the store transaction. If that last step fails, return `Broken`: the file is ahead of the screen, and the app must reopen.
+
+**Speed with a yearly report for each card and year** (12,000 charges; building the change and steps 1 to 4, this Mac, 95th percentile): an answer 14 ms, a 60-line statement 60 ms, a 700-line report 600 ms; `check::all` under 4 s. A CI runner is allowed 3.6 times as much.
 
 **Budget**, 95th percentile on the GitHub Windows runner, for steps 1 to 4, without the disk sync:
 
@@ -298,7 +301,7 @@ pub enum Source {
     Owner { answer: AnswerId, at: Time, reason: Option<String>, instead_of: Option<Box<Source>> },
     NotAnswered,                                                             // Fact::Filing only
 }
-pub enum Held { SourcesDisagree, SplitDiffers }
+pub enum Held { SourcesDisagree, SplitDiffers, NotAnswered }
 pub struct Row { pub id: TransactionId, pub date: Date, pub amount: Money, pub account: AccountId, pub kind: Kind,
     pub description: Vec<String>, pub filing: Option<Filing>, pub held: Option<Held> }
 pub enum Slot { Filed(Use), NotFiled(Kind), Held }
@@ -341,11 +344,11 @@ Statements come from `harvest-synth` or from hand-built `Draft`s passed to `prov
 | T7 | `same_file_twice_changes_nothing` | `None`, also under another name, and after it was taken out |
 | T8 | `overlap_counts_once` (G1c), property | statements and a yearly report of the same charges, repeats and an undated fee included: count and sum for each month are equal from statements, from the report, and from both in either order |
 | T9 | `pairing_by_hand`, counts written by hand | made-only layout, 2.90 made on 30 December on the December and again on the January statement: 2 charges. The same with a yearly report showing both: 2. The same statement downloaded again as other bytes: no new charge. Two equal charges in one document: 2. Different references: 2. Closing days a month apart and no printed opening day: both filed. A period that overlaps: `Overlaps`. Reports made in June and December: `Replaces`. A report with 13.00 where the statement in force has 12.50 on that day: `ReportDisagrees`, in either order; "one charge": held, then 13.00 once he says so; "two": both. A charge made 8 days before closing, on a made-only statement's report only: filed, no question |
-| T10 | `unlike_days_are_asked` | `MayRepeat` and nothing written; "one charge": 1; "two": 2; undo and redo of each |
+| T10 | `unlike_days_are_asked` | `MayRepeat` and nothing written; "one charge": 1; "two": 2; undo and redo of each. Undone "one": the line is held as `"not-answered"` and nothing counts twice |
 | T11 | `corrected_statement` | one line 12.50, now 13.00: `Replaces`. After `replace_change`: 13.00 counts, 12.50 does not and is in no list; answers on the other lines hold. Undo: totals as before, the new document is out. Redo: replaced again. Taking out a statement and undoing it: the same |
 | T12 | `answers_survive_a_new_reading` | `VERSION` 2 with another amount on one line: his amount and filing in force; after undo, the new reading's amount. **Quads added when nothing changed: at most one for each line, plus 15.** A line gone in version 2 and back in 3 is the same charge with its answers. A refused new reading changes no total. A corrected amount does not make a later paper's line a new charge |
 | T13 | `account_choices` | a replaced card: `WhichAccount`, then "continues that account", and the next statement goes there by rule; a wrong choice changed: charges move with their answers; undone: back |
-| T14 | `undo_restores_exactly`, property | 300 seeded chains of every kind of answer, undo and redo, whole clicks and parts, equal a simple list model: facts, graphs, totals. Each undo then redo changes nothing. An undo is refused only with `WouldConflict`, and then `check::all` would have failed |
+| T14 | `undo_restores_exactly`, property | 300 seeded chains of every kind of answer, undo and redo, whole clicks and parts, equal a simple list model: facts, graphs, totals. Each undo then redo changes nothing. An undone "one charge" given while filing is `"not-answered"`. An undo is refused only with `WouldConflict`, and then `check::all` would have failed |
 | T15 | `held_split_comes_back`, `rule_never_outranks_owner` | split, correct, undo: as after the split; an answer with another `h:by` and a higher number loses |
 | T16 | `year_change_moves_the_group` | after a date correction across the year end no quad of the group is in the old graph; undo brings all back. A December charge on a January statement is in December's year |
 | T17 | `bad_answers_are_refused_by_name` | each `BuildError` once, except `Graph`, which the in-memory store cannot give |
@@ -354,8 +357,10 @@ Statements come from `harvest-synth` or from hand-built `Draft`s passed to `prov
 | T20 | `versions` | newer; none; opening writes no row; a term marked version 2 in a test raises the number with its own row and not before |
 | T21 | `whole_check_finds_damage` | written with `Records::commit`: a changed fact in force, a node in two graphs, two lines of one document on a charge, two overlapping statements, a total off by one cent: one finding each |
 | T22 | `ids_from_the_screen_are_checked` | quotes, spaces, `>`, wrong prefix, capitals, wrong length: `None` |
-| T23 | `check_within_budget`, `#[ignore]`, release | 12,000 transactions, nine in ten filed, 39 quads a line. `Model::check` on 300 different answers and 300 different 60-line statements, after 20 unmeasured: 95th percentile within section 7. Prints median, 95th percentile, slowest and quad count, also for `statement_change` and for taking a statement out |
+| T23 | `check_within_budget`, `#[ignore]`, release | 12,000 charges, nine in ten filed, on 200 statements and 19 yearly reports without a card number. Building and checking: 300 answers, 300 statements their report already shows, 20 reports of 720 lines, 300 statements taken out, `check::all`; after a warm-up, 95th percentile within the speed targets of section 7. Prints median, 95th percentile, slowest and quad count |
 | T24 | `a_changed_layout_needs_a_new_version` | what is read from the committed fixtures hashes to the line in `readings.txt`; the failure text says to raise `read::VERSION` |
+
+`tests/model_review.rs` holds the cases an independent review and a run with real papers found: accounts beside a report without a card number in every order, undone "one charge" answers, a paper moved to another account, an older reader, every copy replaced, the line a question names, a dead reading. Two oracles hold the fast lookups to the slow ones on a few hundred random papers: candidates by day against by amount (`model_review.rs`), and the period table and `report-disagrees` against reading every paper (`model/oracle.rs`).
 
 ```
 cargo clippy --locked -p harvest-core --all-targets -- -D warnings

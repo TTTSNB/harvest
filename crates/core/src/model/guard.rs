@@ -69,7 +69,7 @@ impl<'a> Guard<'a> {
 
     fn examine(&mut self, t: &Transaction<'_>) -> Read<()> {
         self.rules.follow(t, &self.change.add, &mut self.nodes)?;
-        let v = View(t);
+        let v = View(t, None);
         self.canonical(v)?;
         for q in &self.change.add {
             if !known(q) {

@@ -3,10 +3,10 @@
 //! absent or adds something that is there.
 use super::{
     build::{BuildError, Built, Context},
-    facts,
+    facts::{self, Paper},
     ids::{to_hex, AnswerId, ClickId},
     lit, place,
-    view::{iri, Read, View},
+    view::{iri, Papers, Read, View},
     vocab::{self, class},
     Model,
 };
@@ -24,6 +24,7 @@ impl From<String> for BuildError {
 }
 
 pub(super) struct Work<'a> {
+    model: &'a Model,
     t: Transaction<'a>,
     added: BTreeMap<String, Quad>,
     removed: BTreeMap<String, Quad>,
@@ -32,6 +33,7 @@ pub(super) struct Work<'a> {
     pub number: i64,
     click: Option<NamedNode>,
     answers: Vec<AnswerId>,
+    papers: Papers,
 }
 
 pub(super) fn set_of(nodes: &[NamedNode]) -> BTreeSet<String> {
@@ -42,11 +44,20 @@ impl<'a> Work<'a> {
     pub fn new(m: &'a Model) -> Result<Self, BuildError> {
         let t = m.records().store().start_transaction().map_err(|e| BuildError::Graph(e.to_string()))?;
         let built_on = m.records().len();
-        Ok(Work { t, added: BTreeMap::new(), removed: BTreeMap::new(), built_on, number: built_on + 1, click: None, answers: vec![] })
+        Ok(Work { model: m, t, added: BTreeMap::new(), removed: BTreeMap::new(), built_on, number: built_on + 1, click: None, answers: vec![], papers: m.known() })
     }
 
     pub fn view(&self) -> View<'_> {
-        View(&self.t)
+        View(&self.t, Some(&self.papers))
+    }
+
+    /// The papers in force. To be asked before anything is written, so that they can be kept.
+    pub fn papers_in_force(&self) -> Read<Vec<Paper>> {
+        let out = facts::papers(self.view())?;
+        if self.added.is_empty() && self.removed.is_empty() {
+            self.model.remember(&self.papers);
+        }
+        Ok(out)
     }
 
     pub fn finish(self) -> Built {

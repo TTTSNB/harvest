@@ -10,6 +10,8 @@ mod intake;
 mod pair;
 mod place;
 pub mod lit;
+#[cfg(test)]
+mod oracle;
 pub mod probe;
 mod query;
 mod shapes;
@@ -24,11 +26,21 @@ pub use query::{Current, Fact, Held, QueryError, Row, Slot, Source, State};
 
 use crate::{graph::{Change, CommitError, Records}, journal, read};
 use oxigraph::model::{GraphName, NamedNode, Quad, Term};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::{Mutex, PoisonError},
+};
 
 /// The records with the rules that guard them.
 pub struct Model {
     records: Records,
     reader_version: u32,
+    /// The statements of readings already in the journal, kept from one change to the next: what
+    /// is written never changes.
+    known: Mutex<HashMap<NamedNode, facts::Paper>>,
+    /// For the oracle test: find a line's candidates by its amount alone.
+    by_amount: bool,
     /// The version a term came in: its row raises the number the records say.
     since: fn(&str) -> u32,
 }
@@ -90,7 +102,7 @@ impl Model {
     /// # Errors
     /// The records are newer than this build, or say no version.
     pub fn open(records: Records) -> Result<Model, OpenError> {
-        let model = Model { records, reader_version: read::VERSION, since };
+        let model = Model { records, reader_version: read::VERSION, by_amount: false, since, known: Mutex::default() };
         match model.version().map_err(OpenError::Graph)? {
             Some(v) if v > i64::from(vocab::MODEL_VERSION) => Err(OpenError::Newer(v)),
             None if !model.records.is_empty() => Err(OpenError::NoVersion),
@@ -99,7 +111,7 @@ impl Model {
     }
 
     fn version(&self) -> Result<Option<i64>, String> {
-        view::View(self.records.store()).int(&place::records_node(), vocab::MODEL_VERSION_OF)
+        view::View(self.records.store(), None).int(&place::records_node(), vocab::MODEL_VERSION_OF)
     }
 
     /// The change with the version number raised, when it is the first to use a later term.
@@ -152,6 +164,22 @@ impl Model {
 
     pub fn records(&self) -> &Records {
         &self.records
+    }
+    /// For tests only: look for candidates the slow way, which must change nothing.
+    #[doc(hidden)]
+    pub fn pretend_slow_lookups(&mut self) {
+        self.by_amount = true;
+    }
+    pub(crate) fn known(&self) -> view::Papers {
+        RefCell::new(self.known.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    }
+    /// Only for what was read before anything was written: a change that is rolled back must
+    /// leave nothing behind.
+    pub(crate) fn remember(&self, papers: &view::Papers) {
+        *self.known.lock().unwrap_or_else(PoisonError::into_inner) = papers.borrow().clone();
+    }
+    pub(crate) fn by_amount(&self) -> bool {
+        self.by_amount
     }
     /// For tests only: read the files as a later version of the reader would.
     #[doc(hidden)]

@@ -5,7 +5,7 @@ use super::{
     ids::*,
     lit::{self, Time},
     place,
-    view::View,
+    view::{Papers, View},
     vocab::{self, class},
     Model,
 };
@@ -79,6 +79,8 @@ impl fmt::Debug for Source {
 pub enum Held {
     SourcesDisagree,
     SplitDiffers,
+    /// His "one charge" is gone and nothing says what this is instead.
+    NotAnswered,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -155,7 +157,7 @@ fn id<T>(node: &NamedNode, parse: fn(&str) -> Option<T>) -> Result<T, QueryError
 
 /// A printed value of a line as a place on a page.
 fn page(v: View<'_>, line: &facts::Line, fact: &str) -> Result<Source, QueryError> {
-    let value = facts::value_of(&line.id, fact);
+    let value = facts::values(v, &line.id)?.remove(fact).ok_or(QueryError::Damaged("a value is missing"))?.0;
     Ok(Source::Page {
         document: id(&line.document, DocumentId::parse)?,
         line: id(&line.id, LineId::parse)?,
@@ -173,8 +175,11 @@ fn printed_date(v: View<'_>, lines: &[facts::Line]) -> Result<Source, QueryError
         return page(v, line, vocab::POSTED);
     }
     let line = lines.first().ok_or(QueryError::Unknown)?;
-    let closing = facts::value_of(&line.paper.statement, vocab::CLOSING);
-    Ok(Source::PeriodEnd { document: id(&line.document, DocumentId::parse)?, region: facts::region(v, &closing)? })
+    let region = match facts::values(v, &line.paper.statement)?.get(vocab::CLOSING) {
+        Some(closing) => facts::region(v, &closing.0)?,
+        None => None,
+    };
+    Ok(Source::PeriodEnd { document: id(&line.document, DocumentId::parse)?, region })
 }
 
 fn owner(v: View<'_>, answer: &NamedNode, instead_of: Option<Source>) -> Result<Source, QueryError> {
@@ -207,6 +212,7 @@ fn row(v: View<'_>, tx: &NamedNode) -> Result<Option<Placed>, QueryError> {
         Some("no-source") => return Ok(None),
         Some("sources-disagree") => Some(Held::SourcesDisagree),
         Some("split-differs") => Some(Held::SplitDiffers),
+        Some("not-answered") => Some(Held::NotAnswered),
         Some(_) => return Err(QueryError::Damaged("a charge is held for no known reason")),
         None => None,
     };
@@ -246,7 +252,7 @@ fn slots(row: &Row) -> Result<BTreeMap<Slot, Money>, QueryError> {
 
 impl Model {
     fn view(&self) -> View<'_> {
-        View(self.records().store())
+        View(self.records().store(), None)
     }
 
     fn charge(&self, t: &TransactionId) -> Result<NamedNode, QueryError> {
@@ -314,7 +320,7 @@ impl Model {
             let rule = if facts::answered(v, &line.id)?.is_some() {
                 "answer"
             } else {
-                let known = ["follows", "reference", "day", "undated", "new"].into_iter().find(|r| *r == line.rule);
+                let known = ["follows", "reference", "day", "undated", "new", "parted"].into_iter().find(|r| *r == line.rule);
                 known.ok_or(QueryError::Damaged("a rule is unknown"))?
             };
             out.push((id(&line.id, LineId::parse)?, id(&line.document, DocumentId::parse)?, rule));
@@ -327,7 +333,8 @@ impl Model {
     /// # Errors
     /// The records are damaged.
     pub fn transactions(&self, year: i32) -> Result<Vec<Row>, QueryError> {
-        let v = self.view();
+        let papers = Papers::default();
+        let v = View(self.records().store(), Some(&papers));
         let graph = place::year_graph(year);
         let mut found = vec![];
         for tx in v.all_of(class::TRANSACTION)? {
