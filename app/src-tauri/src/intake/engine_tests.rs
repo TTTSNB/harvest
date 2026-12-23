@@ -1008,3 +1008,49 @@ fn a_dropped_folder_tells_a_name_that_is_not_text_and_keeps_what_cannot_be_read_
     let names: Vec<(String, Code)> = intake.status().not_taken.into_iter().map(|n| (n.name, n.code)).collect();
     assert_eq!(names, vec![("caf\u{fffd}.pdf".to_owned(), Code::BadName); 2], "the inbox and the dropped folder");
 }
+
+#[test]
+fn a_write_that_breaks_tells_the_keeper_of_the_records() {
+    struct Told(Held, Arc<AtomicU32>);
+    impl Books for Told {
+        fn run(&self, job: Job) -> bool { self.0.run(job) }
+        fn run_now(&self, job: Job) -> bool { self.0.run(job) }
+        fn broken(&self) { self.1.fetch_add(1, Ordering::SeqCst); }
+    }
+    let home = Home::new();
+    let told = Arc::new(AtomicU32::new(0));
+    let now = Arc::clone(&home.now);
+    let desk = Desk::new(Box::new(Told(home.held.clone(), Arc::clone(&told))));
+    let mut shared = Shared::new(Arc::clone(&home.docs), desk, Box::new(move || now.load(Ordering::SeqCst)));
+    shared.commit = |_, _| Err(model::WriteError::Broken);
+    let intake = open_with(&home, shared, engine::on_disk(), Box::new(engine()));
+    put(&home.inbox(), "a.txt", b"one");
+    work(&home, &intake);
+    assert_eq!((intake.status().pause, told.load(Ordering::SeqCst)), (Some(Code::Io), 1));
+}
+
+#[test]
+fn the_list_is_made_a_part_at_a_time_so_that_nothing_waits_for_all_of_it() {
+    struct Counted(Held, Arc<AtomicU32>);
+    impl Books for Counted {
+        fn run(&self, job: Job) -> bool { self.0.run(job) }
+        fn run_now(&self, job: Job) -> bool {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            self.0.run(job)
+        }
+    }
+    let home = Home::new();
+    for n in 0..90 { put(&home.inbox(), &format!("note {n:02}.txt"), format!("invented note {n}").as_bytes()); }
+    let jobs = Arc::new(AtomicU32::new(0));
+    let now = Arc::clone(&home.now);
+    let desk = Desk::new(Box::new(Counted(home.held.clone(), Arc::clone(&jobs))));
+    let shared = Shared::new(Arc::clone(&home.docs), desk, Box::new(move || now.load(Ordering::SeqCst)));
+    let intake = open_with(&home, shared, engine::on_disk(), Box::new(engine()));
+    work(&home, &intake);
+    jobs.store(0, Ordering::SeqCst);
+    let rows = intake.documents();
+    // One for the order, then one for each 40.
+    assert_eq!((rows.len(), jobs.load(Ordering::SeqCst)), (90, 4));
+    let whole: Vec<String> = home.look(|m| m.documents().into_iter().map(|d| d.name).collect());
+    assert_eq!(rows.into_iter().map(|r| r.name).collect::<Vec<_>>(), whole);
+}

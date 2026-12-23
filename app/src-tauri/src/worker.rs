@@ -25,6 +25,12 @@ pub enum Code {
     Busy, Newer, Damaged, NoKeyPossible, Io,
     SheetWrong, CodeCount, CodeWord, CodeChecksum, WrongCode, StoreUnavailable, WrongState,
     SheetDamaged, KeyNotSaved,
+    /// The records file is gone and what was stored is here.
+    RecordsGone,
+    /// What a restore says of itself.
+    RestoredLive, RestoredMissing, RecordsFault, RestoredUnread,
+    /// Why a restore was not done.
+    BackupNotFound, BackupPlaceMissing, NothingChosen, Parted, LiveUnread, FileUnread, RecordsUnread,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -46,10 +52,13 @@ pub struct AppState {
     pub version: &'static str,
     pub system: System,
     pub updates: &'static str,
+    /// What a restore did, on the answer that opens the records it brought back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restored: Option<restoring::Report>,
 }
 impl AppState {
     pub fn new(build: Build, screen: Screen, code: Option<Code>, sheet: Option<String>, notices: Vec<Code>) -> Self {
-        AppState { screen, code, sheet, notices, version: build.version, system: build.system, updates: "off" }
+        AppState { screen, code, sheet, notices, version: build.version, system: build.system, updates: "off", restored: None }
     }
 }
 
@@ -84,6 +93,7 @@ pub struct Session {
     dir: PathBuf,
     store: Box<dyn SecretStore>,
     build: Build,
+    restoring: restoring::Restoring,
 }
 
 /// The problem screen an error leads to.
@@ -92,6 +102,7 @@ fn problem_code(e: &VaultError) -> Code {
         VaultError::Busy => Code::Busy,
         VaultError::Newer(_) => Code::Newer,
         VaultError::Damaged => Code::Damaged,
+        VaultError::RecordsGone => Code::RecordsGone,
         VaultError::NoKeyPossible => Code::NoKeyPossible,
         _ => Code::Io,
     }
@@ -102,10 +113,12 @@ fn refused(code: Code) -> Answer { Answer::Refused(Refusal { code, at: None }) }
 
 impl Session {
     pub fn new(dir: PathBuf, store: Box<dyn SecretStore>, build: Build) -> Self {
-        Session { model: None, on_open: None, pending: None, vault: None, state: None, dir, store, build }
+        Session { model: None, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default() }
     }
 
     pub fn on_open(&mut self, told: OnOpen) { self.on_open = Some(told); }
+    /// The records can no longer be written or shown: the problem screen, until a restart.
+    pub fn broken(&mut self) { self.keep(Screen::Problem, Some(Code::Io), None, Vec::new()); }
     /// The open records.
     pub fn model(&mut self) -> Option<&mut Model> { self.model.as_mut() }
 
@@ -273,7 +286,13 @@ impl Books for Worker {
         self.jobs.send(Box::new(|session| { if let Some(model) = session.model() { job(model); } })).is_ok()
     }
     fn ready(&self) -> bool { self.released() }
+    fn broken(&self) {
+        let _ = self.jobs.send(Box::new(Session::broken));
+    }
 }
+
+#[path = "worker_restore.rs"]
+pub mod restoring;
 
 #[cfg(test)]
 #[path = "worker_tests.rs"]

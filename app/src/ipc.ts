@@ -4,7 +4,8 @@ export type Code =
   | 'missing' | 'mismatch' | 'unavailable'
   | 'busy' | 'newer' | 'damaged' | 'no_key_possible' | 'io'
   | 'sheet_wrong' | 'code_count' | 'code_word' | 'code_checksum' | 'wrong_code' | 'store_unavailable' | 'wrong_state'
-  | 'sheet_damaged' | 'key_not_saved';
+  | 'sheet_damaged' | 'key_not_saved'
+  | 'records_gone' | 'restored_live' | 'restored_missing' | 'records_fault' | 'restored_unread';
 export type System = 'windows' | 'macos';
 export type AppState = {
   screen: 'first_run' | 'needs_code' | 'open' | 'problem';

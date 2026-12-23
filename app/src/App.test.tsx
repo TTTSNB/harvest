@@ -35,6 +35,11 @@ const CODE_TEXT: Partial<Record<Code, RegExp>> = {
   wrong_state: /This step is already done\./,
   sheet_damaged: /Your recovery sheet can no longer open these records\./,
   key_not_saved: /HARVEST will ask for the sheet next time\./,
+  records_gone: /HARVEST cannot find its records file, but your stored documents are here\./,
+  restored_live: /Your records were still here and are open again/,
+  restored_missing: /Your records are back\. Some documents were not in the backup\./,
+  records_fault: /Your records are back, but one check failed\./,
+  restored_unread: /Some documents could not be read just now\./,
 };
 
 const page = () => document.body.textContent ?? '';
@@ -117,13 +122,13 @@ describe('U2: codes, wording and wrong answers', () => {
   ]);
 
   it('words every code in the contract files and no other', () => {
-    expect(inContract.size).toBe(17);
+    expect(inContract.size).toBe(22);
     expect(Object.keys(CODES).sort()).toEqual([...inContract].sort());
   });
 
   it('ends every problem text with what was kept', () => {
     const problems = STATES.filter((s) => s.screen === 'problem').map((s) => s.code!);
-    expect(problems).toHaveLength(5);
+    expect(problems).toHaveLength(6);
     for (const code of problems) expect(CODES[code]).toMatch(/Nothing has been deleted\.$/);
   });
 

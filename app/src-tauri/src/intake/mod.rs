@@ -56,6 +56,8 @@ pub trait Books: Send + Sync {
     fn run_now(&self, job: Job) -> bool { self.run(job) }
     /// Whether intake may write yet: not while an update is unproved.
     fn ready(&self) -> bool { true }
+    /// The records can no longer be written: the problem screen.
+    fn broken(&self) {}
 }
 
 /// The way to the worker for all intake threads together. They have at most one job waiting
@@ -80,6 +82,7 @@ impl Desk {
         answered.recv().ok()
     }
     pub fn ready(&self) -> bool { self.books.ready() }
+    pub fn broken(&self) { self.books.broken() }
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -124,7 +127,9 @@ impl Shared {
         let now = self.now();
         let mut trouble = locked(&self.trouble);
         // What needs a restart is not forgotten.
-        if trouble.is_none_or(|t| t.0 != Code::Io) { *trouble = code.map(|c| (c, now)); }
+        if trouble.is_some_and(|t| t.0 == Code::Io) { return; }
+        *trouble = code.map(|c| (c, now));
+        if code == Some(Code::Io) { self.desk.broken(); }
     }
 }
 

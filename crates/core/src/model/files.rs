@@ -129,6 +129,13 @@ pub fn leave_out_change(m: &Model, d: &ids::DocumentId, cx: &mut Context) -> Res
 }
 
 impl Model {
+    /// The rows of these files, in the order given: a list is made a part at a time, so that
+    /// nothing else waits for all of it.
+    pub fn rows_of(&self, ids: &[ids::DocumentId]) -> Vec<DocRow> {
+        let v = view::View(self.records.store(), None);
+        ids.iter().map(|id| self.doc_row(v, id.clone())).collect()
+    }
+
     /// Every file in the order of `documents`, without what a row of the list costs.
     pub fn queue(&self) -> Vec<Queued> {
         let v = view::View(self.records.store(), None);

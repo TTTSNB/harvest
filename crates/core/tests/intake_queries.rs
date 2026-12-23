@@ -20,6 +20,9 @@ fn the_queue_says_of_each_file_what_the_list_says() {
     let rows = w.model.documents();
     let queue = w.model.queue();
     assert_eq!(queue.len(), 3);
+    // A part of the list is the same rows, in the order asked.
+    let ids = [queue[2].id.clone(), queue[0].id.clone()];
+    assert!(w.model.rows_of(&ids) == [rows[2].clone(), rows[0].clone()]);
     for (q, r) in queue.iter().zip(&rows) {
         assert!(q.id == r.id && q.name == r.name && q.added == r.added && q.media_type == r.media_type && q.state == r.state && q.read_by == r.read_by);
     }

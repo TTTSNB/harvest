@@ -67,6 +67,7 @@ fn start(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     worker.release();
     app.manage(worker);
     app.manage(open);
+    app.manage(Arc::<worker::restoring::Steps>::default());
     open_window(app)
 }
 
@@ -97,6 +98,11 @@ fn main() {
             commands::setup_begin,
             commands::setup_finish,
             commands::recover,
+            commands::restore_look,
+            commands::restore,
+            commands::restore_side,
+            commands::restore_again,
+            commands::restore_step,
             intake_commands::intake_status,
             intake_commands::documents,
             intake_commands::add_files,

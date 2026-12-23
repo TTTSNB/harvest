@@ -1,6 +1,8 @@
 //! The commands the page calls: thin wrappers over the worker functions. Nothing typed or shown
 //! is logged.
-use crate::worker::{Answer, AppState, Build, Code, Screen, Session, System, Worker};
+use crate::worker::{restoring::{RestoreAnswer, Step, Steps}, Answer, AppState, Build, Code, Refusal, Screen, Session, System, Worker};
+use harvest_core::vault::Side;
+use std::sync::Arc;
 use tauri::{State, WebviewWindow};
 use zeroize::Zeroizing;
 
@@ -70,6 +72,53 @@ pub async fn recover(window: WebviewWindow, worker: State<'_, Worker>, typed: St
     let typed = Zeroizing::new(typed);
     Ok(answer(window, &worker, move |s| s.recover(&typed)).await)
 }
+
+/// A restore step on the worker; what opens or stays is protected as after any form.
+async fn restoring(window: WebviewWindow, worker: &Worker, job: impl FnOnce(&mut Session) -> RestoreAnswer + Send + 'static) -> RestoreAnswer {
+    let answer = worker.ask(job).await.unwrap_or_else(|| RestoreAnswer::State(lost()));
+    if let RestoreAnswer::State(state) = &answer {
+        protect(&window, state, Asked::Form);
+    }
+    answer
+}
+
+#[tauri::command]
+pub async fn restore_look(window: WebviewWindow, worker: State<'_, Worker>) -> Result<RestoreAnswer, ()> {
+    let chosen = rfd::AsyncFileDialog::new().set_parent(&window).pick_folder().await;
+    let Some(chosen) = chosen else { return Ok(RestoreAnswer::Refused(Refusal { code: Code::NothingChosen, at: None })) };
+    // The words are typed next.
+    let _ = window.set_content_protected(true);
+    let place = chosen.path().to_path_buf();
+    Ok(restoring(window, &worker, move |s| s.restore_look(&place)).await)
+}
+
+#[tauri::command]
+pub async fn restore(window: WebviewWindow, worker: State<'_, Worker>, steps: State<'_, Arc<Steps>>, made: i64, typed: String) -> Result<RestoreAnswer, ()> {
+    let (typed, steps) = (Zeroizing::new(typed), Arc::clone(&steps));
+    Ok(restoring(window, &worker, move |s| s.restore(made, &typed, &steps)).await)
+}
+
+/// `side`: `backup` or `here`.
+#[tauri::command]
+pub async fn restore_side(window: WebviewWindow, worker: State<'_, Worker>, steps: State<'_, Arc<Steps>>, side: String) -> Result<RestoreAnswer, ()> {
+    let side = match side.as_str() {
+        "backup" => Side::Backup,
+        "here" => Side::Here,
+        _ => return Ok(RestoreAnswer::Refused(Refusal { code: Code::WrongState, at: None })),
+    };
+    let steps = Arc::clone(&steps);
+    Ok(restoring(window, &worker, move |s| s.restore_side(side, &steps)).await)
+}
+
+#[tauri::command]
+pub async fn restore_again(window: WebviewWindow, worker: State<'_, Worker>, steps: State<'_, Arc<Steps>>, without: bool) -> Result<RestoreAnswer, ()> {
+    let steps = Arc::clone(&steps);
+    Ok(restoring(window, &worker, move |s| s.restore_again(without, &steps)).await)
+}
+
+/// Without waiting for the worker, which is restoring.
+#[tauri::command]
+pub async fn restore_step(steps: State<'_, Arc<Steps>>) -> Result<Step, ()> { Ok(steps.read()) }
 
 #[cfg(test)]
 mod tests {

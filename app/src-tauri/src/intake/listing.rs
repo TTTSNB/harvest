@@ -1,9 +1,13 @@
 //! The documents as the page lists them. This reads every file's record, so it is asked for only
-//! when the list is shown: the queue never needs it.
+//! when the list is shown, and made a part at a time: the queue never needs it.
 use super::{engine::Intake, locked, read, Code};
 use harvest_core::model::{DocRow, State};
 use serde::Serialize;
 use std::collections::HashSet;
+
+/// How many rows the worker makes in one job. All 400 at once take it 40 ms on a fast computer
+/// and about 150 on his; a part is a tenth of that.
+const PART: usize = 40;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DocumentRow {
@@ -45,7 +49,12 @@ fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
 
 impl Intake {
     pub fn documents(&self) -> Vec<DocumentRow> {
-        let rows = self.shared.desk.his(|m| m.documents()).unwrap_or_default();
+        // The order first, then the rows a part at a time: an answer of his goes in between.
+        let ids = self.shared.desk.his(|m| m.queue().into_iter().map(|d| d.id).collect::<Vec<_>>()).unwrap_or_default();
+        let rows: Vec<DocRow> = ids.chunks(PART).flat_map(|part| {
+            let part = part.to_vec();
+            self.shared.desk.his(move |m| m.rows_of(&part)).unwrap_or_default()
+        }).collect();
         let missing = locked(&self.shared.missing).clone();
         let day = |d: harvest_core::read::Date| format!("{:04}-{:02}-{:02}", d.year, d.month, d.day);
         rows.into_iter().map(|row| DocumentRow {

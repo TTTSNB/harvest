@@ -76,10 +76,11 @@ jobs:
       - run: tools/network_crates.sh
       # The list builder, the pinned signer with a throwaway key and check.rs accept each other.
       - run: python3 tools/test_release.py --signer
-      - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
+      # The app carries PDFium, so nothing of it builds without.
       - run: python3 tools/fetch_pdfium.py
+      - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
       - run: cargo test --locked -p harvest-app
       - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
       # Intake holds the app's logic; the rest is wiring round the window.
-      - run: cargo llvm-cov --locked -p harvest-app --ignore-filename-regex 'crates.|src-tauri.src.[a-z_]+\.rs$' --fail-under-lines 95 --fail-under-file-lines 95
+      - run: cargo llvm-cov --locked -p harvest-app --ignore-filename-regex 'crates.|src-tauri.src.(commands|intake_commands|main|os_store|webview|worker|[a-z_]+_tests)\.rs$' --fail-under-lines 95 --fail-under-file-lines 95
       - run: npm --prefix app run tauri -- build --bundles app

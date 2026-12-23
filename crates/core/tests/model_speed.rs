@@ -215,5 +215,10 @@ fn listing_at_400_documents() {
     assert_eq!(w.model.documents().len(), 400);
     timed("documents()", 1, 20, |_| assert_eq!(w.model.documents().len(), 400));
     timed("queue()", 1, 20, |_| assert_eq!(w.model.queue().len(), 400));
+    // The list for the page takes the worker a part at a time.
+    let ids: Vec<_> = w.model.queue().into_iter().map(|d| d.id).collect();
+    for (n, part) in ids.chunks(40).enumerate() {
+        timed(&format!("rows_of() part {n}"), 1, 20, |_| assert_eq!(w.model.rows_of(part).len(), part.len()));
+    }
     timed("not_answered()", 1, 20, |_| assert!(w.model.not_answered().is_empty()));
 }

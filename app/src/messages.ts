@@ -20,6 +20,11 @@ export const CODES: Record<Code, string> = {
   wrong_state: 'This step is already done.',
   sheet_damaged: 'Your recovery sheet can no longer open these records. They still open normally on this PC. Do not reset Windows or remove your Windows account.',
   key_not_saved: 'HARVEST will ask for the sheet next time.',
+  records_gone: 'HARVEST cannot find its records file, but your stored documents are here. Restore the records from a backup. Nothing has been deleted.',
+  restored_live: 'Your records were still here and are open again, with everything in them.',
+  restored_missing: 'Your records are back. Some documents were not in the backup.',
+  records_fault: 'Your records are back, but one check failed. Please tell the person who looks after HARVEST.',
+  restored_unread: 'Some documents could not be read just now. Restoring again may bring them back.',
 };
 
 export function say(text: string, system: System): string {
