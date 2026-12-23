@@ -296,6 +296,9 @@ fn v9_a_damaged_database_does_not_cost_its_log() {
     let d = dir();
     let v = vault(d.path());
     let (typed, mut o) = create(&v, &s);
+    // A commit empties the log, unless a reader holds it or the program stops first.
+    let reader = db(d.path());
+    reader.execute_batch("BEGIN; SELECT count(*) FROM journal").unwrap();
     add(&mut o.records, "t1");
     // SQLite deletes the log of an empty database when it opens it, and the log may be all that is left.
     // The same must hold for a log beside a file that is no database at all.
