@@ -69,6 +69,16 @@ describe('the table', () => {
     expect(within(await table()).getByRole('button', { name: last })).toHaveFocus();
   });
 
+  it('says how many rows are new, what is not final and what was checked', async () => {
+    await show();
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    expect(panel()).toHaveTextContent('14 rows: 3 were already here, 9 are new. 2 rows are not counted.');
+    expect(panel()).toHaveTextContent('Not final yet: 1. Download a newer file to count it.');
+    expect(panel()).toHaveTextContent('Every row continues the balance. HARVEST cannot tell whether rows are missing before Feb 21, 2025 or after Mar 20, 2025.');
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 1.pdf' }));
+    expect(panel()).not.toHaveTextContent('What was checked');
+  });
+
   it('removes a file that is in force, and Undo brings it back', async () => {
     const calls = await show({ remove_document: () => ({ click: 'urn:harvest:click/7' }), undo: () => ({ click: 'urn:harvest:click/8' }) });
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));

@@ -18,22 +18,6 @@ use tauri::{App, Manager, State, WebviewWindow};
 /// The intake of the records, once they are open.
 pub type Open = Arc<OnceLock<Arc<Intake>>>;
 
-/// The Recycle Bin of this computer. On Windows `trash` leaves a file alone that cannot be
-/// recycled, and never deletes it.
-struct OsBin;
-impl recycle::Bin for OsBin {
-    fn bin(&self, path: &std::path::Path) -> std::io::Result<()> {
-        #[allow(unused_mut)]
-        let mut bin = trash::TrashContext::new();
-        #[cfg(target_os = "macos")]
-        {
-            use trash::macos::{DeleteMethod, TrashContextExtMacos};
-            bin.set_delete_method(DeleteMethod::NsFileManager);
-        }
-        bin.delete(path).map_err(std::io::Error::other)
-    }
-}
-
 /// Starts intake when the records open.
 pub fn at_open(app: &App, worker: &Worker, open: &Open, records: PathBuf) -> tauri::Result<()> {
     let library = app.path().resource_dir()?.join(if cfg!(windows) { "pdfium.dll" } else { "libpdfium.dylib" });
@@ -44,7 +28,7 @@ pub fn at_open(app: &App, worker: &Worker, open: &Open, records: PathBuf) -> tau
         let clock = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
         let shared = Shared::new(docs, Desk::new(Box::new(books.clone())), Box::new(clock));
         let intake = Intake::open(Arc::new(shared), &records, id, inbox.as_deref(), Box::new(Pdfium::load(&library)), engine::on_disk());
-        intake.set_bin(Box::new(OsBin));
+        intake.set_bin(Box::new(recycle::OsBin));
         if open.set(Arc::clone(&intake)).is_ok() {
             intake.spawn();
         }

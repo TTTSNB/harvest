@@ -4,12 +4,12 @@ use super::{
     ids::*,
     intake::{alike, matches, Compared},
     lit,
-    view::{Papers, View},
+    view::{iri, Papers, View},
     vocab::{self, class},
     Model, QueryError,
 };
 use crate::read::{Date, Kind};
-use oxigraph::model::NamedNode;
+use oxigraph::model::{NamedNode, NamedNodeRef, NamedOrBlankNode};
 use std::{
     collections::{BTreeMap, HashSet},
     time::{Duration, Instant},
@@ -63,7 +63,6 @@ struct Sheet {
     ending: bool,
     /// When its file was added, and the number of its reading, which orders files of one time.
     added: (i64, i64),
-    ids: Option<Vec<NamedNode>>,
     lines: Vec<Item>,
 }
 
@@ -73,13 +72,34 @@ impl Sheet {
     }
 }
 
+/// How many names one unit of a scan takes from the graph.
+const CHUNK: usize = 200;
+/// A line names the reading that wrote it, or one that read it again.
+const BY: [&str; 2] = [vocab::PROV_GENERATED_BY, vocab::CONFIRMED_BY];
+
+/// What a scan does next. Each unit is at most `CHUNK` names, one paper or one line, so no call
+/// does more than one unit past its time.
+#[derive(Clone, Copy)]
+enum Next {
+    /// The documents, from this place on.
+    Documents(usize),
+    /// The paper of this document.
+    Paper(usize),
+    /// The lines of this sheet that name it by `BY[by]`, from this place on.
+    Lines { sheet: usize, by: usize, from: usize },
+    Done,
+}
+
 /// The lines of the papers in force, read a part at a time so that nothing waits long for it.
 pub struct Scan {
     built_on: i64,
+    next: Next,
+    documents: Vec<NamedNode>,
+    /// The names of the last chunk of lines, not yet read.
+    queued: Vec<NamedNode>,
     sheets: Vec<Sheet>,
     /// (file, account) of every "not from that account" that stands.
     denied: HashSet<(NamedNode, NamedNode)>,
-    at: usize,
     papers: Papers,
 }
 
@@ -170,37 +190,24 @@ impl Scan {
 }
 
 impl Model {
-    /// Begins to compare the accounts: the papers in force, their lines still to be read.
+    /// Begins to compare the accounts. Reads nothing yet.
     ///
     /// # Errors
-    /// The records are damaged.
+    /// None; the signature is that of the other reads.
     pub fn scan(&self) -> Result<Scan, QueryError> {
-        let papers = Papers::default();
-        let v = View(self.records().store(), Some(&papers));
-        let (mut sheets, mut denied) = (vec![], HashSet::new());
-        for document in v.all_of(class::DOCUMENT)? {
-            let Some(paper) = facts::in_force(v, &document)? else { continue };
-            for answer in v.answers(&document, class::NOT_ACCOUNT)? {
-                denied.extend(v.node(&answer, vocab::TO)?.map(|a| (document.clone(), a)));
-            }
-            let added = v.object(&document, vocab::ADDED_AT)?.and_then(|t| lit::read_time(&t)).map_or(0, |t| t.0);
-            sheets.push(Sheet {
-                added: (added, v.int(&paper.reading, vocab::NUMBER)?.unwrap_or(0)),
-                account: paper.account,
-                reading: paper.reading,
-                from: paper.from,
-                to: paper.to,
-                ending: paper.ending.is_some(),
-                ids: None,
-                lines: vec![],
-                document,
-            });
-        }
-        Ok(Scan { built_on: self.records().len(), sheets, denied, at: 0, papers })
+        Ok(Scan {
+            built_on: self.records().len(),
+            next: Next::Documents(0),
+            documents: vec![],
+            queued: vec![],
+            sheets: vec![],
+            denied: HashSet::new(),
+            papers: Papers::default(),
+        })
     }
 
-    /// Reads lines for about `longest`. `true`: all are read. Records that changed since are
-    /// read from the start.
+    /// Reads for about `longest`, one unit at least. `true`: all is read. Records that changed
+    /// since are read from the start.
     ///
     /// # Errors
     /// The records are damaged.
@@ -209,24 +216,95 @@ impl Model {
             *scan = self.scan()?;
         }
         let began = Instant::now();
-        let v = View(self.records().store(), Some(&scan.papers));
-        while let Some(sheet) = scan.sheets.get_mut(scan.at) {
-            let ids = match &sheet.ids {
-                Some(ids) => ids,
-                None => sheet.ids.insert(facts::lines_of_reading(v, &sheet.reading)?),
-            };
-            while let Some(id) = ids.get(sheet.lines.len()) {
-                if began.elapsed() >= longest {
-                    return Ok(false);
-                }
-                let line = facts::line(v, id)?;
-                let counts = !matches!(line.kind, Kind::Hold | Kind::Pending) && v.text(id, vocab::THROUGH)?.is_none();
-                let charge = facts::membership(v, id)?;
-                sheet.lines.push(Item { compared: (line.made, line.posted, line.amount.cents()), charge, counts });
+        loop {
+            if matches!(scan.next, Next::Done) {
+                return Ok(true);
             }
-            scan.at += 1;
+            self.unit(scan)?;
+            if began.elapsed() >= longest {
+                return Ok(matches!(scan.next, Next::Done));
+            }
         }
-        Ok(true)
+    }
+
+    /// The subjects of one chunk of a statement, and whether more may follow. The order is the
+    /// store's own, which does not change while the records do not.
+    fn chunk(&self, p: &str, o: &NamedNode, from: usize) -> Result<(Vec<NamedNode>, bool), QueryError> {
+        let p = NamedNodeRef::new_unchecked(p);
+        let found = self.records().store().quads_for_pattern(None, Some(p), Some(o.as_ref().into()), None);
+        let mut out = vec![];
+        let mut seen = 0;
+        for quad in found.skip(from).take(CHUNK) {
+            seen += 1;
+            if let NamedOrBlankNode::NamedNode(n) = quad.map_err(|e| QueryError::Graph(e.to_string()))?.subject {
+                out.push(n);
+            }
+        }
+        Ok((out, seen == CHUNK))
+    }
+
+    fn unit(&self, scan: &mut Scan) -> Result<(), QueryError> {
+        let v = View(self.records().store(), Some(&scan.papers));
+        match scan.next {
+            Next::Documents(from) => {
+                let (found, more) = self.chunk(vocab::RDF_TYPE, &iri(class::DOCUMENT), from)?;
+                scan.documents.extend(found);
+                if !more {
+                    scan.documents.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+                }
+                scan.next = if more { Next::Documents(from + CHUNK) } else { Next::Paper(0) };
+            }
+            Next::Paper(at) => {
+                let Some(document) = scan.documents.get(at) else {
+                    scan.next = Next::Lines { sheet: 0, by: 0, from: 0 };
+                    return Ok(());
+                };
+                scan.next = Next::Paper(at + 1);
+                let Some(paper) = facts::in_force(v, document)? else { return Ok(()) };
+                for answer in v.answers(document, class::NOT_ACCOUNT)? {
+                    scan.denied.extend(v.node(&answer, vocab::TO)?.map(|a| (document.clone(), a)));
+                }
+                let added = v.object(document, vocab::ADDED_AT)?.and_then(|t| lit::read_time(&t)).map_or(0, |t| t.0);
+                scan.sheets.push(Sheet {
+                    added: (added, v.int(&paper.reading, vocab::NUMBER)?.unwrap_or(0)),
+                    account: paper.account,
+                    reading: paper.reading,
+                    from: paper.from,
+                    to: paper.to,
+                    ending: paper.ending.is_some(),
+                    lines: vec![],
+                    document: document.clone(),
+                });
+            }
+            Next::Lines { sheet: at, by, from } => {
+                let Some(sheet) = scan.sheets.get_mut(at) else {
+                    scan.next = Next::Done;
+                    return Ok(());
+                };
+                if let Some(id) = scan.queued.pop() {
+                    if v.is_a(&id, class::LINE)? {
+                        let line = facts::line(v, &id)?;
+                        let counts = !matches!(line.kind, Kind::Hold | Kind::Pending) && v.text(&id, vocab::THROUGH)?.is_none();
+                        let charge = facts::membership(v, &id)?;
+                        sheet.lines.push(Item { compared: (line.made, line.posted, line.amount.cents()), charge, counts });
+                    }
+                } else if by < BY.len() {
+                    let (found, more) = self.chunk(BY[by], &sheet.reading, from)?;
+                    scan.queued = found;
+                    let (by, from) = if more { (by, from + CHUNK) } else { (by + 1, 0) };
+                    scan.next = Next::Lines { sheet: at, by, from };
+                } else {
+                    // One order, so that the same question shows the same rows.
+                    sheet.lines.sort_by(|a, b| {
+                        let day = |i: &Item| (i.compared.0.map(Date::number), i.compared.1.map(Date::number), i.compared.2);
+                        (day(a), a.charge.as_str()).cmp(&(day(b), b.charge.as_str()))
+                    });
+                    scan.next = Next::Lines { sheet: at + 1, by: 0, from: 0 };
+                }
+            }
+            Next::Done => {}
+        }
+        Ok(())
     }
 
     /// The files that look like another account, of the pairs with an account of `touched`.

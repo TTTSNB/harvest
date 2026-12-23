@@ -409,12 +409,25 @@ impl Intake {
     fn known(&self, sha256: &[u8; 32]) -> Option<Known> { locked(&self.questions.readings).get(sha256).cloned() }
 
     fn chosen(&self, sha256: &[u8; 32]) -> Chosen {
-        let account = locked(&self.questions.chosen).get(sha256).cloned().unwrap_or(model::Account::ByRule);
-        (account, locked(&self.questions.words).get(sha256).copied())
+        let (kept, word) = locked(&self.shared.seen).choice(sha256);
+        let account = locked(&self.questions.chosen).get(sha256).cloned().unwrap_or(kept);
+        (account, locked(&self.questions.words).get(sha256).copied().or(word))
     }
-    fn remember(&self, sha256: [u8; 32], (account, accepted): Chosen) {
+    /// Keeps what he said, on this PC too, so that a restart does not lose it.
+    fn remember(&self, sha256: [u8; 32], chosen: Chosen) {
+        {
+            let mut seen = locked(&self.shared.seen);
+            if seen.note_choice(&sha256, &chosen) { self.shared.save_seen(&seen); }
+        }
+        let (account, accepted) = chosen;
         if account != model::Account::ByRule { locked(&self.questions.chosen).insert(sha256, account); }
         if let Some(word) = accepted { locked(&self.questions.words).insert(sha256, word); }
+    }
+    fn forget(&self, sha256: &[u8; 32]) {
+        locked(&self.questions.chosen).remove(sha256);
+        locked(&self.questions.words).remove(sha256);
+        let mut seen = locked(&self.shared.seen);
+        if seen.forget_choice(sha256) { self.shared.save_seen(&seen); }
     }
 
     /// Builds the filing of a document, writes nothing, and gives what stands in the way.
@@ -706,6 +719,8 @@ impl Intake {
             Reply::One(_) | Reply::Files { .. } | Reply::Same(_) => return wrong,
         }
         let chosen = account.clone();
+        // Noted before it is tried: a full disk or a stop must not lose it.
+        self.remember(sha256, (chosen.clone(), accepted));
         let done = self.his_change(move |m, cx| {
             // Checked again where nothing can come between.
             if m.document(&document).ok().as_ref() != Some(&was) { return Err(BuildError::Unknown); }
@@ -717,7 +732,7 @@ impl Intake {
             }
         });
         match &done {
-            Ok(_) => { locked(&self.questions.chosen).remove(&sha256); }
+            Ok(_) => self.forget(&sha256),
             // His account stands; the file now asks something else, and the records say what.
             Err(Failure::Asked(e)) => {
                 self.remember(sha256, (chosen, accepted));
@@ -753,12 +768,26 @@ impl Intake {
             let Some(document) = DocumentId::parse(&reply.id) else { return wrong };
             let sha256 = document.sha256();
             let Some(known) = self.known(&sha256) else { return wrong };
-            jobs.push(Job { document, known, count: reply.count, was: self.chosen(&sha256) });
+            let mut was = self.chosen(&sha256);
+            if reply.count == Some(true) {
+                if let Some(Some(BuildError::NotProven(figures))) = self.stands_against(sha256, &known, (model::Account::New, None)) {
+                    was.1 = Some(figures);
+                }
+            }
+            // Noted before it is tried: a full disk or a stop must not lose it.
+            if reply.count != Some(false) {
+                self.remember(sha256, (account.clone().unwrap_or_else(|| was.0.clone()), was.1));
+            }
+            jobs.push(Job { document, known, count: reply.count, was });
         }
         let (commit, now) = (self.shared.commit, self.shared.now());
+        let all: Vec<[u8; 32]> = jobs.iter().map(|j| j.document.sha256()).collect();
         let Some((done, kept)) = self.shared.desk.his(move |m| file_all(m, now, commit, account, jobs)) else {
             return self.finished(Err(Failure::Broken));
         };
+        if done.is_ok() {
+            for sha256 in all.iter().filter(|d| !kept.iter().any(|k| k.0 == **d)) { self.forget(sha256); }
+        }
         for (sha256, chosen) in kept { self.remember(sha256, chosen); }
         self.after_his_change();
         self.finished(done)

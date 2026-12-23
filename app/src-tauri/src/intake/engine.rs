@@ -51,6 +51,9 @@ pub struct NotTaken {
     /// For something dropped or chosen that stays on the list: what "Dismiss" sends back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dismiss: Option<String>,
+    /// Where "Dismiss" gives up more than this line: the dropped folder that goes with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 /// Stands for a dropped path, which the page is never given.
 pub fn token(path: &Path) -> String {
@@ -138,7 +141,7 @@ impl Counts {
     fn listed(&mut self, inbox: bool, names: Vec<String>) {
         self.unnamed.insert(inbox, names);
         let unnamed = &self.unnamed;
-        self.hidden.retain(|n| unnamed.values().flatten().any(|p| p.rsplit('/').next() == Some(n.as_str())));
+        self.hidden.retain(|h| unnamed.values().flatten().any(|p| p == h));
     }
 }
 
@@ -276,7 +279,7 @@ impl Intake {
     }
 
     /// Notes a file that could not be taken, or forgets the note.
-    fn stall(&self, area: u8, path: &str, taken: Taken) {
+    pub(super) fn stall(&self, area: u8, path: &str, taken: Taken) {
         let code = match taken {
             Taken::Not(Code::InUse) | Taken::Later => Some(Code::InUse),
             Taken::Unread => Some(Code::Unreadable),
@@ -328,7 +331,7 @@ impl Intake {
         if matches!(taken, Taken::Stored(_)) { self.nudge(); }
     }
 
-    fn save_seen(&self) {
+    pub(super) fn save_seen(&self) {
         self.shared.save_seen(&locked(&self.shared.seen));
     }
 
@@ -502,7 +505,7 @@ impl Intake {
         self.emptying.dismiss(token_of);
         let mut counts = locked(&self.counts);
         counts.dropped.retain(|name, _| dropped_token(name) != token_of);
-        let unnamed: Vec<String> = counts.unnamed.values().flatten().filter(|p| unnamed_token(p) == token_of).map(|p| last(p)).collect();
+        let unnamed: Vec<String> = counts.unnamed.values().flatten().filter(|p| unnamed_token(p) == token_of).cloned().collect();
         counts.hidden.extend(unnamed);
     }
 
@@ -696,37 +699,37 @@ impl Intake {
                 for (path, file) in seen.folder(folder) {
                     if let (settings::Outcome::NotTaken(code), false) = (&file.outcome, file.dismissed) {
                         let dismiss = Some(seen_token(folder, path));
-                        out.push(NotTaken { name: last(path), code: *code, dismiss });
+                        out.push(NotTaken { name: last(path), code: *code, dismiss, folder: None });
                     }
                 }
             }
         }
         let now = self.shared.now();
         let dropped = locked(&self.shared.seen).dropped.clone();
-        let entry_of = |path: &Path| dropped.iter().find(|e| path.starts_with(e)).map(|e| token(e));
         let name_of = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let counts = locked(&self.counts);
         out.extend(counts.dropped.iter().map(|(name, code)| {
-            NotTaken { name: name.clone(), code: *code, dismiss: Some(dropped_token(name)) }
+            NotTaken { name: name.clone(), code: *code, dismiss: Some(dropped_token(name)), folder: None }
         }));
         for path in counts.unnamed.values().flatten() {
             let name = last(path);
-            if !counts.hidden.contains(&name) {
-                out.push(NotTaken { name, code: Code::BadName, dismiss: Some(unnamed_token(path)) });
+            if !counts.hidden.contains(path) {
+                out.push(NotTaken { name, code: Code::BadName, dismiss: Some(unnamed_token(path)), folder: None });
             }
         }
         for path in self.emptying.refused() {
-            out.push(NotTaken { name: last(&path), code: Code::BinRefused, dismiss: Some(bin_token(&path)) });
+            out.push(NotTaken { name: last(&path), code: Code::BinRefused, dismiss: Some(bin_token(&path)), folder: None });
         }
         for ((area, path), (code, since)) in &counts.stalled {
             if now - since < TOLD { continue; }
             let path = Path::new(path);
-            let dismiss = if *area == DROPPED { entry_of(path) } else { None };
-            out.push(NotTaken { name: name_of(path), code: *code, dismiss });
+            let entry = dropped.iter().find(|e| *area == DROPPED && path.starts_with(e));
+            let folder = entry.filter(|e| e.as_path() != path).map(|e| name_of(e));
+            out.push(NotTaken { name: name_of(path), code: *code, dismiss: entry.map(|e| token(e)), folder });
         }
         for (entry, since) in &counts.away {
             if now - since >= TOLD {
-                out.push(NotTaken { name: name_of(entry), code: Code::NotFound, dismiss: Some(token(entry)) });
+                out.push(NotTaken { name: name_of(entry), code: Code::NotFound, dismiss: Some(token(entry)), folder: None });
             }
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));

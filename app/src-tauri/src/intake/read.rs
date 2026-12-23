@@ -151,12 +151,15 @@ struct Stored {
 /// Files the reading, or stores why not. One commit, and no look through the other documents.
 fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Result<bool, Failure> {
     let (commit, now) = (shared.commit, shared.now());
+    // What he has said of it holds after a restart too.
+    let sha256 = stored.sha256;
+    let (account, accepted) = locked(&shared.seen).choice(&sha256);
     let done = shared.desk.ask(move |m| {
         let file = model::File { sha256: stored.sha256, name: &stored.name, bytes: stored.bytes, media_type: stored.media_type, pages: count };
         let why = match end {
             End::Refused(why) => why,
             End::Reading(reading) => {
-                let intake = model::Intake { file, reading: &reading, account: model::Account::ByRule, pairs: &[], accepted: None, click: None };
+                let intake = model::Intake { file, reading: &reading, account: account.clone(), pairs: &[], accepted, click: None };
                 match write(m, now, commit, |m, cx| model::statement_change(m, &intake, cx)) {
                     Ok(new) => return Ok(new.is_some()),
                     Err(failure) => refusal_of(failure)?,
@@ -165,7 +168,12 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
         };
         write(m, now, commit, |m, cx| model::refused_change(m, &file, why.clone(), cx)).map(|_| false)
     });
-    done.unwrap_or(Err(Failure::Broken))
+    let done = done.unwrap_or(Err(Failure::Broken));
+    if done == Ok(true) {
+        let mut seen = locked(&shared.seen);
+        if seen.forget_choice(&sha256) { shared.save_seen(&seen); }
+    }
+    done
 }
 
 impl Reader {

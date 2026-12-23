@@ -7,7 +7,7 @@ use harvest_core::{
     read::{printed, read, read_table, Cell, Kind, Method, Proof, Reading},
     table,
 };
-use harvest_synth::table::{card_family, make_table, split, TableFlaw, TablePlan, TableShape, TableTrait};
+use harvest_synth::table::{card_family, fed_app, make_table, split, TableFlaw, TablePlan, TableShape, TableTrait};
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
 // ---- invented exports, by hand ----
@@ -1361,4 +1361,126 @@ fn a_list_on_the_wrong_one_of_two_cards_moves_alone() {
     assert_eq!(charges(&w).len(), 5);
     assert!(w.model.not_answered().is_empty() && alikes(&w).is_empty());
     w.settle();
+}
+
+// ---- a scan is made of small units ----
+
+#[test]
+fn a_scan_that_is_given_no_time_still_ends_one_unit_at_a_time() {
+    let mut w = World::new();
+    filed(&mut w, 1, &statement_of_june());
+    apart(&mut w, 2, &list_of_june());
+    let mut scan = w.model.scan().expect("begins");
+    let mut steps = 1;
+    while !w.model.scan_on(&mut scan, std::time::Duration::ZERO).expect("reads") {
+        steps += 1;
+        assert!(steps < 1_000, "it never ends");
+    }
+    // Two papers and seven lines at the least: no call did more than one of them.
+    assert!(steps >= 9, "{steps}");
+    assert!(scan.twins() == twins(&w));
+}
+
+// ---- his filing follows a charge that joins another ----
+
+/// The charge of 12.50 on the account of file `n`.
+fn twelve_fifty(w: &World, n: u8) -> harvest_core::model::Row {
+    let account = accounts(w, n);
+    w.rows(2025).into_iter().find(|r| r.amount.cents() == 1_250 && r.account == account).expect("there")
+}
+
+fn two_accounts(w: &mut World) -> (Reading, Twin) {
+    let list = list_of_june();
+    filed(w, 1, &statement_of_june());
+    apart(w, 2, &list);
+    let twin = twins(w).pop().expect("one");
+    (list, twin)
+}
+
+#[test]
+fn his_filing_on_a_charge_that_joins_another_moves_with_it() {
+    let mut w = World::new();
+    let (list, twin) = two_accounts(&mut w);
+    let old = twelve_fifty(&w, 2).id;
+    w.answer(Decision::File(old, Filing::Whole(Use::Personal)));
+    let click = move_them(&mut w, &twin, &[(2, &list)]);
+    assert_eq!(twelve_fifty(&w, 1).filing, Some(Filing::Whole(Use::Personal)));
+    w.settle();
+    take_back(&mut w, &click);
+    assert_eq!((twelve_fifty(&w, 1).filing, twelve_fifty(&w, 2).filing), (None, Some(Filing::Whole(Use::Personal))));
+}
+
+#[test]
+fn two_filings_that_differ_go_back_to_him() {
+    let mut w = World::new();
+    let (list, twin) = two_accounts(&mut w);
+    let (stays, old) = (twelve_fifty(&w, 1).id, twelve_fifty(&w, 2).id);
+    w.answer(Decision::File(stays, Filing::Whole(Use::Transfer)));
+    w.answer(Decision::File(old, Filing::Whole(Use::Personal)));
+    move_them(&mut w, &twin, &[(2, &list)]);
+    let row = twelve_fifty(&w, 1);
+    assert!(!matches!(row.filing, Some(Filing::Whole(_) | Filing::Split(_))), "{:?}", row.filing);
+    assert_eq!(charges(&w).len(), 4);
+    w.settle();
+}
+
+// ---- E20 ----
+
+/// An app that paid 2 to 6 rows from one card and received as much again and more, and the card's
+/// list of what it paid: nothing on the app says who paid.
+fn fed_without_through(seed: u64) -> (Reading, Reading) {
+    let n = 2 + (seed % 5) as usize;
+    let day = |i: usize| (1 + (seed % 9) as u8, 1 + ((seed as usize / 9 + 3 * i) % 27) as u8);
+    let cents = |i: usize| 500 + ((seed as i64 * 37 + 911 * i as i64) % 9_000);
+    let ids: Vec<String> = (0..2 * n + 1).map(|i| format!("F{seed}x{i}")).collect();
+    let mut rows = vec![];
+    for i in 0..2 * n + 1 {
+        let spent = if i < n { cents(i) } else { -cents(i % n) };
+        rows.push(Row { day: day(i % n), name: "Invented Shop", kind: "General Payment", status: "Completed", cents: spent, id: Box::leak(ids[i].clone().into_boxed_str()) });
+    }
+    rows.sort_by_key(|r| r.day);
+    let card: Vec<((u8, u8), i64)> = (0..n).map(|i| (day(i), cents(i))).collect();
+    (running(&rows), card_list(&card))
+}
+
+#[test]
+fn a_fed_app_and_what_feeds_it_are_left_alone() {
+    let read = |made: &harvest_synth::table::TableMade| read_table(&made.csv).expect("the generated file reads");
+    for seed in 0..300u64 {
+        let mut w = World::new();
+        if seed % 3 == 0 {
+            // Without `through`.
+            let (app, card) = fed_without_through(seed);
+            apart(&mut w, 1, &app);
+            apart(&mut w, 2, &card);
+        } else {
+            // With it: the app names who paid, so those rows are left out.
+            let shape = if seed % 3 == 1 { TableShape::AppMonth(22) } else { TableShape::AppList };
+            let fed = fed_app(shape, seed, 6 + (seed % 7) as usize);
+            apart(&mut w, 1, &read(&fed.app));
+            for (n, made) in [(2, &fed.card), (3, &fed.bank)] {
+                if !made.truth.lines.is_empty() {
+                    apart(&mut w, n, &read(made));
+                }
+            }
+        }
+        let found = alikes(&w);
+        assert!(found.is_empty(), "seed {seed}: {} asked", found.len());
+    }
+}
+
+#[test]
+fn a_pay_list_beside_its_bank_with_other_rows_is_left_alone() {
+    let paid = [((6, 2), 1_250), ((6, 9), 700), ((6, 12), 3_015), ((6, 20), 400)];
+    let mut text = "Date,Type,Description,Amount\n".to_owned();
+    for ((_, d), cents) in paid {
+        text += &format!("\"Jun {d:02}, 2025\",Payment,INVENTED PERSON,-{}0000\n", plain(cents));
+    }
+    let pay = read_table(text.as_bytes()).expect("reads");
+    let mut bank = paid.to_vec();
+    bank.extend([((6, 3), 11_000), ((6, 4), 2_200), ((6, 5), 3_300), ((6, 10), 4_400), ((6, 18), 5_500)]);
+    let mut w = World::new();
+    apart(&mut w, 1, &pay);
+    apart(&mut w, 2, &bank_list(&bank));
+    assert!(alikes(&w).is_empty());
 }

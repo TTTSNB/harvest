@@ -2,9 +2,14 @@
 //! Both are kept sealed in the records folder. `seen` only saves reading: without it every file
 //! is read again and nothing doubles, because a document is known by its hash.
 use super::Code;
-use harvest_core::{docs::{DocError, Docs, Small}, sweep::Stamp};
+use harvest_core::{
+    docs::{DocError, Docs, Small},
+    model::{self, ids::{AccountId, DocumentId}},
+    money::Money,
+    sweep::Stamp,
+};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LastGood {
@@ -27,7 +32,7 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { inbox: None, watched: None, paused: false, backup: None, good: None, next: String::new(), empty_inbox: true }
+        Settings { inbox: None, watched: None, paused: false, backup: None, good: None, next: String::new(), empty_inbox: false }
     }
 }
 
@@ -66,6 +71,21 @@ pub struct Seen {
     pub dropped: Vec<PathBuf>,
     /// Every path ever dropped or chosen: nothing there is moved to the bin.
     pub was_dropped: Vec<PathBuf>,
+    /// Inbox files moved to the bin, by path, noted before they move. One found again at its path
+    /// was put back by him and stays.
+    pub binned: BTreeMap<String, [u8; 32]>,
+    /// Documents whose file he has put back.
+    pub put_back: BTreeSet<[u8; 32]>,
+    /// What he said of a document that is not filed yet, by document.
+    pub said: BTreeMap<String, Said>,
+}
+
+/// The account he chose for a document, and his word that a list is complete: its rows and
+/// what left him and came in, in cents. Kept so that a restart does not lose his answer.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Said {
+    pub account: Option<String>,
+    pub word: Option<(u32, i64, i64)>,
 }
 impl Seen {
     pub fn folder(&self, which: Folder) -> &BTreeMap<String, SeenFile> {
@@ -84,6 +104,36 @@ impl Seen {
         for path in kept.was_dropped {
             if !self.was_dropped.contains(&path) { self.was_dropped.push(path); }
         }
+        for (path, hash) in kept.binned { self.binned.entry(path).or_insert(hash); }
+        self.put_back.extend(kept.put_back);
+        for (document, said) in kept.said { self.said.entry(document).or_insert(said); }
+    }
+    pub fn choice(&self, sha256: &[u8; 32]) -> (model::Account, Option<model::Listing>) {
+        let Some(said) = self.said.get(DocumentId::of(sha256).as_str()) else { return (model::Account::ByRule, None) };
+        let account = match said.account.as_deref() {
+            None => model::Account::ByRule,
+            Some("new") => model::Account::New,
+            Some(a) => AccountId::parse(a).map_or(model::Account::ByRule, model::Account::Existing),
+        };
+        // The ends are not compared: his word is the figures.
+        let word = said.word.map(|(rows, out, into)| model::Listing { rows, out: Money::from_cents(out), into: Money::from_cents(into), ends: [1, rows] });
+        (account, word)
+    }
+    /// Notes what he said; `false`: that was already noted, or there is nothing to note.
+    pub fn note_choice(&mut self, sha256: &[u8; 32], (account, word): &(model::Account, Option<model::Listing>)) -> bool {
+        let account = match account {
+            model::Account::ByRule => None,
+            model::Account::New => Some("new".to_owned()),
+            model::Account::Existing(a) => Some(a.as_str().to_owned()),
+        };
+        let said = Said { account, word: word.map(|l| (l.rows, l.out.cents(), l.into.cents())) };
+        if said == Said::default() { return false; }
+        let key = DocumentId::of(sha256).as_str().to_owned();
+        self.said.insert(key, said.clone()) != Some(said)
+    }
+    /// The document is done with. `false`: nothing was noted of it.
+    pub fn forget_choice(&mut self, sha256: &[u8; 32]) -> bool {
+        self.said.remove(DocumentId::of(sha256).as_str()).is_some()
     }
 }
 
@@ -152,7 +202,7 @@ mod tests {
     fn settings_and_seen_come_back_as_they_were_kept() {
         let home = Home::new();
         assert_eq!(load(&home.docs), Ok(Settings::default()), "none kept is none lost");
-        assert!(Settings::default().empty_inbox);
+        assert!(!Settings::default().empty_inbox, "nothing leaves a folder until he says so");
         save(&home.docs, &some()).expect("keeps");
         assert_eq!(load(&home.docs), Ok(some()));
         let mut seen = Seen::default();

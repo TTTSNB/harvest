@@ -5,6 +5,7 @@ use super::{
     ids::*,
     intake,
     lit::{self, Time},
+    view::View,
     vocab::{self, class},
     work::Work,
     Model,
@@ -17,7 +18,8 @@ use crate::{
     read::{Date, Method, Reading, Refusal},
     rows::Region,
 };
-use std::fmt;
+use oxigraph::model::NamedNode;
+use std::{collections::BTreeMap, fmt};
 
 /// Where ids come from: random in the app, counted in tests.
 pub trait Mint {
@@ -275,6 +277,14 @@ pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context
     }
     let moving: Vec<_> = files.iter().map(|f| intake::document_of(&f.file.sha256)).collect();
     let mut moved = vec![];
+    // The charge of every line before anything moves, to see which of them joined another.
+    let mut before = vec![];
+    for (n, document) in moving.iter().enumerate() {
+        let found = facts::lines_of_document(work.view(), document).map_err(|e| (n, e.into()))?;
+        for line in found {
+            before.push((facts::membership(work.view(), &line).map_err(|e| (n, e.into()))?, line));
+        }
+    }
     for (n, (i, document)) in files.iter().zip(&moving).enumerate() {
         let at = |e: BuildError| (n, e);
         let paper = facts::in_force(work.view(), document).map_err(|e| at(e.into()))?.ok_or_else(|| at(BuildError::NotIn))?;
@@ -295,11 +305,85 @@ pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context
     if moved.is_empty() {
         return Err((0, BuildError::Empty));
     }
+    filings_follow(&mut work, cx, &before).map_err(|e| (0, e))?;
     let papers = facts::papers(work.view()).map_err(|e| (0, e.into()))?;
     for (n, document, lines) in &moved {
         intake::agrees(work.view(), &papers, document, lines).map_err(|e| (*n, e))?;
     }
     Ok(work.finish())
+}
+
+/// How he has filed a charge; "review" counts as not filed.
+#[derive(PartialEq, Eq)]
+struct FiledAs {
+    used: String,
+    category: Option<NamedNode>,
+    parts: Vec<(String, Option<NamedNode>, Money)>,
+}
+
+fn filed_as(v: View<'_>, tx: &NamedNode) -> Result<Option<(NamedNode, FiledAs)>, BuildError> {
+    let Some(answer) = v.winner(tx, class::FILING)? else { return Ok(None) };
+    let Some(used) = v.text(&answer, vocab::USE)?.filter(|u| u != "review") else { return Ok(None) };
+    let mut parts = vec![];
+    for part in facts::parts(v, &answer)? {
+        let money = v.money(&part, vocab::AMOUNT)?.ok_or(BuildError::Graph("a part has no amount".into()))?;
+        parts.push((v.text(&part, vocab::USE)?.unwrap_or_default(), v.node(&part, vocab::CATEGORY)?, money));
+    }
+    parts.sort_by(|a, b| (&a.0, a.1.as_ref().map(NamedNode::as_str), a.2).cmp(&(&b.0, b.1.as_ref().map(NamedNode::as_str), b.2)));
+    let category = v.node(&answer, vocab::CATEGORY)?;
+    Ok(Some((answer, FiledAs { used, category, parts })))
+}
+
+/// A charge that lost every line to another takes his filing there. Where both are filed and
+/// differ, the one that stays goes back to review, so that he is asked. All of it is part of the
+/// click, so that one undo takes it back.
+fn filings_follow(work: &mut Work<'_>, cx: &mut Context, before: &[(NamedNode, NamedNode)]) -> Result<(), BuildError> {
+    let mut joined = BTreeMap::new();
+    for (old, line) in before {
+        if !facts::current_lines(work.view(), old)?.is_empty() {
+            continue;
+        }
+        for follower in facts::followers(work.view(), line)? {
+            let now = facts::membership(work.view(), &follower)?;
+            if now != *old && facts::line(work.view(), &follower)?.current {
+                joined.insert(old.as_str().to_owned(), (old.clone(), now));
+            }
+        }
+    }
+    let mut touched = vec![];
+    for (old, stays) in joined.into_values() {
+        let Some((answer, mine)) = filed_as(work.view(), &old)? else { continue };
+        let reason = work.view().text(&answer, vocab::REASON)?;
+        match filed_as(work.view(), &stays)? {
+            Some((_, theirs)) if theirs == mine => continue,
+            Some(_) => {
+                let asked = work.answer(cx, class::FILING, Some(&stays), reason.as_deref())?;
+                work.state(&asked, vocab::USE, lit::text("review"))?;
+            }
+            None => {
+                let copy = work.answer(cx, class::FILING, Some(&stays), reason.as_deref())?;
+                work.state(&copy, vocab::USE, lit::text(&mine.used))?;
+                if let Some(category) = mine.category {
+                    work.state(&copy, vocab::CATEGORY, category)?;
+                }
+                for (used, category, money) in mine.parts {
+                    let part = work.mint(cx, "p")?;
+                    work.typed(&part, class::PART)?;
+                    work.state(&part, vocab::PART_OF, copy.clone())?;
+                    work.state(&part, vocab::AMOUNT, lit::money(money).ok_or(BuildError::TooLarge)?)?;
+                    work.state(&part, vocab::USE, lit::text(&used))?;
+                    if let Some(category) = category {
+                        work.state(&part, vocab::CATEGORY, category)?;
+                    }
+                }
+            }
+        }
+        touched.push(stays);
+    }
+    if !touched.is_empty() {
+        work.derive(&[], &touched)?;
+    }
+    Ok(())
 }
 
 /// `None`: nothing new. A filed document with another account given is filed again under it.

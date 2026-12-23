@@ -190,7 +190,6 @@ export const TEXT = {
     count: (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`,
     add: 'Add documents',
     drop: 'Drop files or folders here. Anything saved to your HARVEST Inbox folder is added by itself.',
-    dropBin: 'Drop files or folders here. Anything saved to your HARVEST Inbox folder is added by itself. Statements that are read and backed up are then moved to the Recycle Bin.',
     showAll: (n: number) => `Show all ${n}`,
     openSettings: 'Open Settings',
     choosePlace: 'Choose a place',
@@ -227,10 +226,28 @@ export const TEXT = {
     added: 'Added',
     period: 'Period',
     lines: 'Charges read',
+    rows: (all: number, known: number, aside: number) => {
+      const counted = all - aside;
+      const were = (n: number) => (n === 1 ? '1 was' : `${n} were`);
+      const skipped = aside === 0 ? '' : aside === 1 ? ' 1 row is not counted.' : ` ${aside} rows are not counted.`;
+      return `${all === 1 ? '1 row' : `${all} rows`}: ${were(known)} already here, ${counted - known} ${counted - known === 1 ? 'is' : 'are'} new.${skipped}`;
+    },
+    notFinal: (n: number) => `Not final yet: ${n}. Download a newer file to count ${n === 1 ? 'it' : 'them'}.`,
+    checkedTitle: 'What was checked',
+    checked: {
+      balanced: () => 'The amounts add up to the balance this file prints.',
+      running: (from: string, to: string) =>
+        `Every row continues the balance. HARVEST cannot tell whether rows are missing before ${from} or after ${to}.`,
+      total: () => 'The amounts add up to the total this file prints.',
+      listed: () => 'This file prints no total, so HARVEST could not check it. You said the list is complete.',
+    },
     type: 'Type',
     remove: 'Stop counting',
     countAgain: 'Count again',
     countsAgain: (name: string) => `${name} counts again.`,
+    putBack: 'You put this file back in the inbox. HARVEST leaves it there.',
+    copyThere: 'A copy of this file was in the inbox too.',
+    dismissFolder: (folder: string) => `Dismiss the folder ${folder}`,
     countsNow: (now: string, name: string) => `${now} counts now in place of ${name}. Only one of them can count.`,
     countOut: (name: string) => `Count ${name} (the one left out)`,
     countNow: (name: string) => `Count ${name} (the one counting now)`,
@@ -341,7 +358,7 @@ export const TEXT = {
     inbox: 'Inbox folder',
     inboxNote: 'Files saved here are added by themselves',
     bin: 'Move the inbox copy to the Recycle Bin once a file is stored and backed up',
-    binNote: 'Only statements that are read and counted are moved. Everything else stays in the folder. Nothing is moved before there is a backup.',
+    binNote: 'HARVEST keeps its own copy. With this on, a statement that is read, counted and backed up is moved from the inbox to the Recycle Bin.',
     drive: 'Google Drive folder',
     driveNote: 'HARVEST only reads it and never changes it',
     noDrive: 'No folder chosen.',

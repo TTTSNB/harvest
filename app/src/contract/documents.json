@@ -10,7 +10,13 @@
       "2025-03-20"
     ],
     "lines": 12,
-    "account": "urn:harvest:account/1"
+    "account": "urn:harvest:account/1",
+    "put_back": true,
+    "copy": true,
+    "known": 3,
+    "aside": 2,
+    "pending": 1,
+    "checked": "running"
   },
   {
     "id": "urn:harvest:document/01",
@@ -20,7 +26,9 @@
     "code": "to_read",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/02",
@@ -30,7 +38,9 @@
     "code": "later",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/03",
@@ -40,7 +50,9 @@
     "code": "export",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/04",
@@ -50,7 +62,9 @@
     "code": "not_readable",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/05",
@@ -60,7 +74,9 @@
     "code": "does_not_add_up",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/06",
@@ -70,7 +86,9 @@
     "code": "rule",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/07",
@@ -80,7 +98,9 @@
     "code": "locked",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/08",
@@ -90,7 +110,9 @@
     "code": "damaged_file",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/09",
@@ -100,7 +122,9 @@
     "code": "reader_stopped",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/10",
@@ -110,7 +134,9 @@
     "code": "document_missing",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/11",
@@ -120,7 +146,9 @@
     "code": "which_account",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/12",
@@ -130,7 +158,9 @@
     "code": "may_repeat",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/13",
@@ -140,7 +170,9 @@
     "code": "report_disagrees",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/14",
@@ -150,7 +182,9 @@
     "code": "replaces",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/15",
@@ -160,7 +194,9 @@
     "code": "overlaps",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/16",
@@ -170,7 +206,9 @@
     "code": "out",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/20",
@@ -180,7 +218,9 @@
     "code": "export",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/21",
@@ -190,7 +230,9 @@
     "code": "resaved",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/22",
@@ -200,7 +242,9 @@
     "code": "cut_short",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/23",
@@ -211,6 +255,8 @@
     "period": null,
     "lines": 0,
     "account": null,
+    "put_back": false,
+    "copy": false,
     "row": 14
   },
   {
@@ -222,6 +268,8 @@
     "period": null,
     "lines": 0,
     "account": null,
+    "put_back": false,
+    "copy": false,
     "row": 14
   },
   {
@@ -233,6 +281,8 @@
     "period": null,
     "lines": 0,
     "account": null,
+    "put_back": false,
+    "copy": false,
     "row": 14
   },
   {
@@ -243,7 +293,9 @@
     "code": "no_rows",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/27",
@@ -253,7 +305,9 @@
     "code": "table_too_large",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   },
   {
     "id": "urn:harvest:document/28",
@@ -263,6 +317,8 @@
     "code": "not_proven",
     "period": null,
     "lines": 0,
-    "account": null
+    "account": null,
+    "put_back": false,
+    "copy": false
   }
 ]

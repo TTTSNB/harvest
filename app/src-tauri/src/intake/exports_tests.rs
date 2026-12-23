@@ -1,12 +1,13 @@
 //! W1-exports Part C: exports are read and filed, what he is asked about them, and two accounts
 //! that look like one. Every value is invented.
 use super::{
-    engine::Intake,
-    engine_tests::{filed, open, put, states, total, work},
+    engine::{self, Intake},
+    engine_tests::{engine as pdf_engine, filed, open, open_with, put, states, total, work},
     fixture::Home,
     Code,
 };
-use std::sync::Arc;
+use harvest_core::model;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 /// (month, day, cents he spent, status, id)
 pub(super) type Row = (u8, u8, i64, &'static str, &'static str);
@@ -275,4 +276,34 @@ fn no_is_kept_and_the_question_blocks_nothing() {
     click(intake.undo(&no));
     work(&home, &intake);
     assert!(intake.questions().iter().any(|q| q.code == Code::SameAccount));
+}
+
+// ---- his answer outlasts a restart ----
+
+#[test]
+fn the_account_he_chose_and_his_yes_survive_a_restart() {
+    static FULL: AtomicBool = AtomicBool::new(false);
+    let mut home = Home::new();
+    let mut shared = home.shared();
+    shared.commit = |m, b| {
+        if !FULL.load(Ordering::SeqCst) { return m.commit(b); }
+        let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
+        Err(model::WriteError::Journal(e.into()))
+    };
+    let intake = open_with(&home, shared, engine::on_disk(), Box::new(pdf_engine()));
+    drop_in(&home, &intake, &[("june.csv", &june())]);
+    let q = one_question(&intake, Code::NotProven);
+    // He says yes, and nothing can be written.
+    FULL.store(true, Ordering::SeqCst);
+    assert_eq!(intake.answer(&q.id, &q.ask, reply(&q, None, true)), Done::Refused { code: Code::DiskFull });
+    drop(intake);
+    home.restart();
+    let intake = open(&home);
+    work(&home, &intake);
+    // His yes is still there: the file needs no question, and the next round files it.
+    let left = intake.questions();
+    assert!(left.is_empty(), "asked again: {left:?}");
+    work(&home, &intake);
+    assert_eq!(codes(&intake), [("june.csv".to_owned(), Code::Filed)]);
+    assert!(super::locked(&intake.shared.seen).said.is_empty(), "nothing is kept of a filed document");
 }
