@@ -2,7 +2,7 @@
 use super::{
     common,
     engine::{self, Folders, Intake, Which},
-    engine_tests::{drive, file_reading, hash, june, open, open_with, put, records, states, total, work, Drive},
+    engine_tests::{drive, file_reading, hash, open, open_with, put, records, states, total, work, Drive},
     fixture::{Held, Home},
     places::{Look, OnDisk, Open},
     questions::{Done, Known, Reply},
