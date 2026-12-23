@@ -946,7 +946,7 @@ mod tests {
         let day = |day| Date { year: 2025, month: 6, day };
         let amount = || traced(crate::money::Money::from_cents(1_250), "12.50");
         let draft = Draft {
-            lines: vec![Line { kind: Kind::Purchase, made: None, posted: Some(traced(day(2), "06/02")), description: vec![], amount: amount(), reference: None, merchant_code: None, card: None }],
+            lines: vec![Line { kind: Kind::Purchase, made: None, posted: Some(traced(day(2), "06/02")), description: vec![], amount: amount(), reference: None, merchant_code: None, card: None, fee: None, through: None }],
             totals: vec![(Kind::Purchase, amount())],
             previous: Some(traced(crate::money::Money::ZERO, "0.00")),
             new: Some(amount()),

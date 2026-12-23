@@ -92,6 +92,8 @@ fn lines(input: &[Ln]) -> Vec<Line> {
                 reference: l.reference.as_ref().map(|r| traced(r.clone(), r.clone(), row, 30_000)),
                 merchant_code: None,
                 card: None,
+                fee: None,
+                through: None,
             }
         })
         .collect()
@@ -130,6 +132,19 @@ pub fn report_between(ending: &str, range: [Day; 2], input: &[Ln]) -> Reading {
         opening: Some(traced_date(range[0], 701, 4_000)),
         closing: Some(traced_date(range[1], 702, 4_000)),
         account: Some(traced(ending.to_string(), ending.to_string(), 703, 4_000)),
+        ..Draft::default()
+    };
+    let rules = Rules { proof: Proof::TotalOnly, required: &[Label::ReportTotal], signed_totals: true };
+    prove(REPORT, &rules, draft).expect("the invented report adds up")
+}
+/// A yearly report as they are printed: no card number.
+pub fn report_unnumbered(year: i32, input: &[Ln]) -> Reading {
+    let total: i64 = input.iter().map(|l| l.cents).sum();
+    let draft = Draft {
+        lines: lines(input),
+        report_total: Some(traced_money(total, 700, 50_000)),
+        opening: Some(traced_date((year, 1, 1), 701, 4_000)),
+        closing: Some(traced_date((year, 12, 31), 702, 4_000)),
         ..Draft::default()
     };
     let rules = Rules { proof: Proof::TotalOnly, required: &[Label::ReportTotal], signed_totals: true };

@@ -71,6 +71,9 @@ jobs:
           restore-keys: app-macos-
       - run: npm --prefix app ci
       - run: npm --prefix app run build
+      - run: tools/network_crates.sh
+      # The list builder, the pinned signer with a throwaway key and check.rs accept each other.
+      - run: python3 tools/test_release.py --signer
       - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
       - run: cargo test --locked -p harvest-app
       - run: npm --prefix app run tauri -- build --bundles app

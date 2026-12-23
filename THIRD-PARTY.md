@@ -52,6 +52,25 @@ Rust crates the records engine is built from, unchanged, from crates.io:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+## Updater crates
+
+Added by `crates/update` to the Windows build, unchanged from crates.io. Licences as each crate
+states them; their texts are in the crate sources.
+
+| Crate | Licence |
+|---|---|
+| `ureq`, `ureq-proto`, `utf8-zero`, `http`, `httparse`, `percent-encoding`, `log`, `base64` | MIT or Apache-2.0 |
+| `bytes` | MIT |
+| `native-tls`, `rustls-pki-types`, `der`, `pem-rfc7468`, `base64ct`, `zeroize`, `semver` | MIT or Apache-2.0 |
+| `schannel`, `minisign-verify` | MIT |
+| `sha2` with `digest`, `block-buffer`, `crypto-common`, `cpufeatures`, `cfg-if`, `typenum` | MIT or Apache-2.0 |
+| `generic-array` | MIT |
+| `serde_json`, `serde_core`, `itoa` | MIT or Apache-2.0 |
+| `zmij` | MIT |
+| `memchr` | Unlicense or MIT |
+
+On Windows, TLS is done by the system itself (SChannel) with the certificates Windows trusts.
+
 ## Fonts
 
 Built into the app, taken unchanged from the `@fontsource` packages:

@@ -22,7 +22,7 @@ pub fn store_change(m: &Model, f: &File, cx: &mut Context) -> Result<Option<Buil
 /// # Errors
 /// The graph could not be read: not the same as no files.
 pub(crate) fn hashes(records: &crate::graph::Records) -> Result<Vec<[u8; 32]>, String> {
-    let all = view::View(records.store()).all_of(vocab::class::DOCUMENT)?;
+    let all = view::View(records.store(), None).all_of(vocab::class::DOCUMENT)?;
     Ok(all.iter().filter_map(|n| ids::DocumentId::parse(n.as_str())).map(|id| id.sha256()).collect())
 }
 
@@ -62,7 +62,7 @@ impl Model {
     /// Every file, by the time it was added, then its name, then its id. A file whose record is
     /// damaged is still listed.
     pub fn documents(&self) -> Vec<DocRow> {
-        let v = view::View(self.records.store());
+        let v = view::View(self.records.store(), None);
         let all = v.all_of(vocab::class::DOCUMENT).unwrap_or_default();
         let ids = all.iter().filter_map(|n| ids::DocumentId::parse(n.as_str()));
         let mut out: Vec<DocRow> = ids.map(|id| self.doc_row(v, id)).collect();

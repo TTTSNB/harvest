@@ -2,15 +2,18 @@
 use super::{
     facts::{self, Line, Paper},
     pair::{relation, Relation},
-    place, shapes,
+    lit, place, shapes,
     query::QueryError,
-    view::{iri, Read, View},
+    view::{iri, Papers, Read, View},
     vocab::{self, class},
     Model,
 };
 use crate::{money::Money, read::Date};
 use oxigraph::model::{NamedNode, NamedOrBlankNode};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    rc::Rc,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
@@ -36,6 +39,35 @@ fn shown(v: View<'_>, paper: &Paper) -> Read<Vec<(NamedNode, NamedNode)>> {
     Ok(out)
 }
 
+/// The papers in force, by their readings.
+type InForce<'a> = HashMap<&'a NamedNode, &'a Paper>;
+
+fn by_reading(papers: &[Paper]) -> InForce<'_> {
+    papers.iter().map(|p| (&p.reading, p)).collect()
+}
+
+/// Whether a live answer about a current line of the charge names it.
+pub(crate) fn said(v: View<'_>, tx: &NamedNode) -> Read<bool> {
+    for line in facts::lines_of(v, tx)? {
+        if facts::said_of(v, &line, tx)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The current lines of a transaction with their papers, without reading what the lines print.
+fn current<'a>(v: View<'_>, in_force: &InForce<'a>, tx: &NamedNode) -> Read<Vec<(NamedNode, &'a Paper)>> {
+    let mut out = vec![];
+    for line in facts::lines_of(v, tx)? {
+        let shown = facts::showing(v, &line)?;
+        if let Some(paper) = shown.iter().find_map(|s| in_force.get(&s.1)) {
+            out.push((line, *paper));
+        }
+    }
+    Ok(out)
+}
+
 fn transactions(lines: &[(NamedNode, NamedNode)]) -> HashSet<NamedNode> {
     lines.iter().map(|l| l.1.clone()).collect()
 }
@@ -50,17 +82,22 @@ pub(crate) fn table(v: View<'_>, papers: &[Paper], focus: &BTreeSet<String>) -> 
         let (a, b) = if focus.contains(&b) && b < a { (b, a) } else { (a, b) };
         found.insert(Conflict { what, document: a, other: b });
     };
+    let by_reading = by_reading(papers);
     for paper in papers.iter().filter(|p| focus.contains(p.document.as_str())) {
         let mine = shown(v, paper)?;
         let charges = transactions(&mine);
         if charges.len() < mine.len() {
             add("two-lines", &paper.document, &paper.document);
         }
+        // The other documents that show a charge of this paper.
+        let mut sharing = HashSet::new();
         for tx in &charges {
-            for line in facts::current_lines(v, tx)? {
-                if line.paper.account != paper.account {
-                    add("accounts", &paper.document, &line.document);
+            for (_, other) in current(v, &by_reading, tx)? {
+                // Two accounts on one charge only where he has said it is one charge.
+                if other.account != paper.account && !said(v, tx)? {
+                    add("accounts", &paper.document, &other.document);
                 }
+                sharing.insert(&other.document);
             }
         }
         let same_account = papers.iter().filter(|o| o.account == paper.account && o.document != paper.document);
@@ -68,7 +105,7 @@ pub(crate) fn table(v: View<'_>, papers: &[Paper], focus: &BTreeSet<String>) -> 
             let broken = match relation(paper.period(), other.period()) {
                 Relation::Overlapping => true,
                 Relation::Same => transactions(&shown(v, other)?) != charges,
-                Relation::Apart => !transactions(&shown(v, other)?).is_disjoint(&charges),
+                Relation::Apart => sharing.contains(&other.document),
             };
             if broken {
                 add("periods", &paper.document, &other.document);
@@ -91,37 +128,61 @@ const LATE: i64 = 10;
 const MONTH: i64 = 27;
 
 struct Sided {
+    /// The lines that pair with no line of the other kind of paper, in reading order.
+    alone: Vec<Unpaired>,
+    /// No line prints a posting day.
+    made_only: bool,
+}
+
+struct Unpaired {
     line: Line,
-    /// It pairs with no line of the other kind of paper.
-    alone: bool,
     /// He has said what it is.
     answered: bool,
 }
 
-fn sided(v: View<'_>, paper: &Paper) -> Read<Vec<Sided>> {
-    let mut out = vec![];
+/// The sides already worked out, by reading. One report meets every statement of its year.
+#[derive(Default)]
+pub(crate) struct Sides(HashMap<NamedNode, Rc<Sided>>);
+
+fn sided(v: View<'_>, in_force: &InForce<'_>, paper: &Paper) -> Read<Sided> {
+    let mut alone = vec![];
+    let mut made_only = None;
     for id in facts::lines_of_reading(v, &paper.reading)? {
-        let tx = facts::membership(v, &id)?;
-        let (mut alone, mut answered) = (true, false);
-        for other in facts::current_lines(v, &tx)? {
-            if other.paper.total_only != paper.total_only {
-                alone = false;
-            } else {
-                // Said of one line of the charge, it is said of the charge.
-                answered |= facts::answered(v, &other.id)?.is_some();
-            }
+        if made_only != Some(false) {
+            made_only = Some(!facts::values(v, &id)?.contains_key(vocab::POSTED));
         }
-        out.push(Sided { line: facts::line(v, &id)?, alone, answered });
+        let tx = facts::membership(v, &id)?;
+        let others = current(v, in_force, &tx)?;
+        if others.iter().any(|o| o.1.total_only != paper.total_only) {
+            continue;
+        }
+        let mut answered = false;
+        for (other, _) in others {
+            // Said of one line of the charge, it is said of the charge.
+            answered |= facts::answered(v, &other)?.is_some();
+        }
+        alone.push(Unpaired { line: facts::line(v, &id)?, answered });
     }
-    out.sort_by_key(|s| s.line.n);
-    Ok(out)
+    alone.sort_by_key(|s| s.line.place());
+    Ok(Sided { alone, made_only: made_only == Some(true) })
+}
+
+impl Sides {
+    fn of(&mut self, v: View<'_>, in_force: &InForce<'_>, paper: &Paper) -> Read<Rc<Sided>> {
+        if let Some(known) = self.0.get(&paper.reading) {
+            return Ok(Rc::clone(known));
+        }
+        let side = Rc::new(sided(v, in_force, paper)?);
+        self.0.insert(paper.reading.clone(), Rc::clone(&side));
+        Ok(side)
+    }
 }
 
 fn days(line: &Line) -> impl Iterator<Item = Date> {
     [line.made, line.posted].into_iter().flatten()
 }
 
-fn same_day(a: &Line, b: &Line) -> bool {
+pub(crate) fn same_day(a: &Line, b: &Line) -> bool {
     let within = |d: Date, l: &Line| (l.paper.from..=l.paper.to).contains(&d);
     match (days(a).next(), days(b).next()) {
         (Some(_), Some(_)) => days(a).any(|x| days(b).any(|y| x == y)),
@@ -132,16 +193,16 @@ fn same_day(a: &Line, b: &Line) -> bool {
 }
 
 /// The rule `report-disagrees` for one statement and one yearly report of an account.
-pub(crate) fn disagreements(v: View<'_>, statement: &Paper, report: &Paper) -> Read<Vec<Asked>> {
-    let (left, right) = (sided(v, statement)?, sided(v, report)?);
-    let made_only = !left.is_empty() && left.iter().all(|s| s.line.posted.is_none());
+pub(crate) fn disagreements(v: View<'_>, papers: &[Paper], sides: &mut Sides, statement: &Paper, report: &Paper) -> Read<Vec<Asked>> {
+    let in_force = by_reading(papers);
+    let (left, right) = (sides.of(v, &in_force, statement)?, sides.of(v, &in_force, report)?);
     let late = |d: Date, only_made: bool| only_made && d.number() > statement.to.number() - LATE;
     let core = statement.opening.map_or(statement.to.number() - MONTH, Date::number);
-    let others = |line: &Line, side: &[Sided]| -> Vec<Line> {
-        side.iter().filter(|s| s.alone && same_day(line, &s.line)).map(|s| s.line.clone()).collect()
+    let others = |line: &Line, side: &Sided| -> Vec<Line> {
+        side.alone.iter().filter(|s| same_day(line, &s.line)).map(|s| s.line.clone()).collect()
     };
     let mut out = vec![];
-    for s in left.iter().filter(|s| s.alone && !s.answered) {
+    for s in left.alone.iter().filter(|s| !s.answered) {
         let same_day = others(&s.line, &right);
         let day = s.line.posted.or(s.line.made).unwrap_or(statement.to);
         let covered = (report.from..=report.to).contains(&day) && !late(day, s.line.posted.is_none());
@@ -149,10 +210,10 @@ pub(crate) fn disagreements(v: View<'_>, statement: &Paper, report: &Paper) -> R
             out.push(Asked { line: s.line.clone(), same_day });
         }
     }
-    for s in right.iter().filter(|s| s.alone && !s.answered) {
+    for s in right.alone.iter().filter(|s| !s.answered) {
         let same_day = others(&s.line, &left);
         let covered = s.line.posted.or(s.line.made).is_some_and(|d| {
-            (core..=statement.to.number()).contains(&d.number()) && !late(d, made_only)
+            (core..=statement.to.number()).contains(&d.number()) && !late(d, left.made_only)
         });
         if covered || !same_day.is_empty() {
             out.push(Asked { line: s.line.clone(), same_day });
@@ -211,7 +272,8 @@ fn stale_facts(v: View<'_>, out: &mut Vec<Finding>) -> Read<()> {
 
 /// The lines of each statement in force add up to its printed totals.
 fn totals(v: View<'_>, paper: &Paper, out: &mut Vec<Finding>) -> Read<()> {
-    let value = |fact: &str| v.money(&facts::value_of(&paper.statement, fact), fact);
+    let values = facts::values(v, &paper.statement)?;
+    let value = |fact: &str| Ok::<_, String>(values.get(fact).and_then(|x| lit::read_money(&x.1)));
     let mut lines = vec![];
     for id in facts::lines_of_reading(v, &paper.reading)? {
         lines.push(facts::line(v, &id)?);
@@ -253,9 +315,25 @@ fn texts(v: View<'_>, out: &mut Vec<Finding>) -> Read<()> {
     Ok(())
 }
 
+/// The shapes and the other checks only read, and each takes seconds on years of records, so
+/// they run side by side.
 fn everything(model: &Model) -> Read<Vec<Finding>> {
-    let v = View(model.records.store());
-    let mut out: Vec<Finding> = shapes::rules()?.whole(model.records.store())?.into_iter().map(|b| Finding { what: b.1, node: b.0 }).collect();
+    let (rules, store) = (shapes::rules()?, model.records.store());
+    std::thread::scope(|scope| {
+        let shapes = scope.spawn(move || rules.whole(store));
+        let rest = others(model);
+        let shaped = shapes.join().map_err(|_| "the shapes could not be checked".to_owned())??;
+        let mut out: Vec<Finding> = shaped.into_iter().map(|b| Finding { what: b.1, node: b.0 }).collect();
+        out.extend(rest?);
+        Ok(out)
+    })
+}
+
+/// What the shapes cannot say.
+fn others(model: &Model) -> Read<Vec<Finding>> {
+    let papers = Papers::default();
+    let v = View(model.records.store(), Some(&papers));
+    let mut out = vec![];
     for node in subjects(model)? {
         if place::misplaced(v, &node)? {
             out.push(Finding { what: "graph", node: node.into_string() });

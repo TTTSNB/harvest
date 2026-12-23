@@ -1,0 +1,257 @@
+//! The period table and `report-disagrees` as they were first written: every paper read in full.
+//! `check.rs` looks up only what can matter, and must say the same on any records.
+use super::{
+    answer,
+    build::*,
+    check::{self, same_day, Conflict},
+    facts::{self, Line, Paper},
+    ids::DocumentId,
+    lit::Time,
+    pair::{relation, Relation},
+    view::{Read, View},
+    work::Work,
+    Model,
+};
+use crate::{
+    graph::Records,
+    journal::{self, DataKey, Journal},
+    money::Money,
+    read::{prove, Date, Draft, Kind, Label, Proof, Reading, Rules},
+    rows::{Region, Traced},
+};
+use oxigraph::model::NamedNode;
+use std::collections::{BTreeSet, HashSet};
+
+fn charges(v: View<'_>, paper: &Paper) -> Read<Vec<NamedNode>> {
+    facts::lines_of_reading(v, &paper.reading)?.iter().map(|l| facts::membership(v, l)).collect()
+}
+
+fn slow_table(v: View<'_>, papers: &[Paper], focus: &BTreeSet<String>) -> Read<Vec<Conflict>> {
+    let mut found = BTreeSet::new();
+    let mut add = |what, a: &NamedNode, b: &NamedNode| {
+        let (a, b) = (a.as_str().to_owned(), b.as_str().to_owned());
+        let (a, b) = if focus.contains(&b) && b < a { (b, a) } else { (a, b) };
+        found.insert(Conflict { what, document: a, other: b });
+    };
+    for paper in papers.iter().filter(|p| focus.contains(p.document.as_str())) {
+        let mine = charges(v, paper)?;
+        let set: HashSet<NamedNode> = mine.iter().cloned().collect();
+        if set.len() < mine.len() {
+            add("two-lines", &paper.document, &paper.document);
+        }
+        for tx in &set {
+            for line in facts::current_lines(v, tx)? {
+                if line.paper.account != paper.account && !check::said(v, tx)? {
+                    add("accounts", &paper.document, &line.document);
+                }
+            }
+        }
+        let same_account = papers.iter().filter(|o| o.account == paper.account && o.document != paper.document);
+        for other in same_account.filter(|o| o.total_only == paper.total_only) {
+            let theirs: HashSet<NamedNode> = charges(v, other)?.into_iter().collect();
+            let broken = match relation(paper.period(), other.period()) {
+                Relation::Overlapping => true,
+                Relation::Same => theirs != set,
+                Relation::Apart => !theirs.is_disjoint(&set),
+            };
+            if broken {
+                add("periods", &paper.document, &other.document);
+            }
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
+/// Every line of a paper: whether it pairs with nothing on the other kind, and is answered.
+fn sided(v: View<'_>, paper: &Paper) -> Read<Vec<(Line, bool, bool)>> {
+    let mut out = vec![];
+    for id in facts::lines_of_reading(v, &paper.reading)? {
+        let tx = facts::membership(v, &id)?;
+        let (mut alone, mut answered) = (true, false);
+        for other in facts::current_lines(v, &tx)? {
+            if other.paper.total_only != paper.total_only {
+                alone = false;
+            } else {
+                answered |= facts::answered(v, &other.id)?.is_some();
+            }
+        }
+        out.push((facts::line(v, &id)?, alone, answered));
+    }
+    out.sort_by_key(|s| s.0.place());
+    Ok(out)
+}
+
+/// (line, the unpaired lines of its day), by name.
+type Said = Vec<(String, Vec<String>)>;
+
+fn slow_disagreements(v: View<'_>, statement: &Paper, report: &Paper) -> Read<Said> {
+    let (left, right) = (sided(v, statement)?, sided(v, report)?);
+    let made_only = !left.is_empty() && left.iter().all(|s| s.0.posted.is_none());
+    let late = |d: Date, only_made: bool| only_made && d.number() > statement.to.number() - 10;
+    let core = statement.opening.map_or(statement.to.number() - 27, Date::number);
+    let others = |line: &Line, side: &[(Line, bool, bool)]| -> Vec<String> {
+        side.iter().filter(|s| s.1 && same_day(line, &s.0)).map(|s| s.0.id.as_str().to_owned()).collect()
+    };
+    let mut out = vec![];
+    for s in left.iter().filter(|s| s.1 && !s.2) {
+        let same = others(&s.0, &right);
+        let day = s.0.posted.or(s.0.made).unwrap_or(statement.to);
+        if ((report.from..=report.to).contains(&day) && !late(day, s.0.posted.is_none())) || !same.is_empty() {
+            out.push((s.0.id.as_str().to_owned(), same));
+        }
+    }
+    for s in right.iter().filter(|s| s.1 && !s.2) {
+        let same = others(&s.0, &left);
+        let covered = s.0.posted.or(s.0.made).is_some_and(|d| (core..=statement.to.number()).contains(&d.number()) && !late(d, made_only));
+        if covered || !same.is_empty() {
+            out.push((s.0.id.as_str().to_owned(), same));
+        }
+    }
+    Ok(out)
+}
+
+struct Counted(u128);
+impl Mint for Counted {
+    fn id(&mut self) -> Result<[u8; 16], journal::Error> {
+        self.0 += 1;
+        Ok(self.0.to_be_bytes())
+    }
+}
+
+struct Random(u64);
+impl Random {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) % n
+    }
+}
+
+fn traced<T>(value: T, text: String, row: u32) -> Traced<T> {
+    let top = 1_000 * row as i32;
+    Traced { value, text, region: Region { page: 1, left: 1, top, right: 9, bottom: top + 900 } }
+}
+
+fn paper_of(r: &mut Random) -> Reading {
+    let month = 3 + r.below(3) as u8;
+    let report = r.below(3) == 0;
+    let made_only = r.below(4) == 0;
+    let day = |d: u8, row| traced(Date { year: 2025, month, day: d }, format!("{month:02}/{d:02}"), row);
+    let amount = |c: i64, row| traced(Money::from_cents(c), Money::from_cents(c).to_string(), row);
+    let mut total = 0;
+    let lines: Vec<crate::read::Line> = (0..1 + r.below(5) as u32)
+        .map(|row| {
+            let cents = [500, 999, 1_250][r.below(3) as usize];
+            total += cents;
+            let d = 1 + r.below(4) as u8;
+            let posted = (!made_only).then(|| day(d, row));
+            crate::read::Line { kind: Kind::Purchase, made: Some(day(d, row)), posted, description: vec![], amount: amount(cents, row), reference: None, merchant_code: None, card: None, fee: None, through: None }
+        })
+        .collect();
+    let mut draft = Draft { lines, account: Some(traced("1111".into(), "1111".into(), 90)), ..Draft::default() };
+    let (proof, required): (_, &'static [Label]) = if report {
+        draft.report_total = Some(amount(total, 91));
+        draft.opening = Some(traced(Date { year: 2025, month: 1, day: 1 }, "01/01".into(), 92));
+        draft.closing = Some(traced(Date { year: 2025, month: 12, day: 31 }, "12/31".into(), 93));
+        (Proof::TotalOnly, &[Label::ReportTotal])
+    } else {
+        draft.totals = vec![(Kind::Purchase, amount(total, 94))];
+        draft.previous = Some(amount(0, 95));
+        draft.new = Some(amount(total, 96));
+        draft.closing = Some(day(20, 97));
+        (Proof::Balanced, &[Label::Closing])
+    };
+    let rules = Rules { proof, required, signed_totals: true };
+    prove("invented", &rules, draft).expect("adds up")
+}
+
+/// Files the paper, answering each question, until it is in or refused for good.
+fn file_one(m: &mut Model, mint: &mut Counted, r: &mut Random, n: u8, reading: &Reading) {
+    let mut account = Account::ByRule;
+    let mut pairs: Vec<(Which, Pair)> = vec![];
+    for _ in 0..4 {
+        let file = File { sha256: [n; 32], name: "x.pdf", bytes: 1, media_type: "application/pdf", pages: None };
+        let intake = Intake { file, reading, account: account.clone(), pairs: &pairs };
+        match statement_change(m, &intake, &mut Context { now: Time(0), mint }) {
+            Ok(Some(built)) => {
+                m.commit(built).expect("commits");
+                return;
+            }
+            Err(BuildError::WhichAccount(found)) => account = if r.below(5) == 0 { Account::New } else { Account::Existing(found[0].clone()) },
+            Err(BuildError::MayRepeat(asked)) => pairs.extend(asked.iter().map(|a| (Which::Line(a.0), Pair::Own))),
+            Err(BuildError::ReportDisagrees(asked)) => pairs.extend(asked.iter().map(|a| (a.0.clone(), Pair::Own))),
+            _ => return,
+        }
+        pairs.dedup_by(|a, b| a.0 == b.0);
+    }
+}
+
+/// Takes a paper out, or undoes an earlier answer whatever that breaks.
+fn disturb(m: &mut Model, mint: &mut Counted, r: &mut Random, n: u8, answers: &mut Vec<super::ids::AnswerId>) {
+    let mut cx = Context { now: Time(0), mint };
+    if r.below(2) == 0 {
+        if let Ok(built) = remove_change(m, &DocumentId::of(&[1 + r.below(u64::from(n)) as u8; 32]), None, &mut cx) {
+            answers.extend(built.answers().iter().cloned());
+            m.commit(built).expect("commits");
+        }
+    } else if !answers.is_empty() {
+        let one = [answers.swap_remove(r.below(answers.len() as u64) as usize)];
+        let mut work = Work::new(m).expect("a workbench");
+        if answer::undo(&mut work, &mut cx, Undo::Answers(&one), false).is_ok() {
+            let built = work.finish();
+            // A forced undo may give what the shapes refuse; that is not this test's matter.
+            let _ = m.commit(built);
+        }
+    }
+}
+
+fn compare(seeds: std::ops::Range<u64>) -> (usize, usize) {
+    let (mut conflicts, mut asked) = (0, 0);
+    for seed in seeds {
+        let dir = tempfile::tempdir().expect("a folder");
+        let journal = Journal::open(&dir.path().join("j"), &DataKey::from_bytes([1; 32])).expect("opens");
+        let mut m = Model::open(Records::load(journal).expect("loads")).expect("a model");
+        let (mut mint, mut r, mut answers) = (Counted(0), Random(seed + 7), vec![]);
+        for n in 1..=9u8 {
+            let reading = paper_of(&mut r);
+            file_one(&mut m, &mut mint, &mut r, n, &reading);
+            if r.below(3) == 0 {
+                disturb(&mut m, &mut mint, &mut r, n, &mut answers);
+            }
+            let v = View(m.records().store(), None);
+            let papers = facts::papers(v).expect("papers");
+            let all: BTreeSet<String> = papers.iter().map(|p| p.document.as_str().to_owned()).collect();
+            let slow = slow_table(v, &papers, &all).expect("slow");
+            assert!(check::table(v, &papers, &all).expect("fast") == slow, "seed {seed}, paper {n}: the table");
+            conflicts += slow.len();
+            let mut sides = check::Sides::default();
+            for (statement, report) in papers.iter().flat_map(|a| papers.iter().filter_map(move |b| check::meet(a, b))) {
+                let fast: Said = check::disagreements(v, &papers, &mut sides, statement, report)
+                    .expect("fast")
+                    .iter()
+                    .map(|a| (a.line.id.as_str().to_owned(), a.same_day.iter().map(|l| l.id.as_str().to_owned()).collect()))
+                    .collect();
+                let slow = slow_disagreements(v, statement, report).expect("slow");
+                assert_eq!(fast, slow, "seed {seed}, paper {n}");
+                asked += slow.len();
+            }
+        }
+    }
+    (conflicts, asked)
+}
+
+fn both_found_something(found: (usize, usize)) {
+    assert!(found.0 > 0 && found.1 > 0, "conflicts {} and questions {}: the test compares nothing", found.0, found.1);
+}
+
+#[test]
+fn the_fast_checks_say_what_the_slow_ones_said_1() {
+    both_found_something(compare(0..12));
+}
+#[test]
+fn the_fast_checks_say_what_the_slow_ones_said_2() {
+    both_found_something(compare(12..24));
+}
+#[test]
+fn the_fast_checks_say_what_the_slow_ones_said_3() {
+    both_found_something(compare(24..36));
+}

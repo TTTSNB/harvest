@@ -4,6 +4,7 @@ use super::{
     check::{self, Conflict},
     facts,
     ids::DocumentId,
+    intake,
     lit,
     view::{iri, View},
     vocab::{self, class},
@@ -130,11 +131,18 @@ fn pair(work: &mut Work<'_>, cx: &mut Context, line: &NamedNode, said: &Pair, re
             if !v.is_a(&tx, class::TRANSACTION)? {
                 return Err(BuildError::Unknown);
             }
-            if v.node(&tx, vocab::ACCOUNT)?.as_ref() != Some(account) {
+            // A charge one of the two asks about may stand in another account: an account choice
+            // parted them, and he may say it was one charge all along.
+            let asked = facts::counterparts(v, line)?;
+            let asks = facts::waiting(v, &tx)?.iter().any(|w| w.1.contains(&before));
+            if v.node(&tx, vocab::ACCOUNT)?.as_ref() != Some(account) && !asks && !asked.contains(&tx) {
                 return Err(BuildError::OtherAccount);
             }
             if facts::current_lines(v, &tx)?.iter().any(|l| l.document == shown.document && l.id != *line) {
                 return Err(BuildError::SameDocument);
+            }
+            if asked.is_empty() && intake::settle(work, cx, &before, &tx, reason)? {
+                return Ok(vec![before, tx]);
             }
             tx
         }
@@ -174,16 +182,33 @@ fn documents_of(v: View<'_>, charges: &[NamedNode]) -> Result<BTreeSet<String>, 
 }
 
 fn conflicts(v: View<'_>, focus: &BTreeSet<String>) -> Result<BTreeSet<Conflict>, BuildError> {
+    if focus.is_empty() {
+        return Ok(BTreeSet::new());
+    }
     let papers = facts::papers(v)?;
     Ok(check::table(v, &papers, focus)?.into_iter().collect())
 }
 
+/// The conflicts this change brought, those of `two-lines` first. `focus` is what the change could
+/// reach before it was made, and `reached` what it can have touched since.
+fn brought(work: &Work<'_>, focus: &BTreeSet<String>, reached: &BTreeSet<String>) -> Result<Vec<Conflict>, BuildError> {
+    let after = conflicts(work.view(), reached)?;
+    // The records are nearly always in order, so they are asked only when something is found.
+    if after.is_empty() {
+        return Ok(vec![]);
+    }
+    let before = conflicts(work.committed(), focus)?;
+    let mut new: Vec<Conflict> = after.difference(&before).cloned().collect();
+    new.sort_by_key(|c| c.what != "two-lines");
+    Ok(new)
+}
+
 /// Refuses what was not broken before, naming the other document.
-fn refuse_new(before: &BTreeSet<Conflict>, after: &BTreeSet<Conflict>, restored: &BTreeSet<String>) -> Result<(), BuildError> {
-    let Some(new) = after.difference(before).next() else { return Ok(()) };
-    let other = if restored.contains(&new.other) { &new.document } else { &new.other };
+fn refuse_new(new: &[Conflict], restored: &BTreeSet<String>) -> Result<(), BuildError> {
+    let Some(first) = new.first() else { return Ok(()) };
+    let other = if restored.contains(&first.other) { &first.document } else { &first.other };
     let other = DocumentId::parse(other).ok_or(BuildError::Graph("a document without a name".into()))?;
-    Err(match new.what {
+    Err(match first.what {
         "accounts" => BuildError::OtherAccount,
         _ => BuildError::WouldConflict(other),
     })
@@ -212,9 +237,10 @@ pub(super) fn answers(work: &mut Work<'_>, cx: &mut Context, answers: &[Answer])
     if !answers.iter().all(|a| seen.insert(key(&a.decision))) {
         return Err(BuildError::SameFactTwice);
     }
-    // What is already broken where a pairing may reach.
+    // What is already broken where a pairing may reach. A click without one changes no charge's
+    // lines, and looks at no paper.
+    let pairs = answers.iter().any(|a| matches!(a.decision, Decision::Pair(..)));
     let focus = documents_of(work.view(), &paired_charges(work.view(), answers)?)?;
-    let before = conflicts(work.view(), &focus)?;
     let mut touched = vec![];
     for Answer { decision, reason } in answers {
         let reason = reason.as_deref();
@@ -239,12 +265,15 @@ pub(super) fn answers(work: &mut Work<'_>, cx: &mut Context, answers: &[Answer])
         }
     }
     work.derive(&[], &touched)?;
-    let after = conflicts(work.view(), &focus)?;
+    if !pairs {
+        return Ok(());
+    }
+    let new = brought(work, &focus, &focus)?;
     // Two of his pairings in one click can put two lines of a file on one charge.
-    if after.difference(&before).any(|c| c.what == "two-lines") {
+    if new.first().is_some_and(|c| c.what == "two-lines") {
         return Err(BuildError::SameDocument);
     }
-    refuse_new(&before, &after, &BTreeSet::new())
+    refuse_new(&new, &BTreeSet::new())
 }
 
 /// The answers an undo names, those still live among them.
@@ -319,6 +348,26 @@ fn reach(v: View<'_>, answer: &NamedNode, documents: &mut Vec<NamedNode>, charge
     Ok(())
 }
 
+/// Whether any of these answers, followed through its undos, is about lines or papers.
+fn moves(v: View<'_>, answers: &[NamedNode]) -> Result<bool, BuildError> {
+    for answer in answers {
+        let mut node = answer.clone();
+        let mut seen = HashSet::new();
+        while let Some(undone) = v.node(&node, vocab::UNDOES)? {
+            if !seen.insert(node) {
+                return Err(BuildError::Graph("undos in a circle".into()));
+            }
+            node = undone;
+        }
+        for kind in [class::PAIRING, class::REPLACEMENT, class::REMOVAL, class::ACCOUNT_CHOICE] {
+            if v.is_a(&node, kind)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The documents in force, each with the reading that is.
 fn in_force_among(v: View<'_>, documents: &[NamedNode]) -> Result<BTreeSet<(String, String)>, BuildError> {
     let mut out = BTreeSet::new();
@@ -334,10 +383,11 @@ fn in_force_among(v: View<'_>, documents: &[NamedNode]) -> Result<BTreeSet<(Stri
 /// meanwhile: both amounts would count.
 fn restored_disagrees(v: View<'_>, restored: &BTreeSet<String>) -> Result<(), BuildError> {
     let papers = facts::papers(v)?;
+    let mut sides = check::Sides::default();
     for mine in papers.iter().filter(|p| restored.contains(p.document.as_str())) {
         for other in &papers {
             let Some((statement, report)) = check::meet(mine, other) else { continue };
-            if !check::disagreements(v, statement, report)?.is_empty() {
+            if !check::disagreements(v, &papers, &mut sides, statement, report)?.is_empty() {
                 let other = DocumentId::parse(other.document.as_str()).ok_or(BuildError::Graph("a document without a name".into()))?;
                 return Err(BuildError::WouldConflict(other));
             }
@@ -354,10 +404,15 @@ pub(super) fn undo(work: &mut Work<'_>, cx: &mut Context, what: Undo, guarded: b
         reach(work.view(), answer, &mut documents, &mut charges)?;
     }
     charges.extend(work.charges_of(&documents)?);
+    // A filing or a correction taken back moves no line and no paper.
+    let moves = moves(work.view(), &targets)?;
     let were_in = in_force_among(work.view(), &documents)?;
-    let mut focus = documents_of(work.view(), &charges)?;
-    focus.extend(set_of(&documents));
-    let before = conflicts(work.view(), &focus)?;
+    let mut focus = BTreeSet::new();
+    if moves {
+        focus = documents_of(work.view(), &charges)?;
+        focus.extend(set_of(&documents));
+    }
+    let was = focus.clone();
     for answer in &targets {
         let id = work.answer(cx, class::UNDO, None, None)?;
         work.state(&id, vocab::UNDOES, answer.clone())?;
@@ -369,12 +424,11 @@ pub(super) fn undo(work: &mut Work<'_>, cx: &mut Context, what: Undo, guarded: b
         reach(work.view(), answer, &mut documents, &mut charges)?;
     }
     work.derive(&documents, &charges)?;
-    if !guarded {
+    if !guarded || !moves {
         return Ok(());
     }
     let restored: BTreeSet<String> = in_force_among(work.view(), &documents)?.difference(&were_in).map(|p| p.0.clone()).collect();
     focus.extend(documents_of(work.view(), &charges)?);
-    let after = conflicts(work.view(), &focus)?;
-    refuse_new(&before, &after, &restored)?;
+    refuse_new(&brought(work, &was, &focus)?, &restored)?;
     restored_disagrees(work.view(), &restored)
 }

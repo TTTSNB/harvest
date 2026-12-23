@@ -3,10 +3,10 @@
 //! absent or adds something that is there.
 use super::{
     build::{BuildError, Built, Context},
-    facts,
+    facts::{self, Paper},
     ids::{to_hex, AnswerId, ClickId},
     lit, place,
-    view::{iri, Read, View},
+    view::{iri, Papers, Read, View},
     vocab::{self, class},
     Model,
 };
@@ -24,6 +24,7 @@ impl From<String> for BuildError {
 }
 
 pub(super) struct Work<'a> {
+    model: &'a Model,
     t: Transaction<'a>,
     added: BTreeMap<String, Quad>,
     removed: BTreeMap<String, Quad>,
@@ -32,6 +33,7 @@ pub(super) struct Work<'a> {
     pub number: i64,
     click: Option<NamedNode>,
     answers: Vec<AnswerId>,
+    papers: Papers,
 }
 
 pub(super) fn set_of(nodes: &[NamedNode]) -> BTreeSet<String> {
@@ -42,11 +44,25 @@ impl<'a> Work<'a> {
     pub fn new(m: &'a Model) -> Result<Self, BuildError> {
         let t = m.records().store().start_transaction().map_err(|e| BuildError::Graph(e.to_string()))?;
         let built_on = m.records().len();
-        Ok(Work { t, added: BTreeMap::new(), removed: BTreeMap::new(), built_on, number: built_on + 1, click: None, answers: vec![] })
+        Ok(Work { model: m, t, added: BTreeMap::new(), removed: BTreeMap::new(), built_on, number: built_on + 1, click: None, answers: vec![], papers: m.known() })
     }
 
     pub fn view(&self) -> View<'_> {
-        View(&self.t)
+        View(&self.t, Some(&self.papers))
+    }
+
+    /// The records as they were before this change.
+    pub fn committed(&self) -> View<'_> {
+        View(self.model.records.store(), Some(&self.papers))
+    }
+
+    /// The papers in force. To be asked before anything is written, so that they can be kept.
+    pub fn papers_in_force(&self) -> Read<Vec<Paper>> {
+        let out = facts::papers(self.view())?;
+        if self.added.is_empty() && self.removed.is_empty() {
+            self.model.remember(&self.papers);
+        }
+        Ok(out)
     }
 
     pub fn finish(self) -> Built {
@@ -157,7 +173,8 @@ impl<'a> Work<'a> {
             let reading = facts::current_reading(self.view(), &document)?;
             self.set(&document, vocab::CURRENT_READING, reading.into_iter().map(Term::from).collect())?;
         }
-        let charges = set_of(charges);
+        let mut charges = set_of(charges);
+        charges.extend(set_of(&self.depending(&charges)?));
         for key in &charges {
             let tx = iri(key);
             let worked_out = facts::of_transaction(self.view(), &tx)?;
@@ -169,6 +186,29 @@ impl<'a> Work<'a> {
             self.place(&iri(key))?;
         }
         Ok(())
+    }
+
+    /// The charges whose lines name one of these: whether they wait for an answer depends on what
+    /// these are shown by.
+    fn depending(&self, charges: &BTreeSet<String>) -> Read<Vec<NamedNode>> {
+        let v = self.view();
+        let mut lines = vec![];
+        for key in charges {
+            let tx = iri(key);
+            for answer in v.pointing(vocab::TO, &tx)? {
+                if v.is_a(&answer, class::PAIRING)? {
+                    lines.extend(v.node(&answer, vocab::ABOUT)?);
+                }
+            }
+            lines.extend(v.pointing(vocab::PARTED_FROM, &tx)?);
+        }
+        let mut out = vec![];
+        for line in lines {
+            for follower in facts::followers(v, &line)? {
+                out.push(facts::membership(v, &follower)?);
+            }
+        }
+        Ok(out)
     }
 
     /// The graph a charge's group belongs in: the year of its date, else where it is, else the
