@@ -4,7 +4,7 @@
 use super::Code;
 use harvest_core::{docs::{DocError, Docs, Small}, sweep::Stamp};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LastGood {
@@ -27,7 +27,7 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { inbox: None, watched: None, paused: false, backup: None, good: None, next: String::new(), empty_inbox: true }
+        Settings { inbox: None, watched: None, paused: false, backup: None, good: None, next: String::new(), empty_inbox: false }
     }
 }
 
@@ -66,6 +66,11 @@ pub struct Seen {
     pub dropped: Vec<PathBuf>,
     /// Every path ever dropped or chosen: nothing there is moved to the bin.
     pub was_dropped: Vec<PathBuf>,
+    /// Inbox files moved to the bin, by path, noted before they move. One found again at its path
+    /// was put back by him and stays.
+    pub binned: BTreeMap<String, [u8; 32]>,
+    /// Documents whose file he has put back.
+    pub put_back: BTreeSet<[u8; 32]>,
 }
 impl Seen {
     pub fn folder(&self, which: Folder) -> &BTreeMap<String, SeenFile> {
@@ -84,6 +89,8 @@ impl Seen {
         for path in kept.was_dropped {
             if !self.was_dropped.contains(&path) { self.was_dropped.push(path); }
         }
+        for (path, hash) in kept.binned { self.binned.entry(path).or_insert(hash); }
+        self.put_back.extend(kept.put_back);
     }
 }
 
@@ -152,7 +159,7 @@ mod tests {
     fn settings_and_seen_come_back_as_they_were_kept() {
         let home = Home::new();
         assert_eq!(load(&home.docs), Ok(Settings::default()), "none kept is none lost");
-        assert!(Settings::default().empty_inbox);
+        assert!(!Settings::default().empty_inbox, "nothing leaves a folder until he says so");
         save(&home.docs, &some()).expect("keeps");
         assert_eq!(load(&home.docs), Ok(some()));
         let mut seen = Seen::default();

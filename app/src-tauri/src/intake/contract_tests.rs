@@ -31,13 +31,13 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         inbox: place("Documents \u{203a} HARVEST Inbox", Code::Watching, 0), watched: None,
         backup: BackupState { label: None, code: Code::BackupNone, at: None, late: false, missing: 0 }, pause: None,
     };
-    let refused = |name: &str, code| NotTaken { name: name.to_owned(), code, dismiss: None };
+    let refused = |name: &str, code| NotTaken { name: name.to_owned(), code, dismiss: None, folder: None };
     let codes = [
         Code::Empty, Code::TooBig, Code::Program, Code::Archive, Code::Shortcut, Code::GoogleLink, Code::InUse,
         Code::DiskFull, Code::Io, Code::BadName, Code::BinRefused, Code::Unreadable,
     ];
     let mut not_taken: Vec<NotTaken> = codes.iter().enumerate().map(|(n, c)| refused(&format!("invented {n}.bin"), *c)).collect();
-    not_taken.push(NotTaken { dismiss: Some("00112233aabbccdd".to_owned()), ..refused("invented gone.pdf", Code::NotFound) });
+    not_taken.push(NotTaken { dismiss: Some("00112233aabbccdd".to_owned()), folder: Some("invented folder".to_owned()), ..refused("invented gone.pdf", Code::NotFound) });
     let busy = Status {
         found: 400, stored: 390, to_read: 353, read: 37, repeated: 2, adding: true, now: Some("invented statement.pdf".to_owned()),
         not_taken,
@@ -60,7 +60,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
 
     let row = |n: u8, code, kind: &str| DocumentRow {
         id: format!("urn:harvest:document/{n:02}"), name: format!("invented {n}.pdf"), added: 1_900_000_000,
-        kind: kind.to_owned(), code, period: None, lines: 0, account: None,
+        kind: kind.to_owned(), code, period: None, lines: 0, account: None, put_back: false, copy: false,
     };
     let stored = [
         Code::ToRead, Code::Later, Code::Export, Code::NotReadable, Code::DoesNotAddUp, Code::Rule, Code::Locked, Code::DamagedFile,
@@ -68,7 +68,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         Code::Overlaps, Code::Out,
     ];
     let filed = DocumentRow {
-        period: Some(["2025-02-21".to_owned(), "2025-03-20".to_owned()]), lines: 12, account: Some("urn:harvest:account/1".to_owned()),
+        period: Some(["2025-02-21".to_owned(), "2025-03-20".to_owned()]), lines: 12, account: Some("urn:harvest:account/1".to_owned()), put_back: true, copy: true,
         ..row(0, Code::Filed, "application/pdf")
     };
     let mut rows = vec![filed];

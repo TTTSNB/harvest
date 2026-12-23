@@ -1,9 +1,9 @@
 //! The documents as the page lists them. This reads every file's record, so it is asked for only
 //! when the list is shown, and made a part at a time: the queue never needs it.
-use super::{engine::Intake, locked, read, Code};
+use super::{engine::Intake, locked, read, settings::{Folder, Outcome}, Code};
 use harvest_core::model::{DocRow, State};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// How many rows the worker makes in one job. All 400 at once take it 40 ms on a fast computer
 /// and about 150 on his; a part is a tenth of that.
@@ -21,6 +21,10 @@ pub struct DocumentRow {
     pub period: Option<[String; 2]>,
     pub lines: u32,
     pub account: Option<String>,
+    /// He put its file back into the inbox after it was moved to the bin.
+    pub put_back: bool,
+    /// The inbox held it under more than one name, as far as that is known.
+    pub copy: bool,
 }
 
 fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
@@ -57,8 +61,19 @@ impl Intake {
         }).collect();
         let missing = locked(&self.shared.missing).clone();
         let day = |d: harvest_core::read::Date| format!("{:04}-{:02}-{:02}", d.year, d.month, d.day);
+        let (names, put_back) = {
+            let seen = locked(&self.shared.seen);
+            let inbox = seen.folder(Folder::Inbox).iter()
+                .filter_map(|(path, file)| if let Outcome::Document(d) = file.outcome { Some((d, path)) } else { None });
+            let names: HashSet<([u8; 32], &String)> = seen.binned.iter().map(|(path, d)| (*d, path)).chain(inbox).collect();
+            let mut count: HashMap<[u8; 32], u32> = HashMap::new();
+            for (d, _) in names { *count.entry(d).or_default() += 1; }
+            (count, seen.put_back.clone())
+        };
         rows.into_iter().map(|row| DocumentRow {
             code: code_of(&row, &missing),
+            put_back: put_back.contains(&row.id.sha256()),
+            copy: names.get(&row.id.sha256()).is_some_and(|n| *n > 1),
             id: row.id.as_str().to_owned(),
             name: row.name,
             added: row.added.0,

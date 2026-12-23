@@ -273,7 +273,7 @@ describe('01R7 to 01R9', () => {
     expect(await screen.findByText('HARVEST could not copy this file. Add it again.')).toBeInTheDocument();
     expect(page()).not.toContain(CODES.io);
     expect(page()).not.toContain('has been added.');
-    expect(await screen.findByText(/then moved to the Recycle Bin\.$/)).toBeInTheDocument();
+    expect(await screen.findByText(/is added by itself\.$/)).toBeInTheDocument();
   });
 
   it('shows eight things and offers the rest', async () => {
@@ -357,5 +357,44 @@ describe('what the engine says now', () => {
     await go('Save answer');
     expect(sent(calls, 'count_again')).toHaveLength(1);
     expect(await screen.findByText('Nothing was changed.')).toBeInTheDocument();
+  });
+});
+
+describe('emptying the inbox', () => {
+  const BIN = 'HARVEST keeps its own copy. With this on, a statement that is read, counted and backed up is moved from the inbox to the Recycle Bin.';
+
+  it('says what the tick does under the tick, and nothing about the bin on Documents', async () => {
+    backend(opened({ settings: () => ({ ...FIRST, empty_inbox: false }) }));
+    start();
+    await go(/^Documents/);
+    await screen.findByText(/is added by itself\.$/);
+    expect(page()).not.toContain('Recycle Bin');
+    await go('Settings');
+    expect(await screen.findByText(BIN)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+  });
+
+  it('says on a document that he put its file back, and that a copy was there', async () => {
+    backend(opened({ documents: () => [{ ...ROWS[0], put_back: true, copy: true }, { ...ROWS[1], put_back: false, copy: false }] }));
+    start();
+    await go(/^Documents/);
+    await go(ROWS[0].name);
+    const panel = () => screen.getByRole('complementary');
+    expect(panel()).toHaveTextContent('You put this file back in the inbox. HARVEST leaves it there.');
+    expect(panel()).toHaveTextContent('A copy of this file was in the inbox too.');
+    await go('Close');
+    await go(ROWS[1].name);
+    expect(panel()).not.toHaveTextContent(/put this file back|A copy of this file/);
+  });
+
+  it('names the folder that "Dismiss" gives up', async () => {
+    const calls = backend(opened({
+      intake_status: () => quiet({ not_taken: [{ name: 'a.pdf', code: 'unreadable', dismiss: 'd1', folder: 'papers' }] }),
+      dismiss_dropped: () => quiet(),
+    }));
+    start();
+    await go(/^Documents/);
+    await go('Dismiss the folder papers');
+    expect(sent(calls, 'dismiss_dropped')).toEqual([{ dismiss: 'd1' }]);
   });
 });

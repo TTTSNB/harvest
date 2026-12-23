@@ -61,7 +61,7 @@ export type Status = {
   adding: boolean;
   now: string | null;
   /** `dismiss`: what "Dismiss" sends back, where the line can be dismissed. */
-  not_taken: { name: string; code: Code; dismiss?: string }[];
+  not_taken: { name: string; code: Code; dismiss?: string; folder?: string }[];
   questions: number;
   inbox: Place;
   watched: Place | null;
@@ -77,6 +77,9 @@ export type DocumentRow = {
   period: [string, string] | null;
   lines: number;
   account: string | null;
+  /** He put its file back into the inbox; the inbox held it under more than one name. */
+  put_back: boolean;
+  copy: boolean;
 };
 export type Charge = { id: string; date: string; amount: string; text?: string };
 /** `text`: the words the paper has for the charge. */

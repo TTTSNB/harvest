@@ -7,7 +7,7 @@ use super::{
     questions::{Done, Known, LineReply, Question, Reply},
     read::Pages,
     settings::Folder,
-    take::{self, Waits},
+    take::{self, Taken, Waits},
     Books, Code, Desk, Job, Shared,
 };
 use harvest_core::{
@@ -21,7 +21,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering}, mpsc, Arc, Mutex},
+    sync::{atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering}, mpsc, Arc, Mutex, Weak},
     time::Duration,
 };
 
@@ -1167,6 +1167,7 @@ fn with_a_bin(home: &Home) -> (Arc<Intake>, Arc<AtomicBool>, PathBuf) {
     put(&home.inbox(), "card.pdf", &statement(1, 3, 5).pdf);
     put(&home.inbox(), "note.txt", b"a note");
     work(home, &intake);
+    intake.set_empty_inbox(true).expect("kept");
     (intake, full, stick)
 }
 fn back_up(intake: &Intake, stick: &Path) {
@@ -1242,6 +1243,8 @@ fn r1_nothing_dropped_is_moved_and_a_changed_file_stays() {
     fs::write(home.inbox().join("card.pdf"), b"saved over").expect("writes");
     assert!(!empty(&home, &intake), "changed since it was read");
     put(&home.inbox(), "card.pdf", &statement(1, 3, 5).pdf);
+    work(&home, &intake);
+    back_up(&intake, &stick);
     intake.add(vec![home.inbox().join("card.pdf")]);
     assert!(!empty(&home, &intake), "he dropped it on the window");
     assert!(home.inbox().join("card.pdf").exists());
@@ -1280,4 +1283,331 @@ fn a_dismissed_file_is_listed_again_when_it_is_offered_again() {
     put(&home.inbox(), "run.pdf", b"MZ");
     work(&home, &intake);
     assert_eq!(intake.status().not_taken.len(), 1);
+}
+
+#[test]
+fn r1_the_tick_starts_off() {
+    let home = Home::new();
+    assert!(!open(&home).settings().empty_inbox);
+}
+
+#[test]
+fn r1_a_file_he_puts_back_stays_for_good() {
+    let mut home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    assert!(empty(&home, &intake));
+    let (binned, path) = (home.dir.path().join("bin/card.pdf"), home.inbox().join("card.pdf"));
+    fs::rename(&binned, &path).expect("put back");
+    assert!(!empty(&home, &intake), "before the next look");
+    work(&home, &intake);
+    back_up(&intake, &stick);
+    assert!(!empty(&home, &intake), "after it");
+    drop(intake);
+    home.restart();
+    let intake = open(&home);
+    intake.set_bin(Box::new(Bin { into: home.dir.path().join("bin"), full: Arc::default() }));
+    work(&home, &intake);
+    back_up(&intake, &stick);
+    assert!(!empty(&home, &intake), "and after a restart");
+    assert!(path.exists());
+}
+
+#[test]
+fn r1_nothing_moves_while_the_drive_folder_cannot_be_found() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    let drive = home.dir.path().join("drive");
+    fs::create_dir_all(&drive).expect("makes");
+    intake.choose(Which::Watched, &drive).expect("chosen");
+    back_up(&intake, &stick);
+    fs::remove_dir(&drive).expect("goes");
+    assert!(!empty(&home, &intake));
+    fs::create_dir_all(&drive).expect("comes back");
+    assert!(empty(&home, &intake));
+}
+
+#[cfg(unix)]
+#[test]
+fn r1_a_linked_hidden_folder_is_refused_and_nothing_behind_it_is_touched() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    let outside = home.dir.path().join("outside");
+    fs::create_dir_all(outside.join("empty")).expect("makes");
+    std::os::unix::fs::symlink(&outside, home.inbox().join(crate::recycle::ASIDE)).expect("links");
+    assert!(!empty(&home, &intake));
+    assert!(home.inbox().join("card.pdf").exists() && outside.join("empty").is_dir());
+    assert_eq!(named(&intake.status()), [("card.pdf", Code::BinRefused)]);
+}
+
+#[test]
+fn r1_a_restore_into_the_hidden_folder_comes_home_under_its_name_and_stays() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    assert!(empty(&home, &intake));
+    // The bin of the system gives it back to where it was taken from.
+    let aside = home.inbox().join(crate::recycle::ASIDE);
+    fs::create_dir_all(&aside).expect("makes");
+    fs::rename(home.dir.path().join("bin/card.pdf"), aside.join("card.pdf")).expect("restored");
+    put(&home.inbox(), "card.pdf", b"another file of that name");
+    assert!(!empty(&home, &intake));
+    assert!(home.inbox().join("card (2).pdf").exists() && !aside.exists());
+    work(&home, &intake);
+    back_up(&intake, &stick);
+    assert!(!empty(&home, &intake), "it stays");
+}
+
+/// A second statement of the same card, so that both are filed by rule.
+fn two_statements(home: &Home) -> (Arc<Intake>, PathBuf) {
+    let (intake, _, stick) = with_a_bin(home);
+    put(&home.inbox(), "next.pdf", &statement(1, 4, 5).pdf);
+    home.pass(1);
+    work(home, &intake);
+    assert_eq!(filed(home), 2, "{:?}", states(home));
+    back_up(&intake, &stick);
+    (intake, stick)
+}
+fn there(home: &Home) -> usize { ["card.pdf", "next.pdf"].iter().filter(|n| home.inbox().join(n).exists()).count() }
+
+#[test]
+fn r1_a_file_he_stopped_counting_stays() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    let id = home.look(|m| m.queue().into_iter().find(|d| d.name == "card.pdf").expect("there").id);
+    click(intake.remove_document(id.as_str()));
+    back_up(&intake, &stick);
+    assert!(!empty(&home, &intake));
+    assert!(home.inbox().join("card.pdf").exists());
+}
+
+#[test]
+fn r1_nothing_moves_without_the_list_of_files_or_after_a_part_failed() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    for flag in [&intake.shared.seen_lost, &intake.shared.seen_unread, &intake.hurt] {
+        flag.store(true, Ordering::SeqCst);
+        assert!(!empty(&home, &intake));
+        flag.store(false, Ordering::SeqCst);
+    }
+    assert!(empty(&home, &intake));
+}
+
+#[test]
+fn r1_a_path_that_could_not_be_taken_at_the_last_look_stays() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    intake.stall(0, "card.pdf", Taken::Unread);
+    assert!(!empty(&home, &intake));
+    intake.stall(0, "card.pdf", Taken::Stored([0; 32]));
+    assert!(empty(&home, &intake));
+}
+
+#[cfg(unix)]
+#[test]
+fn r1_the_drive_folder_is_never_emptied_wherever_it_has_come_to_lie() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    let (drive, inside) = (home.dir.path().join("drive"), home.inbox().join("sub"));
+    fs::create_dir_all(&drive).expect("makes");
+    intake.choose(Which::Watched, &drive).expect("chosen");
+    fs::create_dir_all(&inside).expect("makes");
+    put(&inside, "next.pdf", &statement(1, 4, 5).pdf);
+    home.pass(1);
+    work(&home, &intake);
+    back_up(&intake, &stick);
+    // Chosen outside; now it is a link into the inbox.
+    fs::remove_dir(&drive).expect("goes");
+    std::os::unix::fs::symlink(&inside, &drive).expect("links");
+    super::locked(&intake.settings).watched = Some(drive);
+    assert!(empty(&home, &intake), "the other one goes");
+    assert!(inside.join("next.pdf").exists() && !home.inbox().join("card.pdf").exists());
+}
+
+#[test]
+fn r1_a_charge_that_waits_for_an_answer_keeps_its_paper() {
+    let home = Home::new();
+    let intake = open(&home);
+    let (into, stick) = (home.dir.path().join("bin"), home.dir.path().join("stick"));
+    fs::create_dir_all(&into).expect("makes");
+    fs::create_dir_all(&stick).expect("makes");
+    intake.set_bin(Box::new(Bin { into, full: Arc::default() }));
+    intake.set_empty_inbox(true).expect("kept");
+    file_reading(&home, 1, &june(), None);
+    let account = home.look(|m| m.transactions(2025).expect("rows")[0].account.clone());
+    file_reading(&home, 2, &common::report("1111", 2025, &two()), Some(account));
+    file_reading(&home, 1, &june(), None);
+    let asked = home.look(|m| {
+        let charge = m.not_answered().into_iter().next().expect("one is held");
+        m.lines(&charge).expect("lines")[0].1.sha256()
+    });
+    let listed: Vec<[u8; 32]> = home.look(|m| m.queue().into_iter().map(|d| d.id.sha256()).collect());
+    let (length, head) = home.look(|m| (m.records().len(), m.head_at(m.records().len()).expect("a head")));
+    let go = home.look(|m| super::emptying::may_go(m, length, head, &listed));
+    assert!(!go.contains(&asked), "{go:?}");
+}
+
+/// A bin that does something while it takes the first file.
+struct Meanwhile { into: PathBuf, intake: Weak<Intake>, then: fn(&Intake) }
+impl crate::recycle::Bin for Meanwhile {
+    fn bin(&self, path: &Path) -> io::Result<()> {
+        (self.then)(&self.intake.upgrade().expect("open"));
+        fs::rename(path, self.into.join(path.file_name().expect("a name")))
+    }
+}
+
+#[test]
+fn r1_the_tick_turned_off_or_a_rest_ends_the_turn_between_two_files() {
+    let off: fn(&Intake) = |i| { i.set_empty_inbox(false).expect("kept"); };
+    let rest: fn(&Intake) = |i| i.resting.store(true, Ordering::SeqCst);
+    for then in [off, rest] {
+        let home = Home::new();
+        let intake = open(&home);
+        let (into, stick) = (home.dir.path().join("bin"), home.dir.path().join("stick"));
+        fs::create_dir_all(&into).expect("makes");
+        fs::create_dir_all(&stick).expect("makes");
+        intake.set_bin(Box::new(Meanwhile { into, intake: Arc::downgrade(&intake), then }));
+        intake.set_empty_inbox(true).expect("kept");
+        put(&home.inbox(), "card.pdf", &statement(1, 3, 5).pdf);
+        put(&home.inbox(), "next.pdf", &statement(1, 4, 5).pdf);
+        work(&home, &intake);
+        back_up(&intake, &stick);
+        assert!(empty(&home, &intake));
+        assert_eq!(there(&home), 1);
+    }
+}
+
+#[test]
+fn r1_the_backup_of_another_history_does_not_count() {
+    let home = Home::new();
+    let (intake, _) = two_statements(&home);
+    let other = Home::new();
+    let (theirs, stick) = two_statements(&other);
+    drop(theirs);
+    super::locked(&intake.settings).backup = Some(stick);
+    assert!(!empty(&home, &intake));
+    assert_eq!(there(&home), 2);
+}
+
+#[test]
+fn r1_a_file_that_stayed_is_proved_again_only_once_the_inbox_has_taken_it_anew() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    let path = home.inbox().join("card.pdf");
+    let bytes = fs::read(&path).expect("reads");
+    let changed = fs::metadata(&path).expect("is").modified().expect("a time");
+    let write = |bytes: &[u8]| {
+        fs::write(&path, bytes).expect("writes");
+        fs::File::options().write(true).open(&path).expect("opens").set_modified(changed).expect("sets");
+    };
+    write(&vec![b'x'; bytes.len()]);
+    assert!(!empty(&home, &intake), "not the stored one");
+    write(&bytes);
+    assert!(!empty(&home, &intake), "not read again for nothing");
+    put(&home.inbox(), "card.pdf", &bytes);
+    work(&home, &intake);
+    back_up(&intake, &stick);
+    assert!(empty(&home, &intake));
+}
+
+#[test]
+fn r1_nothing_moves_that_cannot_be_noted_first() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    let list = records(&home).join("seen.sealed");
+    fs::remove_file(&list).expect("removes");
+    fs::create_dir(&list).expect("in its place");
+    assert!(!empty(&home, &intake));
+    assert!(home.inbox().join("card.pdf").exists());
+}
+
+#[test]
+fn r1_lost_settings_leave_the_tick_off() {
+    let mut home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    back_up(&intake, &stick);
+    drop(intake);
+    fs::write(records(&home).join("settings.sealed"), b"not the settings").expect("writes");
+    home.restart();
+    let intake = open(&home);
+    assert_eq!((intake.settings().code, intake.settings().empty_inbox), (Some(Code::SettingsLost), false));
+}
+
+#[test]
+fn r1_a_document_says_what_was_put_back_and_that_a_copy_was_there() {
+    let home = Home::new();
+    let (intake, _, stick) = with_a_bin(&home);
+    put(&home.inbox(), "copy.pdf", &statement(1, 3, 5).pdf);
+    home.pass(1);
+    work(&home, &intake);
+    back_up(&intake, &stick);
+    assert!(empty(&home, &intake));
+    let row = |intake: &Intake| intake.documents().into_iter().find(|r| r.kind == "application/pdf").expect("there");
+    let seen = row(&intake);
+    assert_eq!((seen.copy, seen.put_back), (true, false));
+    fs::rename(home.dir.path().join("bin/card.pdf"), home.inbox().join("card.pdf")).expect("put back");
+    work(&home, &intake);
+    back_up(&intake, &stick);
+    assert!(!empty(&home, &intake));
+    assert!(row(&intake).put_back);
+}
+
+#[test]
+fn a_dismissal_that_takes_a_folder_with_it_says_which() {
+    let home = Home::new();
+    let intake = open(&home);
+    let folder = home.dir.path().join("papers");
+    fs::create_dir_all(&folder).expect("makes");
+    put(&folder, "a.txt", b"a");
+    intake.add(vec![folder.clone()]);
+    intake.stall(1, &folder.join("a.txt").to_string_lossy(), Taken::Unread);
+    home.pass(60);
+    let line = intake.status().not_taken.remove(0);
+    assert_eq!((line.name.as_str(), line.folder.as_deref()), ("a.txt", Some("papers")));
+    intake.dismiss(&line.dismiss.expect("can be dismissed"));
+    assert!(intake.status().not_taken.is_empty() && super::locked(&intake.shared.seen).dropped.is_empty());
+}
+
+#[test]
+fn settings_that_turn_out_damaged_when_read_again_are_said_lost_and_an_inbox_is_made() {
+    let home = Home::new();
+    let path = records(&home).join("settings.sealed");
+    fs::create_dir_all(&path).expect("cannot be read");
+    let intake = open(&home);
+    assert_eq!(intake.status().pause, Some(Code::ListUnread));
+    assert_eq!(intake.forget_watched(), Err(Code::Io));
+    assert_eq!(intake.set_empty_inbox(true), Err(Code::Io));
+    fs::remove_dir(&path).expect("removes");
+    fs::write(&path, b"not the settings").expect("damaged");
+    let view = intake.set_empty_inbox(false).expect("can be chosen again");
+    assert_eq!((view.code, view.inbox.is_empty()), (Some(Code::SettingsLost), false));
+    assert_eq!(intake.status().pause, Some(Code::SettingsLost));
+}
+
+#[test]
+fn a_list_that_turns_out_damaged_when_read_again_is_said_lost() {
+    let home = Home::new();
+    let path = records(&home).join("seen.sealed");
+    fs::create_dir_all(&path).expect("cannot be read");
+    let intake = open(&home);
+    assert_eq!(intake.status().pause, Some(Code::ListUnread));
+    fs::remove_dir(&path).expect("removes");
+    fs::write(&path, b"not the list").expect("damaged");
+    intake.set_paused(false).expect("kept");
+    assert_eq!(intake.status().pause, Some(Code::ListLost));
+}
+
+#[test]
+fn a_setting_that_cannot_be_kept_is_refused() {
+    let home = Home::new();
+    let intake = open(&home);
+    let path = records(&home).join("settings.sealed");
+    let _ = fs::remove_file(&path);
+    fs::create_dir(&path).expect("in its place");
+    assert_eq!(intake.set_empty_inbox(true), Err(Code::Io));
 }

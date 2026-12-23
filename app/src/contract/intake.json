@@ -84,7 +84,8 @@
       {
         "name": "invented gone.pdf",
         "code": "not_found",
-        "dismiss": "00112233aabbccdd"
+        "dismiss": "00112233aabbccdd",
+        "folder": "invented folder"
       }
     ],
     "questions": 3,

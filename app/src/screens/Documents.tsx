@@ -3,8 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { dateOf, daysSince, periodText } from '../format';
 import * as ipc from '../ipc';
 import type { Code, DocumentRow, Done, Question, Status, System, Which } from '../ipc';
-import { TEXT, codeText, say } from '../messages';
-import { useAsk } from '../poll';
+import { TEXT, codeText } from '../messages';
 import { Icon } from '../shell/Emblem';
 import { Heading } from '../shell/Frame';
 import { QuestionForm } from './Questions';
@@ -90,8 +89,6 @@ type Props = {
 export function Documents({ system, status, refresh, rows, asked, reload, openSettings }: Props) {
   // What he is asked before "Count again" takes another file out.
   const [rival, setRival] = useState<Question | null>(null);
-  const [settings, askSettings] = useAsk(ipc.settings);
-  useEffect(askSettings, [askSettings]);
   const root = useRef<HTMLDivElement>(null);
   // The question just answered, until the list without it is here.
   const answered = useRef<string | null>(null);
@@ -181,7 +178,6 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
       (answer) => {
         if ('code' in answer && answer.code !== 'nothing_chosen') setFailed({ text, code: answer.code as Code });
         refresh();
-        askSettings();
       },
       () => setFailed({ text, code: 'io' }),
     );
@@ -207,7 +203,7 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
         <Icon name="documents" size={22} />
         <div className="drop-text">
           <div className="drop-title">{T.add}</div>
-          <div className="note hint">{settings?.empty_inbox ? say(T.dropBin, system) : T.drop}</div>
+          <div className="note hint">{T.drop}</div>
           <Progress system={system} status={status} rows={rows} />
         </div>
         <button type="button" className="button primary" onClick={choose}>
@@ -445,8 +441,8 @@ function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy
             <p className="note">{file.code === 'io' ? T.notCopied : codeText(file.code, system)}</p>
           </div>
           {file.dismiss && (
-            <button type="button" className="link" aria-label={T.dismissOf(file.name)} onClick={() => dismiss(file.dismiss!)}>
-              {T.dismiss}
+            <button type="button" className="link" aria-label={file.folder ? undefined : T.dismissOf(file.name)} onClick={() => dismiss(file.dismiss!)}>
+              {file.folder ? T.dismissFolder(file.folder) : T.dismiss}
             </button>
           )}
         </div>
@@ -522,6 +518,8 @@ function Details({ system, row, question, answer, remove, countAgain, rival, cho
           <h3>{T.toDo}</h3>
           {!(asks && question) && <p>{asks ? T.askedAbove : todo(row)}</p>}
         </div>
+        {row.put_back && <p className="note">{T.putBack}</p>}
+        {row.copy && <p className="note">{T.copyThere}</p>}
         <p className="error" role="alert">
           {refused && codeText(refused, system)}
         </p>

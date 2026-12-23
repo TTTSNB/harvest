@@ -330,7 +330,7 @@ Files are taken in by themselves, so one bad attachment could close HARVEST at e
 
 **When the watched folder does not answer.** Letter gone, app not running, folder moved or renamed: `folder_missing`; nothing is forgotten, and each sweep tries again. A file that cannot be read, or takes over 2 minutes, shows as waiting for Google Drive and is tried again every 10 minutes; others go on in the second thread. If both threads hang: `drive_slow`. The same holds when offline. Network shares follow the same rules, untested.
 
-**Settings** (`settings.sealed`, JSON): inbox path, watched path and paused, backup place, last good backup (time, length, head), where the rolling check stands, whether the inbox empties itself (default yes). They belong to this PC, not to the records, so a restore on a new PC asks for the folders again. If damaged: defaults, and `settings_lost`. New folders must exist, open, and not overlap one another; links in the chosen path are resolved first.
+**Settings** (`settings.sealed`, JSON): inbox path, watched path and paused, backup place, last good backup (time, length, head), where the rolling check stands, whether the inbox empties itself (default no, and no after the settings are lost). They belong to this PC, not to the records, so a restore on a new PC asks for the folders again. If damaged: defaults, and `settings_lost`. New folders must exist, open, and not overlap one another; links in the chosen path are resolved first.
 
 **By hand**, on the Windows 11 machine of G8 with Google's app and a test account, or on a real PC. Results go to `docs/measurements/drive-on-windows.md`. Trial e comes as soon as Part A is merged, through a small ignored test; the others before the first release.
 
@@ -397,7 +397,7 @@ The approved screens, smallest useful version. No sorting, filters, page view, c
 
 **Emptying the inbox.** Only a file that HARVEST has read and counted goes to the Recycle Bin: its document is in force. Photos, workbooks, unknown files, those set aside and those with an open question stay in the inbox, because he cannot open the stored copy from HARVEST yet. Also required: the document's row is inside the backed-up history (section 6), and `Backup::holds` opens its copy now.
 - Open the file with sharing for reading and deleting only, hash it, and keep it open until the bin has it, so nobody can save over it in between. If `trash` cannot move a file held this way: move it to a hidden subfolder of the inbox first, hash it there, and send that to the bin, or move it back.
-- The function accepts only a path inside the inbox, with links resolved. If the bin refuses, the file stays and the reason shows once.
+- The function accepts only a path inside the inbox, with links resolved. If the bin refuses, the file stays and the reason shows once. It is off until he ticks it. There is one way, on every system: the file is moved into the hidden folder `.harvest-bin` of the inbox (hidden attribute on Windows; refused if it is a link), proved there through the open file to be the stored one, and only then sent to the bin, or moved back. A file he puts back, from the bin's "Restore" (into `.harvest-bin`, from where it comes home under its name, or "name (2)") or straight into the inbox, stays for good, and its document says so. While the Drive folder cannot be resolved, nothing moves. A file that could not be proved is not tried again until the inbox has taken it anew.
 
 **Wording.** One plain text for each code, in the order of the codes; the words sync, hash and format never appear.
 
@@ -431,7 +431,7 @@ The approved screens, smallest useful version. No sorting, filters, page view, c
 | U1 | happy, edge | each contract file shows the right rows, texts and numbers; every code has wording and no other wording exists; no text holds "sync", "hash" or "format". Status is asked once a second only while the window is visible, never two requests at once; focus and scroll stay when numbers change |
 | U2 | happy, negative | one answer for each kind of question, then undo; a refused answer keeps the form. Restore: wrong words keep the form; the words leave the page on success |
 | R1 | crash | inbox: stop before and after each condition; a file that is not in force, not in the backup or in one of another history, changed since, outside the inbox, or reached through a link is never moved. Saving over it during the hash fails or leaves it in the inbox |
-| E5 | happy, Windows | installed app: 20 invented files into the inbox; all stored, statements filed, backup made, the inbox files are in the Recycle Bin and can be restored from it; uninstall keeps `documents`. Killed during intake and started again: the same result. Restored in a second Windows account with the eight words |
+| E5 | happy, Windows | installed app: 20 invented files into the inbox; all stored, statements filed, backup made, with the tick set, the inbox files are in the Recycle Bin and can be restored from it, and then stay; uninstall keeps `documents`. Killed during intake and started again: the same result. Restored in a second Windows account with the eight words |
 
 Done when `npm --prefix app run check`, `build` and `test`, the commands of section 10 and all jobs of `app.yml` pass, the maintainer accepts the screens beside the review page, and trials a to g are written down.
 
