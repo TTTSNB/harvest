@@ -1434,9 +1434,9 @@ fn fed_without_through(seed: u64) -> (Reading, Reading) {
     let cents = |i: usize| 500 + ((seed as i64 * 37 + 911 * i as i64) % 9_000);
     let ids: Vec<String> = (0..2 * n + 1).map(|i| format!("F{seed}x{i}")).collect();
     let mut rows = vec![];
-    for i in 0..2 * n + 1 {
+    for (i, id) in ids.iter().enumerate() {
         let spent = if i < n { cents(i) } else { -cents(i % n) };
-        rows.push(Row { day: day(i % n), name: "Invented Shop", kind: "General Payment", status: "Completed", cents: spent, id: Box::leak(ids[i].clone().into_boxed_str()) });
+        rows.push(Row { day: day(i % n), name: "Invented Shop", kind: "General Payment", status: "Completed", cents: spent, id: Box::leak(id.clone().into_boxed_str()) });
     }
     rows.sort_by_key(|r| r.day);
     let card: Vec<((u8, u8), i64)> = (0..n).map(|i| (day(i), cents(i))).collect();

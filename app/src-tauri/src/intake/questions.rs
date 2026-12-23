@@ -256,14 +256,17 @@ fn dry_run(m: &Model, now: i64, sha256: [u8; 32], known: &Known, account: model:
     Some(model::statement_change(m, &intake, &mut model::Context { now: model::lit::Time(now), mint: &mut mint }).err())
 }
 
+/// What he said of files that ask something else now, by file.
+type Kept = Vec<([u8; 32], Chosen)>;
+
 /// Files or leaves out each, in one job so that the reader comes between none of them. A file
 /// that then asks something else is noted, with what he said of it.
 fn file_all(
     m: &mut Model, now: i64, commit: super::Commit, account: Option<model::Account>, jobs: Vec<Job>,
-) -> (Result<Option<ClickId>, Failure>, Vec<([u8; 32], Chosen)>) {
+) -> (Result<Option<ClickId>, Failure>, Kept) {
     let mut click: Option<ClickId> = None;
     let mut created: Option<AccountId> = None;
-    let mut kept: Vec<([u8; 32], Chosen)> = Vec::new();
+    let mut kept: Kept = Vec::new();
     for Job { document, known, count, was } in jobs {
         let sha256 = document.sha256();
         let account = match (&account, &created) {
