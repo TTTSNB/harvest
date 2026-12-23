@@ -1,5 +1,6 @@
 [workspace]
-members = ["store", "ocr"]
+# spike/w0-ocr only: store has a manifest but no source here, so cargo cannot load it.
+members = ["ocr"]
 resolver = "2"
 
 [profile.release]
