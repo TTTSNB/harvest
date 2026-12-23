@@ -3,9 +3,11 @@ name = "harvest-core"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+rust-version.workspace = true
 description = "Records engine for HARVEST: exact money, sealed journal, RDF graph"
 
 [dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = "0.10"
 getrandom = "0.3"
 oxigraph = { version = "0.5", default-features = false }
@@ -18,3 +20,5 @@ zeroize = "1"
 [dev-dependencies]
 tempfile = "3"
 harvest-synth = { path = "../synth" }
+# Tests take an online backup, as a later backup feature will.
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }

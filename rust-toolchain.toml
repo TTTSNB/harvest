@@ -1,0 +1,5 @@
+# One compiler and one set of lints for every machine and for CI.
+[toolchain]
+channel = "1.98.1"
+profile = "minimal"
+components = ["clippy", "llvm-tools-preview"]

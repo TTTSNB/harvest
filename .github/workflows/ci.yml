@@ -20,7 +20,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal --component clippy --component llvm-tools-preview && rustup default stable
+      - run: rustup toolchain install
       - uses: actions/cache@v4
         with:
           path: |
@@ -30,7 +30,7 @@ jobs:
             ~/.cargo/.crates2.json
             target
             vendor/pdfium
-          key: ${{ matrix.os }}-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'crates/core/pdfium.lock') }}
+          key: ${{ matrix.os }}-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/core/pdfium.lock') }}
       - run: ${{ matrix.python }} tools/fetch_pdfium.py
       - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
       - run: cargo clippy --locked -p harvest-core -p harvest-synth -p harvest-cli --all-targets -- -D warnings
