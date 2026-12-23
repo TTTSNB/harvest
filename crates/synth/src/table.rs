@@ -1074,3 +1074,30 @@ pub fn card_list_of(statements: &[&super::Truth], seed: u64) -> TableMade {
     }
     TableMade { csv: bytes(&plan, &truth), truth }
 }
+
+/// One card's year three ways: its statements, its yearly report and its own list of the charges.
+pub struct CardFamily {
+    pub statements: Vec<super::Made>,
+    pub report: super::Made,
+    pub list: TableMade,
+}
+
+/// Eleven statements, the first closing on 20 February and each 31 days after the one before, so that
+/// their periods lie apart and every charge is of one year.
+pub fn card_family(year: i32, seed: u64, lines: usize) -> CardFamily {
+    let statement = |month: i64| {
+        super::make(&super::Plan {
+            shape: super::Shape::OneDateCard,
+            seed: seed * 100 + month as u64,
+            closing: civil(days((year, 2, 20)) + 31 * month),
+            lines,
+            flaws: vec![],
+            traits: vec![],
+        })
+    };
+    let statements: Vec<super::Made> = (0..11).map(statement).collect();
+    let truths: Vec<&super::Truth> = statements.iter().map(|s| &s.truth).collect();
+    let report = super::report_of(&truths, year, seed);
+    let list = card_list_of(&truths, seed);
+    CardFamily { statements, report, list }
+}

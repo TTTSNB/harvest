@@ -487,7 +487,7 @@ pub(super) fn file_reading(home: &Home, n: u8, reading: &harvest_core::read::Rea
     let account = account.map_or(model::Account::New, model::Account::Existing);
     home.look(|m| {
         let file = common::file(n, "paper.pdf");
-        let intake = model::Intake { file, reading, account, pairs: &[] };
+        let intake = model::Intake { file, reading, account, pairs: &[], accepted: None, click: None };
         super::write(m, 0, model::Model::commit, |m, cx| model::statement_change(m, &intake, cx)).expect("files");
     });
 }

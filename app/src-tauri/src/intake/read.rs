@@ -145,7 +145,7 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
         let why = match end {
             End::Refused(why) => why,
             End::Reading(reading) => {
-                let intake = model::Intake { file, reading: &reading, account: model::Account::ByRule, pairs: &[] };
+                let intake = model::Intake { file, reading: &reading, account: model::Account::ByRule, pairs: &[], accepted: None, click: None };
                 match write(m, now, commit, |m, cx| model::statement_change(m, &intake, cx)) {
                     Ok(new) => return Ok(new.is_some()),
                     Err(failure) => refusal_of(failure)?,

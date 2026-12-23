@@ -96,6 +96,7 @@ mod tests {
             id: DocumentId::of(&[1; 32]), name: String::new(), added: harvest_core::model::lit::Time(0), bytes: 1,
             media_type: "application/pdf".to_owned(), state: State::Refused { name: name.to_owned(), against: None },
             period: None, lines: 0, account: None, read_by: None,
+            known: None, aside: 0, pending: None, method: None, proof: None,
         };
         for (name, code) in [
             ("which-account", Code::WhichAccount), ("may-repeat", Code::MayRepeat), ("report-disagrees", Code::ReportDisagrees),

@@ -237,7 +237,7 @@ impl Intake {
         let (name, bytes, reading, now) = (known.name.clone(), known.bytes, Arc::clone(known.reading.as_ref()?), self.shared.now());
         self.shared.desk.his(move |m| {
             let file = model::File { sha256, name: &name, bytes, media_type: "application/pdf", pages: None };
-            let intake = model::Intake { file, reading: &reading, account, pairs: &[] };
+            let intake = model::Intake { file, reading: &reading, account, pairs: &[], accepted: None, click: None };
             let mut mint = model::Random;
             model::statement_change(m, &intake, &mut model::Context { now: model::lit::Time(now), mint: &mut mint }).err()
         })
@@ -499,7 +499,7 @@ impl Intake {
             // Checked again where nothing can come between.
             if m.document(&document).ok().as_ref() != Some(&was) { return Err(BuildError::Unknown); }
             let file = model::File { sha256, name: &name, bytes, media_type: "application/pdf", pages: None };
-            let intake = model::Intake { file, reading: &reading, account: account.clone(), pairs: &pairs };
+            let intake = model::Intake { file, reading: &reading, account: account.clone(), pairs: &pairs, accepted: None, click: None };
             match &other {
                 Some(old) => model::replace_change(m, old, &intake, None, cx).map(Some),
                 None => model::statement_change(m, &intake, cx),

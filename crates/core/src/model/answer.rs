@@ -162,6 +162,19 @@ fn pair(work: &mut Work<'_>, cx: &mut Context, line: &NamedNode, said: &Pair, re
     Ok(vec![before, target])
 }
 
+/// "This file is not from that account", about the file and not the account.
+fn not_account(work: &mut Work<'_>, cx: &mut Context, document: &NamedNode, account: &NamedNode, reason: Option<&str>) -> Result<(), BuildError> {
+    let v = work.view();
+    if !v.is_a(document, class::DOCUMENT)? || !v.is_a(account, class::ACCOUNT)? {
+        return Err(BuildError::Unknown);
+    }
+    if facts::in_force(v, document)?.is_some_and(|p| p.account == *account) {
+        return Err(BuildError::OwnAccount);
+    }
+    let answer = work.answer(cx, class::NOT_ACCOUNT, Some(document), reason)?;
+    Ok(work.state(&answer, vocab::TO, account.clone())?)
+}
+
 /// What he has answered, as one thing answered once.
 fn key(decision: &Decision) -> (&str, &'static str) {
     match decision {
@@ -169,6 +182,7 @@ fn key(decision: &Decision) -> (&str, &'static str) {
         Decision::Amount(t, _) => (t.as_str(), "amount"),
         Decision::Date(t, _) => (t.as_str(), "date"),
         Decision::Pair(l, _) => (l.as_str(), "pair"),
+        Decision::NotAccount(d, _) => (d.as_str(), "not-account"),
     }
 }
 
@@ -262,6 +276,7 @@ pub(super) fn answers(work: &mut Work<'_>, cx: &mut Context, answers: &[Answer])
                 touched.push(tx.node());
             }
             Decision::Pair(line, said) => touched.extend(pair(work, cx, &line.node(), said, reason)?),
+            Decision::NotAccount(document, account) => not_account(work, cx, &document.node(), &account.node(), reason)?,
         }
     }
     work.derive(&[], &touched)?;
@@ -359,7 +374,7 @@ fn moves(v: View<'_>, answers: &[NamedNode]) -> Result<bool, BuildError> {
             }
             node = undone;
         }
-        for kind in [class::PAIRING, class::REPLACEMENT, class::REMOVAL, class::ACCOUNT_CHOICE] {
+        for kind in [class::PAIRING, class::REPLACEMENT, class::REMOVAL, class::ACCOUNT_CHOICE, class::ACCEPTANCE] {
             if v.is_a(&node, kind)? {
                 return Ok(true);
             }

@@ -250,7 +250,7 @@ fn open_account(home: &Home, shared: &Shared, name: &str) {
     let sealed = home.docs.get(&row.id.sha256()).expect("stored");
     let reading = harvest_core::read::read(&engine().pages(&sealed.bytes).expect("pages")).expect("reads");
     let file = model::File { sha256: row.id.sha256(), name: &row.name, bytes: row.bytes, media_type: &row.media_type, pages: None };
-    let intake = model::Intake { file, reading: &reading, account: model::Account::New, pairs: &[] };
+    let intake = model::Intake { file, reading: &reading, account: model::Account::New, pairs: &[], accepted: None, click: None };
     home.look(|m| write(m, 0, Model::commit, |m, cx| model::statement_change(m, &intake, cx))).expect("files");
     shared.changed.store(true, std::sync::atomic::Ordering::Relaxed);
 }

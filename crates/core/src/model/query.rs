@@ -58,6 +58,8 @@ impl fmt::Debug for Current {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Source {
     Page { document: DocumentId, line: LineId, region: Region, text: String },
+    /// A cell of a table: `row` and `column` from 1.
+    Cell { document: DocumentId, line: LineId, row: u32, column: u32, text: String },
     /// An undated fee; the region of the closing date, if printed.
     PeriodEnd { document: DocumentId, region: Option<Region> },
     Owner { answer: AnswerId, at: Time, reason: Option<String>, instead_of: Option<Box<Source>> },
@@ -68,6 +70,7 @@ impl fmt::Debug for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Source::Page { .. } => "Page",
+            Source::Cell { .. } => "Cell",
             Source::PeriodEnd { .. } => "PeriodEnd",
             Source::Owner { .. } => "Owner",
             Source::NotAnswered => "NotAnswered",
@@ -158,12 +161,15 @@ fn id<T>(node: &NamedNode, parse: fn(&str) -> Option<T>) -> Result<T, QueryError
 /// A printed value of a line as a place on a page.
 fn page(v: View<'_>, line: &facts::Line, fact: &str) -> Result<Source, QueryError> {
     let value = facts::values(v, &line.id)?.remove(fact).ok_or(QueryError::Damaged("a value is missing"))?.0;
-    Ok(Source::Page {
-        document: id(&line.document, DocumentId::parse)?,
-        line: id(&line.id, LineId::parse)?,
-        region: facts::region(v, &value)?.ok_or(QueryError::Damaged("a value has no place"))?,
-        text: v.text(&value, vocab::TEXT)?.ok_or(QueryError::Damaged("a value has no text"))?,
-    })
+    let document = id(&line.document, DocumentId::parse)?;
+    let region = facts::region(v, &value)?.ok_or(QueryError::Damaged("a value has no place"))?;
+    let text = v.text(&value, vocab::TEXT)?.ok_or(QueryError::Damaged("a value has no text"))?;
+    let line_id = id(&line.id, LineId::parse)?;
+    if !line.paper.export {
+        return Ok(Source::Page { document, line: line_id, region, text });
+    }
+    let number = |n: i32| u32::try_from(n).map_err(|_| QueryError::Damaged("a cell has no number"));
+    Ok(Source::Cell { document, line: line_id, row: number(region.top)?, column: number(region.left)?, text })
 }
 
 /// Where a date comes from without his correction.

@@ -212,7 +212,7 @@ fn replacing_into_another_account_counts_nothing_twice() {
     let account = only_account(&w);
     w.add_as(2, &report("1111", 2025, &two()), account, &[]);
     let reading = june(&two());
-    let intake = Intake { file: file(3, "c.pdf"), reading: &reading, account: Account::New, pairs: &[] };
+    let intake = Intake { file: file(3, "c.pdf"), reading: &reading, account: Account::New, pairs: &[], accepted: None, click: None };
     let built = replace_change(&w.model, &doc(1), &intake, None, &mut Context { now: NOW, mint: &mut w.mint }).unwrap();
     w.commit(built);
     assert_eq!(w.total(2025), (2, 1_950));
@@ -658,19 +658,4 @@ fn every_held_charge_has_a_question_8() {
 #[test]
 fn every_held_charge_has_a_question_9() {
     assert!(questions(40..45) > 0);
-}
-
-/// Until the records have words for what an export proves, none is filed as if it were a statement.
-#[test]
-fn a_table_is_not_filed_yet() {
-    let mut w = World::new();
-    let lists = [
-        "Transaction Date,Transaction Description,Amount\n2025-03-04,An invented shop,- $40.5\n",
-        "Date,Time,TimeZone,Name,Type,Status,Currency,Amount,Balance\n03/04/2025,09:00:00,PST,A shop,General Payment,Completed,USD,-4.00,6.00\n",
-    ];
-    for (n, text) in (1..).zip(lists) {
-        let reading = harvest_core::read::read_table(text.as_bytes()).expect("it reads");
-        assert!(matches!(w.refusal(n, &reading, Account::ByRule, &[]), BuildError::TableNotYet));
-        assert!(matches!(w.refusal(n, &reading, Account::New, &[]), BuildError::TableNotYet));
-    }
 }

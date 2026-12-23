@@ -38,6 +38,18 @@ pub(crate) struct Side {
     pub kind: Kind,
     pub from: Date,
     pub to: Date,
+    /// An export's days are those of its rows, not a period a posting day must lie in.
+    pub export: bool,
+}
+
+/// A hold pairs only with a hold, a transfer only with a transfer, and every other kind only with
+/// every other kind.
+pub(crate) fn class(kind: Kind) -> u8 {
+    match kind {
+        Kind::Hold => 1,
+        Kind::Transfer => 2,
+        _ => 0,
+    }
 }
 
 impl Side {
@@ -56,6 +68,8 @@ impl Side {
 pub(crate) struct Candidate {
     pub tx: String,
     pub current: bool,
+    /// All those lines say the money had not moved for good.
+    pub pending: bool,
     pub date: Date,
     pub place: (u32, i32, i32),
     pub lines: Vec<Side>,
@@ -65,8 +79,8 @@ pub(crate) struct Candidate {
 /// in this statement's period.
 pub(crate) fn may_consider(new: &Side, old: &Side) -> bool {
     let references = new.reference.as_ref().zip(old.reference.as_ref()).is_none_or(|(a, b)| a == b);
-    let posted = old.posted.filter(|_| new.posted.is_none()).is_none_or(|day| new.covers(day));
-    references && posted
+    let posted = old.posted.filter(|_| new.posted.is_none() && !new.export).is_none_or(|day| new.covers(day));
+    class(new.kind) == class(old.kind) && references && posted
 }
 
 #[derive(Clone, Copy)]
@@ -117,15 +131,23 @@ pub(crate) fn order(candidates: &mut [Candidate]) {
 pub(crate) fn pair(lines: &[Option<(Side, Vec<Candidate>)>], taken: &mut HashSet<String>) -> Vec<Option<(String, Rule)>> {
     let mut paired: Vec<Option<(String, Rule)>> = lines.iter().map(|_| None).collect();
     for rule in [Rule::Reference, Rule::Day, Rule::Undated] {
-        for (line, found) in lines.iter().zip(&mut paired) {
-            let Some((new, candidates)) = line else { continue };
-            if found.is_some() {
-                continue;
-            }
-            let fits = |c: &&Candidate| !taken.contains(&c.tx) && c.lines.iter().any(|old| may_consider(new, old) && rule.matches(new, old));
-            if let Some(c) = candidates.iter().find(fits) {
-                taken.insert(c.tx.clone());
-                *found = Some((c.tx.clone(), rule));
+        // First where line and charge are both pending or both not: a final row of another export
+        // must not take the pending charge and leave its own to count a second time.
+        for alike in [true, false] {
+            for (line, found) in lines.iter().zip(&mut paired) {
+                let Some((new, candidates)) = line else { continue };
+                if found.is_some() {
+                    continue;
+                }
+                let fits = |c: &&Candidate| {
+                    !taken.contains(&c.tx)
+                        && (!alike || (new.kind == Kind::Pending) == c.pending)
+                        && c.lines.iter().any(|old| may_consider(new, old) && rule.matches(new, old))
+                };
+                if let Some(c) = candidates.iter().find(fits) {
+                    taken.insert(c.tx.clone());
+                    *found = Some((c.tx.clone(), rule));
+                }
             }
         }
     }
