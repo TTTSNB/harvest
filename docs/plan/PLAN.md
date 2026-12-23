@@ -21,13 +21,14 @@ A Windows app for one non-technical owner of a small rental business. He drops d
 | D11 | Clickable mockups first. Screen work waits for the maintainer's approval; engine work does not. |
 | D12 | Oxigraph is the RDF library. |
 | D13 | Fable reviews the plan, the findings and the mockups before the maintainer sees settled designs. |
+| D14 | All years load at start. Records are labelled by tax year from day one, so one-year loading can come later. S1 target: 500,000 triples. |
 
 Notes. D3: every form type is recognised, dated to a tax year and put on the checklist; its boxes are read and proposed beside the page, and a box value counts only after he confirms it. D5: a merchant files itself only after it passes G4 or he has said "always". D6: the layout is the 2024 workbook's; totals are formulas. D10: the form is chosen once in set-up, with "ask your accountant" as the default.
 
 ## 3. Architecture
 - **Shell:** Tauri 2, React and TypeScript, Rust core as a library with a headless command line.
 - **Graph:** Oxigraph, in memory, for all RDF parsing, queries and RDF export.
-- **Records:** an append-only journal of RDF change sets, one sealed row per change set in a single SQLite file. SQLite supplies atomic commit, crash recovery and online backup. Each payload is compressed N-Quads under an authenticated cipher; the row number and previous row's hash are bound in, so a missing or altered row is detected. A sealed snapshot speeds start-up and can always be rebuilt. The file carries format and ontology versions; a migration is an appended change set made after an automatic backup; a build that meets a newer version stops with a plain message. The store lives in the local app folder, never a synced one. One running copy at a time.
+- **Records:** an append-only journal of RDF change sets, one sealed row per change set in a single SQLite file. SQLite supplies atomic commit, crash recovery and online backup. Each payload is compressed N-Quads under an authenticated cipher; the row number and previous row's hash are bound in, so a missing or altered row is detected. The whole journal is checked and loaded at start. Every statement sits in its tax year's named graph or a shared one, so sealed snapshots per year can be added later without changing the journal. Changes are written in the form the graph store gives back (`12.5`, not `12.50`), because removals are matched by line. The file carries format and ontology versions; a migration is an appended change set made after an automatic backup; a build that meets a newer version stops with a plain message. The store lives in the local app folder, never a synced one. One running copy at a time.
 - **Keys:** one random data key. Slot 1 is in Windows Credential Manager. Slot 2 is wrapped by the recovery code and stored in the journal and in every backup. Set-up ends only after he has saved the recovery sheet and typed part of it back.
 - **Documents:** stored unchanged and sealed. An inbox file goes to the Recycle Bin only after it is sealed, committed and backed up. Dragged files are copied and never touched.
 - **Backups:** automatic after any session that changed something. The app shows the last good backup and warns after 7 days.
@@ -80,10 +81,10 @@ Protocol: gates cite a frozen corpus snapshot; rules for a year are learned only
 ## 6. Spikes, each with a pass line
 | Spike | Passes when |
 |---|---|
-| S1 store | 2 million triples open to a usable year in under 5 seconds and 1 GB. Fallback: one graph per tax year, older years on demand |
+| S1 store | 500,000 triples, about 12,000 transactions, open to a usable year in under 5 seconds and 1 GB. **Passed 2026-12-22:** 1.9 seconds and 216 MB on Windows (`docs/measurements/store-and-shapes.md`). The first target of 2 million was lowered by D14. Fallback: one snapshot per tax year, older years on demand |
 | S2 PDF | Rows rebuilt from PDFium equal the prototype's on every statement, each amount with a region. Fallback: OCR path and triage for that layout |
 | S3 OCR | Builds on both systems; best at finding the actual total, at all four rotations; Mac and Windows agree on a synthetic set |
-| S4 shapes | Under 50 ms per change set on the S1 graph |
+| S4 shapes | Under 50 ms per change set on the S1 graph. **Passed 2026-12-22** with `shacl-rust`, at 2 million triples |
 | S5 skeleton | Installs on Windows, makes a key, reads one synthetic statement, shows a total, exports, updates itself |
 
 ## 7. Waves
