@@ -1,0 +1,100 @@
+[
+  {
+    "notices": [],
+    "screen": "first_run",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "code": "missing",
+    "notices": [],
+    "screen": "needs_code",
+    "sheet": "1111-1111",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "code": "mismatch",
+    "notices": [],
+    "screen": "needs_code",
+    "sheet": "1111-1111",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "code": "unavailable",
+    "notices": [],
+    "screen": "needs_code",
+    "sheet": "1111-1111",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "notices": [],
+    "screen": "open",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "notices": [
+      "sheet_damaged",
+      "key_not_saved"
+    ],
+    "screen": "open",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "code": "busy",
+    "notices": [],
+    "screen": "problem",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "code": "newer",
+    "notices": [],
+    "screen": "problem",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "code": "damaged",
+    "notices": [],
+    "screen": "problem",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "code": "no_key_possible",
+    "notices": [],
+    "screen": "problem",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "code": "io",
+    "notices": [],
+    "screen": "problem",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "notices": [],
+    "screen": "first_run",
+    "system": "macos",
+    "updates": "off",
+    "version": "0.0.0"
+  }
+]

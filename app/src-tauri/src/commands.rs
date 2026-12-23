@@ -1,0 +1,89 @@
+//! The commands the page calls: thin wrappers over the worker functions. Nothing typed or shown
+//! is logged.
+use crate::worker::{Answer, AppState, Build, Code, Screen, Session, System, Worker};
+use tauri::{State, WebviewWindow};
+use zeroize::Zeroizing;
+
+pub const BUILD: Build = Build {
+    version: env!("CARGO_PKG_VERSION"),
+    system: if cfg!(windows) { System::Windows } else { System::Macos },
+};
+
+/// Who asked: the page looking at where things stand, or a form that may still hold typed words.
+#[derive(Clone, Copy)]
+enum Asked { Look, Form }
+
+/// The window stays out of screen captures while recovery words can be on it. `None` leaves it as
+/// it is: the page looks again once the form has gone, and only that lifts the protection.
+fn protection(screen: Screen, asked: Asked) -> Option<bool> {
+    match (screen, asked) {
+        (Screen::FirstRun | Screen::NeedsCode, _) => Some(true),
+        (Screen::Open | Screen::Problem, Asked::Look) => Some(false),
+        (Screen::Open | Screen::Problem, Asked::Form) => None,
+    }
+}
+
+fn protect(window: &WebviewWindow, state: &AppState, asked: Asked) {
+    if let Some(on) = protection(state.screen, asked) {
+        let _ = window.set_content_protected(on);
+    }
+}
+/// The worker stopped: nothing can be read or written any more.
+fn lost() -> AppState { AppState::new(BUILD, Screen::Problem, Some(Code::Io), None, Vec::new()) }
+
+async fn state(window: WebviewWindow, worker: &Worker, job: fn(&mut Session) -> AppState, asked: Asked) -> AppState {
+    let state = worker.ask(job).await.unwrap_or_else(lost);
+    protect(&window, &state, asked);
+    state
+}
+async fn answer(window: WebviewWindow, worker: &Worker, job: impl FnOnce(&mut Session) -> Answer + Send + 'static) -> Answer {
+    let answer = worker.ask(job).await.unwrap_or_else(|| Answer::State(lost()));
+    if let Answer::State(state) = &answer {
+        protect(&window, state, Asked::Form);
+    }
+    answer
+}
+
+#[tauri::command]
+pub async fn app_state(window: WebviewWindow, worker: State<'_, Worker>) -> Result<AppState, ()> {
+    Ok(state(window, &worker, Session::app_state, Asked::Look).await)
+}
+
+#[tauri::command]
+pub async fn retry(window: WebviewWindow, worker: State<'_, Worker>) -> Result<AppState, ()> {
+    Ok(state(window, &worker, Session::retry, Asked::Form).await)
+}
+
+#[tauri::command]
+pub async fn setup_begin(window: WebviewWindow, worker: State<'_, Worker>) -> Result<Answer, ()> {
+    Ok(answer(window, &worker, Session::setup_begin).await)
+}
+
+#[tauri::command]
+pub async fn setup_finish(window: WebviewWindow, worker: State<'_, Worker>, typed: String, printed: bool) -> Result<Answer, ()> {
+    let typed = Zeroizing::new(typed);
+    Ok(answer(window, &worker, move |s| s.setup_finish(&typed, printed)).await)
+}
+
+#[tauri::command]
+pub async fn recover(window: WebviewWindow, worker: State<'_, Worker>, typed: String) -> Result<Answer, ()> {
+    let typed = Zeroizing::new(typed);
+    Ok(answer(window, &worker, move |s| s.recover(&typed)).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_form_never_lifts_the_capture_protection_itself() {
+        for words in [Screen::FirstRun, Screen::NeedsCode] {
+            assert_eq!(protection(words, Asked::Look), Some(true));
+            assert_eq!(protection(words, Asked::Form), Some(true));
+        }
+        for none in [Screen::Open, Screen::Problem] {
+            assert_eq!(protection(none, Asked::Look), Some(false));
+            assert_eq!(protection(none, Asked::Form), None, "the form is still on screen");
+        }
+    }
+}
