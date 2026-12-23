@@ -17,6 +17,8 @@ impl DataKey {
         Ok(DataKey(k))
     }
     pub fn from_bytes(bytes: [u8; 32]) -> Self { DataKey(Zeroizing::new(bytes)) }
+    /// The raw key, for the two key slots only.
+    pub fn expose(&self) -> &[u8; 32] { &self.0 }
 }
 
 #[derive(Debug, thiserror::Error)]
