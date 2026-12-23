@@ -244,3 +244,22 @@ fn a_side_is_the_same_whatever_documents_and_day_it_is_shown_with() {
         assert_ne!(side, other);
     }
 }
+
+/// What an error message or a log would show of a source or a fact: its kind, never an amount, a
+/// name or a place in the records. The kinds that `sources_kinds_and_quiet_debug` does not meet.
+#[test]
+fn a_source_of_any_kind_is_printed_as_its_kind_only() {
+    let mut w = World::new();
+    w.add(1, &june(&[said(4_321, (2025, 6, 2), &["PRAIRIE GAS"]), fee(300)]));
+    let (charge, fee) = (w.id(2025, 4_321), w.id(2025, 300));
+    let Ok(Source::Page { document, line, text, .. }) = w.model.trace(&charge, Fact::Amount) else { panic!("a place on a page") };
+    let cell = Source::Cell { document, line, row: 43, column: 21, text };
+    let undated = w.model.trace(&fee, Fact::Date).expect("the closing day");
+    w.answer(Decision::Amount(charge.clone(), money(4_300)));
+    let his = w.model.trace(&charge, Fact::Amount).expect("his correction");
+    assert!(matches!(&his, Source::Owner { instead_of: Some(printed), .. } if matches!(**printed, Source::Page { .. })));
+    w.remove(1);
+    let gone = w.model.current(&charge, Fact::Amount).expect("the charge is known");
+    assert_eq!([format!("{cell:?}"), format!("{undated:?}"), format!("{his:?}"), format!("{gone:?}")], ["Cell", "PeriodEnd", "Owner", "NoSource"]);
+    assert_eq!(w.model.trace(&charge, Fact::Amount), Err(QueryError::Unknown), "nothing prints it now");
+}
