@@ -284,7 +284,7 @@ impl Vault {
     }
     /// Removes what an unfinished set-up left, as far as it can. True if nothing is left.
     fn sweep(&self) -> bool {
-        UNFINISHED.iter().fold(true, |all, name| self.remove(name).is_ok() && all)
+        UNFINISHED.iter().filter(|name| self.remove(name).is_err()).count() == 0
     }
 
     pub fn start(&self, s: &dyn SecretStore) -> Result<Start, VaultError> {
