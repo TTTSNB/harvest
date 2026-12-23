@@ -76,6 +76,14 @@ h:Undo a owl:Class ;
     rdfs:label "Undo" ;
     rdfs:comment "An answer is taken back." ;
     rdfs:subClassOf h:Answer .
+h:Acceptance a owl:Class ;
+    rdfs:label "acceptance" ;
+    rdfs:comment "His word that a list without a total is complete, with the figures he saw." ;
+    rdfs:subClassOf h:Answer .
+h:NotAccount a owl:Class ;
+    rdfs:label "not this account" ;
+    rdfs:comment "His word that a file is not from an account." ;
+    rdfs:subClassOf h:Answer .
 h:fileName a owl:DatatypeProperty ;
     rdfs:label "file name" ;
     rdfs:comment "The name the file had when it was first given." .
@@ -247,6 +255,27 @@ h:about a owl:ObjectProperty ;
 h:undoes a owl:ObjectProperty ;
     rdfs:label "undoes" ;
     rdfs:comment "The answer this one takes back." .
+h:fee a owl:DatatypeProperty ;
+    rdfs:label "fee" ;
+    rdfs:comment "The fee inside the amount of a line." .
+h:through a owl:DatatypeProperty ;
+    rdfs:label "through" ;
+    rdfs:comment "The account that paid, as printed, where the balance of the app did not." .
+h:firstBalance a owl:DatatypeProperty ;
+    rdfs:label "first balance" ;
+    rdfs:comment "The balance on the row of the first line of a running export." .
+h:accountName a owl:DatatypeProperty ;
+    rdfs:label "account name" ;
+    rdfs:comment "His name in the app, as printed." .
+h:rows a owl:DatatypeProperty ;
+    rdfs:label "rows" ;
+    rdfs:comment "The lines of the list he saw." .
+h:out a owl:DatatypeProperty ;
+    rdfs:label "paid" ;
+    rdfs:comment "The money that left him in the list he saw, without a sign." .
+h:into a owl:DatatypeProperty ;
+    rdfs:label "received" ;
+    rdfs:comment "The money that came in in the list he saw, without a sign." .
 h:modelVersion a owl:DatatypeProperty ;
     rdfs:label "model version" ;
     rdfs:comment "The newest version of these terms the records use." .

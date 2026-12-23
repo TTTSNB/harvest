@@ -70,15 +70,15 @@ jobs:
       - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli -p harvest-update --features harvest-update/loopback --ignore-filename-regex 'core.src.money\.rs|crates.synth.' --fail-under-lines 95 --fail-under-file-lines 95
   speed:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix: { os: [windows-latest, macos-latest] }
-    runs-on: ${{ matrix.os }}
+    # On his system only: the hosted Macs are shared and vary by a factor of two.
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       # Release only: how long he waits for the checks, on 12,000 charges.
       - run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture
+      # The same for an export of one year.
+      - run: cargo test --locked --release -p harvest-core --test model_exports check_a_year_list -- --ignored --nocapture
   restore:
     needs: core
     strategy:

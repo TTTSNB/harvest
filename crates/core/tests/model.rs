@@ -292,7 +292,7 @@ fn same_file_twice_changes_nothing() {
     let reading = june(&[on(1_250, (2025, 6, 2))]);
     w.add(1, &reading);
     assert!(w.build(1, &reading, Account::ByRule, &[]).unwrap().is_none());
-    let renamed = Intake { file: file(1, "another name.pdf"), reading: &reading, account: Account::ByRule, pairs: &[] };
+    let renamed = Intake { file: file(1, "another name.pdf"), reading: &reading, account: Account::ByRule, pairs: &[], accepted: None, click: None };
     let mut mint = Counted(9_000);
     assert!(statement_change(&w.model, &renamed, &mut Context { now: NOW, mint: &mut mint }).unwrap().is_none());
     assert_eq!(objects(w.model.records().store(), doc(1).as_str(), &h("fileName")), ["file-1.pdf"]);
@@ -951,7 +951,7 @@ impl Chain {
         // The account June has now, said again for the corrected file.
         let account = self.s.latest(|w| match w { What::Choice(2, a) => Some(a.clone()), _ => None }).unwrap_or_else(|| self.s.account.clone());
         let reading = june_statement(CORRECTED);
-        let intake = Intake { file: file(3, "file-3.pdf"), reading: &reading, account: Account::Existing(account.clone()), pairs: &[] };
+        let intake = Intake { file: file(3, "file-3.pdf"), reading: &reading, account: Account::Existing(account.clone()), pairs: &[], accepted: None, click: None };
         let built = replace_change(&self.w.model, &doc(2), &intake, None, &mut Context { now: NOW, mint: &mut self.w.mint }).expect("replaces");
         let (click, answers) = (built.click().cloned(), built.answers().to_vec());
         self.w.commit(built);
@@ -1518,7 +1518,7 @@ fn bad_answers_are_refused_by_name() {
     assert_eq!(remove_change(&w.model, &doc(9), None, &mut Context { now: NOW, mint: &mut w.mint }).err(), Some(E::Unknown));
     let reading = june(&[on(1_250, (2025, 6, 2))]);
     let replace = |w: &mut World, old: u8, n: u8| {
-        let intake = Intake { file: file(n, "x.pdf"), reading: &reading, account: Account::ByRule, pairs: &[] };
+        let intake = Intake { file: file(n, "x.pdf"), reading: &reading, account: Account::ByRule, pairs: &[], accepted: None, click: None };
         replace_change(&w.model, &doc(old), &intake, None, &mut Context { now: NOW, mint: &mut w.mint }).err()
     };
     assert_eq!(replace(&mut w, 1, 2), Some(E::AlreadyIn));
@@ -1646,7 +1646,7 @@ fn refusals_are_stored_by_name() {
     assert!(again.unwrap().is_none());
     w.add_as(2, &june(&[on(1_250, (2025, 6, 2))]), Account::ByRule, &[]);
     let reading = june(&[on(1_250, (2025, 6, 2))]);
-    let intake = Intake { file: file(1, "x.pdf"), reading: &reading, account: Account::ByRule, pairs: &[] };
+    let intake = Intake { file: file(1, "x.pdf"), reading: &reading, account: Account::ByRule, pairs: &[], accepted: None, click: None };
     let replaced = replace_change(&w.model, &doc(2), &intake, None, &mut Context { now: NOW, mint: &mut w.mint });
     assert_eq!(replaced.err(), Some(BuildError::NotIn));
     assert!(matches!(w.model.document(&doc(1)), Ok(State::Out(a)) if a == out.answers[0]));

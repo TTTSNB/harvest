@@ -23,6 +23,7 @@ terms! {
     VALUE = "Value" 1, ACCOUNT_CLASS = "Account" 1, CATEGORY_CLASS = "Category" 1, TRANSACTION = "Transaction" 1,
     PART = "Part" 1, ANSWER = "Answer" 1, FILING_CLASS = "Filing" 1, OVERRIDE = "Override" 1, PAIRING = "Pairing" 1,
     ACCOUNT_CHOICE = "AccountChoice" 1, REPLACEMENT = "Replacement" 1, REMOVAL = "Removal" 1, UNDO = "Undo" 1,
+    ACCEPTANCE = "Acceptance" 1, NOT_ACCOUNT = "NotAccount" 1,
 
     FILE_NAME = "fileName" 1, ADDED_AT = "addedAt" 1, BYTE_COUNT = "byteCount" 1, MEDIA_TYPE = "mediaType" 1,
     PAGE_COUNT = "pageCount" 1, CURRENT_READING = "currentReading" 1,
@@ -40,12 +41,14 @@ terms! {
     LINE = "line" 1, DATE = "date" 1, FILING = "filing" 1, HELD = "held" 1,
     PART_OF = "partOf" 1, USE = "use" 1, CATEGORY = "category" 1,
     BY = "by" 1, CLICK = "click" 1, REASON = "reason" 1, ABOUT = "about" 1, UNDOES = "undoes" 1,
+    FEE = "fee" 1, THROUGH = "through" 1, FIRST_BALANCE = "firstBalance" 1, ACCOUNT_NAME = "accountName" 1,
+    ROWS = "rows" 1, OUT = "out" 1, INTO = "into" 1,
     MODEL_VERSION_OF = "modelVersion" 1,
     READS = "reads" 1,
 }
 
 /// The facts a value node can carry: exactly one of them.
-pub const FACTS: [&str; 11] = [MADE, POSTED, DESCRIPTION, AMOUNT, PREVIOUS_BALANCE, NEW_BALANCE, PRINTED_TOTAL, REPORT_TOTAL, OPENING, CLOSING, ACCOUNT_ENDING];
+pub const FACTS: [&str; 14] = [MADE, POSTED, DESCRIPTION, AMOUNT, PREVIOUS_BALANCE, NEW_BALANCE, PRINTED_TOTAL, REPORT_TOTAL, OPENING, CLOSING, ACCOUNT_ENDING, FEE, FIRST_BALANCE, ACCOUNT_NAME];
 
 /// The classes, apart from the properties that share their words.
 pub mod class {
@@ -66,8 +69,10 @@ pub mod class {
     pub const REPLACEMENT: &str = super::REPLACEMENT;
     pub const REMOVAL: &str = super::REMOVAL;
     pub const UNDO: &str = super::UNDO;
+    pub const ACCEPTANCE: &str = super::ACCEPTANCE;
+    pub const NOT_ACCOUNT: &str = super::NOT_ACCOUNT;
 
-    pub const ALL: [&str; 17] = [
-        DOCUMENT, READING, STATEMENT, LINE, VALUE, ACCOUNT, CATEGORY, TRANSACTION, PART, ANSWER, FILING, OVERRIDE, PAIRING, ACCOUNT_CHOICE, REPLACEMENT, REMOVAL, UNDO,
+    pub const ALL: [&str; 19] = [
+        DOCUMENT, READING, STATEMENT, LINE, VALUE, ACCOUNT, CATEGORY, TRANSACTION, PART, ANSWER, FILING, OVERRIDE, PAIRING, ACCOUNT_CHOICE, REPLACEMENT, REMOVAL, UNDO, ACCEPTANCE, NOT_ACCOUNT,
     ];
 }
