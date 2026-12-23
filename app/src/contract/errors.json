@@ -1,0 +1,24 @@
+[
+  {
+    "code": "sheet_wrong"
+  },
+  {
+    "code": "code_count"
+  },
+  {
+    "at": 3,
+    "code": "code_word"
+  },
+  {
+    "code": "code_checksum"
+  },
+  {
+    "code": "wrong_code"
+  },
+  {
+    "code": "store_unavailable"
+  },
+  {
+    "code": "wrong_state"
+  }
+]

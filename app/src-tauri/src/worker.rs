@@ -1,0 +1,228 @@
+//! The one thread that owns the vault, and what each command answers.
+//!
+//! Every credential call is made on that thread: the Windows store may report an entry written on
+//! one thread as missing on another. No answer holds the data key, a path or a raw error text.
+use harvest_core::recovery::CodeError;
+use harvest_core::vault::{Opened, Pending, SecretStore, Start, Vault, VaultError, Why};
+use serde::Serialize;
+use std::{path::PathBuf, sync::mpsc, thread};
+use tauri::async_runtime;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Screen { FirstRun, NeedsCode, Open, Problem }
+
+/// Every code a command can answer. The page holds the wording.
+// The names are the codes the page reads, so `code_count` and `wrong_code` keep theirs.
+#[allow(clippy::enum_variant_names)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    Missing, Mismatch, Unavailable,
+    Busy, Newer, Damaged, NoKeyPossible, Io,
+    SheetWrong, CodeCount, CodeWord, CodeChecksum, WrongCode, StoreUnavailable, WrongState,
+    SheetDamaged, KeyNotSaved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum System { Windows, Macos }
+
+/// What every answer says about this build.
+#[derive(Debug, Clone, Copy)]
+pub struct Build { pub version: &'static str, pub system: System }
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AppState {
+    pub screen: Screen,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<Code>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
+    pub notices: Vec<Code>,
+    pub version: &'static str,
+    pub system: System,
+    pub updates: &'static str,
+}
+impl AppState {
+    pub fn new(build: Build, screen: Screen, code: Option<Code>, sheet: Option<String>, notices: Vec<Code>) -> Self {
+        AppState { screen, code, sheet, notices, version: build.version, system: build.system, updates: "off" }
+    }
+}
+
+/// The recovery words, on their way to the sheet. Not `Debug` and not `Clone`: they are the secret.
+#[derive(Serialize)]
+pub struct Setup { pub words: [&'static str; 8], pub sheet: String, pub ask: u8 }
+
+/// The step was not taken; the form stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Refusal {
+    pub code: Code,
+    /// Which word, counted from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<usize>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Answer { State(AppState), Setup(Setup), Refused(Refusal) }
+
+/// The worker's state. Fields drop in this order, so the records close before the lock is let go.
+pub struct Session {
+    /// The open records. `Opened` does not hold the lock; `vault` does.
+    open: Option<Opened>,
+    /// The set-up not yet typed back. One code until it succeeds, so a printed sheet stays good.
+    pending: Option<Pending>,
+    vault: Option<Vault>,
+    /// What the last look found. `None` until something asks.
+    state: Option<AppState>,
+    dir: PathBuf,
+    store: Box<dyn SecretStore>,
+    build: Build,
+}
+
+/// The problem screen an error leads to.
+fn problem_code(e: &VaultError) -> Code {
+    match e {
+        VaultError::Busy => Code::Busy,
+        VaultError::Newer(_) => Code::Newer,
+        VaultError::Damaged => Code::Damaged,
+        VaultError::NoKeyPossible => Code::NoKeyPossible,
+        _ => Code::Io,
+    }
+}
+fn refused(code: Code) -> Answer { Answer::Refused(Refusal { code, at: None }) }
+
+impl Session {
+    pub fn new(dir: PathBuf, store: Box<dyn SecretStore>, build: Build) -> Self {
+        Session { open: None, pending: None, vault: None, state: None, dir, store, build }
+    }
+
+    fn keep(&mut self, screen: Screen, code: Option<Code>, sheet: Option<String>, notices: Vec<Code>) -> AppState {
+        let state = AppState::new(self.build, screen, code, sheet, notices);
+        self.state = Some(state.clone());
+        state
+    }
+    fn problem(&mut self, e: &VaultError) -> AppState { self.keep(Screen::Problem, Some(problem_code(e)), None, Vec::new()) }
+    fn opened(&mut self, opened: Opened) -> AppState {
+        let mut notices = Vec::new();
+        if !opened.sheet_ok { notices.push(Code::SheetDamaged); }
+        if !opened.key_saved { notices.push(Code::KeyNotSaved); }
+        self.open = Some(opened);
+        self.pending = None;
+        self.keep(Screen::Open, None, None, notices)
+    }
+    /// What a step that was not taken answers.
+    fn failed(&mut self, e: VaultError) -> Answer {
+        match e {
+            VaultError::SheetWrong => refused(Code::SheetWrong),
+            VaultError::Code(CodeError::Count(_)) => refused(Code::CodeCount),
+            VaultError::Code(CodeError::Word(at)) => Answer::Refused(Refusal { code: Code::CodeWord, at: Some(at) }),
+            VaultError::Code(CodeError::Checksum) => refused(Code::CodeChecksum),
+            VaultError::WrongCode => refused(Code::WrongCode),
+            VaultError::Store(_) => refused(Code::StoreUnavailable),
+            // The folder is not what it was: the next look finds out what it is now.
+            VaultError::WrongState => {
+                self.state = None;
+                refused(Code::WrongState)
+            }
+            e => Answer::State(self.problem(&e)),
+        }
+    }
+
+    fn start(&mut self) -> AppState {
+        let vault = match self.vault.take() {
+            Some(vault) => vault,
+            None => match Vault::acquire(&self.dir) {
+                Ok(vault) => vault,
+                Err(e) => return self.problem(&e),
+            },
+        };
+        let found = vault.start(&*self.store);
+        self.vault = Some(vault);
+        match found {
+            Ok(Start::FirstRun) => self.keep(Screen::FirstRun, None, None, Vec::new()),
+            Ok(Start::NeedsCode { why, sheet }) => {
+                self.pending = None;
+                let code = match why {
+                    Why::Missing => Code::Missing,
+                    Why::Mismatch => Code::Mismatch,
+                    Why::Unavailable => Code::Unavailable,
+                };
+                self.keep(Screen::NeedsCode, Some(code), Some(sheet), Vec::new())
+            }
+            Ok(Start::Open(opened)) => self.opened(opened),
+            Err(e) => self.problem(&e),
+        }
+    }
+
+    pub fn app_state(&mut self) -> AppState {
+        match &self.state {
+            Some(state) => state.clone(),
+            None => self.start(),
+        }
+    }
+
+    /// Looks again, unless the records are already open.
+    pub fn retry(&mut self) -> AppState {
+        if self.open.is_some() { self.app_state() } else { self.start() }
+    }
+
+    pub fn setup_begin(&mut self) -> Answer {
+        if self.app_state().screen != Screen::FirstRun { return refused(Code::WrongState); }
+        let Some(vault) = &self.vault else { return refused(Code::WrongState) };
+        if self.pending.is_none() {
+            match vault.begin() {
+                Ok(pending) => self.pending = Some(pending),
+                Err(e) => return self.failed(e),
+            }
+        }
+        match &self.pending {
+            Some(p) => Answer::Setup(Setup { words: p.words(), sheet: p.sheet(), ask: p.ask() }),
+            None => refused(Code::WrongState),
+        }
+    }
+
+    pub fn setup_finish(&mut self, typed: &str, printed: bool) -> Answer {
+        if self.app_state().screen != Screen::FirstRun { return refused(Code::WrongState); }
+        let (Some(vault), Some(pending)) = (&self.vault, &self.pending) else { return refused(Code::WrongState) };
+        match vault.finish(pending, typed, printed, &*self.store) {
+            Ok(opened) => Answer::State(self.opened(opened)),
+            Err(e) => self.failed(e),
+        }
+    }
+
+    pub fn recover(&mut self, typed: &str) -> Answer {
+        if self.app_state().screen != Screen::NeedsCode { return refused(Code::WrongState); }
+        let Some(vault) = &self.vault else { return refused(Code::WrongState) };
+        match vault.recover(typed, &*self.store) {
+            Ok(opened) => Answer::State(self.opened(opened)),
+            Err(e) => self.failed(e),
+        }
+    }
+}
+
+type Job = Box<dyn FnOnce(&mut Session) + Send>;
+
+/// The handle the commands hold. The session lives on its thread and nowhere else.
+pub struct Worker { jobs: mpsc::Sender<Job> }
+impl Worker {
+    pub fn spawn(make: impl FnOnce() -> Session + Send + 'static) -> Worker {
+        let (jobs, queue) = mpsc::channel::<Job>();
+        thread::spawn(move || {
+            let mut session = make();
+            for job in queue { job(&mut session); }
+        });
+        Worker { jobs }
+    }
+    /// Runs `job` on the worker thread. `None` if that thread has stopped.
+    pub async fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Session) -> T + Send + 'static) -> Option<T> {
+        let (answer, mut answered) = async_runtime::channel(1);
+        self.jobs.send(Box::new(move |session| { let _ = answer.try_send(job(session)); })).ok()?;
+        answered.recv().await
+    }
+}
+
+#[cfg(test)]
+#[path = "worker_tests.rs"]
+mod tests;

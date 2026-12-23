@@ -336,7 +336,7 @@ Every problem screen has "Try again", which calls `retry()`.
 **No network, no copies.**
 - Fonts, art and scripts are files in the app. `app.security.csp`: `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; object-src 'none'`. Vite's development server needs more: set `app.security.devCsp` for that and never loosen `csp`.
 - The window is created in Rust with `incognito(true)`, `general_autofill_enabled(false)` and `browser_accelerator_keys(false)`. `on_navigation` refuses everything outside the app's own origin, `on_new_window` refuses every window, `on_download` every download. The page cancels `contextmenu`. The capability file grants the page one permission, `core:webview:allow-print`, on macOS only, where Tauri turns `window.print()` into a command.
-- The window starts with `content_protected(true)`, which keeps it out of screenshots, screen sharing and Recall. Rust sets it false when the state becomes `open` or `problem`, and true for `first_run` and `needs_code`.
+- The window starts with `content_protected(true)`, which keeps it out of screenshots, screen sharing and Recall. Rust sets it true for `first_run` and `needs_code`. Only `app_state` answering `open` or `problem` sets it false; `retry`, `setup_finish` and `recover` never do, because the form that called them still shows typed words. The page calls `app_state` once more after that form has left the screen.
 
 ## 16. Tests
 | ID | Kind | Test |
