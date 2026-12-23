@@ -2,13 +2,16 @@
 //! and one read of all that are live, on the plain structs of `file`.
 //!
 //! "One thing", of which the answer with the later number holds:
-//! - `Filing`: the charge. `OwnReturn`: the business. `Limit`: the setting. `Learned`: its side.
+//! - `Filing`: the charge. `OwnTaxReturn`: the business. `Certainty`: the setting.
+//!   `FilesFromHistory`: its side.
 //! - `Ownership`: an account, or one card on it, on a day (`h:since` says from when).
 //! - `PaidFrom`: an account and a word, or one charge, for each account it names.
-//! - `Always`: the merchant. Here only its charge is known: two rules of two charges of one
-//!   merchant that differ give no route, and `file` asks (section 7).
-//! - `Join`, `SameMoney`, `NotSame`: the pair of charges, either way round.
-//! - `NoStatement`: nothing replaces another; the days add up.
+//! - `Join`, `NotJoined`: the pair of charges, either way round. `SameMoney`, `NotSame`: the same.
+//! - `NoStatement`: an account and a first day.
+//!
+//! `Always` is a timeline: for a charge, the rule of its merchant with the latest first day not
+//! after the charge's day holds. Two rules of one merchant with one first day that differ (after
+//! a join or an undo) count for nothing, and he is asked.
 use super::{
     answer::in_force,
     build::{self, BuildError, Built, CategoryKind, Context, Decision},
@@ -40,7 +43,7 @@ pub enum UsedFor {
 pub enum Whose {
     Business(UsedFor),
     Own(UsedFor),
-    Other(EntityId),
+    Other(PartyId),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -86,8 +89,8 @@ pub enum Role {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct Entity {
-    pub id: EntityId,
+pub struct Party {
+    pub id: PartyId,
     pub name: String,
     pub role: Role,
 }
@@ -118,7 +121,7 @@ pub struct Owned {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct Learned {
+pub struct FilesFromHistory {
     pub id: AnswerId,
     pub business: bool,
     pub since: Date,
@@ -127,69 +130,76 @@ pub struct Learned {
 /// All his live answers but the filings and corrections, which stand on their charges.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Answers {
-    pub entities: Vec<Entity>,
-    pub own_return: Option<bool>,
+    pub parties: Vec<Party>,
+    pub own_tax_return: Option<bool>,
     pub owned: Vec<Owned>,
     /// By number.
     pub paid_from: Vec<links::PaidFrom>,
     pub rules: Vec<Rule>,
     pub joins: Vec<[OnCharge; 2]>,
+    pub not_joined: Vec<[OnCharge; 2]>,
     pub same: Vec<[TransactionId; 2]>,
     pub not_same: Vec<[TransactionId; 2]>,
     pub no_paper: Vec<NoPaper>,
-    pub learned: Vec<Learned>,
-    pub limit: u8,
-    /// Not answers: the endings printed for accounts and for cards on charges.
-    pub endings: Vec<(String, AccountId)>,
+    pub files_from_history: Vec<FilesFromHistory>,
+    pub certainty: u8,
 }
 
 impl Default for Answers {
     fn default() -> Self {
         Answers {
-            entities: vec![],
-            own_return: None,
+            parties: vec![],
+            own_tax_return: None,
             owned: vec![],
             paid_from: vec![],
             rules: vec![],
             joins: vec![],
+            not_joined: vec![],
             same: vec![],
             not_same: vec![],
             no_paper: vec![],
-            learned: vec![],
-            limit: 90,
-            endings: vec![],
+            files_from_history: vec![],
+            certainty: 90,
         }
     }
 }
 
 impl Answers {
-    /// What `links::settle` takes. `merchant` numbers the merchants; the caller makes them from
-    /// the texts and `joins`. A route is what the rules of a merchant say, when they agree.
-    pub fn links(&self, merchant: &dyn Fn(&TransactionId) -> Option<u32>) -> links::Said {
-        let mut rules: BTreeMap<u32, BTreeSet<Option<BTreeSet<&AccountId>>>> = BTreeMap::new();
+    /// What `links::settle` takes. `endings` are those of `Model::endings`; `merchant` numbers the
+    /// merchants, which the caller makes from the texts and `joins`. A route is what the rules of
+    /// a merchant say from one first day, when those of that day agree.
+    pub fn links(&self, endings: &[(String, AccountId)], merchant: &dyn Fn(&TransactionId) -> Option<u32>) -> links::Said {
+        // By merchant and first day: what each rule says about accounts.
+        let mut rules: BTreeMap<(u32, i64), (Date, BTreeSet<Option<BTreeSet<&AccountId>>>)> = BTreeMap::new();
         for rule in &self.rules {
             if let Some(m) = merchant(&rule.on.id) {
                 let to = match &rule.always.used {
                     AlwaysUse::Transfer(to) => Some(to.iter().collect()),
                     _ => None,
                 };
-                rules.entry(m).or_default().insert(to);
+                let since = rule.always.since;
+                rules.entry((m, since.number())).or_insert_with(|| (since, BTreeSet::new())).1.insert(to);
             }
         }
-        let routes = rules.into_iter().filter_map(|(m, said)| {
-            let to = (said.len() == 1).then(|| said.into_iter().next()).flatten().flatten()?;
-            Some((m, to.into_iter().cloned().collect()))
-        });
+        let mut routes: HashMap<u32, Vec<(Date, Vec<AccountId>)>> = HashMap::new();
+        for ((m, _), (since, said)) in rules {
+            let to = (said.len() == 1).then(|| said.into_iter().next()).flatten().flatten();
+            routes.entry(m).or_default().push((since, to.into_iter().flatten().cloned().collect()));
+        }
+        // A merchant that never had a route needs none.
+        routes.retain(|_, timeline| timeline.iter().any(|r| !r.1.is_empty()));
         links::Said {
-            endings: self.endings.clone(),
+            endings: endings.to_vec(),
             paid_from: self.paid_from.clone(),
-            routes: routes.collect(),
+            routes,
             same: self.same.clone(),
             not_same: self.not_same.clone(),
         }
     }
 
     /// Whose an account, or one card on it, is on a day: the latest word that holds by then.
+    /// `card` is compared as printed. The account's own ending printed on a charge is no second
+    /// card: the caller asks with `None` for it.
     pub fn owner(&self, account: &AccountId, card: Option<&str>, day: Date) -> Option<&Owned> {
         let holds = |o: &&Owned| o.account == *account && o.owner.card.as_deref() == card && o.owner.since.is_none_or(|s| s <= day);
         self.owned.iter().filter(holds).max_by_key(|o| o.number)
@@ -237,9 +247,7 @@ fn on_charge(v: View<'_>, tx: &NamedNode) -> Result<Option<OnCharge>, QueryError
             // Each was put on another charge since: those filed with this one show what it was.
             ids = v.pointing(vocab::PAIRED_WITH, tx)?;
             for answer in v.pointing(vocab::TO, tx)? {
-                if v.is_a(&answer, class::PAIRING)? {
-                    ids.extend(v.node(&answer, vocab::ABOUT)?);
-                }
+                ids.extend(v.node(&answer, vocab::ABOUT)?);
             }
         }
         let mut followed = vec![];
@@ -298,13 +306,13 @@ fn owner_of(v: View<'_>, answer: &NamedNode) -> Result<Owner, QueryError> {
     let whose = match role_of(v, &entity)? {
         Role::Business => Whose::Business(used_for()?),
         Role::Own => Whose::Own(used_for()?),
-        Role::Other => Whose::Other(id(&entity, EntityId::parse)?),
+        Role::Other => Whose::Other(id(&entity, PartyId::parse)?),
     };
     Ok(Owner { whose, card: v.text(answer, vocab::CARD)?, since: v.date(answer, vocab::SINCE)? })
 }
 
 /// The endings of accounts and of the cards printed on their charges.
-fn endings(v: View<'_>) -> Result<Vec<(String, AccountId)>, QueryError> {
+fn endings_of(v: View<'_>) -> Result<Vec<(String, AccountId)>, QueryError> {
     let mut out = BTreeSet::new();
     for paper in facts::papers(v)? {
         if let Some(ending) = &paper.ending {
@@ -321,6 +329,16 @@ fn endings(v: View<'_>) -> Result<Vec<(String, AccountId)>, QueryError> {
 }
 
 impl Model {
+    /// The endings printed for accounts and for cards on charges. It reads every line in force,
+    /// so the caller keeps it until the papers change.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn endings(&self) -> Result<Vec<(String, AccountId)>, QueryError> {
+        let papers = Default::default();
+        endings_of(View(self.records().store(), Some(&papers)))
+    }
+
     /// All his live answers but filings and corrections. An answer about a charge that is gone is
     /// none, except a rule or a join, which are about its merchant.
     ///
@@ -329,14 +347,14 @@ impl Model {
     pub fn answers(&self) -> Result<Answers, QueryError> {
         let papers = Default::default();
         let v = View(self.records().store(), Some(&papers));
-        let mut out = Answers { endings: endings(v)?, ..Answers::default() };
-        for node in v.all_of(class::ENTITY)? {
+        let mut out = Answers::default();
+        for node in v.all_of(class::PARTY)? {
             let name = need(v.text(&node, vocab::LABEL)?)?;
-            out.entities.push(Entity { id: id(&node, EntityId::parse)?, name, role: role_of(v, &node)? });
+            out.parties.push(Party { id: id(&node, PartyId::parse)?, name, role: role_of(v, &node)? });
         }
         // The last of the list holds.
-        for (_, answer) in live(v, class::OWN_RETURN)? {
-            out.own_return = Some(v.text(&answer, vocab::SAYS)?.as_deref() == Some("yes"));
+        for (_, answer) in live(v, class::OWN_TAX_RETURN)? {
+            out.own_tax_return = Some(v.text(&answer, vocab::SAYS)?.as_deref() == Some("yes"));
         }
         for (number, answer) in live(v, class::OWNERSHIP)? {
             let account = id(&need(v.node(&answer, vocab::ABOUT)?)?, AccountId::parse)?;
@@ -355,67 +373,70 @@ impl Model {
                 number,
                 about,
                 through: v.text(&answer, vocab::THROUGH)?,
-                to: accounts(v, &answer, vocab::TO)?,
+                to: accounts(v, &answer, vocab::PAID_BY)?,
                 not_from: accounts(v, &answer, vocab::NOT_FROM)?,
             });
         }
-        // Of two rules on one charge the later holds.
-        let mut rules: BTreeMap<String, (u32, NamedNode)> = BTreeMap::new();
+        // Every live rule: they are told apart by their first days.
         for (number, answer) in live(v, class::ALWAYS)? {
-            rules.insert(need(v.node(&answer, vocab::ABOUT)?)?.into_string(), (number, answer));
-        }
-        for (tx, (number, answer)) in rules {
-            let Some(on) = on_charge(v, &iri(&tx))? else { continue };
+            let Some(on) = on_charge(v, &need(v.node(&answer, vocab::ABOUT)?)?)? else { continue };
             out.rules.push(Rule { id: id(&answer, AnswerId::parse)?, number, on, always: always_of(v, &answer)? });
         }
-        out.rules.sort_by(|a, b| (a.number, &a.id).cmp(&(b.number, &b.id)));
-        let ends = |answer: &NamedNode| Ok::<_, QueryError>((need(v.node(answer, vocab::ABOUT)?)?, need(v.node(answer, vocab::TO)?)?));
-        let mut joined = BTreeSet::new();
-        for (_, answer) in live(v, class::JOIN)? {
-            let (a, b) = ends(&answer)?;
-            if joined.insert(pair(&a, &b)) {
-                if let (Some(a), Some(b)) = (on_charge(v, &a)?, on_charge(v, &b)?) {
-                    out.joins.push([a, b]);
-                }
+        // "One merchant" and "not one" about one pair are one thing.
+        for (join, a, b) in latest_of_pairs(v, class::JOIN, class::NOT_JOINED)? {
+            if let (Some(a), Some(b)) = (on_charge(v, &a)?, on_charge(v, &b)?) {
+                let list = if join { &mut out.joins } else { &mut out.not_joined };
+                list.push([a, b]);
             }
         }
-        // "The same money" and "not the same" about one pair are one thing.
-        let mut pairs = live(v, class::SAME_MONEY)?;
-        pairs.extend(live(v, class::NOT_SAME)?);
-        pairs.sort_by(|a, b| (a.0, a.1.as_str()).cmp(&(b.0, b.1.as_str())));
-        let mut latest = HashMap::new();
-        for (at, (_, answer)) in pairs.iter().enumerate() {
-            let (a, b) = ends(answer)?;
-            latest.insert(pair(&a, &b), at);
-        }
-        let holding: BTreeSet<usize> = latest.into_values().collect();
-        for at in holding {
-            let answer = &pairs[at].1;
-            let (a, b) = ends(answer)?;
+        // So are "the same money" and "not the same".
+        for (same, a, b) in latest_of_pairs(v, class::SAME_MONEY, class::NOT_SAME)? {
             if there(v, &a)? && there(v, &b)? {
                 let both = [id(&a, TransactionId::parse)?, id(&b, TransactionId::parse)?];
-                let list = if v.is_a(answer, class::SAME_MONEY)? { &mut out.same } else { &mut out.not_same };
+                let list = if same { &mut out.same } else { &mut out.not_same };
                 list.push(both);
             }
         }
-        for (_, answer) in live(v, class::NO_STATEMENT)? {
+        // Of two about one account and first day the later holds.
+        let mut days = BTreeMap::new();
+        for (number, answer) in live(v, class::NO_STATEMENT)? {
             let account = id(&need(v.node(&answer, vocab::ABOUT)?)?, AccountId::parse)?;
             let from = need(v.date(&answer, vocab::FROM)?)?;
-            out.no_paper.push(NoPaper { account, from, to: v.date(&answer, vocab::TO)? });
+            days.insert((account.clone(), from.number()), (number, NoPaper { account, from, to: v.date(&answer, vocab::TO)? }));
         }
+        let mut days: Vec<(u32, NoPaper)> = days.into_values().collect();
+        days.sort_by_key(|d| d.0);
+        out.no_paper = days.into_iter().map(|d| d.1).collect();
         let mut sides = BTreeMap::new();
-        for (_, answer) in live(v, class::LEARNED)? {
-            let business = v.text(&answer, vocab::USE)?.as_deref() == Some("business");
+        for (_, answer) in live(v, class::FILES_FROM_HISTORY)? {
+            let business = v.text(&answer, vocab::SIDE)?.as_deref() == Some("business");
             let since = need(v.date(&answer, vocab::SINCE)?)?;
-            sides.insert(business, Learned { id: id(&answer, AnswerId::parse)?, business, since });
+            sides.insert(business, FilesFromHistory { id: id(&answer, AnswerId::parse)?, business, since });
         }
-        out.learned = sides.into_values().collect();
-        for (_, answer) in live(v, class::LIMIT)? {
+        out.files_from_history = sides.into_values().collect();
+        for (_, answer) in live(v, class::CERTAINTY)? {
             let at_least = need(v.int(&answer, vocab::AT_LEAST)?)?;
-            out.limit = u8::try_from(at_least).map_err(|_| QueryError::Damaged("a limit is out of range"))?;
+            out.certainty = u8::try_from(at_least).map_err(|_| QueryError::Damaged("a limit is out of range"))?;
         }
         Ok(out)
     }
+}
+
+/// Of the answers of two classes about one pair of charges the latest, in the order of the
+/// numbers: whether it is of the first class, and its two charges.
+fn latest_of_pairs(v: View<'_>, first: &str, second: &str) -> Result<Vec<(bool, NamedNode, NamedNode)>, QueryError> {
+    let mut all = live(v, first)?;
+    all.extend(live(v, second)?);
+    all.sort_by(|a, b| (a.0, a.1.as_str()).cmp(&(b.0, b.1.as_str())));
+    let mut latest = HashMap::new();
+    for (at, (_, answer)) in all.iter().enumerate() {
+        let a = need(v.node(answer, vocab::ABOUT)?)?;
+        let b = need(v.node(answer, vocab::WITH)?)?;
+        latest.insert(pair(&a, &b), (at, v.is_a(answer, first)?, a, b));
+    }
+    let mut holding: Vec<_> = latest.into_values().collect();
+    holding.sort_by_key(|h| h.0);
+    Ok(holding.into_iter().map(|h| (h.1, h.2, h.3)).collect())
 }
 
 /// Two charges, either way round.
@@ -458,9 +479,9 @@ fn money(amount: Money) -> Result<Term, BuildError> {
     lit::money(amount).map(Term::from).ok_or(BuildError::TooLarge)
 }
 
-fn new_entity(work: &mut Work<'_>, cx: &mut Context, name: &str, role: &str) -> Result<NamedNode, BuildError> {
+fn new_party(work: &mut Work<'_>, cx: &mut Context, name: &str, role: &str) -> Result<NamedNode, BuildError> {
     let node = work.mint(cx, "e")?;
-    work.typed(&node, class::ENTITY)?;
+    work.typed(&node, class::PARTY)?;
     work.state(&node, vocab::LABEL, lit::text(name))?;
     work.state(&node, vocab::ROLE, lit::text(role))?;
     Ok(node)
@@ -469,7 +490,7 @@ fn new_entity(work: &mut Work<'_>, cx: &mut Context, name: &str, role: &str) -> 
 /// The books of the business, or his own: both are made with the first answer that needs one.
 fn books(work: &mut Work<'_>, cx: &mut Context, role: &str) -> Result<NamedNode, BuildError> {
     let find = |work: &Work<'_>| {
-        for node in work.view().all_of(class::ENTITY)? {
+        for node in work.view().all_of(class::PARTY)? {
             if work.view().text(&node, vocab::ROLE)?.as_deref() == Some(role) {
                 return Ok::<_, BuildError>(Some(node));
             }
@@ -479,8 +500,8 @@ fn books(work: &mut Work<'_>, cx: &mut Context, role: &str) -> Result<NamedNode,
     if let Some(node) = find(work)? {
         return Ok(node);
     }
-    let business = new_entity(work, cx, "The business", "business")?;
-    let own = new_entity(work, cx, "You", "self")?;
+    let business = new_party(work, cx, "The business", "business")?;
+    let own = new_party(work, cx, "You", "self")?;
     Ok(if role == "business" { business } else { own })
 }
 
@@ -490,14 +511,15 @@ pub(super) fn answer(work: &mut Work<'_>, cx: &mut Context, decision: &Decision,
         Decision::Owner(account, owner) => {
             is_a(work, &account.node(), class::ACCOUNT)?;
             let since = owner.since.map(day).transpose()?;
-            if owner.card.as_ref().is_some_and(|c| c.trim().is_empty()) {
+            let card = owner.card.as_deref().map(str::trim);
+            if card == Some("") {
                 return Err(BuildError::Empty);
             }
             let (entity, used_for) = match &owner.whose {
                 Whose::Business(u) => (books(work, cx, "business")?, Some(u)),
                 Whose::Own(u) => (books(work, cx, "self")?, Some(u)),
                 Whose::Other(e) => {
-                    is_a(work, &e.node(), class::ENTITY)?;
+                    is_a(work, &e.node(), class::PARTY)?;
                     if work.view().text(&e.node(), vocab::ROLE)?.as_deref() != Some("other") {
                         return Err(BuildError::Unknown);
                     }
@@ -514,16 +536,16 @@ pub(super) fn answer(work: &mut Work<'_>, cx: &mut Context, decision: &Decision,
                 };
                 work.state(&answer, vocab::USED_FOR, lit::text(word))?;
             }
-            if let Some(card) = &owner.card {
+            if let Some(card) = card {
                 work.state(&answer, vocab::CARD, lit::text(card))?;
             }
             if let Some(since) = since {
                 work.state(&answer, vocab::SINCE, lit::date(since))?;
             }
         }
-        Decision::OwnReturn(yes) => {
+        Decision::OwnTaxReturn(yes) => {
             let business = books(work, cx, "business")?;
-            let answer = work.answer(cx, class::OWN_RETURN, Some(&business), reason)?;
+            let answer = work.answer(cx, class::OWN_TAX_RETURN, Some(&business), reason)?;
             work.state(&answer, vocab::SAYS, lit::text(if *yes { "yes" } else { "no" }))?;
         }
         Decision::PaidFrom(said) => {
@@ -549,7 +571,7 @@ pub(super) fn answer(work: &mut Work<'_>, cx: &mut Context, decision: &Decision,
             if let Some(word) = &said.through {
                 work.state(&answer, vocab::THROUGH, lit::text(word))?;
             }
-            name_accounts(work, &answer, vocab::TO, &said.to)?;
+            name_accounts(work, &answer, vocab::PAID_BY, &said.to)?;
             name_accounts(work, &answer, vocab::NOT_FROM, &said.not_from)?;
             return Ok(said.about.is_err().then_some(about));
         }
@@ -578,7 +600,13 @@ pub(super) fn answer(work: &mut Work<'_>, cx: &mut Context, decision: &Decision,
                 AlwaysUse::Review => ("review", None),
             };
             if up_to.is_some_and(|m| m.cents() <= 0) {
-                return Err(BuildError::TooLarge);
+                return Err(BuildError::NotPositive);
+            }
+            // One rule for a charge from one day; those this click takes back are not live here.
+            for old in work.view().answers(&tx, class::ALWAYS)? {
+                if work.view().date(&old, vocab::SINCE)? == Some(since) {
+                    return Err(BuildError::RuleThere);
+                }
             }
             let up_to = up_to.map(money).transpose()?;
             let answer = work.answer(cx, class::ALWAYS, Some(&tx), reason)?;
@@ -593,14 +621,15 @@ pub(super) fn answer(work: &mut Work<'_>, cx: &mut Context, decision: &Decision,
                 work.state(&answer, vocab::UP_TO, up_to)?;
             }
         }
-        Decision::Join(a, b) => {
+        Decision::Join(a, b) | Decision::NotJoined(a, b) => {
             in_force(work.view(), &a.node())?;
             in_force(work.view(), &b.node())?;
             if a == b {
                 return Err(BuildError::SameFactTwice);
             }
-            let answer = work.answer(cx, class::JOIN, Some(&a.node()), reason)?;
-            work.state(&answer, vocab::TO, b.node())?;
+            let kind = if matches!(decision, Decision::Join(..)) { class::JOIN } else { class::NOT_JOINED };
+            let answer = work.answer(cx, kind, Some(&a.node()), reason)?;
+            work.state(&answer, vocab::WITH, b.node())?;
         }
         Decision::SameMoney(a, b) | Decision::NotSame(a, b) => {
             in_force(work.view(), &a.node())?;
@@ -621,7 +650,7 @@ pub(super) fn answer(work: &mut Work<'_>, cx: &mut Context, decision: &Decision,
                 class::NOT_SAME
             };
             let answer = work.answer(cx, kind, Some(&a.node()), reason)?;
-            work.state(&answer, vocab::TO, b.node())?;
+            work.state(&answer, vocab::WITH, b.node())?;
             return Ok(Some(a.node()));
         }
         Decision::NoStatement(said) => {
@@ -637,11 +666,11 @@ pub(super) fn answer(work: &mut Work<'_>, cx: &mut Context, decision: &Decision,
                 work.state(&answer, vocab::TO, lit::date(to))?;
             }
         }
-        Decision::Limit(at_least) => {
+        Decision::Certainty(at_least) => {
             if ![90, 95, 99, 100].contains(at_least) {
-                return Err(BuildError::TooLarge);
+                return Err(BuildError::NotAChoice);
             }
-            let answer = work.answer(cx, class::LIMIT, None, reason)?;
+            let answer = work.answer(cx, class::CERTAINTY, None, reason)?;
             work.state(&answer, vocab::AT_LEAST, lit::int(i64::from(*at_least)))?;
         }
         _ => return Err(BuildError::Unknown),
@@ -711,11 +740,11 @@ fn blank_or_taken(work: &Work<'_>, class: &str, name: &str) -> Result<(), BuildE
 ///
 /// # Errors
 /// The name is blank or taken.
-pub fn entity_change(m: &Model, name: &str, cx: &mut Context) -> Result<(EntityId, Built), BuildError> {
+pub fn party_change(m: &Model, name: &str, cx: &mut Context) -> Result<(PartyId, Built), BuildError> {
     let mut work = Work::new(m)?;
-    blank_or_taken(&work, class::ENTITY, name)?;
-    let node = new_entity(&mut work, cx, name, "other")?;
-    let id = EntityId::parse(node.as_str()).ok_or(BuildError::Random)?;
+    blank_or_taken(&work, class::PARTY, name)?;
+    let node = new_party(&mut work, cx, name, "other")?;
+    let id = PartyId::parse(node.as_str()).ok_or(BuildError::Random)?;
     Ok((id, work.finish()))
 }
 
@@ -749,14 +778,22 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 }
 
 /// A rule that takes these older ones back in the same click, so that one undo brings them back.
+/// The caller names the rules of this merchant with the same or a later first day; those from
+/// an earlier day stay and hold until this one begins.
 ///
 /// # Errors
-/// As for a rule; also when one of `replaces` is not a live rule.
+/// As for a rule; also when one of `replaces` is not a live rule, or starts earlier.
 pub fn always_change(m: &Model, on: &TransactionId, always: &Always, replaces: &[AnswerId], cx: &mut Context) -> Result<Built, BuildError> {
     let mut work = Work::new(m)?;
     if !replaces.is_empty() {
         for old in replaces {
             is_a(&work, &old.node(), class::ALWAYS)?;
+            if !work.view().live(&old.node())? {
+                return Err(BuildError::NothingToUndo);
+            }
+            if work.view().date(&old.node(), vocab::SINCE)?.is_some_and(|s| s < always.since) {
+                return Err(BuildError::RuleStays);
+            }
         }
         super::answer::undo(&mut work, cx, Undo::Answers(replaces), true)?;
     }
@@ -768,11 +805,11 @@ pub fn always_change(m: &Model, on: &TransactionId, always: &Always, replaces: &
 ///
 /// # Errors
 /// The day does not exist.
-pub fn learned_change(m: &Model, business: bool, since: Date, cx: &mut Context) -> Result<Built, BuildError> {
+pub fn history_change(m: &Model, business: bool, since: Date, cx: &mut Context) -> Result<Built, BuildError> {
     let mut work = Work::new(m)?;
     let since = day(since)?;
-    let answer = work.answer(cx, class::LEARNED, None, None)?;
-    work.state(&answer, vocab::USE, lit::text(if business { "business" } else { "personal" }))?;
+    let answer = work.answer(cx, class::FILES_FROM_HISTORY, None, None)?;
+    work.state(&answer, vocab::SIDE, lit::text(if business { "business" } else { "personal" }))?;
     work.state(&answer, vocab::SINCE, lit::date(since))?;
     work.answered_by(&answer, "history")?;
     Ok(work.finish())
@@ -782,10 +819,10 @@ pub fn learned_change(m: &Model, business: bool, since: Date, cx: &mut Context) 
 ///
 /// # Errors
 /// These are not live starts.
-pub fn learned_stop(m: &Model, what: &[AnswerId], cx: &mut Context) -> Result<Built, BuildError> {
+pub fn history_stop(m: &Model, what: &[AnswerId], cx: &mut Context) -> Result<Built, BuildError> {
     let mut work = Work::new(m)?;
     for start in what {
-        is_a(&work, &start.node(), class::LEARNED)?;
+        is_a(&work, &start.node(), class::FILES_FROM_HISTORY)?;
     }
     super::answer::undo(&mut work, cx, Undo::Answers(what), true)?;
     for undo in work.answered() {

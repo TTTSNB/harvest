@@ -1,6 +1,6 @@
 //! Reads. Every number leads back to a place on a page or to an answer with a reason.
 use super::{
-    build::{Filing, Use},
+    build::{Filing, Offer, Use},
     facts,
     ids::*,
     lit::{self, Time},
@@ -110,7 +110,8 @@ pub struct Row {
     pub posted: Option<Date>,
     /// He filed it as "look again": `filing` is empty, as with no answer.
     pub sent_back: bool,
-    pub offered: bool,
+    /// He accepted the filing from this sort of suggestion.
+    pub offered: Option<Offer>,
     pub payee: Option<String>,
     /// Where the money of a filing, or of each moved part, went.
     pub to: Vec<(Money, AccountId)>,
@@ -259,7 +260,7 @@ fn row(v: View<'_>, tx: &NamedNode) -> Result<Option<Placed>, QueryError> {
         }
         reference = reference.or_else(|| line.reference.clone());
     }
-    let (mut sent_back, mut offered, mut payee, mut to) = (false, false, None, vec![]);
+    let (mut sent_back, mut offered, mut payee, mut to) = (false, None, None, vec![]);
     let amount = v.money(tx, vocab::AMOUNT)?.ok_or(QueryError::Damaged("a charge has no amount"))?;
     // What a filing says beside its use holds only while the filing is in force.
     let filed = v.node(tx, vocab::FILING)?;
@@ -269,7 +270,12 @@ fn row(v: View<'_>, tx: &NamedNode) -> Result<Option<Placed>, QueryError> {
         }
     }
     if let Some(answer) = filed {
-        offered = v.text(&answer, vocab::OFFERED)?.is_some();
+        offered = match v.text(&answer, vocab::OFFERED)?.as_deref() {
+            None => None,
+            Some("usual") => Some(Offer::Usual),
+            Some("once") => Some(Offer::Once),
+            Some(_) => return Err(QueryError::Damaged("a suggestion is unknown")),
+        };
         payee = v.text(&answer, vocab::PAYEE)?;
         if let Some(account) = v.node(&answer, vocab::TO)? {
             to.push((amount, id(&account, AccountId::parse)?));

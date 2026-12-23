@@ -70,7 +70,7 @@ fn settle_and_cover_within_budget() {
         .collect();
     let said = Said {
         endings: ENDINGS.iter().enumerate().filter_map(|(n, e)| e.map(|e| (e.to_owned(), account(n)))).collect(),
-        routes: [(0, vec![account(1), account(2)])].into(),
+        routes: [(0, vec![(Date { year: 2000, month: 1, day: 1 }, vec![account(1), account(2)])])].into(),
         ..Said::default()
     };
     let mut times: Vec<Duration> = (0..20)

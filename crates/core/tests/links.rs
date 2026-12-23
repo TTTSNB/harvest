@@ -165,7 +165,8 @@ fn all_covered() -> Cover {
 }
 
 fn route(to: &[usize]) -> Said {
-    Said { routes: HashMap::from([(1, to.iter().map(|&n| account(n)).collect())]), ..Said::default() }
+    let from = Date { year: 2000, month: 1, day: 1 };
+    Said { routes: HashMap::from([(1, vec![(from, to.iter().map(|&n| account(n)).collect())])]), ..Said::default() }
 }
 
 fn pair(with: usize, relation: Relation, speaker: bool) -> Option<Link> {
@@ -344,6 +345,16 @@ fn a_dropped_candidate_comes_back_when_one_side_of_it_stays_unpaired() {
 }
 
 // ---- F3: sources and routes
+
+#[test]
+fn a_route_holds_from_its_first_day_until_the_next() {
+    let from = |day: u8, to: &[usize]| (date(3, day), to.iter().map(|&n| account(n)).collect::<Vec<_>>());
+    let said = Said { routes: HashMap::from([(1, vec![from(10, &[9]), from(20, &[])])]), ..Said::default() };
+    let got = run(&[bank(1, 9, 5_000), bank(2, 10, 5_000), bank(3, 20, 5_000)], &said);
+    assert!(of(&got, 1).is_none(), "the day before");
+    assert_eq!(of(&got, 2), Some(Link::Alone(Alone::NotShown(vec![account(9)]))));
+    assert!(of(&got, 3).is_none(), "a later rule with no route ends it");
+}
 
 #[test]
 fn an_unknown_source_holds_every_row_with_its_word_until_answered() {
@@ -858,7 +869,8 @@ fn said_of(answers: Answers) -> Said {
     }
     if matches!(answers, Answers::Routes | Answers::All) {
         let to = [vec![hh::CARD_A, hh::CARD_B], vec![hh::APP], vec![hh::LOAN]];
-        said.routes = to.into_iter().enumerate().map(|(m, v)| (m as u32, v.into_iter().map(account).collect())).collect();
+        let from = Date { year: 2000, month: 1, day: 1 };
+        said.routes = to.into_iter().enumerate().map(|(m, v)| (m as u32, vec![(from, v.into_iter().map(account).collect())])).collect();
     }
     said
 }

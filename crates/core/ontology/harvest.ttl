@@ -8,6 +8,7 @@
     owl:versionInfo "1" .
 
 prov:Entity a owl:Class .
+prov:Agent a owl:Class .
 prov:Activity a owl:Class .
 
 h:Document a owl:Class ;
@@ -84,12 +85,12 @@ h:NotAccount a owl:Class ;
     rdfs:label "not this account" ;
     rdfs:comment "His word that a file is not from an account." ;
     rdfs:subClassOf h:Answer .
-h:Entity a owl:Class ;
-    rdfs:label "Entity" ;
-    rdfs:comment "Whose books an account is in." ;
-    rdfs:subClassOf prov:Entity .
-h:OwnReturn a owl:Class ;
-    rdfs:label "Own return" ;
+h:Party a owl:Class ;
+    rdfs:label "Party" ;
+    rdfs:comment "Whose books an account is in: a person or a company." ;
+    rdfs:subClassOf prov:Agent .
+h:OwnTaxReturn a owl:Class ;
+    rdfs:label "Own tax return" ;
     rdfs:comment "His word whether the business has its own tax return." ;
     rdfs:subClassOf h:Answer .
 h:Ownership a owl:Class ;
@@ -116,16 +117,20 @@ h:NotSame a owl:Class ;
     rdfs:label "Not the same money" ;
     rdfs:comment "Two papers do not show one payment." ;
     rdfs:subClassOf h:Answer .
+h:NotJoined a owl:Class ;
+    rdfs:label "Not one merchant" ;
+    rdfs:comment "The merchants of two charges are not one." ;
+    rdfs:subClassOf h:Answer .
 h:NoStatement a owl:Class ;
     rdfs:label "No statement" ;
     rdfs:comment "There is nothing more for these days of an account." ;
     rdfs:subClassOf h:Answer .
-h:Learned a owl:Class ;
-    rdfs:label "Learned" ;
+h:FilesFromHistory a owl:Class ;
+    rdfs:label "Files from history" ;
     rdfs:comment "HARVEST files one side from history." ;
     rdfs:subClassOf h:Answer .
-h:Limit a owl:Class ;
-    rdfs:label "Limit" ;
+h:Certainty a owl:Class ;
+    rdfs:label "Certainty" ;
     rdfs:comment "How sure HARVEST must be before it files from history." ;
     rdfs:subClassOf h:Answer .
 h:role a owl:DatatypeProperty ;
@@ -158,6 +163,15 @@ h:payee a owl:DatatypeProperty ;
 h:offered a owl:DatatypeProperty ;
     rdfs:label "offered" ;
     rdfs:comment "He accepted the filing from a suggested list." .
+h:paidBy a owl:ObjectProperty ;
+    rdfs:label "paid by" ;
+    rdfs:comment "An account the payments came from." .
+h:with a owl:ObjectProperty ;
+    rdfs:label "with" ;
+    rdfs:comment "The other charge an answer about a charge names." .
+h:side a owl:DatatypeProperty ;
+    rdfs:label "side" ;
+    rdfs:comment "business or personal." .
 h:fileName a owl:DatatypeProperty ;
     rdfs:label "file name" ;
     rdfs:comment "The name the file had when it was first given." .

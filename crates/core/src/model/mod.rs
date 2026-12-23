@@ -24,7 +24,7 @@ mod work;
 pub use build::*;
 pub use files::*;
 pub use said::{
-    account_change, always_change, categories_change, entity_change, learned_change, learned_stop, Always, AlwaysUse, Answers, Entity, Learned, OnCharge, Owned, Owner, PaidFrom, Role, Rule as AlwaysRule, UsedFor, Whose,
+    account_change, always_change, categories_change, party_change, history_change, history_stop, Always, AlwaysUse, Answers, Party, FilesFromHistory, OnCharge, Owned, Owner, PaidFrom, Role, Rule as AlwaysRule, UsedFor, Whose,
 };
 pub use query::{Current, Fact, Held, QueryError, Row, Slot, Source, State};
 

@@ -1,6 +1,6 @@
 //! His answers and his undos.
 use super::{
-    build::{Answer, BuildError, Context, Decision, Filing, Pair, Undo, Use},
+    build::{Answer, BuildError, Context, Decision, Filing, Offer, Pair, Undo, Use},
     check::{self, Conflict},
     facts,
     ids::{AccountId, DocumentId, TransactionId},
@@ -69,7 +69,7 @@ fn used(work: &mut Work<'_>, node: &NamedNode, u: &Use) -> Result<(), BuildError
 #[derive(Default)]
 struct Extra<'a> {
     payee: Option<&'a str>,
-    offered: bool,
+    offered: Option<Offer>,
     /// Where the money went: of the whole, or of each part.
     to: Vec<Option<&'a AccountId>>,
 }
@@ -148,8 +148,12 @@ fn file(work: &mut Work<'_>, cx: &mut Context, tx: &NamedNode, filing: &Filing, 
     if let Some(payee) = payee {
         work.state(&answer, vocab::PAYEE, lit::text(payee))?;
     }
-    if extra.offered {
-        work.state(&answer, vocab::OFFERED, lit::text("usual"))?;
+    if let Some(offer) = extra.offered {
+        let word = match offer {
+            Offer::Usual => "usual",
+            Offer::Once => "once",
+        };
+        work.state(&answer, vocab::OFFERED, lit::text(word))?;
     }
     Ok(())
 }
@@ -243,13 +247,13 @@ fn key(decision: &Decision) -> (String, &'static str) {
         format!("{} {}", a.as_str(), b.as_str())
     };
     match decision {
-        Decision::File(t, _) | Decision::Check(t, ..) | Decision::Offered(t, _) | Decision::Moved(t, _) | Decision::SplitTo(t, _) => one(t.as_str(), "filing"),
+        Decision::File(t, _) | Decision::Check(t, ..) | Decision::Offered(t, ..) | Decision::Moved(t, _) | Decision::SplitTo(t, _) => one(t.as_str(), "filing"),
         Decision::Amount(t, _) => one(t.as_str(), "amount"),
         Decision::Date(t, _) => one(t.as_str(), "date"),
         Decision::Pair(l, _) => one(l.as_str(), "pair"),
         Decision::NotAccount(d, _) => one(d.as_str(), "not-account"),
-        Decision::Owner(a, o) => (format!("{} {}", a.as_str(), o.card.as_deref().unwrap_or_default()), "owner"),
-        Decision::OwnReturn(_) => one("", "own-return"),
+        Decision::Owner(a, o) => (format!("{} {}", a.as_str(), o.card.as_deref().unwrap_or_default().trim()), "owner"),
+        Decision::OwnTaxReturn(_) => one("", "own-tax-return"),
         Decision::PaidFrom(p) => {
             let about = match &p.about {
                 Ok(a) => a.as_str(),
@@ -258,10 +262,10 @@ fn key(decision: &Decision) -> (String, &'static str) {
             (format!("{about} {}", p.through.as_deref().unwrap_or_default()), "paid-from")
         }
         Decision::Always(t, _) => one(t.as_str(), "always"),
-        Decision::Join(a, b) => (both(a, b), "join"),
+        Decision::Join(a, b) | Decision::NotJoined(a, b) => (both(a, b), "join"),
         Decision::SameMoney(a, b) | Decision::NotSame(a, b) => (both(a, b), "same"),
         Decision::NoStatement(n) => (format!("{} {:?}", n.account.as_str(), n.from), "no-statement"),
-        Decision::Limit(_) => one("", "limit"),
+        Decision::Certainty(_) => one("", "certainty"),
     }
 }
 
@@ -355,7 +359,13 @@ pub(super) fn answers(work: &mut Work<'_>, cx: &mut Context, answers: &[Answer])
                 // A check filed as business with no payee is refused below.
                 filed(work, cx, tx, filing, Extra { payee: Some(payee), ..Extra::default() })?
             }
-            Decision::Offered(tx, filing) => filed(work, cx, tx, filing, Extra { offered: true, ..Extra::default() })?,
+            Decision::Offered(tx, filing, offer) => {
+                // No suggestion is to send back or to split.
+                if !matches!(filing, Filing::Whole(_)) {
+                    return Err(BuildError::NotOffered);
+                }
+                filed(work, cx, tx, filing, Extra { offered: Some(*offer), ..Extra::default() })?
+            }
             Decision::Moved(tx, account) => {
                 filed(work, cx, tx, &Filing::Whole(Use::Transfer), Extra { to: vec![Some(account)], ..Extra::default() })?
             }
@@ -440,7 +450,7 @@ fn reach(v: View<'_>, answer: &NamedNode, documents: &mut Vec<NamedNode>, charge
     }
     let Some(about) = facts::target(v, &node)? else {
         // His limit and what HARVEST started are about nothing, and change no charge.
-        if v.is_a(&node, class::LIMIT)? || v.is_a(&node, class::LEARNED)? {
+        if v.is_a(&node, class::CERTAINTY)? || v.is_a(&node, class::FILES_FROM_HISTORY)? {
             return Ok(());
         }
         return Err(BuildError::Graph("an answer about nothing".into()));

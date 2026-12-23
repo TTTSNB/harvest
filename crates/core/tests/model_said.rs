@@ -120,6 +120,14 @@ fn refused(w: &mut World, decision: Decision) -> BuildError {
     error
 }
 
+/// A new rule that takes these back in the same click.
+fn replace(w: &mut World, on: &TransactionId, new: &Always, old: &Built0) -> Built0 {
+    let built = always_change(&w.model, on, new, &old.answers, &mut Context { now: NOW, mint: &mut w.mint }).expect("replaces");
+    let click = Built0 { click: built.click().cloned(), answers: built.answers().to_vec() };
+    w.commit(built);
+    click
+}
+
 fn own(whose: Whose) -> Owner {
     Owner { whose, card: None, since: None }
 }
@@ -135,7 +143,7 @@ fn the_set_up_is_one_click() {
         Answer { decision: Decision::Owner(b.clone(), own(Whose::Own(UsedFor::Personal))), reason: None },
     ]);
     let found = said(&t.w);
-    let mut roles: Vec<Role> = found.entities.iter().map(|e| e.role).collect();
+    let mut roles: Vec<Role> = found.parties.iter().map(|e| e.role).collect();
     roles.sort_by_key(|r| *r as u8);
     assert_eq!(roles, [Role::Business, Role::Own], "one of each, made with the first answer");
     let day = date((2025, 6, 2));
@@ -146,7 +154,7 @@ fn the_set_up_is_one_click() {
     assert!(said(&t.w).owned.is_empty());
     // Said again: no second pair of books.
     t.w.answer(Decision::Owner(a, own(Whose::Own(UsedFor::Both))));
-    assert_eq!(said(&t.w).entities.len(), 2);
+    assert_eq!(said(&t.w).parties.len(), 2);
     t.w.settle();
 }
 
@@ -173,24 +181,24 @@ fn a_later_word_holds_from_its_day_and_for_its_card() {
 #[test]
 fn another_company_and_the_owners_question() {
     let mut t = two();
-    let (other, built) = entity_change(&t.w.model, "Invented Co", &mut Context { now: NOW, mint: &mut t.w.mint }).expect("named");
+    let (other, built) = party_change(&t.w.model, "Invented Co", &mut Context { now: NOW, mint: &mut t.w.mint }).expect("named");
     t.w.commit(built);
-    let taken = entity_change(&t.w.model, " invented co ", &mut Context { now: NOW, mint: &mut t.w.mint }).err();
+    let taken = party_change(&t.w.model, " invented co ", &mut Context { now: NOW, mint: &mut t.w.mint }).err();
     assert_eq!(taken, Some(BuildError::LabelTaken));
-    let blank = entity_change(&t.w.model, " ", &mut Context { now: NOW, mint: &mut t.w.mint }).err();
+    let blank = party_change(&t.w.model, " ", &mut Context { now: NOW, mint: &mut t.w.mint }).err();
     assert_eq!(blank, Some(BuildError::Empty));
     t.w.answer(Decision::Owner(t.b.clone(), own(Whose::Other(other.clone()))));
     assert!(said(&t.w).owner(&t.b, None, date((2025, 6, 4))).is_some_and(|o| o.owner.whose == Whose::Other(other.clone())));
-    assert_eq!(said(&t.w).own_return, None);
-    let no = t.w.answer(Decision::OwnReturn(false));
-    let yes = t.w.answer(Decision::OwnReturn(true));
-    assert_eq!(said(&t.w).own_return, Some(true));
+    assert_eq!(said(&t.w).own_tax_return, None);
+    let no = t.w.answer(Decision::OwnTaxReturn(false));
+    let yes = t.w.answer(Decision::OwnTaxReturn(true));
+    assert_eq!(said(&t.w).own_tax_return, Some(true));
     t.w.undo(&yes);
-    assert_eq!(said(&t.w).own_return, Some(false));
+    assert_eq!(said(&t.w).own_tax_return, Some(false));
     t.w.undo(&no);
-    assert_eq!(said(&t.w).own_return, None);
+    assert_eq!(said(&t.w).own_tax_return, None);
     // The business is no other company.
-    let business = said(&t.w).entities.into_iter().find(|e| e.role == Role::Business).expect("made").id;
+    let business = said(&t.w).parties.into_iter().find(|e| e.role == Role::Business).expect("made").id;
     let a = t.a.clone();
     assert_eq!(refused(&mut t.w, Decision::Owner(a, own(Whose::Other(business)))), BuildError::Unknown);
     t.w.settle();
@@ -267,9 +275,11 @@ fn a_rule_stays_with_the_merchant_and_not_with_the_year() {
     assert!(graph_of(&t.w, &first) == ["shared"]);
     t.w.answer(Decision::Date(shop.clone(), date((2024, 6, 2))));
     assert!(graph_of(&t.w, &first) == ["shared"], "the rule does not move with its charge");
-    let asks = t.w.answer(Decision::Always(shop.clone(), Always { used: AlwaysUse::Review, since }));
+    let review = Always { used: AlwaysUse::Review, since };
+    assert_eq!(refused(&mut t.w, Decision::Always(shop.clone(), review.clone())), BuildError::RuleThere);
+    let asks = replace(&mut t.w, &shop, &review, &first);
     let rules = said(&t.w).rules;
-    assert!(rules.len() == 1 && rules[0].always.used == AlwaysUse::Review, "one charge: the later holds");
+    assert!(rules.len() == 1 && rules[0].always.used == AlwaysUse::Review);
     let undone = t.w.undo(&asks);
     assert!(graph_of(&t.w, &undone) == ["shared"]);
     let rules = said(&t.w).rules;
@@ -289,13 +299,9 @@ fn a_rule_stays_with_the_merchant_and_not_with_the_year() {
 fn a_rule_outlives_a_charge_that_was_put_on_another() {
     let mut t = two();
     let (a, june) = (t.a.clone(), t.shop.clone());
-    // The yearly report shows the June rows again and one more, which gets a charge of its own.
-    let year = report("1111", 2025, &[
-        shop(1_250, (2025, 5, 2), "RIVER HARDWARE SALEM"),
-        shop(1_250, (2025, 6, 2), "RIVER HARDWARE #0412 DOVER NH"),
-        shop(4_000, (2025, 6, 3), "CHECK 1088"),
-    ]);
-    t.w.add_as(3, &year, Account::Existing(a), &[]);
+    // Another paper with one charge, which he then puts on the June one: two files, as that needs.
+    let other = card("1111", Some(MAY.0), MAY.1, &[shop(1_250, (2025, 5, 2), "RIVER HARDWARE SALEM")]);
+    t.w.add_as(3, &other, Account::Existing(a), &[]);
     let may = t.w.rows(2025).into_iter().find(|r| r.date == date((2025, 5, 2))).expect("the May charge").id;
     t.w.answer(Decision::Always(may.clone(), Always { used: AlwaysUse::Personal(None), since: date((2025, 1, 1)) }));
     let line = t.w.model.lines(&may).expect("its lines")[0].0.clone();
@@ -314,8 +320,11 @@ fn what_a_rule_may_not_say() {
     let rule = |used| Decision::Always(shop.clone(), Always { used, since });
     assert_eq!(refused(&mut t.w, rule(AlwaysUse::Transfer(vec![]))), BuildError::Empty);
     assert_eq!(refused(&mut t.w, rule(AlwaysUse::Transfer(vec![a]))), BuildError::SameAccount);
-    assert_eq!(refused(&mut t.w, rule(AlwaysUse::Personal(Some(money(-1))))), BuildError::TooLarge);
-    assert_eq!(refused(&mut t.w, Decision::Limit(80)), BuildError::TooLarge);
+    assert_eq!(refused(&mut t.w, rule(AlwaysUse::Personal(Some(money(0))))), BuildError::NotPositive);
+    assert_eq!(refused(&mut t.w, Decision::Certainty(80)), BuildError::NotAChoice);
+    for no_suggestion in [Filing::Review, Filing::Split(vec![(Use::Personal, money(250)), (Use::SetAside, money(1_000))])] {
+        assert_eq!(refused(&mut t.w, Decision::Offered(shop.clone(), no_suggestion, Offer::Usual)), BuildError::NotOffered);
+    }
 }
 
 #[test]
@@ -325,14 +334,37 @@ fn a_new_rule_takes_the_old_ones_back_in_the_same_click() {
     let since = date((2025, 1, 1));
     let first = t.w.answer(Decision::Always(shop, Always { used: AlwaysUse::Personal(None), since }));
     let new = Always { used: AlwaysUse::SetAside(None), since };
-    let built = always_change(&t.w.model, &other, &new, &first.answers, &mut Context { now: NOW, mint: &mut t.w.mint }).expect("replaces");
-    let click = Built0 { click: built.click().cloned(), answers: built.answers().to_vec() };
-    t.w.commit(built);
+    let click = replace(&mut t.w, &other, &new, &first);
     let rules = said(&t.w).rules;
     assert!(rules.len() == 1 && rules[0].on.id == other);
+    // What is no longer live cannot be replaced, and nothing is written.
+    let dead = always_change(&t.w.model, &other, &new, &first.answers, &mut Context { now: NOW, mint: &mut t.w.mint }).err();
+    assert_eq!(dead, Some(BuildError::NothingToUndo));
+    // A rule from an earlier day stays.
+    let later = Always { used: AlwaysUse::Review, since: date((2026, 1, 1)) };
+    let now = [said(&t.w).rules[0].id.clone()];
+    let kept = always_change(&t.w.model, &other, &later, &now, &mut Context { now: NOW, mint: &mut t.w.mint }).err();
+    assert_eq!(kept, Some(BuildError::RuleStays));
     t.w.undo(&click);
     let rules = said(&t.w).rules;
     assert!(rules.len() == 1 && rules[0].id == first.answers[0], "one undo brings the old one back");
+    t.w.settle();
+}
+
+/// Years before a rule's first day never change.
+#[test]
+fn a_later_rule_holds_from_its_day_and_the_earlier_one_before_it() {
+    let mut t = two();
+    let (a, b, shop, other) = (t.a.clone(), t.b.clone(), t.shop.clone(), t.other.clone());
+    let merchant = |_: &TransactionId| Some(0);
+    let (old, new) = (date((2025, 1, 1)), date((2026, 1, 1)));
+    t.w.answer(Decision::Always(shop, Always { used: AlwaysUse::Transfer(vec![b.clone()]), since: old }));
+    let later = t.w.answer(Decision::Always(other, Always { used: AlwaysUse::Transfer(vec![a.clone()]), since: new }));
+    let found = said(&t.w);
+    assert_eq!(found.rules.len(), 2);
+    assert!(found.links(&[], &merchant).routes.get(&0) == Some(&vec![(old, vec![b.clone()]), (new, vec![a])]));
+    t.w.undo(&later);
+    assert!(said(&t.w).links(&[], &merchant).routes.get(&0) == Some(&vec![(old, vec![b])]), "the older holds again");
     t.w.settle();
 }
 
@@ -349,16 +381,138 @@ fn routes_and_merchants() {
     t.w.answer(Decision::Always(shop.clone(), Always { used: route(&b), since }));
     let found = said(&t.w);
     let merchant = |id: &TransactionId| Some(u32::from(*id != shop && *id != check));
-    let links: links::Said = found.links(&merchant);
-    assert!(links.routes.get(&0) == Some(&vec![b.clone()]));
+    let endings = t.w.model.endings().expect("reads");
+    let links: links::Said = found.links(&endings, &merchant);
+    assert!(links.routes.get(&0) == Some(&vec![(since, vec![b.clone()])]));
     assert!(links.endings.contains(&("1111".to_owned(), a.clone())));
     assert!(links.endings.contains(&("2222".to_owned(), b.clone())));
     // Two rules that meet through a join and differ give no route.
     let (loan, built) = account_change(&t.w.model, "Loan", &mut Context { now: NOW, mint: &mut t.w.mint }).expect("named");
     t.w.commit(built);
     t.w.answer(Decision::Always(check.clone(), Always { used: route(&loan), since }));
-    assert!(said(&t.w).links(&merchant).routes.is_empty());
+    assert!(said(&t.w).links(&[], &merchant).routes.is_empty());
     t.w.settle();
+}
+
+#[test]
+fn not_one_merchant_is_remembered() {
+    let mut t = two();
+    let (shop, check) = (t.shop.clone(), t.check.clone());
+    assert_eq!(refused(&mut t.w, Decision::NotJoined(shop.clone(), shop.clone())), BuildError::SameFactTwice);
+    t.w.answer(Decision::Join(shop.clone(), check.clone()));
+    // Said the other way round: one thing, and the later holds.
+    let not = t.w.answer(Decision::NotJoined(check.clone(), shop.clone()));
+    assert!(graph_of(&t.w, &not) == ["shared"]);
+    let found = said(&t.w);
+    assert!(found.joins.is_empty() && found.not_joined.len() == 1 && found.not_joined[0][0].id == check);
+    t.w.undo(&not);
+    let found = said(&t.w);
+    assert!(found.joins.len() == 1 && found.not_joined.is_empty());
+    t.w.settle();
+}
+
+#[test]
+fn a_rule_is_switched_off_while_its_paper_is_out() {
+    let mut t = two();
+    let shop = t.shop.clone();
+    let rule = t.w.answer(Decision::Always(shop, Always { used: AlwaysUse::Personal(None), since: date((2025, 1, 1)) }));
+    let gone = t.w.remove(1);
+    assert_eq!(said(&t.w).rules.len(), 1, "the rule outlives its paper");
+    t.w.undo(&rule);
+    assert!(said(&t.w).rules.is_empty(), "switched off");
+    t.w.undo(&gone);
+    assert!(said(&t.w).rules.is_empty(), "and it stays off when the paper is back");
+    t.w.settle();
+}
+
+#[test]
+fn the_same_money_taken_back_while_a_paper_is_out() {
+    let mut t = two();
+    let (shop, other) = (t.shop.clone(), t.other.clone());
+    let same = t.w.answer(Decision::SameMoney(shop.clone(), other.clone()));
+    let gone = t.w.remove(2);
+    assert!(said(&t.w).same.is_empty());
+    let undone = t.w.undo(&same);
+    t.w.undo(&gone);
+    assert!(said(&t.w).same.is_empty(), "in force after its undo");
+    t.w.undo(&undone);
+    assert!(said(&t.w).same == [[shop, other]]);
+    t.w.settle();
+}
+
+#[test]
+fn the_same_money_moves_with_the_year_of_its_charge() {
+    let mut t = two();
+    let (shop, other) = (t.shop.clone(), t.other.clone());
+    let same = t.w.answer(Decision::SameMoney(shop.clone(), other.clone()));
+    t.w.answer(Decision::Date(shop, date((2024, 6, 2))));
+    assert!(graph_of(&t.w, &same) == ["2024"]);
+    // The other charge moves: the answer stays with the one it is about.
+    t.w.answer(Decision::Date(other, date((2024, 6, 4))));
+    assert!(graph_of(&t.w, &same) == ["2024"]);
+    let undone = t.w.undo(&same);
+    assert!(graph_of(&t.w, &undone) == ["2024"]);
+    t.w.settle();
+}
+
+#[test]
+fn a_later_word_about_the_same_days_replaces_the_earlier() {
+    let mut t = two();
+    let a = t.a.clone();
+    let none = |to: Option<Day>| Decision::NoStatement(NoPaper { account: a.clone(), from: date((2025, 7, 1)), to: to.map(date) });
+    t.w.answer(none(None));
+    let later = t.w.answer(none(Some((2025, 7, 31))));
+    let found = said(&t.w).no_paper;
+    assert!(found.len() == 1 && found[0].to == Some(date((2025, 7, 31))), "the account is still closed");
+    t.w.undo(&later);
+    let found = said(&t.w).no_paper;
+    assert!(found.len() == 1 && found[0].to.is_none(), "the undo brings the earlier word back");
+    t.w.settle();
+}
+
+#[test]
+fn an_accepted_suggestion_keeps_its_mark() {
+    let mut t = two();
+    let shop = t.shop.clone();
+    t.w.answer(Decision::Offered(shop.clone(), Filing::Whole(Use::Personal), Offer::Usual));
+    t.w.answer(Decision::Amount(shop.clone(), money(1_300)));
+    assert_eq!(row(&t.w, 2025, &shop).offered, Some(Offer::Usual));
+    let gone = t.w.remove(1);
+    t.w.undo(&gone);
+    let r = row(&t.w, 2025, &shop);
+    assert!(r.offered == Some(Offer::Usual) && r.filing == Some(Filing::Whole(Use::Personal)));
+    // His own filing afterwards is his own: the mark is gone, and back with the undo.
+    let own = t.w.answer(Decision::File(shop.clone(), Filing::Whole(Use::Personal)));
+    assert!(row(&t.w, 2025, &shop).offered.is_none());
+    t.w.undo(&own);
+    assert_eq!(row(&t.w, 2025, &shop).offered, Some(Offer::Usual));
+    t.w.settle();
+}
+
+/// The account's own ending printed on a charge is no second card: the caller asks with none.
+#[test]
+fn the_accounts_own_ending_is_not_a_second_card() {
+    let mut w = World::new();
+    w.add(1, &with_card("1111", "1111", &[shop(1_250, (2025, 6, 2), "RIVER HARDWARE")]));
+    let a = account_of(&w, 1);
+    w.answer(Decision::Owner(a.clone(), own(Whose::Own(UsedFor::Personal))));
+    let found = said(&w);
+    let card = w.rows(2025)[0].card.clone();
+    assert_eq!(card.as_deref(), Some("1111"));
+    let endings = w.model.endings().expect("reads");
+    assert!(endings.iter().any(|(e, account)| *account == a && Some(e.as_str()) == card.as_deref()));
+    assert!(found.owner(&a, card.as_deref(), date((2025, 6, 2))).is_none(), "asked as a card: no answer");
+    assert!(found.owner(&a, None, date((2025, 6, 2))).is_some());
+}
+
+/// A card is kept as printed, without the blanks around it.
+#[test]
+fn a_cards_ending_is_trimmed() {
+    let mut t = two();
+    let a = t.a.clone();
+    let owner = Owner { whose: Whose::Own(UsedFor::Personal), card: Some(" 8820 ".into()), since: None };
+    t.w.answer(Decision::Owner(a.clone(), owner));
+    assert!(said(&t.w).owner(&a, Some("8820"), date((2025, 6, 2))).is_some());
 }
 
 #[test]
@@ -366,7 +520,7 @@ fn endings_of_cards_on_charges() {
     let mut w = World::new();
     w.add(1, &with_card("1111", "8820", &[shop(1_250, (2025, 6, 2), "RIVER HARDWARE")]));
     let a = account_of(&w, 1);
-    assert!(said(&w).endings.contains(&("8820".to_owned(), a)));
+    assert!(w.model.endings().expect("reads").contains(&("8820".to_owned(), a)));
     assert_eq!(w.rows(2025)[0].card.as_deref(), Some("8820"));
 }
 
@@ -423,27 +577,27 @@ fn nothing_more_for_these_days() {
 #[test]
 fn how_sure_and_what_harvest_started() {
     let mut w = World::new();
-    assert_eq!(said(&w).limit, 90);
-    let never = w.answer(Decision::Limit(100));
-    w.answer(Decision::Limit(95));
-    assert_eq!(said(&w).limit, 95);
+    assert_eq!(said(&w).certainty, 90);
+    let never = w.answer(Decision::Certainty(100));
+    w.answer(Decision::Certainty(95));
+    assert_eq!(said(&w).certainty, 95);
     w.undo(&never);
-    assert_eq!(said(&w).limit, 95);
-    let built = learned_change(&w.model, false, date((2025, 1, 1)), &mut Context { now: NOW, mint: &mut w.mint }).expect("starts");
+    assert_eq!(said(&w).certainty, 95);
+    let built = history_change(&w.model, false, date((2025, 1, 1)), &mut Context { now: NOW, mint: &mut w.mint }).expect("starts");
     let started = Built0 { click: built.click().cloned(), answers: built.answers().to_vec() };
     w.commit(built);
-    let found = said(&w).learned;
+    let found = said(&w).files_from_history;
     assert!(found.len() == 1 && !found[0].business && found[0].since == date((2025, 1, 1)));
     assert!(w.export().contains("#by> \"history\""));
-    let built = learned_stop(&w.model, &started.answers, &mut Context { now: NOW, mint: &mut w.mint }).expect("stops");
+    let built = history_stop(&w.model, &started.answers, &mut Context { now: NOW, mint: &mut w.mint }).expect("stops");
     let stopped = Built0 { click: built.click().cloned(), answers: built.answers().to_vec() };
     w.commit(built);
-    assert!(said(&w).learned.is_empty());
+    assert!(said(&w).files_from_history.is_empty());
     // He switches it on again by taking the stop back.
     w.undo(&stopped);
-    assert_eq!(said(&w).learned.len(), 1);
-    let other = w.answer(Decision::Limit(99));
-    let wrong = learned_stop(&w.model, &other.answers, &mut Context { now: NOW, mint: &mut w.mint }).err();
+    assert_eq!(said(&w).files_from_history.len(), 1);
+    let other = w.answer(Decision::Certainty(99));
+    let wrong = history_stop(&w.model, &other.answers, &mut Context { now: NOW, mint: &mut w.mint }).err();
     assert_eq!(wrong, Some(BuildError::Unknown));
     w.settle();
 }
@@ -460,7 +614,7 @@ fn a_check_needs_its_payee() {
     assert_eq!(refused(&mut t.w, Decision::Check(check.clone(), business.clone(), " ".into())), BuildError::PayeeNeeded);
     t.w.answer(Decision::Check(check.clone(), business.clone(), "A. Plumber".into()));
     let r = row(&t.w, 2025, &check);
-    assert!(r.filing == Some(business.clone()) && r.payee.as_deref() == Some("A. Plumber") && !r.offered);
+    assert!(r.filing == Some(business.clone()) && r.payee.as_deref() == Some("A. Plumber") && r.offered.is_none());
     // Personal needs no payee, and another shop none at all.
     t.w.answer(Decision::File(check, Filing::Whole(Use::Personal)));
     t.w.answer(Decision::File(shop, business));
@@ -474,12 +628,14 @@ fn an_accepted_suggestion_wins_over_an_older_send_back() {
     t.w.answer(Decision::File(shop.clone(), Filing::Review));
     let r = row(&t.w, 2025, &shop);
     assert!(r.sent_back && r.filing.is_none());
-    let offered = t.w.answer(Decision::Offered(shop.clone(), Filing::Whole(Use::Personal)));
+    let offered = t.w.answer(Decision::Offered(shop.clone(), Filing::Whole(Use::Personal), Offer::Usual));
     let r = row(&t.w, 2025, &shop);
-    assert!(!r.sent_back && r.offered && r.filing == Some(Filing::Whole(Use::Personal)));
+    assert!(!r.sent_back && r.offered == Some(Offer::Usual) && r.filing == Some(Filing::Whole(Use::Personal)));
     t.w.undo(&offered);
     let r = row(&t.w, 2025, &shop);
-    assert!(r.sent_back && !r.offered);
+    assert!(r.sent_back && r.offered.is_none());
+    t.w.answer(Decision::Offered(shop.clone(), Filing::Whole(Use::Personal), Offer::Once));
+    assert_eq!(row(&t.w, 2025, &shop).offered, Some(Offer::Once));
     t.w.settle();
 }
 
@@ -531,41 +687,74 @@ impl Rng {
     }
 }
 
-/// Everything he can see: the rows of both years and his answers. Books made with a first answer
-/// stay, so they are left out.
+/// Everything he can see: the rows of both years and his answers. The books and the company are
+/// made before the chains.
 fn seen(w: &World) -> (Vec<Row>, Vec<Row>, Answers) {
-    (w.rows(2024), w.rows(2025), Answers { entities: vec![], ..said(w) })
+    (w.rows(2024), w.rows(2025), said(w))
 }
 
-fn random_decision(r: &mut Rng, rows: &[Row], accounts: &[AccountId], category: &CategoryId) -> Decision {
-    let t = r.of(rows).id.clone();
+/// Every sort of answer the chains give, in turn.
+const SORTS: [&str; 27] = [
+    "owner", "owner of a card", "own tax return", "paid from account", "paid from charge",
+    "rule business", "rule personal", "rule set aside", "rule transfer", "rule review",
+    "join", "not joined", "same money", "not same", "no statement", "no statement to a day",
+    "certainty", "check", "offered usual", "offered once", "moved", "sent back", "date",
+    "split", "owner of another company", "paid through", "personal",
+];
+
+/// The arguments are chosen so that the answer is mostly allowed.
+fn decision(sort: &str, r: &mut Rng, rows: &[Row], accounts: &[AccountId], company: &PartyId, category: &CategoryId) -> Option<Decision> {
+    let row = r.of(rows).clone();
+    let t = row.id.clone();
     let u = r.of(rows).id.clone();
     let a = r.of(accounts).clone();
-    let b = r.of(accounts).clone();
+    // An account that is not the charge's, and two that differ.
+    let elsewhere = accounts.iter().find(|x| **x != row.account)?.clone();
+    let b = accounts.iter().find(|x| **x != a)?.clone();
     let day = date((2025, 1 + r.below(12) as u8, 1 + r.below(28) as u8));
     let business = Filing::Whole(Use::Business(category.clone()));
-    match r.below(17) {
-        0 => Decision::Owner(a, Owner { whose: Whose::Own(*r.of(&[UsedFor::Both, UsedFor::Personal])), card: None, since: (r.below(2) == 0).then_some(day) }),
-        1 => Decision::OwnReturn(r.below(2) == 0),
-        2 => Decision::PaidFrom(PaidFrom { about: Ok(a), through: None, to: vec![b], not_from: vec![] }),
-        3 => Decision::PaidFrom(PaidFrom { about: Err(t), through: None, to: vec![], not_from: vec![a] }),
-        4 => Decision::Always(t, Always { used: AlwaysUse::Business(category.clone(), None), since: day }),
-        5 => Decision::Always(t, Always { used: AlwaysUse::Transfer(vec![a]), since: day }),
-        6 => Decision::Join(t, u),
-        7 => Decision::SameMoney(t, u),
-        8 => Decision::NotSame(t, u),
-        9 => Decision::NoStatement(NoPaper { account: a, from: day, to: None }),
-        10 => Decision::Limit(*r.of(&[90, 95, 99, 100])),
-        11 => Decision::Check(t, business, "A. Plumber".into()),
-        12 => Decision::Offered(t, Filing::Whole(Use::Personal)),
-        13 => Decision::Moved(t, a),
-        14 => Decision::File(t, Filing::Review),
-        15 => Decision::Date(t, date((2024, 1 + r.below(12) as u8, 1 + r.below(28) as u8))),
-        _ => {
-            let whole = r.of(rows);
-            let (id, cents) = (whole.id.clone(), whole.amount.cents());
-            Decision::SplitTo(id, vec![(Use::Personal, money(cents / 2), None), (Use::Transfer, money(cents - cents / 2), Some(a))])
+    let used_for = *r.of(&[UsedFor::Both, UsedFor::Personal, UsedFor::Business]);
+    let since = (r.below(2) == 0).then_some(day);
+    let rule = |used| Some(Decision::Always(t.clone(), Always { used, since: day }));
+    let limit = (r.below(2) == 0).then_some(money(2_500));
+    let pay = |about, through: Option<&str>, to: Vec<AccountId>, not_from: Vec<AccountId>| {
+        Some(Decision::PaidFrom(PaidFrom { about, through: through.map(str::to_owned), to, not_from }))
+    };
+    // The payment and the row that receives it.
+    let paid = rows.iter().find(|x| x.amount.cents() == 1_250);
+    let received = rows.iter().find(|x| x.amount.cents() == -1_250);
+    match sort {
+        "owner" => Some(Decision::Owner(a, Owner { whose: Whose::Own(used_for), card: None, since })),
+        "owner of a card" => Some(Decision::Owner(a, Owner { whose: Whose::Business(used_for), card: Some("8820".into()), since })),
+        "owner of another company" => Some(Decision::Owner(a, Owner { whose: Whose::Other(company.clone()), card: None, since })),
+        "own tax return" => Some(Decision::OwnTaxReturn(r.below(2) == 0)),
+        "paid from account" => pay(Ok(a), None, vec![b], vec![]),
+        "paid from charge" => pay(Err(t), None, vec![], vec![a]),
+        "paid through" => pay(Ok(a), Some("card 5678"), vec![b], vec![]),
+        "rule business" => rule(AlwaysUse::Business(category.clone(), limit)),
+        "rule personal" => rule(AlwaysUse::Personal(limit)),
+        "rule set aside" => rule(AlwaysUse::SetAside(limit)),
+        "rule transfer" => rule(AlwaysUse::Transfer(vec![elsewhere])),
+        "rule review" => rule(AlwaysUse::Review),
+        "join" => (t != u).then_some(Decision::Join(t, u)),
+        "not joined" => (t != u).then_some(Decision::NotJoined(t, u)),
+        "same money" => Some(Decision::SameMoney(paid?.id.clone(), received?.id.clone())),
+        "not same" => Some(Decision::NotSame(paid?.id.clone(), received?.id.clone())),
+        "no statement" => Some(Decision::NoStatement(NoPaper { account: a, from: day, to: None })),
+        "no statement to a day" => Some(Decision::NoStatement(NoPaper { account: a, from: day, to: Some(date((2025, 12, 31))) })),
+        "certainty" => Some(Decision::Certainty(*r.of(&[90, 95, 99, 100]))),
+        "check" => Some(Decision::Check(t, business, "A. Plumber".into())),
+        "offered usual" => Some(Decision::Offered(t, Filing::Whole(Use::Personal), Offer::Usual)),
+        "offered once" => Some(Decision::Offered(t, Filing::Whole(Use::Personal), Offer::Once)),
+        "moved" => Some(Decision::Moved(t, elsewhere)),
+        "sent back" => Some(Decision::File(t, Filing::Review)),
+        "personal" => Some(Decision::File(t, Filing::Whole(Use::Personal))),
+        "date" => Some(Decision::Date(t, date((2024, 1 + r.below(12) as u8, 1 + r.below(28) as u8)))),
+        "split" => {
+            let cents = row.amount.cents();
+            Some(Decision::SplitTo(t, vec![(Use::Personal, money(cents / 2), None), (Use::Transfer, money(cents - cents / 2), Some(elsewhere))]))
         }
+        _ => panic!("no sort {sort}"),
     }
 }
 
@@ -576,7 +765,7 @@ fn undo_restores_exactly_with_his_answers_in_the_chains() {
         card("2222", Some(JUNE.0), JUNE.1, &[shop(-1_250, (2025, 6, 4), "PAYMENT THANK YOU"), shop(900, (2025, 6, 5), "PRAIRIE GAS")]),
         card("1111", Some(MAY.0), MAY.1, &[shop(1_250, (2025, 5, 2), "RIVER HARDWARE")]),
     ];
-    let (mut done, mut kinds) = (0, std::collections::HashSet::new());
+    let (mut turn, mut refused, mut kinds) = (0, 0, std::collections::BTreeSet::new());
     for seed in 0..12u64 {
         let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let mut w = World::new();
@@ -585,13 +774,17 @@ fn undo_restores_exactly_with_his_answers_in_the_chains() {
         let accounts = [account_of(&w, 1), account_of(&w, 2)];
         w.add_as(3, &papers[2], Account::Existing(accounts[0].clone()), &[]);
         let category = w.category("Supplies", CategoryKind::Expense);
-        // The books are made once, before the chains.
-        let first = w.answer(Decision::Owner(accounts[0].clone(), own(Whose::Own(UsedFor::Both))));
-        w.undo(&first);
+        // The books and another company are made once, before the chains.
+        for whose in [Whose::Own(UsedFor::Both), Whose::Business(UsedFor::Both)] {
+            let first = w.answer(Decision::Owner(accounts[0].clone(), own(whose)));
+            w.undo(&first);
+        }
+        let (company, built) = party_change(&w.model, "Invented Co", &mut Context { now: NOW, mint: &mut w.mint }).expect("named");
+        w.commit(built);
         let mut version = harvest_core::read::VERSION;
         let mut out: Vec<Option<Built0>> = vec![None, None, None];
         let mut clicks: Vec<Built0> = vec![];
-        for _ in 0..20 {
+        for _ in 0..40 {
             match r.below(10) {
                 0 => {
                     let i = r.below(3) as usize;
@@ -613,12 +806,17 @@ fn undo_restores_exactly_with_his_answers_in_the_chains() {
                 2 if !clicks.is_empty() => {
                     let click = clicks.swap_remove(r.below(clicks.len() as u64) as usize);
                     let before = seen(&w);
-                    if let Ok(built) = w.try_undo(Undo::Click(&click.click.clone().expect("a click"))) {
-                        let undo = Built0 { click: built.click().cloned(), answers: built.answers().to_vec() };
-                        w.commit(built);
-                        w.undo(&undo);
-                        assert!(seen(&w) == before, "seed {seed}: an undo undone");
-                        w.undo(&click);
+                    match w.try_undo(Undo::Click(&click.click.clone().expect("a click"))) {
+                        Ok(built) => {
+                            let undo = Built0 { click: built.click().cloned(), answers: built.answers().to_vec() };
+                            w.commit(built);
+                            w.undo(&undo);
+                            assert!(seen(&w) == before, "seed {seed}: an undo undone");
+                            w.undo(&click);
+                        }
+                        // Only these two keep an undo from being done.
+                        Err(BuildError::WouldConflict(_) | BuildError::NothingToUndo) => refused += 1,
+                        Err(e) => panic!("seed {seed}: an undo is refused: {e:?}"),
                     }
                 }
                 _ => {
@@ -626,8 +824,9 @@ fn undo_restores_exactly_with_his_answers_in_the_chains() {
                     if rows.is_empty() {
                         continue;
                     }
-                    let decision = random_decision(&mut r, &rows, &accounts, &category);
-                    let kind = std::mem::discriminant(&decision);
+                    let sort = SORTS[turn % SORTS.len()];
+                    turn += 1;
+                    let Some(decision) = decision(sort, &mut r, &rows, &accounts, &company, &category) else { continue };
                     let before = seen(&w);
                     let Ok(built) = w.try_answers(&[Answer { decision, reason: Some("because".into()) }]) else { continue };
                     let click = Built0 { click: built.click().cloned(), answers: built.answers().to_vec() };
@@ -638,13 +837,11 @@ fn undo_restores_exactly_with_his_answers_in_the_chains() {
                     w.undo(&undo);
                     assert!(seen(&w) == after, "seed {seed}: the answer again");
                     clicks.push(click);
-                    kinds.insert(kind);
-                    done += 1;
+                    kinds.insert(sort);
                 }
             }
         }
         w.settle();
     }
-    assert!(done > 60, "only {done} answers");
-    assert!(kinds.len() >= 13, "only {} sorts of answer", kinds.len());
+    assert_eq!(kinds, SORTS.into_iter().collect(), "{refused} undos refused");
 }

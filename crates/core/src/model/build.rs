@@ -161,6 +161,15 @@ impl fmt::Debug for Filing {
     }
 }
 
+/// Which suggestion he accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// He has filed the shop so before, and never otherwise.
+    Usual,
+    /// Only the last time.
+    Once,
+}
+
 #[derive(Clone)]
 pub enum Decision {
     File(TransactionId, Filing),
@@ -171,19 +180,21 @@ pub enum Decision {
     NotAccount(DocumentId, AccountId),
     Owner(AccountId, super::Owner),
     /// Whether the business has its own tax return.
-    OwnReturn(bool),
+    OwnTaxReturn(bool),
     PaidFrom(super::PaidFrom),
     Always(TransactionId, super::Always),
     Join(TransactionId, TransactionId),
+    /// "Are these the same shop?" answered with no.
+    NotJoined(TransactionId, TransactionId),
     SameMoney(TransactionId, TransactionId),
     NotSame(TransactionId, TransactionId),
     NoStatement(NoPaper),
     /// 90, 95, 99, or 100 for never.
-    Limit(u8),
+    Certainty(u8),
     /// A filing with who the check was written to.
     Check(TransactionId, Filing, String),
-    /// A filing he accepted from the suggested list.
-    Offered(TransactionId, Filing),
+    /// A filing he accepted from a suggestion.
+    Offered(TransactionId, Filing, Offer),
     /// Moved to that account.
     Moved(TransactionId, AccountId),
     /// A split whose moved parts say where they went.
@@ -261,6 +272,16 @@ pub enum BuildError {
     SameAccount,
     #[error("the first day is after the last")]
     DatesReversed,
+    #[error("a rule for this charge from that day is already there")]
+    RuleThere,
+    #[error("a rule from an earlier day stays")]
+    RuleStays,
+    #[error("an upper amount is more than nothing")]
+    NotPositive,
+    #[error("that is not one of the choices")]
+    NotAChoice,
+    #[error("only a whole filing that was suggested can be accepted")]
+    NotOffered,
     #[error("there is nothing to undo")]
     NothingToUndo,
     #[error("the system could not supply random numbers")]

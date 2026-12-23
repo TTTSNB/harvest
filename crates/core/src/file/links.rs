@@ -62,7 +62,9 @@ pub enum Relation {
 pub struct Said {
     pub endings: Vec<(String, AccountId)>,
     pub paid_from: Vec<PaidFrom>,
-    pub routes: HashMap<u32, Vec<AccountId>>,
+    /// For each merchant, what holds from which day: for a charge, the entry with the latest first
+    /// day not after its day. No account: no route from that day.
+    pub routes: HashMap<u32, Vec<(Date, Vec<AccountId>)>>,
     pub same: Vec<[TransactionId; 2]>,
     pub not_same: Vec<[TransactionId; 2]>,
 }
@@ -244,7 +246,7 @@ impl<'a> Table<'a> {
         all.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         let mut accounts: BTreeSet<&AccountId> = all.iter().map(|c| &c.account).collect();
         accounts.extend(said.endings.iter().map(|e| &e.1));
-        accounts.extend(said.routes.values().flatten());
+        accounts.extend(said.routes.values().flatten().flat_map(|r| &r.1));
         for p in &said.paid_from {
             accounts.extend(p.about.as_ref().ok().into_iter().chain(&p.to).chain(&p.not_from));
         }
@@ -389,17 +391,22 @@ impl<'a> Table<'a> {
     /// The accounts each silent charge's route, or an ending in its text, names.
     fn find_names(&mut self) {
         let endings = self.endings();
-        let mut routes: HashMap<u32, usize> = HashMap::new();
-        for (&merchant, to) in &self.said.routes {
-            let to = to.iter().map(|a| number(&self.accounts, a)).collect();
-            routes.insert(merchant, intern(&mut self.sets, to));
+        let mut routes: HashMap<u32, Vec<(i64, usize)>> = HashMap::new();
+        for (&merchant, timeline) in &self.said.routes {
+            for (from, to) in timeline {
+                let to = to.iter().map(|a| number(&self.accounts, a)).collect();
+                let set = intern(&mut self.sets, to);
+                routes.entry(merchant).or_default().push((from.number(), set));
+            }
         }
         for i in 0..self.all.len() {
             let c = self.all[i];
             if c.speaks.is_some() {
                 continue;
             }
-            let mut set = c.merchant.and_then(|m| routes.get(&m)).copied().unwrap_or(0);
+            let day = self.day[i];
+            let holds = c.merchant.and_then(|m| routes.get(&m)).and_then(|t| t.iter().filter(|r| r.0 <= day).max_by_key(|r| r.0));
+            let mut set = holds.map_or(0, |r| r.1);
             for word in &c.digits {
                 let digits = word.trim_start_matches(['X', 'x']);
                 // The ending of one account only.
@@ -746,7 +753,8 @@ impl<'a> Table<'a> {
             Some(Relation::Card) => (c.kind == Kind::Payment).then_some(Link::Alone(Alone::Moved))?,
             None => {
                 let paid = matches!(c.kind, Kind::Paid | Kind::Received | Kind::Purchase | Kind::BalanceTransfer);
-                let route = c.merchant.and_then(|m| self.said.routes.get(&m));
+                let timeline = c.merchant.and_then(|m| self.said.routes.get(&m));
+                let route = timeline.and_then(|t| t.iter().filter(|r| r.0.number() <= day).max_by_key(|r| r.0.number())).map(|r| &r.1);
                 let mut to = route.filter(|to| paid && c.through.is_none() && !to.is_empty())?.clone();
                 to.sort();
                 let of = |a: &AccountId| days[number(&self.accounts, a)];

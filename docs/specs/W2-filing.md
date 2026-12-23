@@ -44,25 +44,27 @@ All additive. If no records exist when Part B merges, the terms join model versi
 
 | Term | Properties | Says |
 |---|---|---|
-| `h:Entity` | `h:label`, `h:role` (`"business"`, `"self"`, `"other"`) | whose books. One `business` and one `self` are made with the first answer; `other` as often as needed |
-| `h:OwnReturn`, answer about the `business` entity | `h:says` (`"yes"`, `"no"`) | the owner's question above |
+| `h:Party`, under `prov:Agent` | `h:label`, `h:role` (`"business"`, `"self"`, `"other"`) | whose books, a person or a company. One `business` and one `self` are made with the first answer; `other` as often as needed |
+| `h:OwnTaxReturn`, answer about the `business` party | `h:says` (`"yes"`, `"no"`) | the owner's question above |
 | `h:Ownership`, answer about an account | `h:entity`; `h:usedFor` (`"business"`, `"personal"`, `"both"`), required unless the role is `"other"`; `h:card` (0 or 1); `h:since` (0 or 1) | whose account this is and what it is used for; with `h:card`, one card on it. Without `h:since` it holds for all days |
-| `h:PaidFrom`, answer about an account or one charge | `h:through` (0 or 1, as printed), `h:to` accounts and `h:notFrom` accounts (0 or more, together at least 1) | the payments that this app lists, with this word for the account that paid, come from these accounts and not from those. About a charge: the same for that payment alone |
+| `h:PaidFrom`, answer about an account or one charge | `h:through` (0 or 1, as printed), `h:paidBy` accounts and `h:notFrom` accounts (0 or more, together at least 1) | the payments that this app lists, with this word for the account that paid, come from these accounts and not from those. About a charge: the same for that payment alone |
 | `h:Always`, answer about a charge | `h:use` (`"business"` with `h:category`; `"personal"`; `"set-aside"`; `"transfer"` with `h:to`, 1 or more accounts; `"review"`), `h:since`, `h:upTo` (money without a sign; not for `"transfer"` and `"review"`) | "always like this" for the merchant of that charge, from that day, up to that amount. `"review"` is "ask me each time" |
-| `h:Join`, answer about a charge | `h:to` a charge | their two merchants are one |
-| `h:SameMoney`, `h:NotSame`, answers about a charge | `h:to` a charge | these two papers show one payment; they do not |
+| `h:Join`, `h:NotJoined`, answers about a charge | `h:with` a charge | their two merchants are one; they are not, and "Same shop?" is not asked again |
+| `h:SameMoney`, `h:NotSame`, answers about a charge | `h:with` a charge | these two papers show one payment; they do not |
 | `h:NoStatement`, answer about an account | `h:from`, `h:to` (0 or 1) | there is nothing more for these days; without an end the account is closed |
-| `h:Learned`, answer about nothing, `h:by "history"` | `h:use` (`"business"`, `"personal"`), `h:since` | HARVEST files this side from history. Written by HARVEST |
-| `h:Limit`, answer about nothing | `h:atLeast` (90, 95, 99, 100) | how sure HARVEST must be before it files from history; 100 is never. None: 90 |
-| on `h:Filing` | `h:payee` (text, 0 or 1), `h:offered` (`"usual"`, 0 or 1) | who a check was written to; he accepted it from the suggested list |
+| `h:FilesFromHistory`, answer about nothing, `h:by "history"` | `h:side` (`"business"`, `"personal"`), `h:since` | HARVEST files this side from history. Written by HARVEST |
+| `h:Certainty`, answer about nothing | `h:atLeast` (90, 95, 99, 100) | how sure HARVEST must be before it files from history; 100 is never. None: 90 |
+| on `h:Filing` | `h:payee` (text, 0 or 1), `h:offered` (`"usual"`, `"once"`, 0 or 1) | who a check was written to; the sort of suggestion he accepted. Only a whole filing can be accepted |
 | on `h:Filing` and `h:Part` with use `"transfer"` | `h:to` an account (0 or 1) | where the money went |
 
 - `h:offered` and not another `h:by`: in `W0-model` any other `h:by` ranks below his older answers, so an accepted suggestion could lose to an earlier "send back".
 - **Graphs.** `SameMoney`, `NotSame` and a `PaidFrom` about a charge sit with that charge, like a `Filing`. The others are in `g/shared`: a rule is not a fact of the one charge it points to. So `place::anchor` gets these classes, `Work::group` leaves out answers that belong in `g/shared`, and `reach` in `answer.rs` accepts an undo of an answer about nothing.
-- **Shapes.** One for each class, in the form of `FilingForm` and `Pairing`: the properties, counts, words and target classes of the table; days as `xsd:date`, `h:from` not after `h:to`; texts not blank; an account not in both `h:to` and `h:notFrom`; two different charges in `SameMoney` and `NotSame`. `h:by` gains `"history"`, only on `Learned` and its undo.
-- **Which answer is in force.** Live ones only. Of several of one class about the same thing (an account and day, an account with a card, an account with a word, a merchant), the highest number wins; of `PaidFrom`, a later one replaces the earlier only for the accounts it names (`h:to` and `h:notFrom`). `SameMoney` and `NotSame` about one pair, in either direction, are one thing.
+- **Shapes.** One for each class, in the form of `FilingForm` and `Pairing`: the properties, counts, words and target classes of the table; days as `xsd:date`, `h:from` not after `h:to`; texts not blank; an account not in both `h:paidBy` and `h:notFrom`; two different charges in `Join`, `NotJoined`, `SameMoney` and `NotSame`; an upper amount above nothing. `h:to` stays for where money went and for a last day. `h:by` gains `"history"`, only on `FilesFromHistory` and its undo.
+- **Which answer is in force.** Live ones only. Of several about the same thing (an account with a card from a day, an account with a word, an account and first day for `NoStatement`, a setting) the highest number wins; of `PaidFrom`, a later one replaces the earlier only for the accounts it names (`h:paidBy` and `h:notFrom`). `Join` and `NotJoined` about one pair, in either direction, are one thing, and so are `SameMoney` and `NotSame`. "Always" is a timeline (section 7).
 
-- **As built (Part B).** A rule and a join are about a merchant: they stay when the paper of their charge is taken out; every other answer about a charge that is gone is none until the paper is back. Only the ledger knows merchants, so of two rules on one charge the later holds, and two rules of two charges of one merchant that differ give no route (section 7); `always_change` takes the old ones back in the click of the new one. `h:Limit` and `h:Learned` are written by `Decision::Limit`, `learned_change` and `learned_stop`.
+- **As built (Part B).** A rule, a `Join` and a `NotJoined` are about merchants: they stay when the paper of their charge is taken out; every other answer about a charge that is gone is none until the paper is back. A second rule for one charge from one day is refused unless the same click takes the first back (`always_change`). `h:Certainty` and `h:FilesFromHistory` are written by `Decision::Certainty`, `history_change` and `history_stop`.
+- **Past workbook rows never enter the records as answers.** The workbook is a stored document, and its rows are read from it.
+- **For Part C.** An answer about a charge whose lines he put on another charge stays about the old one and counts for nothing: list such answers once, or ask again.
 
 **Set-up in one step.** HARVEST lists the accounts it has found. For each he picks one of four; one click stores all, for all days:
 
@@ -113,7 +115,7 @@ Leading `ACH DEBIT`, `ACH CREDIT`, `ACH PAYMENT`, `ACH`, `CHECKCARD`, `DEBIT CAR
 **The source of a `Behind` row** is the account, or accounts, it was paid from. The first that applies:
 1. a live `PaidFrom` about the charge; 2. one about its account with the same `through` (for `pay-list`: without one);
 3. digits at the end of `through` that are the ending of exactly one account, or of a card printed on charges of exactly one account. An ending is 4 to 6 digits, here and in a bank's text; a shorter one that a paper prints names nothing. An app often prints the number of a debit card, which no statement shows; then nothing fits.
-4. Otherwise the source is *not known*: every row with this word is held, and he is asked **once**: "*App* paid with an account ending 5678. Which of yours is it?", with "None of these". That writes all accounts shown into `h:notFrom`; the rows then count, and an item says "an account ending 5678 is not here". The question comes again only when an account that is in neither list has a candidate for one of these rows; every row with the word is then held again for this question.
+4. Otherwise the source is *not known*: every row with this word is held, and he is asked **once**: "*App* paid with an account ending 5678. Which of yours is it?", with "None of these". That is a `PaidFrom` about the account with this word, all accounts shown in `h:notFrom`; the rows then count, and an item says "an account ending 5678 is not here". The question comes again only when an account that is in neither list has a candidate for one of these rows; every row with the word is then held again for this question.
 
 **A route** says which accounts a silent merchant pays: `Always`, `"transfer"`. It exists only by his word.
 
@@ -155,7 +157,7 @@ This replaces the table and points 1 to 4 of `W1-exports` section 7: nothing is 
 |---|---|
 | Speaker of `Load`, or of kind `Payment` | moved, with an item for the other account if section 8 shows no gap |
 | `PaymentOrCredit` | not filed: it may be a refund |
-| Speaker of `Behind`, source known, all its accounts covered | held, also if he has filed it: "The paper of *Checking* does not show this payment." Answers: "It is this row" (equal amounts of any day: `SameMoney`), "Part of it was paid from the app's own balance" (the same, with a smaller row), "It was paid another way" (`PaidFrom` about the charge, `h:notFrom`), "Later" |
+| Speaker of `Behind`, source known, all its accounts covered | held, also if he has filed it: "The paper of *Checking* does not show this payment." Answers: "It is this row" (equal amounts of any day: `SameMoney`), "Part of it was paid from the app's own balance" (the same, with a smaller row), "It was paid another way" (`PaidFrom` about the charge, `h:notFrom`; no other term), "Later" |
 | Speaker of `Behind`, source known, not covered | counts. When the paper comes, it pairs or is held |
 | Silent, with a route, all its accounts covered | held: "This went to *Card 4417* or *Card 8820*, but neither paper shows it" |
 | Silent, with a route to an account without any paper, or on a day of a live `NoStatement` | not filed: "No paper will show this. What was it?" Answers: "It only moved", "Split it", "Later" |
@@ -202,13 +204,15 @@ A silent charge with a route that is held in step 4 leaves that place when he fi
 **Categories** are his own: he adds one while filing (`category_change`). HARVEST ships none. **The door for past workbooks:** `categories_change` takes a list in one click, and `history` takes `Past { year, text, side, category }` rows, for suggestions only. The workbook task makes them and brings no amounts.
 
 ## 7. Rules and suggestions
-**"Always" is his word.** It covers the merchant of the charge it points to, from 1 January of the year he is sorting (`h:since`). Years before that never change; later ones do, and he sees it before he confirms: "This files 14 charges in 2025 (612.40) and 9 in 2026 (233.10), and later ones."
+**"Always" is his word.** It covers the merchant of the charge it points to, from 1 January of the year he is sorting (`h:since`), until a rule of that merchant with a later first day begins: for a charge, the rule holds whose first day is the latest one not after the charge's day. A route, too, is used only from its day. Years before that never change; later ones do, and he sees it before he confirms: "This files 14 charges in 2025 (612.40) and 9 in 2026 (233.10), and later ones."
 - *Up to an amount:* `h:upTo` is twice the largest charge it covers when he confirms. A larger one is asked about, with the rule named.
 - *Direction:* only money going out, or only money coming in, like the charge it was made on. One exception: a rule for a cost also takes a refund, if the merchant has an earlier or same-day charge at least as large.
 - *A second cardholder's card:* only if the rule was made on a charge of that card, or he has filed 3 charges of that card for this merchant himself.
 - *Not offered:* when he has filed this merchant in two ways; for checks; for `Other`. The shop that sells everything falls out here by itself. For another company, "always" is his confirmation of behaviour 2.
-- *A new "always" for the same merchant* undoes the old one in the same click; of use transfer, the new one names the old accounts too. Two that differ can then only meet through a `Join` or an undo; then neither files, and he is asked.
-- *Shown:* "Filed by a rule you made on 3 March: always Supplies." Settings lists each rule with its charges and amounts by year, and how many he filed otherwise. *One charge is wrong:* he files it or sends it back; the rule stays. *Switched off:* undo of the `Always`; what it filed is then not filed.
+- *A new "always" for the same merchant* takes back, in its click, only the old ones with the same or a later first day; earlier ones stay and hold until it begins. Of use transfer, it names their accounts too. Rules differ only when they have the same first day, which can then happen only through a `Join` or an undo: neither counts, and he is asked.
+- *Shown:* "Filed by a rule you made on 3 March: always Supplies." Settings lists each rule with its charges and amounts by year, and how many he filed otherwise. *One charge is wrong:* he files it or sends it back; the rule stays. *Switched off:* undo of the `Always`; an older rule of the merchant then holds again for those days, and `preview` shows what that changes; without one, what it filed is not filed.
+
+**Order (D23).** The percentage of `W2-suggest` and its reason come first; what follows here is the fallback where that gives none. His own answer and his "always" stay above both.
 
 **A suggestion** is worked out from his own filings and past workbook rows, all years. Rule filings, moved money and checks do not count. Accepting the ticked list is one click and one undo, and stores his filings, marked `h:offered`.
 
@@ -238,10 +242,10 @@ A rule that is right 94 times in 100 passes more often than not from 200 rows, a
 **Until then only "always" and "only personal" file by themselves.** One tick for each regular shop does more than any learned rule. Part C builds `fits` and `Record` as a report; nothing is filed by it.
 
 **Part E switches it on.** The build setting `LEARNED_MAY_START` is false until P3 is signed.
-- *His setting (D22),* in Settings under "Filing by itself": "How sure must HARVEST be before it files a charge from history?" with "90% (as set up)", "95%", "99%", and "Never: only suggest". Below it stands what was measured: "Personal: right in 236 of 250 past cases, sure to be above 90%. Business: too few cases yet." The 150 rows and 40 merchants stay whatever he picks. The choice is an answer, `h:Limit`, about nothing, with `h:atLeast` (90, 95, 99, or 100 for never); the last one counts and can be undone. It is read by the function that decides *passes*, so a side that no longer passes stops at once and its filings fall back to not filed. Before he saves he sees what changes, for each year (`preview`): "This takes back 212 filings in 2026." A lower limit starts nothing by itself: a side that stopped starts again only when he switches it on. "Always" is his own word and is not touched by this setting.
-- *Start:* when a side passes for the first time, HARVEST writes a `Learned`, from 1 January of the year he is sorting, with a click of its own. He reads: "HARVEST now files personal charges of shops it knows. It was right in 236 of 250 past cases. See them. Switch off."
+- *His setting (D22),* in Settings under "Filing by itself": "How sure must HARVEST be before it files a charge from history?" with "90% (as set up)", "95%", "99%", and "Never: only suggest". Below it stands what was measured: "Personal: right in 236 of 250 past cases, sure to be above 90%. Business: too few cases yet." The 150 rows and 40 merchants stay whatever he picks. The choice is an answer, `h:Certainty`, about nothing, with `h:atLeast` (90, 95, 99, or 100 for never); the last one counts and can be undone. It is read by the function that decides *passes*, so a side that no longer passes stops at once and its filings fall back to not filed. Before he saves he sees what changes, for each year (`preview`): "This takes back 212 filings in 2026." A lower limit starts nothing by itself: a side that stopped starts again only when he switches it on. "Always" is his own word and is not touched by this setting.
+- *Start:* when a side passes for the first time, HARVEST writes a `FilesFromHistory`, from 1 January of the year he is sorting, with a click of its own. He reads: "HARVEST now files personal charges of shops it knows. It was right in 236 of 250 past cases. See them. Switch off."
 - *Marked:* "Filed by HARVEST from your history: 7 times Personal, never otherwise." *One list* shows all of them for a year. "Not right" sends one back, and its merchant files nothing more from history.
-- *Off:* he undoes the `Learned`, or, when a side falls below the limit, HARVEST writes that undo and tells him. All of it is then not filed, but suggested. **Once off, it stays off until he switches it on himself**, which is possible only while the side passes. A charge he corrects counts as checked and wrong, one he leaves alone as nothing.
+- *Off:* he undoes the `FilesFromHistory`, or, when a side falls below the limit, HARVEST writes that undo and tells him. All of it is then not filed, but suggested. **Once off, it stays off until he switches it on himself**, which is possible only while the side passes. A charge he corrects counts as checked and wrong, one he leaves alone as nothing.
 
 ## 8. What is missing
 `days::cover` gives each account its covered days, from papers in force.
@@ -306,7 +310,7 @@ pub struct Charge { pub id: TransactionId, pub account: AccountId, pub day: Opti
     pub speaks: Option<Relation>, pub through: Option<String>, pub merchant: Option<u32>, pub digits: Vec<String>, pub filed: Option<Filing>,
     pub held: bool, pub reference: Option<String> }   // held: by the model; reference: joins a payment and its fee row; digits: words of its texts that may be an ending
 pub enum Relation { Load, Card, Behind }
-pub struct Said { pub endings: Vec<(String, AccountId)>, pub paid_from: Vec<PaidFrom>, pub routes: HashMap<u32, Vec<AccountId>>, pub same: Vec<[TransactionId; 2]>, pub not_same: Vec<[TransactionId; 2]> }  // live only; endings: of accounts and of cards on charges
+pub struct Said { pub endings: Vec<(String, AccountId)>, pub paid_from: Vec<PaidFrom>, pub routes: HashMap<u32, Vec<(Date, Vec<AccountId>)>>, pub same: Vec<[TransactionId; 2]>, pub not_same: Vec<[TransactionId; 2]> }  // live only; endings: of accounts and of cards on charges (`Model::endings`, kept by the caller); routes: by first day, an entry without accounts ends the one before
 pub struct PaidFrom { pub number: u32, pub about: Result<AccountId, TransactionId>, pub through: Option<String>, pub to: Vec<AccountId>, pub not_from: Vec<AccountId> }
 pub enum Link { Pair { with: TransactionId, relation: Relation, speaker: bool }, Open(Arc<[TransactionId]>), NoSource, Alone(Alone) }   // Open: the other side of the cluster, one list shared
 pub enum Alone { Moved, NotShown(Vec<AccountId>), Waiting(Vec<AccountId>), NoPaper(Vec<AccountId>) }
@@ -346,13 +350,13 @@ impl Ledger {
     pub fn complete(&self, y: i32) -> Complete;                              pub fn todo(&self, y: i32) -> Todo;   // in the order of section 10
 }
 
-// model/said.rs; ids.rs gains EntityId, `id:e/`. Owner, Always, PaidFrom carry the properties of section 3
-pub enum Decision { /* as before */ Owner(AccountId, Owner), OwnReturn(bool), PaidFrom(PaidFrom), Always(TransactionId, Always), Join(TransactionId, TransactionId), SameMoney(TransactionId, TransactionId),
-    NotSame(TransactionId, TransactionId), NoStatement(NoPaper), Check(TransactionId, Filing, String), Offered(TransactionId, Filing), Moved(TransactionId, AccountId), SplitTo(TransactionId, Vec<(Use, Money, Option<AccountId>)>) }
-pub fn entity_change(..) -> Result<(EntityId, Built), BuildError>;   pub fn account_change(..) -> Result<(AccountId, Built), BuildError>;   // a name; an account without papers
+// model/said.rs; ids.rs gains PartyId, `id:e/`. Owner, Always, PaidFrom carry the properties of section 3
+pub enum Decision { /* as before */ Owner(AccountId, Owner), OwnTaxReturn(bool), PaidFrom(PaidFrom), Always(TransactionId, Always), Join(TransactionId, TransactionId), NotJoined(TransactionId, TransactionId), SameMoney(TransactionId, TransactionId),
+    NotSame(TransactionId, TransactionId), NoStatement(NoPaper), Certainty(u8), Check(TransactionId, Filing, String), Offered(TransactionId, Filing, Offer), Moved(TransactionId, AccountId), SplitTo(TransactionId, Vec<(Use, Money, Option<AccountId>)>) }
+pub fn party_change(..) -> Result<(PartyId, Built), BuildError>;   pub fn account_change(..) -> Result<(AccountId, Built), BuildError>;   // a name; an account without papers
 pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Context) -> Result<Built, BuildError>;
-// BuildError gains PayeeNeeded, NotEqual (SameMoney with other amounts), SameAccount, DatesReversed
-// Row gains texts (of all lines), card, through, fee, reference, layout, printed amount, printed days, and sent_back: today a "review" leaves `filing` empty, like no answer
+// BuildError gains PayeeNeeded, NotEqual (SameMoney with other amounts), SameAccount, DatesReversed, RuleThere, RuleStays, NotPositive, NotAChoice, NotOffered
+// Row gains texts (of all lines), card, through, fee, reference, layout, printed amount, printed days, offered: Option<Offer>, and sent_back: today a "review" leaves `filing` empty, like no answer
 ```
 **How the ledger keeps up.** `Books` holds one plain row for each charge. After a commit it reads again only the charges whose group was touched (`place::anchor` of each changed subject), then works out everything else *in full*, so nothing can be stale. `Record` is kept as sums for each merchant and year, not tried charge against charge. When the date changes, the last step runs again. At start the rows are read by one pass over each predicate. `Model::year_totals` stays for the tests of `W0-model`; no screen and no export uses it.
 

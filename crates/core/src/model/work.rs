@@ -257,7 +257,7 @@ impl<'a> Work<'a> {
         for node in &group {
             for answer in v.pointing(vocab::ABOUT, node)? {
                 // A rule or a join is about the merchant and stays in the shared graph.
-                if !v.is_a(&answer, class::ALWAYS)? && !v.is_a(&answer, class::JOIN)? {
+                if !v.is_a(&answer, class::ALWAYS)? && !v.is_a(&answer, class::JOIN)? && !v.is_a(&answer, class::NOT_JOINED)? {
                     answers.push(answer);
                 }
             }
