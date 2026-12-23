@@ -4,3 +4,5 @@ crates/core/src/bip39-english.txt -text
 app/src/contract/*.json -text
 # Written by an earlier build; a test reads it byte for byte.
 crates/core/tests/data/*.harvest -text
+# Run by bash on Windows too.
+*.sh text eol=lf

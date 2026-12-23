@@ -361,8 +361,7 @@ npm --prefix app run build
 npm --prefix app run test
 cargo clippy --locked -p harvest-app --all-targets -- -D warnings      # after the front end is built
 cargo test --locked -p harvest-app -- --include-ignored
-cargo tree --locked -p harvest-app -e normal --prefix none --target x86_64-pc-windows-msvc > target/tree.txt
-! grep -E '^(reqwest|hyper|ureq|rustls|native-tls|openssl-sys|schannel|curl|curl-sys|oxhttp|tauri-plugin-updater) ' target/tree.txt
+tools/network_crates.sh                                              # which network crates are allowed (W1-updater section 4)
 npm --prefix app run tauri -- build --bundles app
 python3 tools/privacy_guard.py --all --require-denylist
 ```
@@ -421,11 +420,5 @@ cd <empty folder> && shasum -a 256 -c SHA256SUMS.txt
 
 # Later task
 
-## 24. Updater design (not built here)
-No updater crate, key, address or setting is added by these parts. The later task adds `tauri-plugin-updater` 2.14.1 with `requireSignedVersion: true`, `installMode: "passive"`, the endpoint `https://github.com/TTTSNB/harvest/releases/latest/download/latest.json`, a check at start and once a day, and an install only when the user agrees and after a backup. `createUpdaterArtifacts` stays off, so the build server never needs the private key. The updater key is not Windows code signing: the installer is unsigned, so a downloaded copy is likely to show a SmartScreen warning, and Smart App Control may block it (PLAN section 10).
-
-**The maintainer must:**
-1. On their own computer, from `app/`, run `npm run tauri signer generate -- -w <private folder>/harvest-updater.key`, with the folder outside the repository, and set a strong password.
-2. Keep the private key in two separate places, with the password stored apart from both. If the key is lost, installed copies can never update again and must be reinstalled by hand. If it leaks, someone else can sign an update. Never put the key or password in the repository, a GitHub secret, a message or a build log.
-3. Hand over only the contents of `harvest-updater.key.pub`. That unlocks the updater task.
-4. For each release, later: download the workflow's installer, compare its SHA-256 with the workflow's, run the privacy scan, then sign locally with `npm run tauri signer sign -- -f <key file> --app-version <version> <installer>`. Without the version option, `requireSignedVersion` rejects the update.
+## 24. Updater design
+Replaced by `docs/specs/W1-updater.md`.
