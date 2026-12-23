@@ -112,6 +112,31 @@ describe('a click that is done in part', () => {
   });
 });
 
+describe('payments that only one of two joined lists shows', () => {
+  const only = [{ date: '2025-03-04', amount: '13.00', text: 'INVENTED SHOP', file: 'invented.csv' }, { date: '2025-03-04', amount: '12.50', file: 'invented.pdf' }];
+
+  it('are named with the answer, up to five of them, with Undo', async () => {
+    await ask(SAME, { click: 'urn:harvest:click/1', count: 7, only });
+    await click(radios(ONE_ACCOUNT)[0]);
+    await click(button('Save answer'));
+    const said = await screen.findByText(/^Joined\. 7 payments are only on one of the two lists\./);
+    expect(said).toHaveTextContent('it is counted twice for now. You will find it again in the details of the file.');
+    const toast = said.closest('[role="status"]')!;
+    expect(toast).toHaveTextContent('Mar 4, 2025, INVENTED SHOP, $13.00, in invented.csv');
+    expect(toast).toHaveTextContent('Mar 4, 2025, $12.50, in invented.pdf');
+    expect(toast).toHaveTextContent('And 5 more.');
+    expect(button('Undo')).toBeInTheDocument();
+  });
+
+  it('are not spoken of when there are none', async () => {
+    await ask(SAME);
+    await click(radios(ONE_ACCOUNT)[0]);
+    await click(button('Save answer'));
+    await screen.findByRole('button', { name: 'Undo' });
+    expect(document.body).not.toHaveTextContent('only on one of the two lists');
+  });
+});
+
 describe('a charge with nothing to compare', () => {
   it('does not sound like a loss', async () => {
     await ask({ ...REPEAT, id: 'urn:harvest:txn/2', lines: [REPEAT.lines![1]] });

@@ -1,6 +1,7 @@
 //! Two accounts that look like one: the owner's safety net against counting everything twice.
 use super::{
-    facts,
+    build::Lone,
+    check, facts,
     ids::*,
     intake::{alike, matches, Compared},
     lit,
@@ -76,10 +77,15 @@ impl Sheet {
     }
 }
 
+/// The first and last day of a paper, and its lines.
+type Covering<'a> = (Date, Date, &'a [Item]);
+/// The lines of the file compared, those of the account, and which of the one is which.
+type Matched<'a> = (Vec<&'a Item>, Vec<&'a Item>, Vec<Option<usize>>);
+
 /// The one matcher of two sides, for the question and for "Yes": the lines of a file and of the
 /// papers of an account on the days both cover, and which of the one is which of the other.
 /// `others` are the papers of the account that share days with the file.
-fn matched<'a>(from: Date, to: Date, mine: &'a [Item], others: &[(Date, Date, &'a [Item])]) -> (Vec<&'a Item>, Vec<&'a Item>, Vec<Option<usize>>) {
+fn matched<'a>(from: Date, to: Date, mine: &'a [Item], others: &[Covering<'a>]) -> Matched<'a> {
     let day = |c: &Compared| c.0.or(c.1);
     let covered = |i: &&Item| {
         let both = |d: Date| (from..=to).contains(&d) && others.iter().any(|s| (s.0..=s.1).contains(&d));
@@ -143,7 +149,7 @@ pub(super) fn joins(
         order(&mut items);
         theirs.push((paper.from, paper.to, items));
     }
-    let others: Vec<(Date, Date, &[Item])> = theirs.iter().map(|t| (t.0, t.1, t.2.as_slice())).collect();
+    let others: Vec<Covering> = theirs.iter().map(|t| (t.0, t.1, t.2.as_slice())).collect();
     let (mine, theirs, pairs) = matched(from, till, &mine, &others);
     let mut out = vec![None; reading.lines().len()];
     for (line, pair) in mine.iter().zip(pairs) {
@@ -195,7 +201,7 @@ impl Scan {
             return None;
         }
         let day = |c: &Compared| c.0.or(c.1);
-        let sides: Vec<(Date, Date, &[Item])> = others.iter().map(|s| (s.from, s.to, s.lines.as_slice())).collect();
+        let sides: Vec<Covering> = others.iter().map(|s| (s.from, s.to, s.lines.as_slice())).collect();
         let (mine, theirs, pairs) = matched(file.from, file.to, &file.lines, &sides);
         if mine.is_empty() || theirs.is_empty() {
             return None;
@@ -393,6 +399,18 @@ impl Model {
             Next::Done => {}
         }
         Ok(())
+    }
+
+    /// The payments of a counted file that another file of its account does not show, though it
+    /// covers those days, and that he has said nothing of. Worked out from the records.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn only_here(&self, d: &DocumentId) -> Result<Vec<Lone>, QueryError> {
+        let papers = Papers::default();
+        let v = View(self.records().store(), Some(&papers));
+        let all = facts::papers(v)?;
+        Ok(check::lone_rows(v, &all, &[d.node()], false)?)
     }
 
     /// The files that look like another account, of the pairs with an account of `touched`.

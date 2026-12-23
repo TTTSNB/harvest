@@ -131,7 +131,12 @@ export type Reply =
 /** With `question`: nothing was written, and this is what is asked now. */
 export type Done = { click: string | null } | { code: Code; question?: Question }
   /** Some of it was done, as one click, and then `code` stood in the way. */
-  | { click: string; code: Code };
+  | { click: string; code: Code }
+  /** "Yes" was carried out, and these payments stand on one of the two lists only. */
+  | { click: string; count: number; only: OnlyOne[] };
+export type OnlyOne = { date: string; amount: string; text?: string; file: string };
+/** Payments that only this file shows, and the files that cover the same days without them. */
+export type OnlyHere = { count: number; others: string[] };
 export type Settings = {
   inbox: string;
   watched: string | null;
@@ -164,6 +169,7 @@ export const questions = () => invoke<Question[]>('questions');
 export const answer = (id: string, ask: string, reply: Reply) => invoke<Done>('answer', { id, ask, answer: reply });
 /** `ask`: of the question he was shown, when counting it takes another file out. */
 export const countAgain = (id: string, ask?: string) => invoke<Done>('count_again', { id, ask });
+export const onlyHere = (id: string) => invoke<OnlyHere | null>('only_here', { id });
 export const removeDocument = (id: string) => invoke<Done>('remove_document', { id });
 export const undo = (click: string) => invoke<Done>('undo', { click });
 export const backupNow = () => invoke<Status>('backup_now');

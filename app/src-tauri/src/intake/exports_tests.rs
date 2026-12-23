@@ -458,3 +458,30 @@ fn a_known_heading_with_foreign_rows_is_refused_with_the_row() {
     let foreign = "06/09/2025,06/09/2025,INVENTED PAYEE,Shopping,Sale,- $1.00,\n";
     nothing_of(format!("{CARD_HEADING}{foreign}{foreign}").as_bytes(), Code::BadRow, Some(2));
 }
+
+#[test]
+fn a_yes_names_the_payments_that_only_one_list_shows() {
+    let home = Home::new();
+    let intake = open(&home);
+    let card = card_list(&[(6, 2, 1_200, "RIVER HARDWARE"), (6, 9, 700, "COPPER MARKET"), (6, 12, 3_015, "PRAIRIE GAS"), (6, 20, 4_050, "PRAIRIE GAS")]);
+    // The same account downloaded another way, one payment with its later amount.
+    let bank = "Transaction Date,Transaction Description,Amount\n2025-06-02,RIVER HARDWARE,- $13.00\n2025-06-09,COPPER MARKET,- $7.00\n2025-06-12,PRAIRIE GAS,- $30.15\n2025-06-20,PRAIRIE GAS,- $40.50\n";
+    for (name, bytes) in [("june.csv", card.as_slice()), ("june again.csv", bank.as_bytes())] {
+        drop_in(&home, &intake, &[(name, bytes)]);
+        let q = one_question(&intake, Code::NotProven);
+        click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    }
+    work(&home, &intake);
+    let q = one_question(&intake, Code::SameAccount);
+    let done = intake.answer(&q.id, &q.ask, Reply::Same(true));
+    let Done::Joined { click: yes, count, only } = done else { panic!("{done:?}") };
+    let mut named: Vec<(&str, &str, &str)> = only.iter().map(|o| (o.date.as_str(), o.amount.as_str(), o.file.as_str())).collect();
+    named.sort_unstable();
+    assert_eq!((count, named), (2, vec![("2025-06-02", "12.00", "june.csv"), ("2025-06-02", "13.00", "june again.csv")]));
+    assert_eq!(total(&home), 1_200 + 1_300 + 700 + 3_015 + 4_050, "all others once");
+    let id = |name: &str| intake.documents().into_iter().find(|r| r.name == name).expect("listed").id;
+    let here = intake.only_here(&id("june.csv")).expect("kept in the records");
+    assert_eq!((here.count, here.others), (1, vec!["june again.csv".to_owned()]));
+    click(intake.undo(&yes));
+    assert_eq!(intake.only_here(&id("june.csv")), None);
+}

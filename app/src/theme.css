@@ -245,6 +245,7 @@ progress { display: block; width: 100%; height: 6px; margin: 2px 0 4px; accent-c
 .details dd { margin: 0; font-weight: 600; text-align: right; }
 .toast { position: sticky; bottom: 12px; z-index: 2; align-self: flex-start; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 4px; background: var(--ink); color: var(--paper); }
 .toast .button { color: var(--ink); }
+.toast ul { flex-basis: 100%; margin: 0; padding-left: 18px; }
 
 /* Beside the panel, which says both, the list leaves out when a file came and how many lines it has. */
 .picked .files th:nth-child(4), .picked .files td:nth-child(4), .picked .files th:nth-child(5), .picked .files td:nth-child(5) { display: none; }

@@ -1,7 +1,7 @@
 //! Builders: one statement, one answer or one undo becomes one change set. A builder reads the model
 //! and writes nothing: it works inside a store transaction that is always rolled back.
 use super::{
-    answer, facts,
+    answer, check, facts,
     ids::*,
     intake,
     lit::{self, Time},
@@ -47,8 +47,32 @@ pub struct Built {
     pub(super) built_on: i64,
     pub(super) click: Option<ClickId>,
     pub(super) answers: Vec<AnswerId>,
+    pub(super) lone: Vec<Lone>,
 }
+
+/// A payment that one of two files of an account shows and the other does not, on days both cover.
+/// Both count; if it is one payment at two amounts, it counts twice until he says so.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Lone {
+    pub date: Date,
+    pub amount: Money,
+    /// The words its file prints for it.
+    pub text: Option<String>,
+    /// The file that shows it, and the one that does not.
+    pub file: DocumentId,
+    pub other: DocumentId,
+}
+impl fmt::Debug for Lone {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Lone")
+    }
+}
+
 impl Built {
+    /// After a move: what `report-disagrees` would have asked about. Nothing is refused for it.
+    pub fn lone(&self) -> &[Lone] {
+        &self.lone
+    }
     pub fn click(&self) -> Option<&ClickId> {
         self.click.as_ref()
     }
@@ -312,7 +336,11 @@ pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context
     for (n, document, _) in &moved {
         intake::contradiction(work.view(), &papers, document).map_err(|e| (*n, e))?;
     }
-    Ok(work.finish())
+    let documents: Vec<NamedNode> = moved.iter().map(|m| m.1.clone()).collect();
+    let lone = check::lone_rows(work.view(), &papers, &documents, true).map_err(|e| (0, e.into()))?;
+    let mut built = work.finish();
+    built.lone = lone;
+    Ok(built)
 }
 
 /// How he has filed a charge, "review" included.

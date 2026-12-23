@@ -20,6 +20,18 @@
       "code": "disk_full"
     },
     {
+      "click": "urn:harvest:click/3",
+      "count": 6,
+      "only": [
+        {
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "file": "invented.csv",
+          "text": "INVENTED SHOP"
+        }
+      ]
+    },
+    {
       "code": "question_changed",
       "question": {
         "accounts": null,
@@ -34,6 +46,12 @@
       }
     }
   ],
+  "only": {
+    "count": 2,
+    "others": [
+      "invented statement.pdf"
+    ]
+  },
   "questions": [
     {
       "accounts": [
@@ -276,6 +294,10 @@
           "kind": "card-list",
           "to": "2025-12-20"
         },
+        "moved": 2,
+        "others": [
+          "invented statement.pdf"
+        ],
         "rows": 19,
         "same": 18,
         "to": {
@@ -284,11 +306,7 @@
           "id": "urn:harvest:account/2",
           "kind": "two-date-card",
           "to": "2025-12-20"
-        },
-        "others": [
-          "invented statement.pdf"
-        ],
-        "moved": 2
+        }
       }
     }
   ]

@@ -131,7 +131,7 @@ export const longDate = (d: Day) => `${MONTHS[d.month - 1]} ${d.day}, ${d.year}`
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 const SEASON_NAMES: Record<Season, string> = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
 
-const listed = (names: string[]) => (names.length <= 2 ? names.join(' and ') : `${names[0]} and ${names.length - 1} more files`);
+export const listed = (names: string[]) => (names.length <= 2 ? names.join(' and ') : `${names[0]} and ${names.length - 1} more files`);
 
 export const TEXT = {
   product: 'HARVEST',
@@ -235,6 +235,8 @@ export const TEXT = {
       return `${all === 1 ? '1 row' : `${all} rows`}: ${were(known)} already here, ${counted - known} ${counted - known === 1 ? 'is' : 'are'} new.${skipped}`;
     },
     notFinal: (n: number) => `Not final yet: ${n}. Download a newer file to count ${n === 1 ? 'it' : 'them'}.`,
+    onlyHere: (n: number, others: string, several: boolean) =>
+      `${n === 1 ? '1 payment is' : `${n} payments are`} only on this list, although ${others} ${several ? 'cover' : 'covers'} the same days.`,
     checkedTitle: 'What was checked',
     checked: {
       balanced: () => 'The amounts add up to the balance this file prints.',
@@ -308,6 +310,12 @@ export const TEXT = {
       const last = files.length === 1 ? `Is this file from ${to}?` : 'Are these the same account?';
       return `${found}, which ${is} on your account ${from}, are also on ${to}, with the same day and amount. ${last}${all}`;
     },
+    joined: (n: number) =>
+      n === 1
+        ? 'Joined. 1 payment is only on one of the two lists. If it is the same payment as another, with another amount, it is counted twice for now. You will find it again in the details of the file.'
+        : `Joined. ${n} payments are only on one of the two lists. If one of them is the same payment with another amount, it is counted twice for now. You will find it again in the details of the file.`,
+    onlyOne: (day: string, what: string, file: string) => `${day}, ${what}, in ${file}`,
+    andMore: (n: number) => `And ${n} more. Each file's details under Documents say how many.`,
     twinSides: (from: string, to: string, files: string[], others: string[]) =>
       from === to ? [`In ${listed(files)}`, `In ${listed(others)}`] : [`On ${from}`, `On ${to}`],
     twinYes: 'Yes, it is one account. I downloaded it two ways.',

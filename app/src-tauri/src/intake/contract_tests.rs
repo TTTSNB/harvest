@@ -3,7 +3,7 @@
 use super::{
     engine::{label, BackupState, NotTaken, Place, SettingsView, Status},
     listing::DocumentRow,
-    questions::{AccountChoice, Alike, Asked, Charge, Complete, Done, End, FileReply, ListFile, Question, Reply, LineReply},
+    questions::{AccountChoice, Alike, Asked, Charge, Complete, Done, End, FileReply, ListFile, Question, Reply, LineReply, OnlyHere, OnlyOne},
     Code,
 };
 use serde::Serialize;
@@ -148,9 +148,14 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         Done::Refused { code: Code::ReaderStuck },
         Done::Refused { code: Code::StillReading },
         Done::Partly { click: "urn:harvest:click/2".to_owned(), code: Code::DiskFull },
+        Done::Joined {
+            click: "urn:harvest:click/3".to_owned(), count: 6,
+            only: vec![OnlyOne { date: "2025-03-04".to_owned(), amount: "12.50".to_owned(), text: printed(), file: "invented.csv".to_owned() }],
+        },
         Done::Changed { code: Code::QuestionChanged, question: Box::new(question(Code::Replaces, Some("earlier.pdf"))) },
     ];
-    contract("questions.json", serde_json::json!({ "questions": questions, "done": done }));
+    let only = OnlyHere { count: 2, others: vec!["invented statement.pdf".to_owned()] };
+    contract("questions.json", serde_json::json!({ "questions": questions, "done": done, "only": only }));
 
     // What the page sends.
     assert_eq!(serde_json::from_str::<Code>(r#""google_link""#).expect("reads"), Code::GoogleLink);

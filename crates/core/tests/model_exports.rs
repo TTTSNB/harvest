@@ -755,8 +755,8 @@ fn check_a_year_list() {
         if done { break; }
     }
     let read = start.elapsed();
-    let twins = scan.twins();
-    println!("look-alikes: read {read:?}, longest part {longest:?}, all {:?}, {} found", start.elapsed(), twins.len());
+    let as_read = scan.twins();
+    println!("look-alikes: read {read:?}, longest part {longest:?}, all {:?}, {} found", start.elapsed(), as_read.len());
 
     let list = year_rows(2025, 0..700, 0);
     let file = File { sha256: [255; 32], name: "year", bytes: 1, media_type: "text/csv", pages: None };
@@ -1384,7 +1384,13 @@ fn a_list_on_the_wrong_one_of_two_cards_moves_alone() {
     filed(&mut w, 1, &right);
     try_file(&mut w, 2, &wrong, Account::New, false, &[]).expect("files");
     let other = accounts(&w, 2);
-    try_file(&mut w, 3, &list, Account::Existing(other.clone()), true, &[]).expect("files");
+    // On the wrong card the list disagrees with its statement; he calls each row its own.
+    let asked = match try_file(&mut w, 3, &list, Account::Existing(other.clone()), true, &[]) {
+        Err(BuildError::ReportDisagrees(asked)) => asked,
+        done => panic!("{done:?}"),
+    };
+    let own: Vec<(Which, Pair)> = asked.into_iter().map(|a| (a.0, Pair::Own)).collect();
+    assert!(try_file(&mut w, 3, &list, Account::Existing(other.clone()), true, &own).expect("files"));
     let found = twins(&w);
     assert_eq!(found.len(), 1);
     assert_eq!((found[0].from.clone(), found[0].to.clone(), found[0].moves.clone()), (other.clone(), accounts(&w, 1), vec![doc(3)]));
@@ -1393,6 +1399,50 @@ fn a_list_on_the_wrong_one_of_two_cards_moves_alone() {
     assert_eq!(charges(&w).len(), 5);
     assert!(w.model.not_answered().is_empty() && alikes(&w).is_empty());
     w.settle();
+}
+
+// ---- what only one of two joined papers shows ----
+
+/// The statement and the list of one card, the list with `first` on 3 June where the statement
+/// has 12.50; "Yes" carried out. Returns what the move found, and its click.
+fn joined_with(w: &mut World, first: i64) -> (Vec<Lone>, ClickId) {
+    let statement = june(&[on(1_250, (2025, 6, 3)), on(700, (2025, 6, 9)), on(3_015, (2025, 6, 12)), on(400, (2025, 6, 14))]);
+    let list = card_list(&[((6, 3), first), ((6, 9), 700), ((6, 12), 3_015), ((6, 14), 400)]);
+    filed(w, 1, &statement);
+    apart(w, 2, &list);
+    let twin = twins(w).pop().expect("asked");
+    let files = [Intake { file: file(2, "file-2"), reading: &list, account: Account::ByRule, pairs: &[], accepted: None, click: None }];
+    let built = move_change(&w.model, &files, &twin.to, &mut Context { now: NOW, mint: &mut w.mint }).expect("moves");
+    let (lone, click) = (built.lone().to_vec(), built.click().cloned().expect("a click"));
+    w.commit(built);
+    (lone, click)
+}
+
+fn only_here(w: &World, n: u8) -> Vec<(i64, DocumentId)> {
+    w.model.only_here(&doc(n)).expect("reads").into_iter().map(|l| (l.amount.cents(), l.other)).collect()
+}
+
+#[test]
+fn a_payment_at_another_amount_is_named_on_both_sides_and_undo_takes_that_away() {
+    let mut w = World::new();
+    let (lone, click) = joined_with(&mut w, 1_300);
+    // The others count once.
+    assert_eq!(charges(&w).len(), 5);
+    let named: Vec<_> = lone.iter().map(|l| (l.date, l.amount.cents(), l.file.clone(), l.other.clone())).collect();
+    let third = date((2025, 6, 3));
+    assert_eq!(named, [(third, 1_250, doc(1), doc(2)), (third, 1_300, doc(2), doc(1))]);
+    assert_eq!((only_here(&w, 1), only_here(&w, 2)), (vec![(1_250, doc(2))], vec![(1_300, doc(1))]));
+    w.settle();
+    take_back(&mut w, &click);
+    assert_eq!((only_here(&w, 1), only_here(&w, 2)), (vec![], vec![]));
+}
+
+#[test]
+fn nothing_is_named_when_no_payment_differs() {
+    let mut w = World::new();
+    let (lone, _) = joined_with(&mut w, 1_250);
+    assert!(lone.is_empty(), "{lone:?}");
+    assert_eq!((only_here(&w, 1), only_here(&w, 2)), (vec![], vec![]));
 }
 
 // ---- a scan is made of small units ----

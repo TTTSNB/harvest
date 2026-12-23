@@ -1,7 +1,7 @@
 // U1: the Documents screen, driven by the contract files the real types wrote.
 import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import documents from './contract/documents.json';
 import type { DocumentRow } from './ipc';
 import { CODES, codeText } from './messages';
@@ -77,6 +77,26 @@ describe('the table', () => {
     expect(panel()).toHaveTextContent('Every row continues the balance. HARVEST cannot tell whether rows are missing before Feb 21, 2025 or after Mar 20, 2025.');
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 1.pdf' }));
     expect(panel()).not.toHaveTextContent('What was checked');
+  });
+
+  it('says which payments only this file shows, until an undo takes the line away', async () => {
+    let found: object | null = { count: 2, others: ['invented statement.pdf'] };
+    await show({
+      // New objects at each call, as from the program.
+      documents: () => ROWS.map((r) => ({ ...r })),
+      only_here: () => found,
+      remove_document: () => ({ click: 'urn:harvest:click/7' }),
+      undo: () => {
+        found = null;
+        return { click: 'urn:harvest:click/8' };
+      },
+    });
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    const line = '2 payments are only on this list, although invented statement.pdf covers the same days.';
+    expect(await within(panel()).findByText(line)).toBeInTheDocument();
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await vi.waitFor(() => expect(screen.queryByText(line)).not.toBeInTheDocument());
   });
 
   it('removes a file that is in force, and Undo brings it back', async () => {

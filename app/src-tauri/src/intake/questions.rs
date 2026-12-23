@@ -10,7 +10,7 @@ use harvest_core::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{atomic::{AtomicBool, Ordering}, Arc, Condvar, Mutex, PoisonError},
     time::{Duration, Instant},
@@ -93,6 +93,22 @@ pub struct Alike {
     /// How many files "yes" files again.
     pub moved: u32,
 }
+/// A payment one list shows and the other does not.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OnlyOne {
+    pub date: String,
+    pub amount: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub file: String,
+}
+/// What the document's panel says of payments that only this file shows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OnlyHere {
+    pub count: u32,
+    /// The files that cover the same days without them.
+    pub others: Vec<String>,
+}
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ListFile {
     pub id: String,
@@ -162,6 +178,8 @@ pub enum Done {
     Click { click: Option<String> },
     /// Some of it was done, as one click, and then this stood in the way.
     Partly { click: String, code: Code },
+    /// "Yes" was carried out, and these payments stand on one of the two lists only.
+    Joined { click: String, count: u32, only: Vec<OnlyOne> },
     /// The question is no longer the one he answered; nothing was written.
     Changed { code: Code, question: Box<Question> },
     Refused { code: Code },
@@ -191,7 +209,7 @@ struct Job {
     document: DocumentId,
     known: Known,
     count: Option<bool>,
-    was: (model::Account, Option<model::Listing>),
+    was: Answered,
 }
 
 pub struct Questions {
@@ -255,13 +273,18 @@ fn dry_run(m: &Model, now: i64, sha256: [u8; 32], known: &Known, account: model:
     Some(model::statement_change(m, &intake, &mut model::Context { now: model::lit::Time(now), mint: &mut mint }).err())
 }
 
+/// His account for a file, and his word on it.
+type Answered = (model::Account, Option<model::Listing>);
+/// What he said of files that ask something else now, by file.
+type Kept = Vec<([u8; 32], Answered)>;
+
 /// What a click over several files came to.
 struct Filed {
     click: Option<ClickId>,
     /// Filed or left out.
     done: Vec<[u8; 32]>,
     /// What he said of files that ask something else now, or that a failure did not reach.
-    kept: Vec<([u8; 32], (model::Account, Option<model::Listing>))>,
+    kept: Kept,
     failed: Option<Failure>,
 }
 
@@ -429,7 +452,7 @@ impl Intake {
     fn known(&self, sha256: &[u8; 32]) -> Option<Known> { locked(&self.questions.readings).get(sha256).cloned() }
 
     /// What he said of it. `None`: its account is that of another file, not filed yet.
-    fn chosen(&self, sha256: &[u8; 32]) -> Option<(model::Account, Option<model::Listing>)> {
+    fn chosen(&self, sha256: &[u8; 32]) -> Option<Answered> {
         let ((noted, word), first_waits) = {
             let seen = locked(&self.shared.seen);
             let chosen = seen.choice(sha256);
@@ -454,7 +477,7 @@ impl Intake {
     }
 
     /// Builds the filing of a document, writes nothing, and gives what stands in the way.
-    fn stands_against(&self, sha256: [u8; 32], known: &Known, (account, accepted): (model::Account, Option<model::Listing>)) -> Option<Option<BuildError>> {
+    fn stands_against(&self, sha256: [u8; 32], known: &Known, (account, accepted): Answered) -> Option<Option<BuildError>> {
         let (known, now) = (known.clone(), self.shared.now());
         self.shared.desk.his(move |m| dry_run(m, now, sha256, &known, account, accepted)).flatten()
     }
@@ -946,20 +969,48 @@ impl Intake {
         if files.len() != wanted.len() || files.iter().any(|f| f.1.reading.is_none()) {
             return Done::Refused { code: Code::StillReading };
         }
+        // What the move found on one list only, kept from the change that is written.
+        let lone = Arc::new(Mutex::new(Vec::new()));
+        let found = Arc::clone(&lone);
         let done = self.his_change(move |m, cx| {
             let intakes: Vec<model::Intake> = files.iter().filter_map(|(sha256, k)| {
                 let file = model::File { sha256: *sha256, name: &k.name, bytes: k.bytes, media_type: k.media_type, pages: None };
                 let reading = k.reading.as_deref()?;
                 Some(model::Intake { file, reading, account: model::Account::ByRule, pairs: &[], accepted: None, click: None })
             }).collect();
-            model::move_change(m, &intakes, &to, cx).map(Some).map_err(|e| e.1)
+            let built = model::move_change(m, &intakes, &to, cx).map_err(|e| e.1)?;
+            *locked(&found) = built.lone().to_vec();
+            Ok(Some(built))
         });
         if done.is_ok() { self.answered_twin(&a, &b); }
         match done {
             // The two papers disagree somewhere: nothing was written.
             Err(Failure::Asked(_) | Failure::Rejected(_)) => Done::Refused { code: Code::NotJoined },
+            Ok(Some(click)) if !locked(&lone).is_empty() => {
+                let lone = locked(&lone);
+                let only = lone.iter().take(5).map(|l| OnlyOne {
+                    date: day(l.date),
+                    amount: unsigned(l.amount),
+                    text: l.text.clone(),
+                    file: names.get(&l.file).cloned().unwrap_or_default(),
+                }).collect();
+                Done::Joined { click: click.as_str().to_owned(), count: u32::try_from(lone.len()).unwrap_or(u32::MAX), only }
+            }
             done => self.finished(done),
         }
+    }
+
+    /// The payments of a counted file that another file of its account does not show, though it
+    /// covers those days. `None`: none, or the records could not be read.
+    pub fn only_here(&self, id: &str) -> Option<OnlyHere> {
+        let document = DocumentId::parse(id)?;
+        self.shared.desk.his(move |m| {
+            let found = m.only_here(&document).ok()?;
+            let others: BTreeSet<&DocumentId> = found.iter().map(|l| &l.other).collect();
+            let rows = m.queue();
+            let others: Vec<String> = others.iter().filter_map(|d| rows.iter().find(|r| r.id == **d)).map(|r| r.name.clone()).collect();
+            (!found.is_empty()).then(|| OnlyHere { count: u32::try_from(found.len()).unwrap_or(u32::MAX), others })
+        }).flatten()
     }
 
     fn ask_instead(&self, sha256: [u8; 32], error: &BuildError) {
