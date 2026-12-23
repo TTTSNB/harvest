@@ -442,6 +442,12 @@ s:AcceptedList a sh:NodeShape ;
     sh:message "A list without a total needs his word that it is complete." .
 s:AcceptedListRule sh:select """SELECT $this WHERE { $this <https://github.com/TTTSNB/harvest/ns#proof> "listed" . FILTER NOT EXISTS { $this <https://github.com/TTTSNB/harvest/ns#under> ?a . ?a a <https://github.com/TTTSNB/harvest/ns#Acceptance> } }""" ;
     h:reads ( h:proof ), ( h:under <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ) .
+s:AcceptedListAbout a sh:NodeShape ;
+    sh:targetClass h:Reading ;
+    sh:sparql s:AcceptedListAboutRule ;
+    sh:message "The word a list is counted on is about that file." .
+s:AcceptedListAboutRule sh:select """SELECT $this WHERE { $this <http://www.w3.org/ns/prov#used> ?d ; <https://github.com/TTTSNB/harvest/ns#under> ?a . ?a a <https://github.com/TTTSNB/harvest/ns#Acceptance> . FILTER NOT EXISTS { ?a <https://github.com/TTTSNB/harvest/ns#about> ?d } }""" ;
+    h:reads ( prov:used ), ( h:under <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ), ( h:under h:about ) .
 s:Acceptance a sh:NodeShape ;
     sh:targetClass h:Acceptance ;
     sh:property s:AcceptanceAbout, s:AcceptanceRows, s:AcceptanceOut, s:AcceptanceInto ;

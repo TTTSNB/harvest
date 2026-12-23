@@ -150,7 +150,13 @@ SELECT $this WHERE { $this h:proof "listed" . FILTER NOT EXISTS { $this h:under 
 ```
 Message: "A list without a total needs his word that it is complete."
 
-**`check::all`.** In a reading of method `table`, each amount, fee, previous, new and first balance is read back with `read::printed` for its layout and cell, and compared after the turn of sign. For method `text` the rule stays as it is. Sums: `Balanced` leaves out lines with `h:through`. For `Running`, first balance plus the lines below the first line's row equals the new balance. `Listed` has no sum.
+```sparql
+# AcceptedListAbout      h:reads ( prov:used ), ( h:under rdf:type ), ( h:under h:about )
+SELECT $this WHERE { $this prov:used ?d ; h:under ?a . ?a a h:Acceptance . FILTER NOT EXISTS { ?a h:about ?d } }
+```
+Message: "The word a list is counted on is about that file."
+
+**`check::all`.** In a reading of method `table`, each amount, fee, previous, new and first balance is read back with `read::printed` for its layout and cell, and compared after the turn of sign. For method `text` the rule stays as it is. Sums: `Balanced` leaves out lines with `h:through`. For `Running`, first balance plus the lines below the first line's row equals the new balance. `Listed` has no sum; the `rows`, `out` and `into` of the acceptance its reading is under are those of its lines (`acceptance`).
 
 ## 7. Filing an export
 **Account.** In this order; the first that applies decides.
@@ -163,9 +169,11 @@ Message: "A list without a total needs his word that it is complete."
 
    The rule writes an `h:AccountChoice` with `h:by "rule"`. The document shows it, and he can undo it or choose another. After an undo the rule is not tried on that file again: he is asked.
 
+An account he has said this file is not from (`h:NotAccount`, while it stands) is chosen by no rule: not by the printed name, not by the card ending of a statement, not by pairing. He is asked.
+
 The kin of a layout is itself; `card-list` and the three card layouts are kin of each other. **One change for statements:** today `by_rule` asks about every account that shows no ending. It now leaves out accounts whose papers are all exports of layouts that are not kin, or each new card would be asked about once an app is in the records.
 
-**Acceptance.** For `Listed`, when the account is settled: `NotProven`, with the figures of section 9, if the document has no live acceptance with exactly the `rows`, `out` and `into` of this reading and the intake does not say `accepted`. With `accepted`, an `h:Acceptance` with these figures is written and takes the place of an older one in `h:under`. So undoing it takes the file out, a new reading with the same figures is not asked about, and one with other figures leaves the old reading in force until he answers.
+**Acceptance.** For `Listed`, when the account is settled: `NotProven`, with the figures of section 9, if the document has no live acceptance with exactly the `rows`, `out` and `into` of this reading and the intake's `accepted` does not carry exactly these three (`ends` is not compared). His word is the figures he was shown: a word about other figures is no word, nothing is written and he is shown the new ones. Otherwise an `h:Acceptance` with these figures is written and takes the place of an older one in `h:under`. So undoing it takes the file out, a new reading with the same figures is not asked about, and one with other figures leaves the old reading in force until he answers.
 
 **Pairing.** Rules 1 to 3 of `W0-model` section 5 hold, with these changes:
 - **Classes.** `Hold` pairs only with `Hold`, `Transfer` only with `Transfer`, and every other kind only with every other kind. `may_consider` refuses the rest, so no rule and no question joins them. The type decides `Transfer` and `Hold` before the status is looked at. So a transfer that is `Pending` in one export and `Completed` in the next is a `Transfer` in both, and a pending payment and its final row are in one class.
@@ -231,14 +239,17 @@ pub fn printed(layout: &str, cell: Cell, text: &str) -> Option<Money>;       // 
 pub fn kin(layout: &str) -> &'static [&'static str];
 
 // model
-pub struct Intake<'a> { /* as before */ pub accepted: bool, pub click: Option<&'a ClickId> }     // one click over several files, each its own change
+pub struct Intake<'a> { /* as before */ pub accepted: Option<Listing>, pub click: Option<&'a ClickId> }     // accepted: the figures he was shown; one click over several files, each its own change
 /// Files again under `to`, all in one change set and one click. The error names the file; nothing is written.
+/// A reading must be of the file it is given with (`OtherReading`): of the same layout and method, and, unless the
+/// reader is newer than the one in force, saying what the paper in force says. A list keeps his word while its
+/// figures are the same; else `NotProven`.
 pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context) -> Result<Built, (usize, BuildError)>;
 pub struct Listing { pub rows: u32, pub out: Money, pub into: Money, pub ends: [u32; 2] }        // rows: lines; ends: first and last line in the file, the earlier day first
-// BuildError gains NotProven(Listing) and OwnAccount; Refused gains NotProven, name "not-proven"
+// BuildError gains NotProven(Listing), OwnAccount and OtherReading; Refused gains NotProven, name "not-proven"
 // Decision gains NotAccount(DocumentId, AccountId)
 // Source gains Cell { document, line, row: u32, column: u32, text: String }
-// DocRow gains known: u32, aside: u32, pending: u32 (charges left pending), method: Option<Method>, proof: Option<Proof>
+// DocRow gains known: Option<u32>, aside: u32, pending: Option<u32> (charges left pending; None: could not be read), method: Option<Method>, proof: Option<Proof>
 
 // model/same.rs (Part C)
 pub struct LookAlike { pub file: DocumentId, pub accounts: [AccountId; 2], pub days: [Date; 2], pub same: u32, pub lines: [u32; 2], pub examples: Vec<[TransactionId; 2]> }  // the file's account first; at most 5
@@ -360,6 +371,11 @@ python3 tools/privacy_guard.py --all --require-denylist
 - 20 MB, 312,500 rows: 0.08 s. A cell overlaps itself by 1 and its neighbours by 0 with the formula in `intake.rs`.
 - Measured on real files, by the maintainer's script: the running balance continues on every pair of USD rows. The monthly equation holds for every file. Where a card's list and a statement overlap, amounts and days made agree.
 - **Not verified:** whether the posting days of a card's list equal those of its statements (E10b); nothing here has been compiled against the model; the new SPARQL shape has not been run; the speed for 700 lines is worked out, not timed.
+
+**Open points**
+- *A question with nothing to compare.* Without ids, among equal rows of one day, a row can take the hold's payment instead of its own, and he is shown "held" charges with no other charge beside them; he can only say "its own". The counts are right. Part C must word the question for this case.
+- *A pending row a newer export no longer shows* (cancelled, or final under another amount without an id) stays "left pending", and the advice to download a newer export never ends it. It never counts, so totals are safe. Whether it should end is the owner's to say.
+- *A move with a newer reader's reading* can be checked only by layout and method, for that reader may read other figures.
 
 **Risks**
 - *The rule for the monthly balance* was run on every real file as written in section 5, and fits all of them. E10 repeats it with the finished code.

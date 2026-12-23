@@ -94,7 +94,7 @@ impl Home {
         let name = format!("statement {n}.pdf");
         self.docs.put(&sha256, bytes, &name, NOW.0).expect("sealed");
         let file = File { sha256, name: &name, bytes: 30, media_type: "application/pdf", pages: Some(1) };
-        let intake = Intake { file, reading: &reading, account: Account::ByRule, pairs: &[], accepted: false, click: None };
+        let intake = Intake { file, reading: &reading, account: Account::ByRule, pairs: &[], accepted: None, click: None };
         let built = harvest_core::model::statement_change(&self.model.borrow(), &intake, &mut Context { now: NOW, mint: &mut *self.mint.borrow_mut() }).expect("builds").expect("new");
         self.model.borrow_mut().commit(built).expect("commits");
         sha256
@@ -1484,7 +1484,7 @@ fn measure_start_at_12000_charges() {
         sha256[..4].copy_from_slice(&n.to_be_bytes());
         let file = File { sha256, name: "statement.pdf", bytes: 90_000, media_type: "application/pdf", pages: Some(3) };
         let account = if index == 0 { Account::New } else { Account::ByRule };
-        let intake = Intake { file, reading: &reading, account, pairs: &[], accepted: false, click: None };
+        let intake = Intake { file, reading: &reading, account, pairs: &[], accepted: None, click: None };
         let built = harvest_core::model::statement_change(&home.model.borrow(), &intake, &mut Context { now: NOW, mint: &mut *home.mint.borrow_mut() }).expect("builds").expect("new");
         home.model.borrow_mut().commit(built).expect("commits");
     }

@@ -212,7 +212,7 @@ fn replacing_into_another_account_counts_nothing_twice() {
     let account = only_account(&w);
     w.add_as(2, &report("1111", 2025, &two()), account, &[]);
     let reading = june(&two());
-    let intake = Intake { file: file(3, "c.pdf"), reading: &reading, account: Account::New, pairs: &[], accepted: false, click: None };
+    let intake = Intake { file: file(3, "c.pdf"), reading: &reading, account: Account::New, pairs: &[], accepted: None, click: None };
     let built = replace_change(&w.model, &doc(1), &intake, None, &mut Context { now: NOW, mint: &mut w.mint }).unwrap();
     w.commit(built);
     assert_eq!(w.total(2025), (2, 1_950));

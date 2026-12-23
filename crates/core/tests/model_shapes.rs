@@ -187,7 +187,9 @@ const BREAKS: [Case; 28] = [
 ];
 
 /// The other shapes: each is named on its node, whatever else the same break says.
-const MORE: [Case; 57] = [
+const MORE: [Case; 58] = [
+    // The list's reading is made of another node than the one his word is about.
+    ("li", "AcceptedListAbout", "id:li# prov:used id:d# .", "id:li# prov:used id:a# ."),
     ("ok", "AcceptanceAbout", r#"id:ok# h:about id:d# ."#, r#"id:ok# h:about id:a# ."#),
     ("ok", "AcceptanceRows", r#"id:ok# h:rows 1 ."#, r#""#),
     ("ok", "AcceptanceOut", r#"id:ok# h:out 12.5 ."#, r#"id:ok# h:out -12.5 ."#),

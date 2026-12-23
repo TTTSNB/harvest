@@ -414,6 +414,16 @@ fn totals(v: View<'_>, paper: &Paper, out: &mut Vec<Finding>) -> Read<()> {
         // A layout may print payments without their sign.
         sections &= sum.unsigned_abs() == printed.cents().unsigned_abs();
     }
+    if paper.proof == Proof::Listed {
+        // His word is about the figures of these very lines.
+        let out_of = |sign: i64| lines.iter().map(|l| l.amount.cents() * sign).filter(|c| *c > 0).fold(0i64, i64::saturating_add);
+        let figures = (i64::try_from(lines.len()).ok(), Some(Money::from_cents(out_of(1))), Some(Money::from_cents(out_of(-1))));
+        for answer in facts::under(v, &paper.reading)? {
+            if v.is_a(&answer, class::ACCEPTANCE)? && (v.int(&answer, vocab::ROWS)?, v.money(&answer, vocab::OUT)?, v.money(&answer, vocab::INTO)?) != figures {
+                out.push(Finding { what: "acceptance", node: answer.into_string() });
+            }
+        }
+    }
     if !(adds && sections) {
         out.push(Finding { what: "totals", node: paper.statement.as_str().to_owned() });
     }

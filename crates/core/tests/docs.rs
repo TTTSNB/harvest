@@ -161,7 +161,7 @@ fn m1_a_stored_file_is_read_later_and_keeps_its_first_name() {
     assert!(row.state == State::Waiting && row.period.is_none() && row.lines == 0 && row.account.is_none() && row.read_by.is_none());
 
     let renamed = file(1, "second.pdf");
-    let intake = Intake { file: renamed, reading: &reading, account: Account::ByRule, pairs: &[], accepted: false, click: None };
+    let intake = Intake { file: renamed, reading: &reading, account: Account::ByRule, pairs: &[], accepted: None, click: None };
     let built = statement_change(&w.model, &intake, &mut Context { now: later, mint: &mut w.mint }).expect("builds").expect("new");
     w.commit(built);
     let mut alone = World::new();

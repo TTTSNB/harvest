@@ -170,7 +170,7 @@ fn file_one(m: &mut Model, mint: &mut Counted, r: &mut Random, n: u8, reading: &
     let mut pairs: Vec<(Which, Pair)> = vec![];
     for _ in 0..4 {
         let file = File { sha256: [n; 32], name: "x.pdf", bytes: 1, media_type: "application/pdf", pages: None };
-        let intake = Intake { file, reading, account: account.clone(), pairs: &pairs, accepted: true, click: None };
+        let intake = Intake { file, reading, account: account.clone(), pairs: &pairs, accepted: super::intake::listing(reading).ok(), click: None };
         match statement_change(m, &intake, &mut Context { now: Time(0), mint }) {
             Ok(Some(built)) => {
                 m.commit(built).expect("commits");

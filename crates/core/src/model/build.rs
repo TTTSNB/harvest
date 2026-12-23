@@ -92,8 +92,8 @@ pub struct Intake<'a> {
     pub reading: &'a Reading,
     pub account: Account,
     pub pairs: &'a [(Which, Pair)],
-    /// His word that a list without a total is complete.
-    pub accepted: bool,
+    /// His word that a list without a total is complete: the figures he was shown.
+    pub accepted: Option<Listing>,
     /// One click over several files, each its own change.
     pub click: Option<&'a ClickId>,
 }
@@ -207,6 +207,8 @@ pub enum BuildError {
     NotProven(Listing),
     #[error("the file is on that account")]
     OwnAccount,
+    #[error("the reading is not of that file")]
+    OtherReading,
     #[error("the amount or date is out of range")]
     TooLarge,
     #[error("nothing was given")]
@@ -261,7 +263,8 @@ fn reason_of(reason: Option<&str>) -> Option<&str> {
     reason.filter(|r| !r.trim().is_empty())
 }
 
-/// Files again under `to`, all in one change set and one click.
+/// Files again under `to`, all in one change set and one click. A list keeps the word he gave
+/// for it while its figures are the same.
 ///
 /// # Errors
 /// The file that could not move; nothing is written.
@@ -281,6 +284,9 @@ pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context
         // A newer reader's reading is never filed over.
         if paper.version > i64::from(m.reader_version) {
             return Err(at(BuildError::AlreadyIn));
+        }
+        if !intake::reads_as(work.view(), &paper, i.reading, m.reader_version.into()).map_err(|e| at(e.into()))? {
+            return Err(at(BuildError::OtherReading));
         }
         let intake = Intake { account: Account::Existing(to.clone()), ..*i };
         let filing = intake::Filing { intake: &intake, document: document.clone(), old: vec![], reason: None, by_amount: m.by_amount(), moving: &moving };
@@ -560,7 +566,7 @@ mod tests {
     fn file_one(m: &mut Model, mint: &mut Counted, n: u8, cents: i64) {
         let reading = statement(cents);
         let file = File { sha256: [n; 32], name: "x.pdf", bytes: 1, media_type: "application/pdf", pages: None };
-        let intake = Intake { file, reading: &reading, account: Account::ByRule, pairs: &[], accepted: false, click: None };
+        let intake = Intake { file, reading: &reading, account: Account::ByRule, pairs: &[], accepted: None, click: None };
         let built = statement_change(m, &intake, &mut Context { now: Time(0), mint }).expect("builds").expect("new");
         m.commit(built).expect("commits");
     }

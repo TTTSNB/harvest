@@ -76,9 +76,16 @@ fn june(lines: &[Ln]) -> Reading {
 
 // ---- filing ----
 
+/// The figures he is shown of a list, which is his word when he gives it.
+fn word(r: &Reading) -> Option<Listing> {
+    let sum = |sign: i64| money(r.lines().iter().map(|l| l.amount.value.cents() * sign).filter(|c| *c > 0).sum());
+    let rows = r.lines().len() as u32;
+    Some(Listing { rows, out: sum(1), into: sum(-1), ends: [1, rows] })
+}
+
 fn try_file(w: &mut World, n: u8, reading: &Reading, account: Account, accepted: bool, pairs: &Pairs) -> Result<bool, BuildError> {
     let name = format!("file-{n}");
-    let intake = Intake { file: file(n, &name), reading, account, pairs, accepted, click: None };
+    let intake = Intake { file: file(n, &name), reading, account, pairs, accepted: accepted.then(|| word(reading)).flatten(), click: None };
     let built = statement_change(&w.model, &intake, &mut Context { now: NOW, mint: &mut w.mint })?;
     Ok(built.map(|b| w.commit(b)).is_some())
 }
@@ -145,7 +152,7 @@ fn a_year_beside_months_and_the_same_export_taken_twice_count_once() {
     filed(&mut w, 2, &running(&rows));
     assert_eq!(charges(&w).len(), 4);
     let row = doc_row(&w, 2);
-    assert_eq!((row.lines, row.known, row.aside), (4, 3, 0));
+    assert_eq!((row.lines, row.known, row.aside), (4, Some(3), 0));
     assert_eq!((row.method, row.proof), (Some(Method::Table), Some(Proof::Running)));
     w.settle();
 }
@@ -374,7 +381,7 @@ fn a_card_list_goes_to_its_card_by_rule_only_on_enough_pairs() {
     let list = card_list(&[((6, 3), 1_250), ((6, 7), 900), ((6, 9), 500)]);
     let mut w = World::new();
     filed(&mut w, 1, &june(&card_lines));
-    let intake = Intake { file: file(2, "file-2"), reading: &list, account: Account::ByRule, pairs: &[], accepted: true, click: None };
+    let intake = Intake { file: file(2, "file-2"), reading: &list, account: Account::ByRule, pairs: &[], accepted: word(&list), click: None };
     let built = statement_change(&w.model, &intake, &mut Context { now: NOW, mint: &mut w.mint }).expect("files").expect("new");
     let click = built.click().cloned().expect("a click");
     w.commit(built);
@@ -474,7 +481,7 @@ fn files_move_to_another_account_in_one_click() {
     let before = charges(&w);
     let intakes: Vec<Intake> = [(1, &a), (2, &b)]
         .into_iter()
-        .map(|(n, r)| Intake { file: file(n, "moved"), reading: r, account: Account::ByRule, pairs: &[], accepted: true, click: None })
+        .map(|(n, r)| Intake { file: file(n, "moved"), reading: r, account: Account::ByRule, pairs: &[], accepted: word(r), click: None })
         .collect();
     let built = move_change(&w.model, &intakes, &to, &mut Context { now: NOW, mint: &mut w.mint });
     assert!(built.is_ok(), "{:?}", built.as_ref().err());
@@ -501,7 +508,7 @@ fn a_list_waits_for_his_word() {
     let Err(BuildError::NotProven(shown)) = waiting else { panic!("{waiting:?}") };
     assert_eq!((shown.rows, shown.out.cents(), shown.into.cents(), shown.ends), (3, 4_150, 900, [3, 1]));
     assert_eq!(w.export(), before);
-    let intake = Intake { file: file(1, "file-1"), reading: &list, account: Account::ByRule, pairs: &[], accepted: true, click: None };
+    let intake = Intake { file: file(1, "file-1"), reading: &list, account: Account::ByRule, pairs: &[], accepted: word(&list), click: None };
     let built = statement_change(&w.model, &intake, &mut Context { now: NOW, mint: &mut w.mint }).expect("files").expect("new");
     let click = built.click().cloned().expect("a click");
     w.commit(built);
@@ -525,7 +532,7 @@ fn a_list_waits_for_his_word() {
     let other = bank_list(&[((3, 9), 4_050), ((3, 2), -900), ((3, 1), 101)]);
     assert!(matches!(try_file(&mut w, 1, &other, Account::ByRule, false, &[]), Err(BuildError::NotProven(_))));
     assert_eq!(charges(&w), counted);
-    let intake = Intake { file: file(1, "file-1"), reading: &other, account: Account::ByRule, pairs: &[], accepted: true, click: None };
+    let intake = Intake { file: file(1, "file-1"), reading: &other, account: Account::ByRule, pairs: &[], accepted: word(&other), click: None };
     let built = statement_change(&w.model, &intake, &mut Context { now: NOW, mint: &mut w.mint }).expect("files").expect("new");
     let click = built.click().cloned().expect("a click");
     w.commit(built);
@@ -543,7 +550,7 @@ fn one_click_over_several_files() {
     let mut w = World::new();
     let click = ClickId::parse(&format!("{}k/{}", vocab::ID, "ab".repeat(16))).expect("a click");
     for (n, r) in [(1, &a), (2, &b)] {
-        let intake = Intake { file: file(n, "x"), reading: r, account: Account::New, pairs: &[], accepted: true, click: Some(&click) };
+        let intake = Intake { file: file(n, "x"), reading: r, account: Account::New, pairs: &[], accepted: word(r), click: Some(&click) };
         let built = statement_change(&w.model, &intake, &mut Context { now: NOW, mint: &mut w.mint });
         assert!(built.is_ok(), "{:?}", built.as_ref().err());
         let built = built.unwrap().expect("new");
@@ -578,16 +585,16 @@ fn kinds_that_do_not_ask() {
     assert_eq!(slot(Kind::Hold), Some((1, 300)));
     assert_eq!(slot(Kind::Pending), Some((1, 500)));
     assert_eq!(totals.values().map(|t| t.1.cents()).sum::<i64>(), 700 + 4_000 + 300 + 500 + 250 - 900);
-    assert_eq!(doc_row(&w, 1).pending, 1);
+    assert_eq!(doc_row(&w, 1).pending, Some(1));
     // He files it: nothing is left pending.
     let tx = w.id(2025, 500);
     let built = w.answer(Decision::File(tx, Filing::Whole(Use::Personal)));
-    assert_eq!(doc_row(&w, 1).pending, 0);
+    assert_eq!(doc_row(&w, 1).pending, Some(0));
     w.undo(&built);
-    assert_eq!(doc_row(&w, 1).pending, 1);
+    assert_eq!(doc_row(&w, 1).pending, Some(1));
     // A later file shows it final.
     filed(&mut w, 2, &running(&[paid((3, 1), 700, "A1"), paid((3, 4), 500, "P1"), paid((3, 9), 100, "A9")]));
-    assert_eq!((doc_row(&w, 1).pending, doc_row(&w, 2).pending), (0, 0));
+    assert_eq!((doc_row(&w, 1).pending, doc_row(&w, 2).pending), (Some(0), Some(0)));
     w.settle();
 }
 
@@ -602,7 +609,7 @@ fn a_final_row_with_the_same_id_and_another_amount_ends_the_wait() {
     assert!(matches!(asked, Err(BuildError::ReportDisagrees(_))), "{asked:?}");
     let own = [(Which::Line(2), Pair::Own)];
     try_file(&mut w, 2, &later, Account::Existing(account), true, &own).expect("filed");
-    assert_eq!(doc_row(&w, 1).pending, 0);
+    assert_eq!(doc_row(&w, 1).pending, Some(0));
     w.settle();
 }
 
@@ -722,7 +729,7 @@ fn check_a_year_list() {
         let mut sha256 = [0; 32];
         sha256[..4].copy_from_slice(&n.to_be_bytes());
         let file = File { sha256, name: "x", bytes: 1, media_type: "text/csv", pages: None };
-        let intake = Intake { file, reading, account, pairs: &[], accepted: true, click: None };
+        let intake = Intake { file, reading, account, pairs: &[], accepted: word(reading), click: None };
         let built = statement_change(&w.model, &intake, &mut Context { now: NOW, mint: &mut w.mint }).expect("builds").expect("new");
         w.commit(built);
     };
@@ -740,7 +747,7 @@ fn check_a_year_list() {
 
     let list = year_rows(2025, 0..700, 0);
     let file = File { sha256: [255; 32], name: "year", bytes: 1, media_type: "text/csv", pages: None };
-    let intake = Intake { file, reading: &list, account: Account::ByRule, pairs: &[], accepted: true, click: None };
+    let intake = Intake { file, reading: &list, account: Account::ByRule, pairs: &[], accepted: word(&list), click: None };
     let mut times = vec![];
     for _ in 0..22 {
         let start = std::time::Instant::now();
@@ -762,7 +769,7 @@ fn an_acceptance_taken_back_and_redone_is_checked() {
     let day = |d| (2025, 6, d);
     let list = card_list(&[((6, 1), 100), ((6, 3), 1_300), ((6, 19), 100)]);
     let mut w = World::new();
-    let intake = Intake { file: file(1, "file-1"), reading: &list, account: Account::New, pairs: &[], accepted: true, click: None };
+    let intake = Intake { file: file(1, "file-1"), reading: &list, account: Account::New, pairs: &[], accepted: word(&list), click: None };
     let built = statement_change(&w.model, &intake, &mut Context { now: NOW, mint: &mut w.mint }).expect("files").expect("new");
     let acceptance = built.answers().to_vec();
     w.commit(built);
@@ -806,7 +813,7 @@ fn a_move_that_cannot_be_made_writes_nothing() {
     try_file(&mut w, 2, &bank_list(&[((4, 1), 200)]), Account::New, true, &[]).expect("filed");
     let (own, other) = (accounts(&w, 1), accounts(&w, 2));
     let click = ClickId::parse(&format!("{}k/{}", vocab::ID, "cd".repeat(16))).expect("a click");
-    let of = |n| Intake { file: file(n, "x"), reading: &list, account: Account::ByRule, pairs: &[], accepted: false, click: Some(&click) };
+    let of = |n| Intake { file: file(n, "x"), reading: &list, account: Account::ByRule, pairs: &[], accepted: None, click: Some(&click) };
     let go = |w: &mut World, n: u8, to: &AccountId| move_change(&w.model, &[of(n)], to, &mut Context { now: NOW, mint: &mut w.mint }).map(|b| b.click().cloned());
     assert!(matches!(go(&mut w, 1, &own), Err((0, BuildError::Empty))), "already there");
     assert!(matches!(go(&mut w, 9, &other), Err((0, BuildError::NotIn))));
@@ -814,9 +821,229 @@ fn a_move_that_cannot_be_made_writes_nothing() {
     w.model.pretend_reader_version(1);
     assert!(matches!(go(&mut w, 1, &other), Err((0, BuildError::AlreadyIn))), "a newer reader's reading");
     w.model.pretend_reader_version(harvest_core::read::VERSION);
-    let intake = Intake { account: Account::Existing(other.clone()), accepted: true, ..of(3) };
+    let intake = Intake { account: Account::Existing(other.clone()), accepted: word(&list), ..of(3) };
     let built = replace_change(&w.model, &doc(1), &intake, None, &mut Context { now: NOW, mint: &mut w.mint });
     assert!(built.is_ok(), "{:?}", built.as_ref().err());
     assert_eq!(built.expect("replaces").click(), Some(&click));
+    w.settle();
+}
+
+// ---- what no rule may choose ----
+
+/// Stores the file, and he says it is not from that account.
+fn not_from(w: &mut World, n: u8, account: &AccountId) -> Built0 {
+    let name = format!("file-{n}");
+    let stored = store_change(&w.model, &file(n, &name), &mut Context { now: NOW, mint: &mut w.mint }).expect("stores").expect("new");
+    w.commit(stored);
+    w.answers(&[Answer { decision: Decision::NotAccount(doc(n), account.clone()), reason: None }])
+}
+
+/// Denied, the rule that would have chosen the account asks; the denial undone, it chooses again.
+#[track_caller]
+fn denied_then_allowed(w: &mut World, reading: &Reading) {
+    let account = accounts(w, 1);
+    let said = not_from(w, 2, &account);
+    let found = try_file(w, 2, reading, Account::ByRule, true, &[]);
+    assert!(matches!(found, Err(BuildError::WhichAccount(_))), "{found:?}");
+    w.settle();
+    w.undo(&said);
+    assert!(try_file(w, 2, reading, Account::ByRule, true, &[]).expect("no question"));
+    assert_eq!(accounts(w, 2), account);
+    w.settle();
+}
+
+#[test]
+fn a_printed_name_never_chooses_an_account_he_denied() {
+    let mut w = World::new();
+    filed(&mut w, 1, &month_export(1, "pat-sample-7"));
+    denied_then_allowed(&mut w, &month_export(2, "pat-sample-7"));
+}
+
+#[test]
+fn a_card_ending_never_chooses_an_account_he_denied() {
+    let mut w = World::new();
+    filed(&mut w, 1, &june(&[made(1_250, (2025, 6, 3))]));
+    denied_then_allowed(&mut w, &card("1111", Some((2025, 6, 21)), (2025, 7, 20), &[made(900, (2025, 7, 7))]));
+}
+
+// ---- his word ----
+
+#[test]
+fn a_word_for_other_figures_is_refused() {
+    let list = bank_list(&[((3, 9), 4_050), ((3, 2), -900), ((3, 1), 100)]);
+    let seen = word(&list).expect("figures");
+    let mut w = World::new();
+    let before = w.export();
+    let others = [
+        Listing { rows: seen.rows + 1, ..seen },
+        Listing { out: money(seen.out.cents() + 1), ..seen },
+        Listing { into: money(seen.into.cents() + 1), ..seen },
+    ];
+    for other in others {
+        let intake = Intake { file: file(1, "file-1"), reading: &list, account: Account::ByRule, pairs: &[], accepted: Some(other), click: None };
+        let done = statement_change(&w.model, &intake, &mut Context { now: NOW, mint: &mut w.mint }).map(drop);
+        let Err(BuildError::NotProven(shown)) = done else { panic!("{done:?}") };
+        assert_eq!((shown.rows, shown.out, shown.into), (seen.rows, seen.out, seen.into), "he is shown the new figures");
+        assert_eq!(w.export(), before, "nothing is written");
+    }
+}
+
+#[test]
+fn a_moved_list_keeps_his_word_only_for_the_same_figures() {
+    let list = bank_list(&[((3, 1), 100)]);
+    let other = bank_list(&[((3, 1), 101)]);
+    let mut w = World::new();
+    filed(&mut w, 1, &list);
+    filed(&mut w, 2, &running(&[paid((5, 1), 700, "A1")]));
+    let to = accounts(&w, 2);
+    w.model.pretend_reader_version(harvest_core::read::VERSION + 1);
+    let go = |w: &mut World, reading: &Reading, accepted: Option<Listing>| {
+        let intake = Intake { file: file(1, "file-1"), reading, account: Account::ByRule, pairs: &[], accepted, click: None };
+        move_change(&w.model, &[intake], &to, &mut Context { now: NOW, mint: &mut w.mint })
+    };
+    let before = w.export();
+    for stale in [None, word(&list)] {
+        let done = go(&mut w, &other, stale).map(drop);
+        assert!(matches!(done, Err((0, BuildError::NotProven(_)))), "{done:?}");
+        assert_eq!(w.export(), before);
+    }
+    let same = go(&mut w, &list, None).map(drop);
+    assert!(same.is_ok(), "the same figures are not asked about: {same:?}");
+    let built = go(&mut w, &other, word(&other)).expect("moves on his word");
+    w.commit(built);
+    assert_eq!(accounts(&w, 1), to);
+    w.settle();
+}
+
+// ---- a move takes the reading of its file ----
+
+/// Moving `n` with a reading of something else is refused; with its own it moves.
+#[track_caller]
+fn moves_only_as_itself(w: &mut World, n: u8, own: &Reading, others: &[&Reading], to: &AccountId) {
+    let before = w.export();
+    for (i, reading) in others.iter().chain([&own]).enumerate() {
+        let name = format!("file-{n}");
+        let intake = Intake { file: file(n, &name), reading, account: Account::ByRule, pairs: &[], accepted: word(reading), click: None };
+        let done = move_change(&w.model, &[intake], to, &mut Context { now: NOW, mint: &mut w.mint });
+        if i < others.len() {
+            assert!(matches!(done, Err((0, BuildError::OtherReading))), "reading {i}: {:?}", done.map(drop));
+            assert_eq!(w.export(), before, "nothing is written");
+        } else {
+            w.commit(done.expect("moves"));
+        }
+    }
+    assert_eq!(&accounts(w, n), to);
+    w.settle();
+}
+
+#[test]
+fn a_move_refuses_the_reading_of_another_file() {
+    let day = |d| (2025, 6, d);
+    let elsewhere = running(&[paid((1, 1), 111, "Z1")]);
+    // A list.
+    let list = bank_list(&[((3, 1), 100)]);
+    let mut w = World::new();
+    filed(&mut w, 1, &list);
+    filed(&mut w, 9, &elsewhere);
+    let to = accounts(&w, 9);
+    moves_only_as_itself(&mut w, 1, &list, &[&bank_list(&[((3, 1), 101)]), &card_list(&[((3, 1), 100)])], &to);
+    // A statement.
+    let statement = june(&[made(1_250, day(3)), made(900, day(7)), made(500, day(9))]);
+    let mut w = World::new();
+    filed(&mut w, 1, &statement);
+    filed(&mut w, 9, &elsewhere);
+    let to = accounts(&w, 9);
+    moves_only_as_itself(&mut w, 1, &statement, &[&june(&[made(1_250, day(3))]), &list], &to);
+    // A file whose account a rule chose.
+    let cards = card_list(&[((6, 3), 1_250), ((6, 7), 900), ((6, 9), 500)]);
+    let mut w = World::new();
+    filed(&mut w, 1, &statement);
+    assert!(try_file(&mut w, 2, &cards, Account::ByRule, true, &[]).expect("by rule"));
+    filed(&mut w, 9, &elsewhere);
+    let to = accounts(&w, 9);
+    moves_only_as_itself(&mut w, 2, &cards, &[&card_list(&[((6, 3), 1_250)]), &statement], &to);
+}
+
+// ---- the whole check and his word ----
+
+#[test]
+fn whole_check_finds_a_word_about_other_figures() {
+    use oxigraph::model::{Literal, NamedNode, Quad, Term};
+    for fact in [vocab::ROWS, vocab::OUT, vocab::INTO] {
+        let mut w = World::new();
+        filed(&mut w, 1, &bank_list(&[((3, 9), 4_050), ((3, 2), -900)]));
+        assert_eq!(check::all(&w.model).expect("checks"), vec![]);
+        let path = w.path();
+        let World { dir, model, .. } = w;
+        let predicate = NamedNode::new(fact).expect("an IRI");
+        let quad = model.records().store().quads_for_pattern(None, Some(predicate.as_ref()), None, None).next().expect("his figure").expect("a quad");
+        drop(model);
+        let Term::Literal(old) = &quad.object else { panic!("a literal") };
+        let new = Literal::new_typed_literal("7", old.datatype().into_owned());
+        let mut records = records(path);
+        records.commit(&harvest_core::graph::Change { remove: vec![quad.clone()], add: vec![Quad { object: new.into(), ..quad }] }).expect("writes");
+        let found = check::all(&Model::open(records).expect("opens")).expect("checks");
+        assert!(found.iter().any(|f| f.what == "acceptance"), "{fact}: {found:?}");
+        drop(dir);
+    }
+}
+
+// ---- a count that cannot be read ----
+
+#[test]
+fn a_damaged_line_is_not_counted_as_nothing() {
+    use oxigraph::model::NamedNode;
+    let mut w = World::new();
+    filed(&mut w, 1, &running(&[paid((3, 1), 700, "A1").pending()]));
+    let path = w.path();
+    let World { dir, model, .. } = w;
+    let amount = NamedNode::new(vocab::AMOUNT).expect("an IRI");
+    let of = NamedNode::new(vocab::OF).expect("an IRI");
+    // The amount of the line, not that of its charge.
+    let quad = model
+        .records()
+        .store()
+        .quads_for_pattern(None, Some(amount.as_ref()), None, None)
+        .map(|q| q.expect("a quad"))
+        .find(|q| model.records().store().quads_for_pattern(Some(q.subject.as_ref()), Some(of.as_ref()), None, None).next().is_some())
+        .expect("a line amount");
+    drop(model);
+    let mut records = records(path);
+    records.commit(&harvest_core::graph::Change { remove: vec![quad], add: vec![] }).expect("writes");
+    let model = Model::open(records).expect("opens");
+    let row = model.documents().into_iter().find(|d| d.id == doc(1)).expect("still listed");
+    assert_eq!((row.known, row.pending), (None, None));
+    drop(dir);
+}
+
+// ---- what he may join ----
+
+#[test]
+fn he_says_the_final_row_of_another_amount_is_the_pending_one() {
+    let mut w = World::new();
+    filed(&mut w, 1, &running(&[paid((3, 1), 700, "A1"), paid((3, 4), 500, "P1").pending()]));
+    let later = running(&[paid((3, 1), 700, "A1"), paid((3, 4), 550, "P1"), paid((3, 9), 100, "A9")]);
+    let account = accounts(&w, 1);
+    let same = [(Which::Line(2), Pair::With(w.id(2025, 500)))];
+    try_file(&mut w, 2, &later, Account::Existing(account), true, &same).expect("filed");
+    assert_eq!(charges(&w), [((3, 1), 700, Kind::Paid), ((3, 4), 550, Kind::Paid), ((3, 9), 100, Kind::Paid)]);
+    assert_eq!(doc_row(&w, 1).pending, Some(0));
+    w.settle();
+}
+
+#[test]
+fn he_joins_a_hold_and_its_payment() {
+    let mut w = World::new();
+    filed(&mut w, 1, &running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_000, "H1").hold()]));
+    filed(&mut w, 2, &running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_000, "C1")]));
+    let of = |w: &World, kind| w.rows(2025).into_iter().find(|r| r.amount.cents() == 4_000 && r.kind == kind).expect("that charge").id;
+    let (hold, payment) = (of(&w, Kind::Hold), of(&w, Kind::Paid));
+    let line = w.model.lines(&payment).expect("its lines")[0].0.clone();
+    let apart = charges(&w);
+    let joined = w.answer(Decision::Pair(line, Pair::With(hold)));
+    assert_eq!(charges(&w), [((3, 1), 700, Kind::Paid), ((3, 5), 4_000, Kind::Paid)]);
+    w.settle();
+    w.undo(&joined);
+    assert_eq!(charges(&w), apart);
     w.settle();
 }

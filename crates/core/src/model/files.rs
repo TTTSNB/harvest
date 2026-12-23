@@ -45,12 +45,12 @@ pub struct DocRow {
     pub account: Option<ids::AccountId>,
     /// The highest version of the reader that has read it.
     pub read_by: Option<u32>,
-    /// Lines whose charge another paper in force shows.
-    pub known: u32,
+    /// Lines whose charge another paper in force shows. `None`: the records could not be read.
+    pub known: Option<u32>,
     /// Rows that are set aside.
     pub aside: u32,
-    /// Charges left pending.
-    pub pending: u32,
+    /// Charges left pending. `None`: the records could not be read.
+    pub pending: Option<u32>,
     pub method: Option<Method>,
     pub proof: Option<Proof>,
 }
@@ -89,7 +89,13 @@ impl Model {
     fn doc_row(&self, v: view::View<'_>, id: ids::DocumentId) -> DocRow {
         let node = id.node();
         let text = |p| v.text(&node, p).ok().flatten().unwrap_or_default();
-        let paper = facts::in_force(v, &node).ok().flatten();
+        let found = facts::in_force(v, &node);
+        // A count that could not be read is not a count of nothing.
+        let counted = |count: fn(view::View<'_>, &facts::Paper) -> view::Read<u32>| {
+            found.as_ref().ok().and_then(|p| p.as_ref().map_or(Some(0), |p| count(v, p).ok()))
+        };
+        let (known, pending) = (counted(known), counted(left_pending));
+        let paper = found.ok().flatten();
         let readings = facts::readings(v, &node).unwrap_or_default();
         let lines = paper.as_ref().and_then(|p| facts::lines_of_reading(v, &p.reading).ok()).map_or(0, |l| l.len());
         DocRow {
@@ -102,9 +108,9 @@ impl Model {
             lines: u32::try_from(lines).unwrap_or(u32::MAX),
             account: paper.as_ref().and_then(|p| ids::AccountId::parse(p.account.as_str())),
             read_by: readings.iter().filter_map(|r| v.int(r, vocab::READER_VERSION).ok().flatten()).max().and_then(|n| u32::try_from(n).ok()),
-            known: paper.as_ref().map_or(0, |p| known(v, p).unwrap_or(0)),
+            known,
             aside: paper.as_ref().and_then(|p| v.quads(&p.statement, vocab::SET_ASIDE).ok()).map_or(0, |q| count(q.len())),
-            pending: paper.as_ref().map_or(0, |p| left_pending(v, p).unwrap_or(0)),
+            pending,
             method: paper.as_ref().map(|p| if p.export { Method::Table } else { Method::Text }),
             proof: paper.as_ref().map(|p| p.proof),
             id,

@@ -205,6 +205,38 @@ fn state_all(work: &mut Work<'_>, said: Said) -> Read<()> {
     said.into_iter().try_for_each(|(s, p, o)| work.state(&s, p, o))
 }
 
+/// Whether the reading says what the paper in force says. A newer reader may read other figures,
+/// so of its reading only the method and the layout are held to the paper.
+pub(super) fn reads_as(v: View<'_>, paper: &Paper, r: &Reading, reader: i64) -> Read<bool> {
+    if paper.layout != r.layout() || paper.export != (r.method() == Method::Table) {
+        return Ok(false);
+    }
+    if paper.version < reader {
+        return Ok(true);
+    }
+    let said = [r.account().map(|a| a.value.as_str()), r.holder().map(|h| h.value.as_str())];
+    if [paper.from, paper.to] != r.period() || paper.proof != r.proof() || said != [paper.ending.as_deref(), paper.name.as_deref()] {
+        return Ok(false);
+    }
+    let day = |d: Option<Date>| d.map(Date::number);
+    let mut mine: Vec<_> = r
+        .lines()
+        .iter()
+        .map(|l| {
+            let days = (day(l.made.as_ref().map(|d| d.value)), day(l.posted.as_ref().map(|d| d.value)));
+            (days, l.amount.value.cents(), facts::kind_name(l.kind), l.reference.as_ref().map(|t| t.value.clone()))
+        })
+        .collect();
+    let mut theirs = vec![];
+    for id in facts::lines_of_reading(v, &paper.reading)? {
+        let l = facts::line(v, &id)?;
+        theirs.push(((day(l.made), day(l.posted)), l.amount.cents(), facts::kind_name(l.kind), l.reference));
+    }
+    mine.sort_unstable();
+    theirs.sort_unstable();
+    Ok(mine == theirs)
+}
+
 // ---- which account ----
 
 /// Every statement any reading ever found, in force or not.
@@ -220,7 +252,7 @@ fn ever(v: View<'_>) -> Read<Vec<Paper>> {
 
 /// The account the printed ending and the layout point to. A new one, `None`, only when no
 /// account there is could be this one: a second account would count every shared charge twice.
-fn by_rule(v: View<'_>, in_force: &[Paper], r: &Reading) -> Result<Option<NamedNode>, BuildError> {
+fn by_rule(v: View<'_>, in_force: &[Paper], r: &Reading, denied: &[NamedNode]) -> Result<Option<NamedNode>, BuildError> {
     let accounts = v.all_of(class::ACCOUNT)?;
     if accounts.is_empty() {
         return Ok(None);
@@ -234,7 +266,7 @@ fn by_rule(v: View<'_>, in_force: &[Paper], r: &Reading) -> Result<Option<NamedN
     let shown = |a: &NamedNode, what: &dyn Fn(&Paper) -> bool| in_force.iter().any(|p| p.account == *a && what(p));
     let layout = |p: &Paper| p.layout == r.layout();
     // Most months the papers in force settle it, and the older readings need not be read.
-    if candidates.len() == 1 && shown(candidates[0], &layout) {
+    if candidates.len() == 1 && shown(candidates[0], &layout) && !denied.contains(candidates[0]) {
         return Ok(Some(candidates[0].clone()));
     }
     let ever = ever(v)?;
@@ -242,7 +274,7 @@ fn by_rule(v: View<'_>, in_force: &[Paper], r: &Reading) -> Result<Option<NamedN
     if candidates.is_empty() {
         candidates = accounts.iter().filter(|a| has(a, &layout)).collect();
     }
-    if ending.is_some() && candidates.len() == 1 && has(candidates[0], &prints) && has(candidates[0], &layout) {
+    if ending.is_some() && candidates.len() == 1 && has(candidates[0], &prints) && has(candidates[0], &layout) && !denied.contains(candidates[0]) {
         return Ok(Some(candidates[0].clone()));
     }
     // It could also be any account known only from papers without an ending, or with none in force;
@@ -267,10 +299,20 @@ fn ask_which<'a>(found: impl IntoIterator<Item = &'a NamedNode>) -> BuildError {
     BuildError::WhichAccount(found.into_iter().filter_map(|a| AccountId::parse(a.as_str())).collect())
 }
 
+/// The accounts he has said this file is not from. No rule chooses one of them: he is asked.
+fn denied(v: View<'_>, document: &NamedNode) -> Read<Vec<NamedNode>> {
+    let mut out = vec![];
+    for answer in v.answers(document, class::NOT_ACCOUNT)? {
+        out.extend(v.node(&answer, vocab::TO)?);
+    }
+    Ok(out)
+}
+
 /// The account of an export he has not chosen one for, and whether a rule by pairing chose it.
 /// `None`: a new one.
 fn of_export(v: View<'_>, filing: &Filing, in_force: &[Paper]) -> Result<(Option<NamedNode>, bool), BuildError> {
     let r = filing.intake.reading;
+    let denied = denied(v, &filing.document)?;
     let ever = ever(v)?;
     let accounts = v.all_of(class::ACCOUNT)?;
     let ever_of = |layouts: &[&str]| -> Vec<NamedNode> {
@@ -283,7 +325,8 @@ fn of_export(v: View<'_>, filing: &Filing, in_force: &[Paper]) -> Result<(Option
             .collect();
         let known = ever_of(&[r.layout()]);
         return match named[..] {
-            [one] => Ok((Some(one.clone()), false)),
+            [one] if !denied.contains(one) => Ok((Some(one.clone()), false)),
+            [_] => Err(ask_which(&known)),
             [] if known.is_empty() => Ok((None, false)),
             [] => Err(ask_which(&known)),
             _ => Err(ask_which(named)),
@@ -293,7 +336,7 @@ fn of_export(v: View<'_>, filing: &Filing, in_force: &[Paper]) -> Result<(Option
     // A rule chose once for this file: it stands, or he took it back and is asked.
     for answer in v.pointing(vocab::ABOUT, &filing.document)? {
         if v.is_a(&answer, class::ACCOUNT_CHOICE)? && v.text(&answer, vocab::BY)?.as_deref() == Some("rule") {
-            return match v.node(&answer, vocab::TO)?.filter(|_| v.live(&answer).unwrap_or(false)) {
+            return match v.node(&answer, vocab::TO)?.filter(|a| v.live(&answer).unwrap_or(false) && !denied.contains(a)) {
                 Some(account) => Ok((Some(account), false)),
                 None => Err(ask_which(&candidates)),
             };
@@ -328,12 +371,7 @@ fn of_export(v: View<'_>, filing: &Filing, in_force: &[Paper]) -> Result<(Option
         }
     }
     let enough = pairs.iter().filter(|p| **p).count() >= 3 && 3 * of_those >= 2 * on;
-    // Nor an account he has said this file is not from.
-    let mut denied = false;
-    for answer in v.answers(&filing.document, class::NOT_ACCOUNT)? {
-        denied |= v.node(&answer, vocab::TO)?.as_ref() == Some(*account);
-    }
-    if !enough || denied {
+    if !enough || denied.contains(account) {
         return Err(ask_which(&candidates));
     }
     let reach = if filing.by_amount { None } else { Some(within_reach(v, r, in_force, &mut found)?) };
@@ -457,7 +495,7 @@ fn looks_like(v: View<'_>, r: &Reading, in_force: &[Paper], account: &NamedNode,
 }
 
 /// Money without a sign that left him and that came in, and the ends of the file.
-fn listing(r: &Reading) -> Result<Listing, BuildError> {
+pub(super) fn listing(r: &Reading) -> Result<Listing, BuildError> {
     let (mut out, mut into) = (0i64, 0i64);
     for line in r.lines() {
         let cents = line.amount.value.cents();
@@ -493,7 +531,10 @@ fn acceptance(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, under: &mu
     *under = kept;
     let answer = match found {
         Some(answer) => answer,
-        None if !filing.intake.accepted => return Err(BuildError::NotProven(shown)),
+        // His word counts only for the figures he was shown.
+        None if !filing.intake.accepted.is_some_and(|seen| (seen.rows, seen.out, seen.into) == (shown.rows, shown.out, shown.into)) => {
+            return Err(BuildError::NotProven(shown));
+        }
         None => {
             let answer = work.answer(cx, class::ACCEPTANCE, Some(&filing.document), None)?;
             work.state(&answer, vocab::ROWS, lit::int(shown.rows.into()))?;
@@ -531,7 +572,7 @@ fn account(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, current: Opti
             by_pairing = ruled;
             found
         }
-        (None, None) => by_rule(work.view(), in_force, filing.intake.reading)?,
+        (None, None) => by_rule(work.view(), in_force, filing.intake.reading, &denied(work.view(), &filing.document)?)?,
     };
     let account = match found {
         Some(account) => account,
