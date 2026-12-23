@@ -276,7 +276,7 @@ fn every_credential_call_is_made_on_the_one_worker_thread() {
     let store = Memory::default();
     let mut s = session(dir.path(), &store);
     s.app_state();
-    set_up(&mut s);
+    let (typed, _) = set_up(&mut s);
     drop(s);
     let calls = Arc::new(Mutex::new(Vec::new()));
     let (seen, path) = (calls.clone(), dir.path().to_path_buf());
@@ -285,7 +285,10 @@ fn every_credential_call_is_made_on_the_one_worker_thread() {
         let answer = async_runtime::block_on(worker.ask(Session::retry));
         assert_eq!(answer.map(|a| a.screen), Some(Screen::NeedsCode));
     }
+    // Opening with the sheet saves the key again.
+    let opened = async_runtime::block_on(worker.ask(move |s| value(s.recover(&typed))));
+    assert_eq!(opened.as_ref().map(screen), Some(("open", "-")));
     let calls = calls.lock().unwrap();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 4);
     assert!(calls.iter().all(|t| *t == calls[0] && *t != thread::current().id()));
 }

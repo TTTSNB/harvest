@@ -35,10 +35,23 @@ export default function App() {
     return () => document.removeEventListener('contextmenu', cancel);
   }, []);
 
+  // The window stays out of screen captures until the page asks where things stand. After a form
+  // has opened the records, that waits until its words are off the screen.
+  const [answered, setAnswered] = useState(0);
+  useEffect(() => {
+    if (!answered) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => void ipc.appState().catch(() => {}));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [answered]);
+
   const apply = useCallback<Apply>(
     (answer) => {
-      if (ipc.isState(answer)) setState(answer);
-      else if (answer.code === 'wrong_state') load();
+      if (ipc.isState(answer)) {
+        setState(answer);
+        setAnswered((n) => n + 1);
+      } else if (answer.code === 'wrong_state') load();
       else return answer;
       return null;
     },

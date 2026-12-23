@@ -246,6 +246,28 @@ describe('U3: the words stay where they belong', () => {
     expect(field).toHaveAttribute('autocorrect', 'off');
     expect(field).toHaveAttribute('autocapitalize', 'off');
   };
+  it('looks again only once the typed words have left the page, which lifts the capture protection', async () => {
+    const onPage: number[] = [];
+    let done = false;
+    backend({
+      app_state: () => {
+        onPage.push(document.querySelectorAll('#words').length);
+        return state(done ? 'open' : 'needs_code', done ? {} : { code: 'missing', sheet: '1111-1111' });
+      },
+      recover: () => {
+        done = true;
+        return state('open');
+      },
+    });
+    start();
+    const field = await screen.findByLabelText('Type the eight words from your sheet');
+    const before = onPage.length;
+    fireEvent.change(field, { target: { value: WORDS.join(' ') } });
+    fireEvent.click(screen.getByRole('button', { name: 'Open my records' }));
+    await waitFor(() => expect(onPage.length).toBe(before + 1));
+    expect(onPage[before]).toBe(0);
+  });
+
   it('marks both recovery fields as not to be checked or remembered', async () => {
     backend(FIRST_RUN);
     const first = start();
