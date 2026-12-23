@@ -77,7 +77,7 @@ function Get-Machine {
   @(Get-ChildItem $env:ProgramFiles, ${env:ProgramFiles(x86)} -Name) +
   @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -Name)
 }
-Assert (-not (Test-Path $records) -and (Get-Keys).Count -eq 0) 'this machine already has records or a key'
+Assert (-not (Test-Path $records) -and @(Get-Keys).Count -eq 0) 'this machine already has records or a key'
 $before = Get-Machine
 Run-Silent $Installer @('/S')
 Assert ((Test-Path $exe) -and (Test-Path "$program\uninstall.exe")) 'the program files are not in the local app data folder'
@@ -91,11 +91,12 @@ node "$PSScriptRoot\walk.mjs" $exe
 # 4. Removing it leaves the records and their key.
 Assert (Test-Path $records) 'there is no records file'
 $hash = (Get-FileHash $records).Hash
-$keys = Get-Keys
+# @(): PowerShell hands back a lone result as itself, and [0] would be its first letter.
+$keys = @(Get-Keys)
 Assert ($keys.Count -eq 1) "expected one credential, found $($keys.Count)"
 function Assert-Kept($when) {
   Assert ((Test-Path $records) -and (Get-FileHash $records).Hash -eq $hash) "the records file did not survive $when"
-  Assert ((Get-Keys) -contains $keys[0]) "the credential did not survive $when"
+  Assert (@(Get-Keys) -contains $keys[0]) "the credential did not survive $when"
 }
 Uninstall @('/S')
 Assert-Kept 'uninstall'
@@ -132,7 +133,7 @@ Wait-Until 'the window and the web view folder' { $once.Refresh(); $once.MainWin
 Start-Sleep -Seconds 5
 [void]$once.CloseMainWindow()
 Assert ($once.WaitForExit(30000)) 'the app did not close'
-Wait-Until 'the web view to end' { (Get-WebViews).Count -eq 0 }
+Wait-Until 'the web view to end' { @(Get-WebViews).Count -eq 0 }
 Assert (Test-Path $identifier) 'the identifier folder is missing'
 # The records may have been written to; what has to last is what is there now.
 $hash = (Get-FileHash $records).Hash
