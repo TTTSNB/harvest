@@ -4,7 +4,7 @@
 //! What is sealed is a payload, and its first byte says its form: 0, the change itself, as long as
 //! it starts with that byte; 1, the change's length (u32, big-endian) and one zstd frame.
 use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, XChaCha20Poly1305, XNonce};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, io::Read, path::Path, time::Duration};
 use zeroize::Zeroizing;
@@ -47,13 +47,33 @@ pub enum Error {
     TooBig,
 }
 
+/// The key row that the recovery code opens, with its proof under the data key.
+#[derive(Clone)]
+pub struct SlotRow {
+    pub(crate) body: Vec<u8>,
+    pub(crate) nonce: Vec<u8>,
+    pub(crate) proof: Vec<u8>,
+}
+/// What a proof of the key row is bound to.
+pub(crate) fn slot_aad(body: &[u8]) -> Vec<u8> { [b"harvest-keyslot-1".as_slice(), body].concat() }
+
 pub struct Journal {
     db: Connection, cipher: XChaCha20Poly1305, seq: i64, head: Hash,
+    /// The head after each row, so that a copy can be compared at its length.
+    heads: Vec<Hash>,
     /// The busy timeout that was in force when the log was last emptied.
     #[cfg(test)]
     waited: Option<i64>,
 }
 
+/// How a connection that writes is set, and the tables it writes to.
+fn set_up(db: &Connection) -> Result<(), Error> {
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;
+            CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;
+            CREATE TABLE IF NOT EXISTS head(one INTEGER PRIMARY KEY CHECK(one=1), seq INTEGER NOT NULL, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;")?;
+    db.pragma_update(None, "user_version", FORMAT)?;
+    Ok(())
+}
 /// The shorter form of a change. Uncompressed only if it can be told from a compressed one.
 fn pack(change: &[u8]) -> Result<Cow<'_, [u8]>, Error> {
     let length = u32::try_from(change.len()).ok().filter(|_| change.len() <= LIMIT).ok_or(Error::TooBig)?;
@@ -102,17 +122,52 @@ impl Journal {
         let db = Connection::open(path)?;
         let found: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if found > FORMAT { return Err(Error::Newer(found)); }
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;
-            CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;
-            CREATE TABLE IF NOT EXISTS head(one INTEGER PRIMARY KEY CHECK(one=1), seq INTEGER NOT NULL, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;")?;
-        db.pragma_update(None, "user_version", FORMAT)?;
+        set_up(&db)?;
+        Journal::verified(db, key)
+    }
+    /// Opens an existing file and checks every row, writing nothing to it.
+    pub(crate) fn read_only(path: &Path, key: &DataKey) -> Result<Self, Error> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        db.busy_timeout(WAIT)?;
+        let found: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if found > FORMAT { return Err(Error::Newer(found)); }
+        Journal::verified(db, key)
+    }
+    /// Takes a connection that can write, for a file that `read_only` has just checked.
+    pub(crate) fn writable(&mut self, path: &Path) -> Result<(), Error> {
+        let db = Connection::open(path)?;
+        set_up(&db)?;
+        self.db = db;
+        Ok(())
+    }
+    fn verified(db: Connection, key: &DataKey) -> Result<Self, Error> {
         let mut j = Journal {
-            db, cipher: XChaCha20Poly1305::new(key.0.as_ref().into()), seq: 0, head: [0; 32],
+            db, cipher: XChaCha20Poly1305::new(key.0.as_ref().into()), seq: 0, head: [0; 32], heads: Vec::new(),
             #[cfg(test)]
             waited: None,
         };
         j.verify()?;
         Ok(j)
+    }
+    /// The head when the journal had `length` rows.
+    pub fn head_at(&self, length: i64) -> Option<[u8; 32]> {
+        match usize::try_from(length).ok()? {
+            0 => Some([0; 32]),
+            n => self.heads.get(n - 1).copied(),
+        }
+    }
+    /// Puts the key row back, through the one connection that writes. A row whose proof does not
+    /// hold under this key is refused.
+    pub fn mend_slot(&mut self, row: &SlotRow) -> Result<(), Error> {
+        if row.nonce.len() != 24 { return Err(Error::Sealed(0)); }
+        self.unseal(0, &slot_aad(&row.body), &row.nonce, &row.proof)?;
+        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS keyslot(one INTEGER PRIMARY KEY CHECK(one=1), body BLOB NOT NULL, nonce BLOB NOT NULL, proof BLOB NOT NULL) STRICT")?;
+        let done = tx.execute("INSERT OR REPLACE INTO keyslot(one,body,nonce,proof) VALUES(1,?,?,?)", params![row.body, row.nonce, row.proof])?;
+        if done != 1 { return Err(rusqlite::Error::StatementChangedRows(done).into()); }
+        tx.commit()?;
+        self.empty_log();
+        Ok(())
     }
     pub fn len(&self) -> i64 { self.seq }
     pub fn is_empty(&self) -> bool { self.seq == 0 }
@@ -144,6 +199,7 @@ impl Journal {
         if (row, end) != (1, 1) { return Err(rusqlite::Error::StatementChangedRows(row.min(end)).into()); }
         tx.commit()?;
         (self.seq, self.head) = (seq, head);
+        self.heads.push(head);
         self.empty_log();
         Ok(seq)
     }
@@ -169,6 +225,10 @@ impl Journal {
     }
     /// The same, with each row's payload as it is stored, for `unpack`.
     pub(crate) fn payloads<E: From<Error>>(&self, mut each: impl FnMut(i64, Vec<u8>) -> Result<(), E>) -> Result<(i64, Hash), E> {
+        self.walk(|seq, payload, _| each(seq, payload))
+    }
+    /// Each row's payload and the head after it.
+    fn walk<E: From<Error>>(&self, mut each: impl FnMut(i64, Vec<u8>, Hash) -> Result<(), E>) -> Result<(i64, Hash), E> {
         let mut q = self.db.prepare("SELECT seq,nonce,sealed FROM journal ORDER BY seq").map_err(Error::from)?;
         let mut rows = q.query([]).map_err(Error::from)?;
         let (mut at, mut head) = (0i64, [0u8; 32]);
@@ -177,15 +237,21 @@ impl Journal {
             let (seq, nonce, sealed) = row.map_err(Error::from)?;
             if seq != at + 1 { return Err(Error::Order(at + 1).into()); }
             let aad = bound(seq, &head);
-            each(seq, self.unseal(seq, &aad, &nonce, &sealed)?)?;
+            let payload = self.unseal(seq, &aad, &nonce, &sealed)?;
             head = link(&aad, &nonce, &sealed);
+            each(seq, payload, head)?;
             at = seq;
         }
         Ok((at, head))
     }
 
     fn verify(&mut self) -> Result<(), Error> {
-        let (at, head) = self.replay(|_, _| {})?;
+        let mut heads = Vec::new();
+        let (at, head) = self.walk(|seq, payload, head| {
+            unpack(seq, &payload)?;
+            heads.push(head);
+            Ok::<_, Error>(())
+        })?;
         let stored: Option<(Vec<u8>, Vec<u8>)> = self.db.query_row("SELECT nonce,sealed FROM head", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         match stored {
             None if at == 0 => {}
@@ -194,7 +260,7 @@ impl Journal {
                 if self.unseal(at, b"harvest-head-1", &n, &s)? != [&at.to_be_bytes()[..], &head].concat() { return Err(Error::Order(at + 1)); }
             }
         }
-        (self.seq, self.head) = (at, head);
+        (self.seq, self.head, self.heads) = (at, head, heads);
         Ok(())
     }
 }

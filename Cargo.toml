@@ -21,3 +21,10 @@ opt-level = 3
 # The tests hash the PDF library on every load.
 [profile.dev.package.sha2]
 opt-level = 3
+# The tests seal a file of the largest size.
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3

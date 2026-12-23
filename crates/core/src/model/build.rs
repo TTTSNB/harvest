@@ -103,6 +103,8 @@ pub enum Refused {
     Replaces(DocumentId),
     Overlaps(DocumentId),
     Rule(&'static str),
+    /// The reader did not come back from this file.
+    Stopped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,6 +316,7 @@ impl Refused {
                 PdfError::HiddenText => "hidden-text",
             }
             .to_owned(),
+            Refused::Stopped => "reader-stopped".to_owned(),
             Refused::WhichAccount => "which-account".to_owned(),
             Refused::MayRepeat => "may-repeat".to_owned(),
             Refused::ReportDisagrees => "report-disagrees".to_owned(),
