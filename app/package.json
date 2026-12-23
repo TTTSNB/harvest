@@ -2,7 +2,9 @@
   "name": "harvest-app",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.22.2" },
+  "engines": {
+    "node": ">=22.22.2"
+  },
   "scripts": {
     "check": "tsc --noEmit",
     "build": "vite build",
@@ -29,6 +31,7 @@
     "@vitejs/plugin-react": "6.4.0",
     "@vitest/coverage-v8": "5.1.2",
     "jsdom": "31.3.0",
+    "playwright-core": "1.66.1",
     "typescript": "7.1.2",
     "vite": "8.4.5",
     "vitest": "5.1.2"
