@@ -135,6 +135,19 @@ pub fn report_between(ending: &str, range: [Day; 2], input: &[Ln]) -> Reading {
     let rules = Rules { proof: Proof::TotalOnly, required: &[Label::ReportTotal], signed_totals: true };
     prove(REPORT, &rules, draft).expect("the invented report adds up")
 }
+/// A yearly report as they are printed: no card number.
+pub fn report_unnumbered(year: i32, input: &[Ln]) -> Reading {
+    let total: i64 = input.iter().map(|l| l.cents).sum();
+    let draft = Draft {
+        lines: lines(input),
+        report_total: Some(traced_money(total, 700, 50_000)),
+        opening: Some(traced_date((year, 1, 1), 701, 4_000)),
+        closing: Some(traced_date((year, 12, 31), 702, 4_000)),
+        ..Draft::default()
+    };
+    let rules = Rules { proof: Proof::TotalOnly, required: &[Label::ReportTotal], signed_totals: true };
+    prove(REPORT, &rules, draft).expect("the invented report adds up")
+}
 pub fn report(ending: &str, year: i32, input: &[Ln]) -> Reading {
     report_between(ending, [(year, 1, 1), (year, 12, 31)], input)
 }

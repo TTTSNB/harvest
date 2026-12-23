@@ -1,16 +1,18 @@
 //! Reading the graph, from the store or from a transaction that holds a change. No query is ever
 //! built from input: everything is a lookup by pattern.
-use super::{lit, vocab::{self, class}};
+use super::{facts::Paper, lit, vocab::{self, class}};
 use crate::{money::Money, read::Date};
 use oxigraph::{
-    model::{NamedNode, NamedNodeRef, Quad, Term, TermRef},
+    model::{NamedNode, NamedNodeRef, NamedOrBlankNode, Quad, Term, TermRef},
     store::{Store, Transaction},
 };
+use std::{cell::RefCell, collections::HashMap};
 
 pub(crate) type Read<T> = Result<T, String>;
 
 pub(crate) trait Graphs {
     fn find(&self, s: Option<NamedNodeRef<'_>>, p: Option<NamedNodeRef<'_>>, o: Option<TermRef<'_>>) -> Read<Vec<Quad>>;
+    fn find_in(&self, p: Option<NamedNodeRef<'_>>, o: TermRef<'_>, graph: NamedNodeRef<'_>) -> Read<Vec<NamedNode>>;
 }
 
 macro_rules! graphs {
@@ -18,6 +20,16 @@ macro_rules! graphs {
         impl Graphs for $type {
             fn find(&self, s: Option<NamedNodeRef<'_>>, p: Option<NamedNodeRef<'_>>, o: Option<TermRef<'_>>) -> Read<Vec<Quad>> {
                 self.quads_for_pattern(s.map(Into::into), p, o, None).map(|q| q.map_err(|e| e.to_string())).collect()
+            }
+            fn find_in(&self, p: Option<NamedNodeRef<'_>>, o: TermRef<'_>, graph: NamedNodeRef<'_>) -> Read<Vec<NamedNode>> {
+                let mut out = vec![];
+                for quad in self.quads_for_pattern(None, p, Some(o), Some(graph.into())) {
+                    if let NamedOrBlankNode::NamedNode(n) = quad.map_err(|e| e.to_string())?.subject {
+                        out.push(n);
+                    }
+                }
+                out.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+                Ok(out)
             }
         }
     };
@@ -29,8 +41,12 @@ pub(crate) fn iri(text: &str) -> NamedNode {
     NamedNode::new_unchecked(text)
 }
 
+/// The statement of each reading already looked up. A reading's statement is written with it and
+/// never changes, and every line of the reading asks for it.
+pub(crate) type Papers = RefCell<HashMap<NamedNode, Paper>>;
+
 #[derive(Clone, Copy)]
-pub(crate) struct View<'a>(pub &'a dyn Graphs);
+pub(crate) struct View<'a>(pub &'a dyn Graphs, pub Option<&'a Papers>);
 
 impl View<'_> {
     pub fn about(&self, s: &NamedNode) -> Read<Vec<Quad>> {
@@ -57,8 +73,8 @@ impl View<'_> {
     pub fn subjects(&self, p: &str, o: TermRef<'_>) -> Read<Vec<NamedNode>> {
         let found = self.0.find(None, Some(NamedNodeRef::new_unchecked(p)), Some(o))?;
         let mut out: Vec<NamedNode> = found.into_iter().filter_map(|q| match q.subject {
-            oxigraph::model::NamedOrBlankNode::NamedNode(n) => Some(n),
-            oxigraph::model::NamedOrBlankNode::BlankNode(_) => None,
+            NamedOrBlankNode::NamedNode(n) => Some(n),
+            NamedOrBlankNode::BlankNode(_) => None,
         }).collect();
         out.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
         out.dedup();
@@ -66,6 +82,10 @@ impl View<'_> {
     }
     pub fn pointing(&self, p: &str, o: &NamedNode) -> Read<Vec<NamedNode>> {
         self.subjects(p, o.as_ref().into())
+    }
+    /// The subjects of a statement in one graph. Cheap where the other graphs hold thousands more.
+    pub fn pointing_in(&self, p: &str, o: &NamedNode, graph: &NamedNode) -> Read<Vec<NamedNode>> {
+        self.0.find_in(Some(NamedNodeRef::new_unchecked(p)), o.as_ref().into(), graph.as_ref())
     }
     pub fn is_a(&self, s: &NamedNode, class: &str) -> Read<bool> {
         Ok(self.quads(s, vocab::RDF_TYPE)?.iter().any(|q| matches!(&q.object, Term::NamedNode(n) if n.as_str() == class)))
@@ -90,7 +110,7 @@ impl View<'_> {
     /// of undos is data, and data must not overflow the stack.
     pub fn live(&self, answer: &NamedNode) -> Read<bool> {
         let mut order = vec![answer.clone()];
-        let mut undos = std::collections::HashMap::new();
+        let mut undos = HashMap::new();
         let mut at = 0;
         while let Some(node) = order.get(at).cloned() {
             at += 1;
@@ -98,7 +118,7 @@ impl View<'_> {
             order.extend(found.iter().filter(|u| !undos.contains_key(*u)).cloned());
             undos.insert(node, found);
         }
-        let mut live = std::collections::HashMap::new();
+        let mut live = HashMap::new();
         for node in order.iter().rev() {
             let dead = undos.get(node).is_some_and(|u| u.iter().any(|u| live.get(u) == Some(&true)));
             live.insert(node.clone(), !dead);

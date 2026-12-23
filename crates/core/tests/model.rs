@@ -587,12 +587,15 @@ fn unlike_days_are_asked() {
             let expected = if one_charge { (1, 800) } else { (2, 1_600) };
             assert_eq!(w.total(2025), expected);
             w.settle();
-            // Undo the pairing answers alone: two charges, as rule "new" left them.
+            // Undo the pairing answers alone: "two" changes nothing; the line of "one" counts no
+            // more until he says what it is.
             let pairing = filed.answers[filed.answers.len() - pairs.len()..].to_vec();
             let built = w.try_undo(Undo::Answers(&pairing)).expect("undoes");
             let undo = Built0 { click: built.click().cloned(), answers: built.answers().to_vec() };
             w.commit(built);
-            assert_eq!(w.total(2025), (2, 1_600), "undone");
+            assert_eq!(w.total(2025), expected, "undone");
+            let waiting = w.rows(2025).iter().filter(|r| r.held == Some(Held::NotAnswered)).count();
+            assert_eq!(waiting, usize::from(one_charge));
             w.settle();
             w.undo(&undo);
             assert_eq!(w.total(2025), expected, "redone");

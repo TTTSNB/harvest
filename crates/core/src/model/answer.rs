@@ -174,6 +174,9 @@ fn documents_of(v: View<'_>, charges: &[NamedNode]) -> Result<BTreeSet<String>, 
 }
 
 fn conflicts(v: View<'_>, focus: &BTreeSet<String>) -> Result<BTreeSet<Conflict>, BuildError> {
+    if focus.is_empty() {
+        return Ok(BTreeSet::new());
+    }
     let papers = facts::papers(v)?;
     Ok(check::table(v, &papers, focus)?.into_iter().collect())
 }
@@ -212,7 +215,9 @@ pub(super) fn answers(work: &mut Work<'_>, cx: &mut Context, answers: &[Answer])
     if !answers.iter().all(|a| seen.insert(key(&a.decision))) {
         return Err(BuildError::SameFactTwice);
     }
-    // What is already broken where a pairing may reach.
+    // What is already broken where a pairing may reach. A click without one changes no charge's
+    // lines, and looks at no paper.
+    let pairs = answers.iter().any(|a| matches!(a.decision, Decision::Pair(..)));
     let focus = documents_of(work.view(), &paired_charges(work.view(), answers)?)?;
     let before = conflicts(work.view(), &focus)?;
     let mut touched = vec![];
@@ -239,6 +244,9 @@ pub(super) fn answers(work: &mut Work<'_>, cx: &mut Context, answers: &[Answer])
         }
     }
     work.derive(&[], &touched)?;
+    if !pairs {
+        return Ok(());
+    }
     let after = conflicts(work.view(), &focus)?;
     // Two of his pairings in one click can put two lines of a file on one charge.
     if after.difference(&before).any(|c| c.what == "two-lines") {
@@ -319,6 +327,26 @@ fn reach(v: View<'_>, answer: &NamedNode, documents: &mut Vec<NamedNode>, charge
     Ok(())
 }
 
+/// Whether any of these answers, followed through its undos, is about lines or papers.
+fn moves(v: View<'_>, answers: &[NamedNode]) -> Result<bool, BuildError> {
+    for answer in answers {
+        let mut node = answer.clone();
+        let mut seen = HashSet::new();
+        while let Some(undone) = v.node(&node, vocab::UNDOES)? {
+            if !seen.insert(node) {
+                return Err(BuildError::Graph("undos in a circle".into()));
+            }
+            node = undone;
+        }
+        for kind in [class::PAIRING, class::REPLACEMENT, class::REMOVAL, class::ACCOUNT_CHOICE] {
+            if v.is_a(&node, kind)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The documents in force, each with the reading that is.
 fn in_force_among(v: View<'_>, documents: &[NamedNode]) -> Result<BTreeSet<(String, String)>, BuildError> {
     let mut out = BTreeSet::new();
@@ -334,10 +362,11 @@ fn in_force_among(v: View<'_>, documents: &[NamedNode]) -> Result<BTreeSet<(Stri
 /// meanwhile: both amounts would count.
 fn restored_disagrees(v: View<'_>, restored: &BTreeSet<String>) -> Result<(), BuildError> {
     let papers = facts::papers(v)?;
+    let mut sides = check::Sides::default();
     for mine in papers.iter().filter(|p| restored.contains(p.document.as_str())) {
         for other in &papers {
             let Some((statement, report)) = check::meet(mine, other) else { continue };
-            if !check::disagreements(v, statement, report)?.is_empty() {
+            if !check::disagreements(v, &papers, &mut sides, statement, report)?.is_empty() {
                 let other = DocumentId::parse(other.document.as_str()).ok_or(BuildError::Graph("a document without a name".into()))?;
                 return Err(BuildError::WouldConflict(other));
             }
@@ -354,9 +383,14 @@ pub(super) fn undo(work: &mut Work<'_>, cx: &mut Context, what: Undo, guarded: b
         reach(work.view(), answer, &mut documents, &mut charges)?;
     }
     charges.extend(work.charges_of(&documents)?);
+    // A filing or a correction taken back moves no line and no paper.
+    let moves = moves(work.view(), &targets)?;
     let were_in = in_force_among(work.view(), &documents)?;
-    let mut focus = documents_of(work.view(), &charges)?;
-    focus.extend(set_of(&documents));
+    let mut focus = BTreeSet::new();
+    if moves {
+        focus = documents_of(work.view(), &charges)?;
+        focus.extend(set_of(&documents));
+    }
     let before = conflicts(work.view(), &focus)?;
     for answer in &targets {
         let id = work.answer(cx, class::UNDO, None, None)?;
@@ -369,7 +403,7 @@ pub(super) fn undo(work: &mut Work<'_>, cx: &mut Context, what: Undo, guarded: b
         reach(work.view(), answer, &mut documents, &mut charges)?;
     }
     work.derive(&documents, &charges)?;
-    if !guarded {
+    if !guarded || !moves {
         return Ok(());
     }
     let restored: BTreeSet<String> = in_force_among(work.view(), &documents)?.difference(&were_in).map(|p| p.0.clone()).collect();

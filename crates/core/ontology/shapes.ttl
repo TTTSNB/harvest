@@ -119,7 +119,7 @@ s:LineKind a sh:PropertyShape ; sh:path h:printedKind ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "purchase" "cash-advance" "balance-transfer" "fee" "interest" "payment" "credit" "payment-or-credit" ) ;
     sh:message "A line needs a known kind." .
 s:LineRule a sh:PropertyShape ; sh:path h:pairedBy ;
-    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "follows" "reference" "day" "undated" "new" ) ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "follows" "reference" "day" "undated" "new" "parted" ) ;
     sh:message "A line needs to say how it was paired." .
 s:LineRegion a sh:PropertyShape ; sh:path h:region ;
     sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^[1-9][0-9]*( -?[0-9]+){4}$" ;
@@ -178,7 +178,7 @@ s:TxFiling a sh:PropertyShape ; sh:path h:filing ;
     sh:maxCount 1 ; sh:class h:Filing ;
     sh:message "A charge has at most one filing in force." .
 s:TxHeld a sh:PropertyShape ; sh:path h:held ;
-    sh:maxCount 1 ; sh:in ( "no-source" "sources-disagree" "split-differs" ) ;
+    sh:maxCount 1 ; sh:in ( "no-source" "sources-disagree" "split-differs" "not-answered" ) ;
     sh:message "A held charge says why." .
 s:Sourced a sh:NodeShape ;
     sh:targetClass h:Transaction ;
@@ -196,7 +196,7 @@ s:SourcedAmount a sh:PropertyShape ; sh:path h:amount ;
     sh:minCount 1 ;
     sh:message "A charge needs an amount." .
 s:SourcedHeld a sh:PropertyShape ; sh:path h:held ;
-    sh:in ( "sources-disagree" "split-differs" ) ;
+    sh:in ( "sources-disagree" "split-differs" "not-answered" ) ;
     sh:message "A charge with a source is not without one." .
 s:WithoutSource a sh:NodeShape ;
     sh:property s:BareHeld, s:BareLine, s:BareDate, s:BareAmount, s:BareFiling .

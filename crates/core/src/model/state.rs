@@ -6,9 +6,10 @@ use crate::{money::Money, read::Date};
 pub(crate) struct Shown {
     pub id: String,
     pub balanced: bool,
-    /// The journal row of the reading that wrote the line, and its place in it.
+    /// The journal row of the reading that wrote the line, and its place on the page.
     pub number: i64,
-    pub line: u32,
+    pub place: (u32, i32, i32),
+    pub unanswered: bool,
     pub made: Option<Date>,
     pub posted: Option<Date>,
     pub amount: Money,
@@ -37,7 +38,7 @@ pub(crate) struct Facts {
 
 /// Balanced statements first, then by number of the reading.
 pub(crate) fn order(lines: &mut [Shown]) {
-    lines.sort_by(|a, b| (!a.balanced, a.number, a.line, &a.id).cmp(&(!b.balanced, b.number, b.line, &b.id)));
+    lines.sort_by(|a, b| (!a.balanced, a.number, a.place, &a.id).cmp(&(!b.balanced, b.number, b.place, &b.id)));
 }
 
 /// The date in force. The only place that decides it: his correction, else the first day made, else
@@ -60,7 +61,11 @@ pub(crate) fn transaction(mut lines: Vec<Shown>, amount: Option<Money>, day: Opt
         date: date(day, &lines),
         amount: Some(in_force),
         account: Some(first.account.clone()),
-        held: (differ && amount.is_none()).then_some("sources-disagree"),
+        held: if lines.iter().any(|l| l.unanswered) {
+            Some("not-answered")
+        } else {
+            (differ && amount.is_none()).then_some("sources-disagree")
+        },
         ..Facts::default()
     };
     if let Some(chosen) = filing {
@@ -92,7 +97,7 @@ mod tests {
     }
     fn shown(number: i64, balanced: bool, cents: i64) -> Shown {
         let amount = Money::from_cents(cents);
-        Shown { id: format!("{number}"), balanced, number, line: 1, made: None, posted: Some(day(3)), amount, end: day(20), account: "a".into() }
+        Shown { id: format!("{number}"), balanced, number, place: (1, 1, 1), unanswered: false, made: None, posted: Some(day(3)), amount, end: day(20), account: "a".into() }
     }
 
     #[test]
