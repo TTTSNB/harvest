@@ -168,7 +168,7 @@ fn what_is_dropped_is_taken_once_it_is_old_enough_and_kept_until_then() {
     assert_eq!(states(&home).len(), 2, "{:?}", states(&home));
     // What is not there stays on the list, and after a minute he is told and may dismiss it.
     let gone = out.join("gone.pdf");
-    assert_eq!(super::locked(&intake.shared.seen).dropped, [gone.clone()]);
+    assert_eq!(super::locked(&intake.shared.seen).dropped, std::slice::from_ref(&gone));
     home.pass(60);
     let program = engine::NotTaken::new("run.exe", Code::Program);
     let dismiss = engine::token(&gone);
@@ -831,7 +831,7 @@ fn finished(home: &mut Home) -> (BTreeSet<(String, String, bool)>, i64, usize) {
 }
 fn forty_files(home: &Home) {
     let watched = drive(home);
-    let folder = |n: u32| if n % 2 == 0 { home.inbox() } else { watched.clone() };
+    let folder = |n: u32| if n.is_multiple_of(2) { home.inbox() } else { watched.clone() };
     for month in 3..7u8 { put(&folder(month.into()), &format!("card {month}.pdf"), &statement(1, month, 5).pdf); }
     for n in 0..36u32 { put(&folder(n), &format!("note {n}.txt"), format!("invented note {n}").as_bytes()); }
 }
