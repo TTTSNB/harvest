@@ -21,6 +21,37 @@ BIP-39 is by Marek Palatinus, Pavol Rusnak, Aaron Voisine and Sean Bowe, under t
 > DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## Records libraries
+
+Rust crates the records engine is built from, unchanged, from crates.io:
+
+- `oxigraph` 0.5.14, by Tpt, MIT or Apache-2.0, <https://github.com/oxigraph/oxigraph>.
+- `regex` 1, by The Rust Project Developers and Andrew Gallant, MIT or Apache-2.0,
+  <https://github.com/rust-lang/regex>.
+- `shacl-rust` 0.2.12, <https://github.com/ensaremirerol/shacl-rust>, under the MIT license:
+
+> MIT License
+>
+> Copyright (c) 2026 Ensar Emir EROL
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
 ## Fonts
 
 Built into the app, taken unchanged from the `@fontsource` packages:

@@ -90,7 +90,8 @@ fn prints_only_the_fixed_lines() {
     assert_eq!(got.status.code(), Some(0), "{text}");
     assert!(text.ends_with("result pass\n") && got.stderr.is_empty(), "{text}");
     let number = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).unwrap().trim().parse::<usize>().unwrap();
-    assert_eq!((number("files "), number("statements-passed "), number("reports-passed ")), (5, 4, 1));
+    // Five PDFs and `readings.txt`, which is counted as a file and read as nothing.
+    assert_eq!((number("files "), number("statements-passed "), number("reports-passed ")), (6, 4, 1));
     assert!(number("lines ") > 100, "{text}");
 }
 

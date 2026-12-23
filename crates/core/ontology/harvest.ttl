@@ -1,0 +1,252 @@
+# The HARVEST ontology. Nothing ever fetches these addresses.
+@prefix h: <https://github.com/TTTSNB/harvest/ns#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://github.com/TTTSNB/harvest/ns> a owl:Ontology ;
+    owl:versionInfo "1" .
+
+prov:Entity a owl:Class .
+prov:Activity a owl:Class .
+
+h:Document a owl:Class ;
+    rdfs:label "Document" ;
+    rdfs:comment "A file he gave, known by the SHA-256 of its bytes." ;
+    rdfs:subClassOf prov:Entity .
+h:Reading a owl:Class ;
+    rdfs:label "Reading" ;
+    rdfs:comment "One reading of a document: proven, or refused with a reason." ;
+    rdfs:subClassOf prov:Activity .
+h:Statement a owl:Class ;
+    rdfs:label "Statement" ;
+    rdfs:comment "What one reading found the document to be: an account and a period." ;
+    rdfs:subClassOf prov:Entity .
+h:Line a owl:Class ;
+    rdfs:label "Line" ;
+    rdfs:comment "One printed charge on a statement or report." ;
+    rdfs:subClassOf prov:Entity .
+h:Value a owl:Class ;
+    rdfs:label "Value" ;
+    rdfs:comment "One printed value with its text and its place on the page." ;
+    rdfs:subClassOf prov:Entity .
+h:Account a owl:Class ;
+    rdfs:label "Account" ;
+    rdfs:comment "A card account. Its endings are those printed on its statements." .
+h:Category a owl:Class ;
+    rdfs:label "Category" ;
+    rdfs:comment "What a charge or a part of it is filed under." .
+h:Transaction a owl:Class ;
+    rdfs:label "Charge" ;
+    rdfs:comment "One charge, however many papers show it." ;
+    rdfs:subClassOf prov:Entity .
+h:Part a owl:Class ;
+    rdfs:label "Part" ;
+    rdfs:comment "One part of a split charge." ;
+    rdfs:subClassOf prov:Entity .
+h:Answer a owl:Class ;
+    rdfs:label "Answer" ;
+    rdfs:comment "Something the owner decided." ;
+    rdfs:subClassOf prov:Activity .
+h:Filing a owl:Class ;
+    rdfs:label "Filing" ;
+    rdfs:comment "Where a charge is filed." ;
+    rdfs:subClassOf h:Answer .
+h:Override a owl:Class ;
+    rdfs:label "Correction" ;
+    rdfs:comment "An amount or date he corrected, with a reason." ;
+    rdfs:subClassOf h:Answer .
+h:Pairing a owl:Class ;
+    rdfs:label "Pairing" ;
+    rdfs:comment "A line is one charge with another, or a charge of its own." ;
+    rdfs:subClassOf h:Answer .
+h:AccountChoice a owl:Class ;
+    rdfs:label "Account choice" ;
+    rdfs:comment "The account a document belongs to." ;
+    rdfs:subClassOf h:Answer .
+h:Replacement a owl:Class ;
+    rdfs:label "Replacement" ;
+    rdfs:comment "One document replaces another." ;
+    rdfs:subClassOf h:Answer .
+h:Removal a owl:Class ;
+    rdfs:label "Removal" ;
+    rdfs:comment "A document is taken out." ;
+    rdfs:subClassOf h:Answer .
+h:Undo a owl:Class ;
+    rdfs:label "Undo" ;
+    rdfs:comment "An answer is taken back." ;
+    rdfs:subClassOf h:Answer .
+h:fileName a owl:DatatypeProperty ;
+    rdfs:label "file name" ;
+    rdfs:comment "The name the file had when it was first given." .
+h:addedAt a owl:DatatypeProperty ;
+    rdfs:label "added at" ;
+    rdfs:comment "When the document was added." .
+h:byteCount a owl:DatatypeProperty ;
+    rdfs:label "size" ;
+    rdfs:comment "Size of the file in bytes." .
+h:mediaType a owl:DatatypeProperty ;
+    rdfs:label "media type" ;
+    rdfs:comment "What kind of file it is." .
+h:pageCount a owl:DatatypeProperty ;
+    rdfs:label "pages" ;
+    rdfs:comment "Number of pages." .
+h:currentReading a owl:ObjectProperty ;
+    rdfs:label "current reading" ;
+    rdfs:comment "The reading of this document in force." .
+h:number a owl:DatatypeProperty ;
+    rdfs:label "number" ;
+    rdfs:comment "The journal row that added the reading or answer." .
+h:readerVersion a owl:DatatypeProperty ;
+    rdfs:label "reader version" ;
+    rdfs:comment "The version of the reader that read the file." .
+h:method a owl:DatatypeProperty ;
+    rdfs:label "method" ;
+    rdfs:comment "How the file was read." .
+h:confidence a owl:DatatypeProperty ;
+    rdfs:label "confidence" ;
+    rdfs:comment "1 for proven text, 0 for a refusal." .
+h:under a owl:ObjectProperty ;
+    rdfs:label "under" ;
+    rdfs:comment "An answer this reading holds under." .
+h:layout a owl:DatatypeProperty ;
+    rdfs:label "layout" ;
+    rdfs:comment "The layout the reader recognised." .
+h:proof a owl:DatatypeProperty ;
+    rdfs:label "proof" ;
+    rdfs:comment "How the reading was proven." .
+h:refusal a owl:DatatypeProperty ;
+    rdfs:label "refusal" ;
+    rdfs:comment "Why the file was refused." .
+h:refusedAt a owl:DatatypeProperty ;
+    rdfs:label "refused at" ;
+    rdfs:comment "The place on the page the refusal is about." .
+h:against a owl:ObjectProperty ;
+    rdfs:label "against" ;
+    rdfs:comment "The other document a refusal is about." .
+h:confirmedBy a owl:ObjectProperty ;
+    rdfs:label "confirmed by" ;
+    rdfs:comment "A later reading that found this unchanged." .
+h:account a owl:ObjectProperty ;
+    rdfs:label "account" ;
+    rdfs:comment "The account." .
+h:from a owl:DatatypeProperty ;
+    rdfs:label "from" ;
+    rdfs:comment "First day of the period." .
+h:to a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ;
+    rdfs:label "to" ;
+    rdfs:comment "Last day of a period, or the target of a pairing, account choice or replacement." .
+h:setAside a owl:DatatypeProperty ;
+    rdfs:label "set aside" ;
+    rdfs:comment "A row of a table that is not part of the balance." .
+h:printedKind a owl:DatatypeProperty ;
+    rdfs:label "printed kind" ;
+    rdfs:comment "The kind the statement prints it as." .
+h:region a owl:DatatypeProperty ;
+    rdfs:label "region" ;
+    rdfs:comment "Page, left, top, right and bottom, in hundredths of a point." .
+h:pairedWith a owl:ObjectProperty ;
+    rdfs:label "paired with" ;
+    rdfs:comment "The charge this line was put on when it was filed." .
+h:pairedBy a owl:DatatypeProperty ;
+    rdfs:label "paired by" ;
+    rdfs:comment "The rule that paired the line." .
+h:follows a owl:ObjectProperty ;
+    rdfs:label "follows" ;
+    rdfs:comment "The line of an earlier reading this one takes the place of." .
+h:reference a owl:DatatypeProperty ;
+    rdfs:label "reference" ;
+    rdfs:comment "The reference printed on the line." .
+h:merchantCode a owl:DatatypeProperty ;
+    rdfs:label "merchant code" ;
+    rdfs:comment "The merchant code printed with the line." .
+h:card a owl:DatatypeProperty ;
+    rdfs:label "card" ;
+    rdfs:comment "The card ending printed above the line." .
+h:of a owl:ObjectProperty ;
+    rdfs:label "of" ;
+    rdfs:comment "The line or statement a value belongs to." .
+h:text a owl:DatatypeProperty ;
+    rdfs:label "text" ;
+    rdfs:comment "The characters as printed." .
+h:made a owl:DatatypeProperty ;
+    rdfs:label "made" ;
+    rdfs:comment "The day a charge was made." .
+h:posted a owl:DatatypeProperty ;
+    rdfs:label "posted" ;
+    rdfs:comment "The day a charge was posted." .
+h:description a owl:DatatypeProperty ;
+    rdfs:label "description" ;
+    rdfs:comment "One printed row of the description." .
+h:amount a owl:DatatypeProperty ;
+    rdfs:label "amount" ;
+    rdfs:comment "Money. Out is positive, in is negative." .
+h:previousBalance a owl:DatatypeProperty ;
+    rdfs:label "previous balance" ;
+    rdfs:comment "Printed previous balance." .
+h:newBalance a owl:DatatypeProperty ;
+    rdfs:label "new balance" ;
+    rdfs:comment "Printed new balance." .
+h:printedTotal a owl:DatatypeProperty ;
+    rdfs:label "printed total" ;
+    rdfs:comment "A total printed for one kind of line." .
+h:reportTotal a owl:DatatypeProperty ;
+    rdfs:label "report total" ;
+    rdfs:comment "The one total of a yearly report." .
+h:opening a owl:DatatypeProperty ;
+    rdfs:label "opening day" ;
+    rdfs:comment "Printed first day of the period." .
+h:closing a owl:DatatypeProperty ;
+    rdfs:label "closing day" ;
+    rdfs:comment "Printed last day of the period." .
+h:accountEnding a owl:DatatypeProperty ;
+    rdfs:label "account ending" ;
+    rdfs:comment "The last digits of the account, as printed." .
+h:label a owl:DatatypeProperty ;
+    rdfs:label "label" ;
+    rdfs:comment "A name he gave." .
+h:kind a owl:DatatypeProperty ;
+    rdfs:label "kind" ;
+    rdfs:comment "Income, expense or not counted." .
+h:line a owl:ObjectProperty ;
+    rdfs:label "line" ;
+    rdfs:comment "A current line of the charge." .
+h:date a owl:DatatypeProperty ;
+    rdfs:label "date" ;
+    rdfs:comment "The date in force." .
+h:filing a owl:ObjectProperty ;
+    rdfs:label "filing" ;
+    rdfs:comment "The filing in force." .
+h:held a owl:DatatypeProperty ;
+    rdfs:label "held" ;
+    rdfs:comment "Why the charge is not counted." .
+h:partOf a owl:ObjectProperty ;
+    rdfs:label "part of" ;
+    rdfs:comment "The filing a part belongs to." .
+h:use a owl:DatatypeProperty ;
+    rdfs:label "use" ;
+    rdfs:comment "Business, personal, transfer, set aside, review or split." .
+h:category a owl:ObjectProperty ;
+    rdfs:label "category" ;
+    rdfs:comment "The category." .
+h:by a owl:DatatypeProperty ;
+    rdfs:label "by" ;
+    rdfs:comment "Who answered." .
+h:click a owl:ObjectProperty ;
+    rdfs:label "click" ;
+    rdfs:comment "The same on everything settled with one click." .
+h:reason a owl:DatatypeProperty ;
+    rdfs:label "reason" ;
+    rdfs:comment "His reason, in his words." .
+h:about a owl:ObjectProperty ;
+    rdfs:label "about" ;
+    rdfs:comment "What the answer is about." .
+h:undoes a owl:ObjectProperty ;
+    rdfs:label "undoes" ;
+    rdfs:comment "The answer this one takes back." .
+h:modelVersion a owl:DatatypeProperty ;
+    rdfs:label "model version" ;
+    rdfs:comment "The newest version of these terms the records use." .
+h:reads a owl:AnnotationProperty ;
+    rdfs:label "reads" ;
+    rdfs:comment "The paths a shape's rule reads." .

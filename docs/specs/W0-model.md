@@ -117,7 +117,9 @@ For a yearly report the period is its printed range or its calendar year. A repo
 - a, b and c run one after the other over all lines, each in reading order. Candidates with a current line come first, then by date, then by place on the page.
 - **`may-repeat`:** a line would be new, but an unpaired transaction that rule 2 may consider has the same amount, and one side has only a day made and the other only a posting day. The error names each line and candidate. He answers "one charge" or "two", and the statement is filed with those `h:Pairing` answers. Such a line rests on `"new"`, so undoing the answer leaves two charges.
 
-- **`report-disagrees`:** a yearly report and a statement of one account are both in force, both cover a day, and a line of that day on one side pairs with nothing on the other. The day is the posting day; where a layout prints only the day made, the last 10 days of the statement period are left out, because such a charge may be on the next statement. This is how a corrected amount shows itself. The error names each such line and, on the other side, the unpaired lines of the same day. He answers "one charge" or "two" as for `may-repeat`. One charge with two amounts is then held as `"sources-disagree"` until he gives the amount.
+- **`report-disagrees`:** a yearly report and a statement of one account are both in force, both cover a day, and a line of that day on one side pairs with nothing on the other. The day is the posting day; where a layout prints only the day made, the last 10 days of the statement period are left out, because such a charge may be on the next statement. This is how a corrected amount shows itself. The error names each such line and, on the other side, the unpaired lines of the same day. He answers "one charge" or "two". One charge with two amounts is then held as `"sources-disagree"` until he gives the amount.
+  - A line of the paper being filed is named by its number; a line of a paper already in force by its transaction (`Which::Held`). For the latter only "it is a charge of its own" can be said; anything else is refused. It is stored as an ordinary `h:Pairing` about that transaction's first current line, naming the transaction it already belongs to.
+  - The rule passes over every line with a live `h:Pairing` about it or a line it follows, on either side, so an answered question is never asked again, also after a new reading. Undoing the answer changes no total; it is asked again only when one of the two papers is next filed or read again.
 
 **Read again, nothing new.** If all of a line's facts, texts and regions and its transaction are the same as before, the new reading writes one quad: `h:confirmedBy` on the old line. The same goes for the statement. Only changed or new lines are written.
 
@@ -265,7 +267,8 @@ impl Built { pub fn click(&self) -> Option<&ClickId>; pub fn answers(&self) -> &
 pub struct File<'a> { pub sha256: [u8; 32], pub name: &'a str, pub bytes: u64, pub media_type: &'a str, pub pages: Option<u32> }
 pub enum Account { ByRule, New, Existing(AccountId) }                        // the last two are his choice, and stored as an answer
 pub enum Pair { With(TransactionId), Own }                                   // one charge; two charges
-pub struct Intake<'a> { pub file: File<'a>, pub reading: &'a Reading, pub account: Account, pub pairs: &'a [(u32, Pair)] }   // line number, his answer
+pub enum Which { Line(u32), Held(TransactionId) }                            // a line of this file; a charge on a paper already in force
+pub struct Intake<'a> { pub file: File<'a>, pub reading: &'a Reading, pub account: Account, pub pairs: &'a [(Which, Pair)] }   // the line, his answer
 pub enum Refused { Reader(Refusal), Pdf(PdfError), WhichAccount, MayRepeat, ReportDisagrees, Replaces(DocumentId), Overlaps(DocumentId), Rule(&'static str) }
 
 /// `None`: nothing new. A filed document with another account given is filed again under that account.
@@ -282,9 +285,9 @@ pub struct Answer { pub decision: Decision, pub reason: Option<String> }
 pub fn answer_change(m: &Model, answers: &[Answer], cx: &mut Context) -> Result<Built, BuildError>;   // one click
 pub enum Undo<'a> { Click(&'a ClickId), Answers(&'a [AnswerId]) }            // of undos: a redo
 pub fn undo_change(m: &Model, what: Undo, cx: &mut Context) -> Result<Built, BuildError>;
-pub enum BuildError { WhichAccount(Vec<AccountId>), MayRepeat(Vec<(u32, TransactionId)>), ReportDisagrees(Vec<(Option<u32>, Vec<TransactionId>)>), Replaces(DocumentId), Overlaps(DocumentId),
+pub enum BuildError { WhichAccount(Vec<AccountId>), MayRepeat(Vec<(u32, TransactionId)>), ReportDisagrees(Vec<(Which, Vec<TransactionId>)>), Replaces(DocumentId), Overlaps(DocumentId),
     WouldConflict(DocumentId), AlreadyIn, NotIn, OtherAccount, SameDocument, TooLarge, Empty, Unknown, LabelTaken, SameFactTwice, ReasonNeeded,
-    SplitTooFew, SplitZero, SplitSign, SplitSum { whole: Money, parts: Money }, NoSource, NothingToUndo, Random, Graph(String) }
+    SplitTooFew, SplitZero, SplitSign, SplitSum { whole: Money, parts: Money }, NoSource, OwnOnly, NothingToUndo, Random, Graph(String) }
 
 // model/query.rs, all methods of Model, all Result<_, QueryError>
 pub enum QueryError { Unknown, Overflow, Damaged(&'static str), Graph(String) }
@@ -313,6 +316,7 @@ pub struct Finding { pub what: &'static str, pub node: String }
 ```
 - **Totals.** Every transaction with a source lands in exactly one slot: held, not filed, or by its filing (a split by its parts). Payments to a card are not special here: they stay under `NotFiled` by kind. Calling them transfers is W2's work.
 - After `WhichAccount`, `MayRepeat`, `ReportDisagrees`, `Replaces`, `Overlaps` or `Rejected`, the caller stores the file with `refused_change` and asks him; the answer goes in with a new `statement_change` or `replace_change`.
+- `OwnOnly`: "one charge" said of a charge named by `Which::Held`.
 - `OtherAccount` and `SameDocument`: his pairing would join charges of two accounts, or two lines of one document. `NoSource`: he answers about a charge that is not in force. `AlreadyIn`, `NotIn`: the new document is already in force, or the old one is not.
 - Parts of a split have the sign of the whole. A split may replace the amount in the same click; the sum is then taken against the new amount.
 

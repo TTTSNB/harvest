@@ -1,0 +1,411 @@
+//! Reads. Every number leads back to a place on a page or to an answer with a reason.
+use super::{
+    build::{Filing, Use},
+    facts,
+    ids::*,
+    lit::{self, Time},
+    place,
+    view::View,
+    vocab::{self, class},
+    Model,
+};
+use crate::{money::Money, read::{Date, Kind}, rows::Region};
+use oxigraph::model::NamedNode;
+use std::{collections::BTreeMap, fmt};
+
+#[derive(PartialEq, Eq, thiserror::Error)]
+pub enum QueryError {
+    #[error("there is no such item")]
+    Unknown,
+    #[error("a total is too large")]
+    Overflow,
+    #[error("the records are damaged: {0}")]
+    Damaged(&'static str),
+    #[error("the records could not be read: {0}")]
+    Graph(String),
+}
+impl fmt::Debug for QueryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self}")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fact {
+    Amount,
+    Date,
+    Filing,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Current {
+    Amount(Money),
+    Date(Date),
+    Filing(Option<Filing>),
+    NoSource,
+}
+impl fmt::Debug for Current {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Current::Amount(_) => f.write_str("Amount(..)"),
+            Current::Date(_) => f.write_str("Date(..)"),
+            Current::Filing(x) => write!(f, "Filing({x:?})"),
+            Current::NoSource => f.write_str("NoSource"),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Source {
+    Page { document: DocumentId, line: LineId, region: Region, text: String },
+    /// An undated fee; the region of the closing date, if printed.
+    PeriodEnd { document: DocumentId, region: Option<Region> },
+    Owner { answer: AnswerId, at: Time, reason: Option<String>, instead_of: Option<Box<Source>> },
+    /// `Fact::Filing` only.
+    NotAnswered,
+}
+impl fmt::Debug for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Source::Page { .. } => "Page",
+            Source::PeriodEnd { .. } => "PeriodEnd",
+            Source::Owner { .. } => "Owner",
+            Source::NotAnswered => "NotAnswered",
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    SourcesDisagree,
+    SplitDiffers,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Row {
+    pub id: TransactionId,
+    pub date: Date,
+    pub amount: Money,
+    pub account: AccountId,
+    pub kind: Kind,
+    pub description: Vec<String>,
+    pub filing: Option<Filing>,
+    pub held: Option<Held>,
+}
+impl fmt::Debug for Row {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Row({:?}, {:?}, {:?})", self.kind, self.filing, self.held)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Slot {
+    Filed(Use),
+    NotFiled(Kind),
+    Held,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    In(ReadingId),
+    Refused { name: String, against: Option<DocumentId> },
+    /// The removal, replacement or undo that keeps it out.
+    Out(AnswerId),
+}
+
+impl From<String> for QueryError {
+    fn from(why: String) -> Self {
+        QueryError::Graph(why)
+    }
+}
+
+fn used(v: View<'_>, node: &NamedNode) -> Result<Use, QueryError> {
+    Ok(match v.text(node, vocab::USE)?.as_deref() {
+        Some("business") => {
+            let category = v.node(node, vocab::CATEGORY)?.and_then(|c| CategoryId::parse(c.as_str()));
+            Use::Business(category.ok_or(QueryError::Damaged("a category is missing"))?)
+        }
+        Some("personal") => Use::Personal,
+        Some("transfer") => Use::Transfer,
+        Some("set-aside") => Use::SetAside,
+        _ => return Err(QueryError::Damaged("a use is unknown")),
+    })
+}
+
+/// The filing in force, its parts in one fixed order.
+fn filing_of(v: View<'_>, tx: &NamedNode) -> Result<Option<Filing>, QueryError> {
+    let Some(answer) = v.node(tx, vocab::FILING)? else { return Ok(None) };
+    if v.text(&answer, vocab::USE)?.as_deref() != Some("split") {
+        return Ok(Some(Filing::Whole(used(v, &answer)?)));
+    }
+    let mut parts = vec![];
+    for part in facts::parts(v, &answer)? {
+        let money = v.money(&part, vocab::AMOUNT)?.ok_or(QueryError::Damaged("a part has no amount"))?;
+        parts.push((used(v, &part)?, money));
+    }
+    parts.sort();
+    Ok(Some(Filing::Split(parts)))
+}
+
+fn id<T>(node: &NamedNode, parse: fn(&str) -> Option<T>) -> Result<T, QueryError> {
+    parse(node.as_str()).ok_or(QueryError::Damaged("a name is not in its form"))
+}
+
+/// A printed value of a line as a place on a page.
+fn page(v: View<'_>, line: &facts::Line, fact: &str) -> Result<Source, QueryError> {
+    let value = facts::value_of(&line.id, fact);
+    Ok(Source::Page {
+        document: id(&line.document, DocumentId::parse)?,
+        line: id(&line.id, LineId::parse)?,
+        region: facts::region(v, &value)?.ok_or(QueryError::Damaged("a value has no place"))?,
+        text: v.text(&value, vocab::TEXT)?.ok_or(QueryError::Damaged("a value has no text"))?,
+    })
+}
+
+/// Where a date comes from without his correction.
+fn printed_date(v: View<'_>, lines: &[facts::Line]) -> Result<Source, QueryError> {
+    if let Some(line) = lines.iter().find(|l| l.made.is_some()) {
+        return page(v, line, vocab::MADE);
+    }
+    if let Some(line) = lines.iter().find(|l| l.posted.is_some()) {
+        return page(v, line, vocab::POSTED);
+    }
+    let line = lines.first().ok_or(QueryError::Unknown)?;
+    let closing = facts::value_of(&line.paper.statement, vocab::CLOSING);
+    Ok(Source::PeriodEnd { document: id(&line.document, DocumentId::parse)?, region: facts::region(v, &closing)? })
+}
+
+fn owner(v: View<'_>, answer: &NamedNode, instead_of: Option<Source>) -> Result<Source, QueryError> {
+    let at = v.object(answer, vocab::PROV_ENDED_AT)?.and_then(|t| lit::read_time(&t));
+    Ok(Source::Owner {
+        answer: id(answer, AnswerId::parse)?,
+        at: at.ok_or(QueryError::Damaged("an answer has no time"))?,
+        reason: v.text(answer, vocab::REASON)?,
+        instead_of: instead_of.map(Box::new),
+    })
+}
+
+/// What orders a row: its date, then its place on the page.
+type Placed = ((Date, u32, i32, i32), Row);
+
+fn description(v: View<'_>, line: &NamedNode) -> Result<Vec<String>, QueryError> {
+    let mut rows = vec![];
+    for value in v.pointing(vocab::OF, line)? {
+        if let Some(text) = v.text(&value, vocab::DESCRIPTION)? {
+            let place = facts::region(v, &value)?.ok_or(QueryError::Damaged("a value has no place"))?;
+            rows.push(((place.page, place.top, place.left), value.into_string(), text));
+        }
+    }
+    rows.sort();
+    Ok(rows.into_iter().map(|r| r.2).collect())
+}
+
+fn row(v: View<'_>, tx: &NamedNode) -> Result<Option<Placed>, QueryError> {
+    let held = match v.text(tx, vocab::HELD)?.as_deref() {
+        Some("no-source") => return Ok(None),
+        Some("sources-disagree") => Some(Held::SourcesDisagree),
+        Some("split-differs") => Some(Held::SplitDiffers),
+        Some(_) => return Err(QueryError::Damaged("a charge is held for no known reason")),
+        None => None,
+    };
+    let lines = facts::current_lines(v, tx)?;
+    let first = lines.first().ok_or(QueryError::Damaged("a charge has no line"))?;
+    let account = v.node(tx, vocab::ACCOUNT)?.ok_or(QueryError::Damaged("a charge has no account"))?;
+    let date = v.date(tx, vocab::DATE)?.ok_or(QueryError::Damaged("a charge has no date"))?;
+    let row = Row {
+        id: id(tx, TransactionId::parse)?,
+        date,
+        amount: v.money(tx, vocab::AMOUNT)?.ok_or(QueryError::Damaged("a charge has no amount"))?,
+        account: id(&account, AccountId::parse)?,
+        kind: first.kind,
+        description: description(v, &first.id)?,
+        filing: filing_of(v, tx)?,
+        held,
+    };
+    Ok(Some(((date, first.region.page, first.region.top, first.region.left), row)))
+}
+
+/// What one charge adds to each slot it lands in.
+fn slots(row: &Row) -> Result<BTreeMap<Slot, Money>, QueryError> {
+    let mut out = BTreeMap::new();
+    let mut add = |slot, money| {
+        let sum: &mut Money = out.entry(slot).or_insert(Money::ZERO);
+        *sum = sum.checked_add(money).ok_or(QueryError::Overflow)?;
+        Ok::<_, QueryError>(())
+    };
+    match (&row.held, &row.filing) {
+        (Some(_), _) => add(Slot::Held, row.amount)?,
+        (None, Some(Filing::Whole(u))) => add(Slot::Filed(u.clone()), row.amount)?,
+        (None, Some(Filing::Split(parts))) => parts.iter().try_for_each(|(u, m)| add(Slot::Filed(u.clone()), *m))?,
+        (None, Some(Filing::Review) | None) => add(Slot::NotFiled(row.kind), row.amount)?,
+    }
+    Ok(out)
+}
+
+impl Model {
+    fn view(&self) -> View<'_> {
+        View(self.records().store())
+    }
+
+    fn charge(&self, t: &TransactionId) -> Result<NamedNode, QueryError> {
+        let node = t.node();
+        if self.view().is_a(&node, class::TRANSACTION)? {
+            Ok(node)
+        } else {
+            Err(QueryError::Unknown)
+        }
+    }
+
+    /// # Errors
+    /// The charge is unknown, or the records are damaged.
+    pub fn current(&self, t: &TransactionId, f: Fact) -> Result<Current, QueryError> {
+        let (v, tx) = (self.view(), self.charge(t)?);
+        if v.text(&tx, vocab::HELD)?.as_deref() == Some("no-source") {
+            return Ok(Current::NoSource);
+        }
+        Ok(match f {
+            Fact::Amount => Current::Amount(v.money(&tx, vocab::AMOUNT)?.ok_or(QueryError::Damaged("a charge has no amount"))?),
+            Fact::Date => Current::Date(v.date(&tx, vocab::DATE)?.ok_or(QueryError::Damaged("a charge has no date"))?),
+            Fact::Filing => Current::Filing(filing_of(v, &tx)?),
+        })
+    }
+
+    /// Where a fact in force comes from.
+    ///
+    /// # Errors
+    /// `Unknown` also for the amount or date of a charge without a source.
+    pub fn trace(&self, t: &TransactionId, f: Fact) -> Result<Source, QueryError> {
+        let (v, tx) = (self.view(), self.charge(t)?);
+        let fact = match f {
+            Fact::Filing => {
+                return match v.node(&tx, vocab::FILING)? {
+                    Some(answer) => owner(v, &answer, None),
+                    None => Ok(Source::NotAnswered),
+                };
+            }
+            Fact::Amount => vocab::AMOUNT,
+            Fact::Date => vocab::DATE,
+        };
+        let lines = facts::current_lines(v, &tx)?;
+        let first = lines.first().ok_or(QueryError::Unknown)?;
+        let printed = if f == Fact::Amount { page(v, first, vocab::AMOUNT)? } else { printed_date(v, &lines)? };
+        let mut corrected = None;
+        for answer in v.answers(&tx, class::OVERRIDE)? {
+            if v.object(&answer, fact)?.is_some() {
+                corrected = Some(answer);
+            }
+        }
+        match corrected {
+            Some(answer) => owner(v, &answer, Some(printed)),
+            None => Ok(printed),
+        }
+    }
+
+    /// The current lines of a charge, with the rule or answer that put each there.
+    ///
+    /// # Errors
+    /// The charge is unknown, or the records are damaged.
+    pub fn lines(&self, t: &TransactionId) -> Result<Vec<(LineId, DocumentId, &'static str)>, QueryError> {
+        let (v, tx) = (self.view(), self.charge(t)?);
+        let mut out = vec![];
+        for line in facts::current_lines(v, &tx)? {
+            let rule = if facts::answered(v, &line.id)?.is_some() {
+                "answer"
+            } else {
+                let known = ["follows", "reference", "day", "undated", "new"].into_iter().find(|r| *r == line.rule);
+                known.ok_or(QueryError::Damaged("a rule is unknown"))?
+            };
+            out.push((id(&line.id, LineId::parse)?, id(&line.document, DocumentId::parse)?, rule));
+        }
+        Ok(out)
+    }
+
+    /// The charges of a year that have a source, by date, then place on the page.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn transactions(&self, year: i32) -> Result<Vec<Row>, QueryError> {
+        let v = self.view();
+        let graph = place::year_graph(year);
+        let mut found = vec![];
+        for tx in v.all_of(class::TRANSACTION)? {
+            if place::graph_of(v, &tx)?.as_ref() == Some(&graph) {
+                found.extend(row(v, &tx)?);
+            }
+        }
+        found.sort_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
+        Ok(found.into_iter().map(|f| f.1).collect())
+    }
+
+    /// (charges, their sum) for every slot of a year.
+    ///
+    /// # Errors
+    /// The records are damaged, or a total is too large.
+    pub fn year_totals(&self, year: i32) -> Result<BTreeMap<Slot, (u32, Money)>, QueryError> {
+        let mut out: BTreeMap<Slot, (u32, Money)> = BTreeMap::new();
+        for row in self.transactions(year)? {
+            for (slot, money) in slots(&row)? {
+                let total = out.entry(slot).or_insert((0, Money::ZERO));
+                total.0 = total.0.checked_add(1).ok_or(QueryError::Overflow)?;
+                total.1 = total.1.checked_add(money).ok_or(QueryError::Overflow)?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// What a figure of `year_totals` is made of; it sums to it exactly.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn behind(&self, year: i32, s: &Slot) -> Result<Vec<(TransactionId, Money)>, QueryError> {
+        let mut out = vec![];
+        for row in self.transactions(year)? {
+            if let Some(money) = slots(&row)?.remove(s) {
+                out.push((row.id, money));
+            }
+        }
+        Ok(out)
+    }
+
+    /// # Errors
+    /// The document is unknown, or the records are damaged.
+    pub fn document(&self, d: &DocumentId) -> Result<State, QueryError> {
+        let (v, node) = (self.view(), d.node());
+        if !v.is_a(&node, class::DOCUMENT)? {
+            return Err(QueryError::Unknown);
+        }
+        if let Some(reading) = v.node(&node, vocab::CURRENT_READING)? {
+            return Ok(State::In(id(&reading, ReadingId::parse)?));
+        }
+        if let Some(answer) = v.kept_out(&node)? {
+            return Ok(State::Out(id(&answer, AnswerId::parse)?));
+        }
+        // Else the later of: the undo that took away what a reading held under, and a refusal.
+        let mut latest: Option<(i64, State)> = None;
+        for reading in facts::readings(v, &node)? {
+            if let Some(found) = out_or_refused(v, &reading)? {
+                if latest.as_ref().is_none_or(|l| found.0 >= l.0) {
+                    latest = Some(found);
+                }
+            }
+        }
+        latest.map(|l| l.1).ok_or(QueryError::Damaged("a document is in no state"))
+    }
+}
+
+/// Why this reading keeps its document out of force, and when that was decided.
+fn out_or_refused(v: View<'_>, reading: &NamedNode) -> Result<Option<(i64, State)>, QueryError> {
+    let number = |n: &NamedNode| v.int(n, vocab::NUMBER)?.ok_or(QueryError::Damaged("a number is missing"));
+    if let Some(name) = v.text(reading, vocab::REFUSAL)? {
+        let against = v.node(reading, vocab::AGAINST)?.map(|a| id(&a, DocumentId::parse)).transpose()?;
+        return Ok(Some((number(reading)?, State::Refused { name, against })));
+    }
+    for answer in facts::under(v, reading)? {
+        for undo in v.pointing(vocab::UNDOES, &answer)? {
+            if v.live(&undo)? {
+                return Ok(Some((number(&undo)?, State::Out(id(&undo, AnswerId::parse)?))));
+            }
+        }
+    }
+    Ok(None)
+}

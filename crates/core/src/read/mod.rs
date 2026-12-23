@@ -17,6 +17,9 @@ use crate::{
 };
 use std::fmt;
 
+/// How files are read. It goes up whenever a layout may read a file differently.
+pub const VERSION: u32 = 1;
+
 pub trait Layout: Sync {
     fn id(&self) -> &'static str;
     fn rules(&self) -> Rules;
