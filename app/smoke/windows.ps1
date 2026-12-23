@@ -23,7 +23,8 @@ function Wait-Until($what, [scriptblock]$check, $seconds = 90) {
 # -Wait covers the whole process tree: an uninstaller hands over to a copy of itself.
 function Run-Silent($file, [string[]]$arguments, $as) {
   $options = @{ FilePath = $file; ArgumentList = $arguments; Wait = $true; PassThru = $true }
-  if ($as) { $options += @{ Credential = $as; LoadUserProfile = $true; WorkingDirectory = $env:PUBLIC } }
+  # A new environment: with this account's, the other user's folders would resolve into this profile.
+  if ($as) { $options += @{ Credential = $as; LoadUserProfile = $true; UseNewEnvironment = $true; WorkingDirectory = $env:PUBLIC } }
   $done = Start-Process @options
   Assert ($done.ExitCode -eq 0) "$(Split-Path $file -Leaf) $arguments ended with $($done.ExitCode)"
 }
@@ -58,7 +59,12 @@ try {
   $home2 = (Get-CimInstance Win32_UserProfile -Filter "SID='$($user.SID.Value)'").LocalPath
   Assert $home2 'the temporary user has no profile'
   $theirs = "$home2\AppData\Local\HARVEST"
-  Assert (Test-Path "$theirs\harvest.exe") 'the standard user has no program folder'
+  if (-not (Test-Path "$theirs\harvest.exe")) {
+    Run-Silent "$env:SystemRoot\System32\cmd.exe" @('/c', "set > `"$shared\environment.txt`"") $as
+    Get-Content "$shared\environment.txt" | Select-String '^(USERPROFILE|LOCALAPPDATA|APPDATA|TEMP)=' | Write-Host
+    Get-ChildItem C:\Users -Recurse -Force -Filter harvest.exe -ErrorAction SilentlyContinue | ForEach-Object FullName | Write-Host
+    Assert $false "the standard user has no program folder under $theirs"
+  }
   Run-Silent "$theirs\uninstall.exe" @('/S') $as
   Wait-Until "the standard user's program folder to go" { -not (Test-Path $theirs) }
 } finally {
