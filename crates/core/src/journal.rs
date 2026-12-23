@@ -66,6 +66,14 @@ pub struct Journal {
     waited: Option<i64>,
 }
 
+/// How a connection that writes is set, and the tables it writes to.
+fn set_up(db: &Connection) -> Result<(), Error> {
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;
+            CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;
+            CREATE TABLE IF NOT EXISTS head(one INTEGER PRIMARY KEY CHECK(one=1), seq INTEGER NOT NULL, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;")?;
+    db.pragma_update(None, "user_version", FORMAT)?;
+    Ok(())
+}
 /// The shorter form of a change. Uncompressed only if it can be told from a compressed one.
 fn pack(change: &[u8]) -> Result<Cow<'_, [u8]>, Error> {
     let length = u32::try_from(change.len()).ok().filter(|_| change.len() <= LIMIT).ok_or(Error::TooBig)?;
@@ -114,10 +122,7 @@ impl Journal {
         let db = Connection::open(path)?;
         let found: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if found > FORMAT { return Err(Error::Newer(found)); }
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;
-            CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;
-            CREATE TABLE IF NOT EXISTS head(one INTEGER PRIMARY KEY CHECK(one=1), seq INTEGER NOT NULL, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;")?;
-        db.pragma_update(None, "user_version", FORMAT)?;
+        set_up(&db)?;
         Journal::verified(db, key)
     }
     /// Opens an existing file and checks every row, writing nothing to it.
@@ -127,6 +132,13 @@ impl Journal {
         let found: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if found > FORMAT { return Err(Error::Newer(found)); }
         Journal::verified(db, key)
+    }
+    /// Takes a connection that can write, for a file that `read_only` has just checked.
+    pub(crate) fn writable(&mut self, path: &Path) -> Result<(), Error> {
+        let db = Connection::open(path)?;
+        set_up(&db)?;
+        self.db = db;
+        Ok(())
     }
     fn verified(db: Connection, key: &DataKey) -> Result<Self, Error> {
         let mut j = Journal {

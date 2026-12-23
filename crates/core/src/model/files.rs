@@ -18,9 +18,17 @@ pub fn store_change(m: &Model, f: &File, cx: &mut Context) -> Result<Option<Buil
 }
 
 /// The hash of every file the records name, sound or not.
-pub(crate) fn hashes(records: &crate::graph::Records) -> Vec<[u8; 32]> {
-    let all = view::View(records.store()).all_of(vocab::class::DOCUMENT).unwrap_or_default();
-    all.iter().filter_map(|n| ids::DocumentId::parse(n.as_str())).map(|id| id.sha256()).collect()
+///
+/// # Errors
+/// The graph could not be read: not the same as no files.
+pub(crate) fn hashes(records: &crate::graph::Records) -> Result<Vec<[u8; 32]>, String> {
+    let all = view::View(records.store()).all_of(vocab::class::DOCUMENT)?;
+    Ok(all.iter().filter_map(|n| ids::DocumentId::parse(n.as_str())).map(|id| id.sha256()).collect())
+}
+
+/// The latest time written anywhere in the records, in seconds since 1970.
+pub(crate) fn last_time(records: &crate::graph::Records) -> Option<i64> {
+    records.store().iter().filter_map(Result::ok).filter_map(|q| lit::read_time(&q.object)).map(|t| t.0).max()
 }
 
 /// A file as the list of documents shows it.

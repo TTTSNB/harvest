@@ -1,7 +1,7 @@
 //! The backup folder `HARVEST backup <sheet number>`: the sealed documents, and complete copies of
 //! the records named by time, journal length and head. Nothing in it is ever opened with SQLite;
 //! a records file is first copied into the records folder. Times come from the caller.
-use crate::docs::{self, hex32, Docs, Files, FILES};
+use crate::docs::{self, hex32, Cut, Docs, Files, FILES};
 use crate::graph::Records;
 use crate::journal::{Journal, SlotRow};
 use crate::model::{self, check::Finding, Model};
@@ -10,12 +10,7 @@ use crate::vault::{self, retry, WAITS};
 use rusqlite::{backup::StepResult, ffi::ErrorCode, Connection, OpenFlags};
 use std::{collections::{BTreeSet, HashSet}, io, path::{Path, PathBuf}, time::Duration};
 
-const COPY: &str = "backup.new";
-/// The copy that a check or a restore opens.
-pub(crate) const RESTORE: &str = "restore.new";
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
-/// More than any records file can be.
-pub(crate) const RECORDS_LIMIT: u64 = 8 << 30;
 /// How many records files are kept, newest first, and for how many months the newest of each.
 const KEEP: usize = 10;
 const KEEP_MONTHS: usize = 12;
@@ -37,6 +32,8 @@ pub enum BackupError {
     Stopped,
     #[error("the backup could not be read or written")]
     Io,
+    #[error("a file could not be read now: try again")]
+    Unread,
 }
 
 /// A backup that succeeded.
@@ -49,6 +46,8 @@ pub struct Good {
     pub copied: u32,
     /// Documents that are missing or damaged both here and in the backup.
     pub missing: u32,
+    /// Documents that could not be read now: the backup may lack them, so try again.
+    pub unread: u32,
     /// Where the rolling check goes on.
     pub next: String,
 }
@@ -59,7 +58,10 @@ pub struct Checked {
     /// Documents copied again, to the backup or from it.
     pub mended: u32,
     pub missing: u32,
+    pub unread: u32,
     pub findings: Vec<Finding>,
+    /// Records files, newest first, that did not open before the one that was checked.
+    pub damaged: Vec<Found>,
 }
 
 /// A records file in a backup folder, known by its name alone.
@@ -196,28 +198,64 @@ pub(crate) fn document_path(folder: &Path, name: &[u8; 32]) -> PathBuf {
     let hex = hex32(name);
     folder.join(docs::FOLDER).join(&hex[..2]).join(format!("{hex}.sealed"))
 }
-/// The bytes of a sealed file, if key, name and hash all fit.
-pub(crate) fn proved(files: &Files, docs: &Docs, path: &Path, name: &[u8; 32]) -> Option<Vec<u8>> {
-    let bytes = (files.read)(path, docs::SEALED_LIMIT).ok()?;
-    docs.unsealed(name, bytes.clone()).map(|_| bytes)
+/// Whether a sealed file is there and key, name and hash all fit. An error: it could not be read
+/// now, which says nothing about it.
+pub(crate) fn proved(files: &Files, docs: &Docs, path: &Path, name: &[u8; 32]) -> io::Result<bool> {
+    match docs::read(files, path, docs::SEALED_LIMIT) {
+        Ok(bytes) => Ok(docs.unsealed(name, bytes).is_some()),
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
-fn size(path: &Path) -> Option<u64> {
-    std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).map(|m| m.len())
+/// Copies a sealed file through an unfinished one of its own, proved before it gets the name and
+/// read back after. One copy is in memory at a time.
+pub(crate) fn copy_proved(files: &Files, docs: &Docs, from: &Path, to: &Path, name: &[u8; 32]) -> Result<(), Cut> {
+    let new = docs::new_name(to);
+    let done = (|| {
+        docs::copy(files, from, &new)?;
+        if !proved(files, docs, &new, name).map_err(Cut::To)? { return Err(Cut::To(io::Error::other("the copy does not open"))); }
+        retry(files.wait, WAITS, || (files.flush)(&new)).map_err(Cut::To)?;
+        retry(files.wait, WAITS, || (files.rename)(&new, to)).map_err(Cut::To)
+    })();
+    if let Err(cut) = done {
+        let _ = retry(files.wait, WAITS, || (files.remove)(&new));
+        return Err(cut);
+    }
+    docs::settle(files, to).map_err(Cut::To)?;
+    match proved(files, docs, to, name) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Cut::To(io::Error::other("the file does not open"))),
+        Err(e) => Err(Cut::From(e)),
+    }
 }
+/// The size of a file; `None`: there is none.
+fn size(path: &Path) -> io::Result<Option<u64>> {
+    match std::fs::metadata(path) {
+        Ok(m) => Ok(m.is_file().then_some(m.len())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The findings of the whole check on a records file, and the documents it names.
+type LookedInto = (Vec<Finding>, Vec<[u8; 32]>);
 
 /// The documents of one run: what was copied, and what is nowhere.
 #[derive(Default)]
 struct Tally {
     copied: u32,
     missing: HashSet<[u8; 32]>,
+    unread: HashSet<[u8; 32]>,
 }
+fn count(set: &HashSet<[u8; 32]>) -> u32 { u32::try_from(set.len()).unwrap_or(u32::MAX) }
 
 impl Backup {
     pub fn at(place: &Path, id: &StoreId) -> Backup {
         Backup { place: place.to_path_buf(), folder: place.join(format!("HARVEST backup {}", id.sheet())), id: *id, steps: REAL }
     }
 
-    /// The records files in the chosen place or backup folder, newest first. Reads names only.
+    /// The records files in the chosen place or backup folder, newest first. Reads names only, and
+    /// only in folders that have our name.
     pub fn find(chosen: &Path) -> Result<Vec<Found>, BackupError> {
         let failed = |_| if chosen.is_dir() { BackupError::Io } else { BackupError::PlaceMissing };
         if !chosen.is_dir() { return Err(BackupError::PlaceMissing); }
@@ -227,12 +265,18 @@ impl Backup {
         };
         let own = chosen.file_name().and_then(|n| n.to_str()).and_then(sheet_of).unwrap_or_default();
         let mut found = of(chosen, own, &entries);
+        let mut closed = false;
         for name in &entries {
             let folder = chosen.join(name);
             if let Some(sheet) = sheet_of(name).filter(|_| folder.is_dir()) {
-                found.extend(of(&folder, sheet, &names(&FILES, &folder).map_err(failed)?));
+                // One that cannot be listed stops nothing while another gives files.
+                match names(&FILES, &folder) {
+                    Ok(names) => found.extend(of(&folder, sheet, &names)),
+                    Err(_) => closed = true,
+                }
             }
         }
+        if found.is_empty() && closed { return Err(BackupError::Unread); }
         found.sort_by(|a, b| (b.made, &b.path).cmp(&(a.made, &a.path)));
         Ok(found)
     }
@@ -260,30 +304,59 @@ impl Backup {
         (self.steps.files.mkdir)(folder).map_err(|e| self.failed(&e))?;
         folder.parent().map_or(Ok(()), |up| (self.steps.files.flush_dir)(up)).map_err(|e| self.failed(&e))
     }
-    /// Writes a file of the backup: `.new`, flush, rename, read back, compare.
-    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), BackupError> {
-        let files = &self.steps.files;
-        docs::place(files, path, &[bytes]).map_err(|e| self.failed(&e))?;
-        let back = (files.read)(path, bytes.len() as u64).map_err(|e| self.failed(&e))?;
-        if back != bytes {
-            // What was just written is wrong, and must not be counted as there.
-            let _ = (files.remove)(path);
-            return Err(BackupError::Io);
+    /// What a failed copy means: a source that cannot be read now, or a disk that takes nothing.
+    fn cut(&self, cut: &Cut) -> BackupError {
+        match cut {
+            Cut::From(e) => match self.failed(e) {
+                BackupError::Io => BackupError::Unread,
+                other => other,
+            },
+            Cut::To(e) => self.failed(e),
         }
-        Ok(())
     }
-    fn write_document(&self, path: &Path, bytes: &[u8]) -> Result<(), BackupError> {
+    /// Writes the records file: an unfinished one, compared, flushed, renamed, read back and
+    /// compared again, a piece at a time.
+    fn write_records(&self, from: &Path, to: &Path) -> Result<(), BackupError> {
+        let files = &self.steps.files;
+        let new = docs::new_name(to);
+        let same = |path: &Path| match retry(files.wait, WAITS, || (files.same)(from, path)) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(BackupError::Io),
+            Err(e) => Err(self.cut(&Cut::From(e))),
+        };
+        let done = docs::copy(files, from, &new)
+            .map_err(|c| self.cut(&c))
+            .and_then(|()| same(&new))
+            .and_then(|()| retry(files.wait, WAITS, || (files.flush)(&new)).map_err(|e| self.failed(&e)))
+            .and_then(|()| retry(files.wait, WAITS, || (files.rename)(&new, to)).map_err(|e| self.failed(&e)));
+        if done.is_err() {
+            let _ = retry(files.wait, WAITS, || (files.remove)(&new));
+            return done;
+        }
+        docs::settle(files, to).map_err(|e| self.failed(&e))?;
+        same(to).inspect_err(|_| {
+            // Not proved to be what was copied, so it is not offered.
+            let _ = (files.remove)(to);
+        })
+    }
+    /// Copies a document into the backup.
+    fn write_document(&self, docs: &Docs, from: &Path, name: &[u8; 32]) -> Result<(), BackupError> {
+        let to = document_path(&self.folder, name);
         self.folder_made(&self.folder)?;
         self.folder_made(&self.folder.join(docs::FOLDER))?;
-        path.parent().map_or(Ok(()), |dir| self.folder_made(dir))?;
-        self.write(path, bytes)
+        to.parent().map_or(Ok(()), |dir| self.folder_made(dir))?;
+        copy_proved(&self.steps.files, docs, from, &to, name).map_err(|cut| {
+            if matches!(cut, Cut::To(_)) { let _ = (self.steps.files.remove)(&to); }
+            self.cut(&cut)
+        })
     }
     /// Writes a document back into the store.
-    fn fetch_into(&self, docs: &Docs, name: &[u8; 32], bytes: &[u8]) -> Result<(), BackupError> {
+    fn fetch_into(&self, docs: &Docs, name: &[u8; 32]) -> Result<(), BackupError> {
         let files = &self.steps.files;
         let folder = docs.dir().join(docs::FOLDER);
         (files.mkdir)(&folder).map_err(|e| self.failed(&e))?;
-        docs::place(files, &folder.join(format!("{}.sealed", hex32(name))), &[bytes]).map_err(|e| self.failed(&e))
+        let to = folder.join(format!("{}.sealed", hex32(name)));
+        copy_proved(files, docs, &document_path(&self.folder, name), &to, name).map_err(|c| self.cut(&c))
     }
 
     /// Step 4 for one document.
@@ -291,17 +364,35 @@ impl Backup {
         let files = &self.steps.files;
         let here = docs.dir().join(docs::FOLDER).join(format!("{}.sealed", hex32(&name)));
         let there = document_path(&self.folder, &name);
-        let (local, away) = (size(&here), size(&there));
+        let (Ok(local), Ok(away)) = (size(&here), size(&there)) else {
+            tally.unread.insert(name);
+            return Ok(());
+        };
         if local.is_some() && local == away { return Ok(()); }
-        if let Some(bytes) = local.and_then(|_| proved(files, docs, &here, &name)) {
-            self.write_document(&there, &bytes)?;
-            tally.copied += 1;
-        } else if let Some(bytes) = away.and_then(|_| proved(files, docs, &there, &name)) {
-            // Only a file that is gone is put back unasked.
-            if local.is_none() { self.fetch_into(docs, &name, &bytes)?; }
-        } else {
-            tally.missing.insert(name);
+        let mut busy = false;
+        if local.is_some() {
+            match proved(files, docs, &here, &name) {
+                Ok(true) => {
+                    self.write_document(docs, &here, &name)?;
+                    tally.copied += 1;
+                    return Ok(());
+                }
+                Ok(false) => {}
+                Err(_) => busy = true,
+            }
         }
+        if away.is_some() {
+            match proved(files, docs, &there, &name) {
+                Ok(true) => {
+                    // Only a file that is gone is put back unasked.
+                    if local.is_none() { self.fetch_into(docs, &name)?; }
+                    return Ok(());
+                }
+                Ok(false) => {}
+                Err(_) => busy = true,
+            }
+        }
+        if busy { tally.unread.insert(name); } else { tally.missing.insert(name); }
         Ok(())
     }
 
@@ -309,13 +400,20 @@ impl Backup {
     fn held(&self) -> Result<BTreeSet<[u8; 32]>, BackupError> {
         let mut out = BTreeSet::new();
         let documents = self.folder.join(docs::FOLDER);
-        for part in names(&self.steps.files, &documents).map_err(|e| self.failed(&e))? {
+        for part in self.parts()? {
             let folder = documents.join(&part);
-            if part.len() != 2 || !folder.is_dir() { continue; }
             let files = names(&self.steps.files, &folder).map_err(|e| self.failed(&e))?;
             out.extend(files.iter().filter(|f| f.starts_with(&part)).filter_map(|f| docs::named(f, ".sealed")));
         }
         Ok(out)
+    }
+
+    /// The folders of `documents` that are ours: two hexadecimal digits.
+    fn parts(&self) -> Result<Vec<String>, BackupError> {
+        let documents = self.folder.join(docs::FOLDER);
+        let mut parts = names(&self.steps.files, &documents).map_err(|e| self.failed(&e))?;
+        parts.retain(|p| p.len() == 2 && p.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && documents.join(p).is_dir());
+        Ok(parts)
     }
 
     /// Unfinished files of an earlier run. Only our two forms.
@@ -323,15 +421,14 @@ impl Backup {
         let files = &self.steps.files;
         let documents = self.folder.join(docs::FOLDER);
         for name in names(files, &self.folder).map_err(|e| self.failed(&e))? {
-            if name.strip_suffix(".new").is_some_and(|stem| records_time(&format!("{stem}.harvest")).is_some()) {
+            if docs::unfinished(&name).is_some_and(|stem| records_time(&format!("{stem}.harvest")).is_some()) {
                 let _ = (files.remove)(&self.folder.join(name));
             }
         }
-        for part in names(files, &documents).map_err(|e| self.failed(&e))? {
+        for part in self.parts()? {
             let folder = documents.join(part);
-            if !folder.is_dir() { continue; }
             for name in names(files, &folder).map_err(|e| self.failed(&e))? {
-                if docs::named(&name, ".new").is_some() { let _ = (files.remove)(&folder.join(name)); }
+                if docs::unfinished(&name).is_some_and(|stem| docs::named(stem, "").is_some()) { let _ = (files.remove)(&folder.join(name)); }
             }
         }
         Ok(())
@@ -346,13 +443,19 @@ impl Backup {
         for name in held.iter().cycle().skip(start).take(ROLLING.min(held.len())) {
             self.step(go_on)?;
             let there = document_path(&self.folder, name);
-            if proved(files, docs, &there, name).is_none() {
-                let here = docs.dir().join(docs::FOLDER).join(format!("{}.sealed", hex32(name)));
-                if let Some(bytes) = proved(files, docs, &here, name) {
-                    self.write_document(&there, &bytes)?;
-                    tally.copied += 1;
-                } else if listed.contains(name) {
-                    tally.missing.insert(*name);
+            match proved(files, docs, &there, name) {
+                Ok(true) => {}
+                Err(_) => { tally.unread.insert(*name); }
+                Ok(false) => {
+                    let here = docs.dir().join(docs::FOLDER).join(format!("{}.sealed", hex32(name)));
+                    match proved(files, docs, &here, name) {
+                        Ok(true) => {
+                            self.write_document(docs, &here, name)?;
+                            tally.copied += 1;
+                        }
+                        Ok(false) => if listed.contains(name) { tally.missing.insert(*name); },
+                        Err(_) => { tally.unread.insert(*name); }
+                    }
                 }
             }
             next = hex32(name);
@@ -363,7 +466,7 @@ impl Backup {
     /// The first key row in a records file of this backup that is proven under the data key,
     /// newest first. The files are copied here and opened here.
     fn good_slot(&self, docs: &Docs) -> Option<SlotRow> {
-        let copy = docs.dir().join(COPY);
+        let copy = docs::new_name(&docs.dir().join("backup"));
         let found = Backup::find(&self.folder).ok()?;
         let row = found.iter().find_map(|f| {
             self.copy_here(&f.path, &copy).ok()?;
@@ -378,8 +481,7 @@ impl Backup {
     fn copy_here(&self, from: &Path, to: &Path) -> Result<(), BackupError> {
         let files = &self.steps.files;
         clear(files, to).map_err(|_| BackupError::Io)?;
-        let bytes = (files.read)(from, RECORDS_LIMIT).map_err(|e| self.failed(&e))?;
-        (files.write)(to, &[&bytes]).map_err(|e| self.failed(&e))
+        docs::copy(files, from, to).map_err(|c| self.cut(&c))
     }
 
     /// Step 3: the copy opens, its chain is whole, it is the live records at that length, and the
@@ -397,7 +499,7 @@ impl Backup {
 
     /// One backup. `from` is `Good::next` of the last one; `now` is in seconds since 1970.
     pub fn make(&self, records: &Path, docs: &Docs, live: &dyn Live, from: &str, now: i64, go_on: &dyn Fn() -> bool) -> Result<Good, BackupError> {
-        let copy = docs.dir().join(COPY);
+        let copy = docs::new_name(&docs.dir().join("backup"));
         let done = self.run(records, &copy, docs, live, from, now, go_on);
         let _ = clear(&self.steps.files, &copy);
         done
@@ -434,7 +536,7 @@ impl Backup {
         }
         self.step(go_on)?;
         for name in &order {
-            if !tally.missing.contains(*name) && size(&document_path(&self.folder, name)).is_none() {
+            if !tally.missing.contains(*name) && !tally.unread.contains(*name) && !matches!(size(&document_path(&self.folder, name)), Ok(Some(_))) {
                 return Err(self.failed(&io::ErrorKind::NotFound.into()));
             }
         }
@@ -444,53 +546,70 @@ impl Backup {
         // 6. The records last. Names go on from the newest even when the clock is behind it.
         let newest = Backup::find(&self.folder)?.first().map(|f| f.made);
         let at = newest.map_or(now, |n| now.max(n + 1)).clamp(0, LAST_SECOND);
-        let bytes = (files.read)(copy, RECORDS_LIMIT).map_err(|e| self.failed(&e))?;
         let short: String = head[..4].iter().map(|b| format!("{b:02x}")).collect();
         let name = records_name(at, length, &short);
-        self.write(&self.folder.join(&name), &bytes)?;
+        self.write_records(copy, &self.folder.join(&name))?;
         self.thin(&name)?;
-        Ok(Good { at, length, head, copied: tally.copied, missing: u32::try_from(tally.missing.len()).unwrap_or(u32::MAX), next })
+        Ok(Good { at, length, head, copied: tally.copied, missing: count(&tally.missing), unread: count(&tally.unread), next })
     }
 
     /// Keeps the newest ten records files and the newest of each of the last twelve months.
     fn thin(&self, just_written: &str) -> Result<(), BackupError> {
-        let found = Backup::find(&self.folder)?;
+        let mut found = Backup::find(&self.folder)?;
+        // Only files of this folder itself count: a copy of a backup folder inside it is not ours.
+        found.retain(|f| f.path.parent() == Some(self.folder.as_path()));
         let mut months: Vec<(i64, i64)> = Vec::new();
         for (i, file) in found.iter().enumerate() {
             let (year, month, _) = civil(file.made.div_euclid(86_400));
             let newest_of_month = !months.contains(&(year, month)) && months.len() < KEEP_MONTHS;
             if newest_of_month { months.push((year, month)); }
-            // Only files of this folder itself: a copy of a backup folder inside it is not ours.
-            let ours = file.path.parent() == Some(self.folder.as_path());
-            if i < KEEP || newest_of_month || !ours || file.path.file_name().is_some_and(|n| n == just_written) { continue; }
+            if i < KEEP || newest_of_month || file.path.file_name().is_some_and(|n| n == just_written) { continue; }
             let _ = (self.steps.files.remove)(&file.path);
         }
         Ok(())
     }
 
-    /// Opens every sealed file and mends bad ones, then loads the newest records file here and
-    /// runs the whole check on it.
+    /// Opens every sealed file and mends bad ones, and loads the newest records file that opens
+    /// here to run the whole check on it.
     pub fn check(&self, records: &Path, docs: &Docs, live: &dyn Live, go_on: &dyn Fn() -> bool) -> Result<Checked, BackupError> {
-        let copy = records.with_file_name(RESTORE);
+        let copy = docs::new_name(&records.with_file_name("restore"));
         let done = self.checked(&copy, docs, live, go_on);
         let _ = clear(&self.steps.files, &copy);
         done
     }
 
+    /// The findings of the whole check on one records file, and the documents it names. `None`:
+    /// the file does not open.
+    fn looked_into(&self, found: &Found, copy: &Path, docs: &Docs) -> Result<Option<LookedInto>, BackupError> {
+        self.copy_here(&found.path, copy)?;
+        let Ok(rows) = vault::look_at(copy) else { return Ok(None) };
+        if rows.id != self.id || !rows.store_proof_holds(docs.key()) || !rows.slot_proof_holds(docs.key()) { return Ok(None); }
+        let Ok(journal) = Journal::read_only(copy, docs.key()) else { return Ok(None) };
+        let Ok(records) = Records::load(journal) else { return Ok(None) };
+        let Ok(loaded) = Model::open(records) else { return Ok(None) };
+        let findings = model::check::all(&loaded).map_err(|_| BackupError::Records)?;
+        let listed = model::hashes(loaded.records()).map_err(|_| BackupError::Records)?;
+        Ok(Some((findings, listed)))
+    }
+
     fn checked(&self, copy: &Path, docs: &Docs, live: &dyn Live, go_on: &dyn Fn() -> bool) -> Result<Checked, BackupError> {
         let files = &self.steps.files;
         self.step(go_on)?;
-        let newest = Backup::find(&self.folder)?.into_iter().next().ok_or(BackupError::Records)?;
-        self.copy_here(&newest.path, copy)?;
-        let rows = vault::look_at(copy).map_err(|_| BackupError::Records)?;
-        if rows.id != self.id || !rows.store_proof_holds(docs.key()) { return Err(BackupError::Records); }
-        if !rows.slot_proof_holds(docs.key()) { return Err(BackupError::NoSheet); }
-        let journal = Journal::read_only(copy, docs.key()).map_err(|_| BackupError::Records)?;
-        let loaded = Model::open(Records::load(journal).map_err(|_| BackupError::Records)?).map_err(|_| BackupError::Records)?;
-        let findings = model::check::all(&loaded).map_err(|_| BackupError::Records)?;
-        let shas = live.documents().into_iter().chain(model::hashes(loaded.records()));
-        let listed: HashSet<[u8; 32]> = shas.map(|sha| docs.name(&sha)).collect();
-        drop(loaded);
+        let mut damaged = Vec::new();
+        let mut loaded = None;
+        for found in Backup::find(&self.folder)? {
+            self.step(go_on)?;
+            match self.looked_into(&found, copy, docs) {
+                Ok(Some(result)) => {
+                    loaded = Some(result);
+                    break;
+                }
+                Ok(None) | Err(BackupError::Unread) => damaged.push(found),
+                Err(e) => return Err(e),
+            }
+        }
+        let named = loaded.iter().flat_map(|l| l.1.iter().copied());
+        let listed: HashSet<[u8; 32]> = live.documents().into_iter().chain(named).map(|sha| docs.name(&sha)).collect();
         let mut all = self.held()?;
         all.extend(&listed);
         let mut tally = Tally::default();
@@ -499,36 +618,45 @@ impl Backup {
             let here = docs.dir().join(docs::FOLDER).join(format!("{}.sealed", hex32(name)));
             let there = document_path(&self.folder, name);
             match (proved(files, docs, &here, name), proved(files, docs, &there, name)) {
-                (Some(_), Some(_)) => {}
-                (Some(bytes), None) => {
-                    self.write_document(&there, &bytes)?;
+                (Ok(true), Ok(true)) => {}
+                (Ok(true), Ok(false)) => {
+                    self.write_document(docs, &here, name)?;
                     tally.copied += 1;
                 }
-                (None, Some(bytes)) => {
-                    self.fetch_into(docs, name, &bytes)?;
+                (Ok(false), Ok(true)) => {
+                    self.fetch_into(docs, name)?;
                     tally.copied += 1;
                 }
-                (None, None) => {
+                (Ok(false), Ok(false)) => {
                     if listed.contains(name) { tally.missing.insert(*name); }
                 }
+                _ => { tally.unread.insert(*name); }
             }
         }
-        Ok(Checked { mended: tally.copied, missing: u32::try_from(tally.missing.len()).unwrap_or(u32::MAX), findings })
+        // The documents are mended whether or not a records file opens.
+        let findings = loaded.ok_or(BackupError::Records)?.0;
+        Ok(Checked { mended: tally.copied, missing: count(&tally.missing), unread: count(&tally.unread), findings, damaged })
     }
 
     /// Whether the backup has this document, opening it now.
     pub fn holds(&self, docs: &Docs, sha256: &[u8; 32]) -> bool {
         let name = docs.name(sha256);
-        proved(&self.steps.files, docs, &document_path(&self.folder, &name), &name).is_some()
+        matches!(proved(&self.steps.files, docs, &document_path(&self.folder, &name), &name), Ok(true))
     }
 
     /// Puts a lost or damaged document back from the backup. `false`: the backup has no good one.
     pub fn fetch(&self, docs: &Docs, sha256: &[u8; 32]) -> Result<bool, BackupError> {
-        if docs.get(sha256).is_ok() { return Ok(true); }
+        match docs.get(sha256) {
+            Ok(_) => return Ok(true),
+            // It is there and could not be read now: it is left as it is.
+            Err(docs::DocError::Io) => return Err(BackupError::Unread),
+            Err(_) => {}
+        }
         let name = docs.name(sha256);
         match proved(&self.steps.files, docs, &document_path(&self.folder, &name), &name) {
-            Some(bytes) => self.fetch_into(docs, &name, &bytes).map(|()| true),
-            None => Ok(false),
+            Ok(true) => self.fetch_into(docs, &name).map(|()| true),
+            Ok(false) => Ok(false),
+            Err(_) => Err(BackupError::Unread),
         }
     }
 }
@@ -596,15 +724,25 @@ mod tests {
             list: |p| step(|| (FILES.list)(p)),
             read: |p, n| step(|| (FILES.read)(p, n)),
             mkdir: |p| step(|| (FILES.mkdir)(p)),
-            write: |p, parts| step(|| {
+            write: |p, parts| {
+                if alive() { return (FILES.write)(p, parts); }
                 // Half a file, as a pulled plug leaves it.
-                (FILES.write)(p, parts)
-            }),
+                let all = parts.concat();
+                fs::write(p, &all[..all.len() / 2])?;
+                Err(io::Error::other("stopped"))
+            },
             flush: |p| step(|| (FILES.flush)(p)),
             rename: |a, b| step(|| (FILES.rename)(a, b)),
             remove: |p| step(|| (FILES.remove)(p)),
             flush_dir: |p| step(|| (FILES.flush_dir)(p)),
             wait: |_| {},
+            copy: |a, b| {
+                if alive() { return (FILES.copy)(a, b); }
+                let all = fs::read(a).map_err(Cut::From)?;
+                fs::write(b, &all[..all.len() / 2]).map_err(Cut::To)?;
+                Err(Cut::To(io::Error::other("stopped")))
+            },
+            same: |a, b| step(|| (FILES.same)(a, b)),
         },
         snapshot: |a, b| step(|| snapshot(a, b)),
     };
@@ -645,6 +783,7 @@ mod tests {
                 assert_eq!(restored.missing, 0, "stop {stop}");
                 assert!(held.iter().all(|sha| restored.opened.docs.get(sha).is_ok()), "stop {stop}");
             }
+            docs::as_after_a_restart(target.path());
             home.make(&Backup::at(target.path(), &home.id), 300).unwrap_or_else(|e| panic!("stop {stop}: {e:?}"));
             let unfinished = tree(target.path()).into_iter().any(|(n, _)| n.ends_with(".new"));
             assert!(!unfinished, "stop {stop}");
@@ -679,9 +818,9 @@ mod tests {
         let before = fs::read(home.records()).unwrap();
         let target = tempfile::tempdir().unwrap();
         let mut backup = Backup::at(target.path(), &home.id);
-        backup.steps.files.write = |p, _| {
-            fs::write(p, b"part")?;
-            Err(io::ErrorKind::StorageFull.into())
+        backup.steps.files.copy = |_, to| {
+            fs::write(to, b"part").map_err(Cut::To)?;
+            Err(Cut::To(io::ErrorKind::StorageFull.into()))
         };
         assert_eq!(home.make(&backup, 100), Err(BackupError::Full));
         assert!(tree(target.path()).is_empty());
@@ -702,10 +841,10 @@ mod tests {
         let target = parent.path().join("drive");
         fs::create_dir(&target).unwrap();
         let mut backup = Backup::at(&target, &home.id);
-        backup.steps.files.write = |p, _| {
-            let drive = p.ancestors().find(|a| a.ends_with("drive")).unwrap();
+        backup.steps.files.copy = |_, to| {
+            let drive = to.ancestors().find(|a| a.ends_with("drive")).unwrap();
             fs::remove_dir_all(drive).unwrap();
-            Err(io::Error::other("unplugged"))
+            Err(Cut::To(io::Error::other("unplugged")))
         };
         assert_eq!(home.make(&backup, 100), Err(BackupError::PlaceMissing));
         let full = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
@@ -727,6 +866,50 @@ mod tests {
         assert_eq!(home.make(&backup, 100), Err(BackupError::Io));
         assert!(Backup::find(target.path()).unwrap().is_empty());
         assert!(tree(target.path()).iter().all(|(n, _)| !n.ends_with(".sealed")), "removed");
+    }
+
+    fn busy() -> io::Error { io::Error::from_raw_os_error(33) }
+
+    #[test]
+    fn a_read_that_fails_for_a_moment_is_tried_again() {
+        thread_local! { static FAILS: Cell<u32> = const { Cell::new(0) }; }
+        let home = home(None);
+        home.add(b"an invented picture", "1.jpg", "image/jpeg");
+        let target = tempfile::tempdir().unwrap();
+        let mut backup = Backup::at(target.path(), &home.id);
+        backup.steps.files.wait = |_| {};
+        backup.steps.files.read = |p, n| {
+            let fail = p.extension().is_some_and(|e| e == "sealed") && FAILS.with(|f| { f.set(f.get() + 1); f.get() % 3 != 0 });
+            if fail { Err(busy()) } else { (FILES.read)(p, n) }
+        };
+        let good = home.make(&backup, 100).unwrap();
+        assert_eq!((good.copied, good.missing, good.unread), (1, 0, 0));
+        assert!(FAILS.with(Cell::get) >= 3);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_now_is_not_missing_nor_damaged() {
+        let home = home(None);
+        home.add(b"an invented picture", "1.jpg", "image/jpeg");
+        let sha = home.live.documents()[0];
+        let target = tempfile::tempdir().unwrap();
+        let mut backup = Backup::at(target.path(), &home.id);
+        backup.steps.files.wait = |_| {};
+        backup.steps.files.read = |p, n| if p.extension().is_some_and(|e| e == "sealed") { Err(busy()) } else { (FILES.read)(p, n) };
+        let good = home.make(&backup, 100).unwrap();
+        assert_eq!((good.copied, good.missing, good.unread), (0, 0, 1));
+        // Once it is there, a fetch and a check say so too, and leave it.
+        let good = home.make(&Backup::at(target.path(), &home.id), 101).unwrap();
+        assert_eq!((good.copied, good.unread), (1, 0));
+        let held = tree(target.path());
+        let checked = backup.check(&home.records(), &home.docs, &home.live, &|| true).unwrap();
+        assert_eq!((checked.mended, checked.missing, checked.unread), (0, 0, 1));
+        let here = home.dir.path().join("documents");
+        let file = fs::read_dir(&here).unwrap().next().unwrap().unwrap().path();
+        fs::write(&file, b"spoiled").unwrap();
+        assert_eq!(backup.fetch(&home.docs, &sha), Err(BackupError::Unread));
+        assert_eq!(fs::read(&file).unwrap(), b"spoiled");
+        assert_eq!(tree(target.path()), held);
     }
 
     #[test]

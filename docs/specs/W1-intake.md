@@ -116,14 +116,14 @@ file    = 01 || 33 x 24 || a520c1bb2331e779d5d7b041827b9fcc || e746765cc59c40011
 
 **Put.**
 1. If the final name exists and opens, done: it is the same file. If it exists and does not open, go on and replace it.
-2. Write `<name>.new`, flush, rename to the final name, flush the final file, and on macOS the folder. While Windows says the file is busy, try again as `vault.rs` does.
+2. Write `<name>.<writer>.new`, flush, rename to the final name, flush the final file, and on macOS the folder. While Windows says the file is busy (sharing or lock violation, access denied), try again as `vault.rs` does, reads included. `<writer>` is 24 hex digits, new for each write: the first 16 are one random value per run of the program. Two threads that put the same file never write one file. `put` says done only after the file under the final name was read back and opened.
 3. Only then may a journal row name the document.
 
 **Crash or damage**
 
 | Left behind | Next start |
 |---|---|
-| `<64 hex>.new` | removed. Only this exact form |
+| `<64 hex>.<writer>.new` of an earlier run, or `<64 hex>.new` | removed. Only these exact forms. One whose writer belongs to this run is left: the writer may still be at work |
 | a sealed file without a row (an *orphan*) | opened; if key, name and hash fit, its row is written with the name and date from its note. If it does not open, it stays and is not counted: it may belong to other records |
 | a row without its sealed file, or with a damaged one | cannot come from a crash in this order. Fetched from the backup if one is within reach. Otherwise put again when the file is seen: `seen` entries of a missing document are ignored, and `put` runs for a known hash while its document is missing. Until then `document_missing` on its row. Facts read from it stay |
 
@@ -185,11 +185,11 @@ Sealed files never change, so only new ones are copied; one large archive would 
 
 **One backup** (`make`), on its own thread with its own read-only connection.
 1. **Sheet first.** If the live slot-2 proof does not hold, look for a good row (below) and mend it. If there is none, stop: `NoSheet`. Every records file that is ever written can therefore be opened by the sheet.
-2. Copy the records with SQLite's online backup, all pages in one step, to `backup.new` in the records folder. Set `journal_mode=DELETE` on it and close it, so that it is one file.
-3. Prove `backup.new`: it opens with the data key, its chain is whole, its head equals the live head at that length (`head_at`, asked from the worker), the slot-2 proof holds on it. An equal head proves equal rows, so the same graph; no second graph is built.
+2. Copy the records with SQLite's online backup, all pages in one step, to `backup.<writer>.new` in the records folder. Set `journal_mode=DELETE` on it and close it, so that it is one file.
+3. Prove that copy: it opens with the data key, its chain is whole, its head equals the live head at that length (`head_at`, asked from the worker), the slot-2 proof holds on it. An equal head proves equal rows, so the same graph; no second graph is built.
 4. Only now ask the worker for the list of documents. It may hold a few more than the copy, never fewer. For each one not at the destination: open it (this proves it), write `<name>.new`, flush, rename, read back, compare. Check that all are there with the right size.
 5. **Rolling check:** open 20 documents of the backup, going on by name from where the last backup stopped. A bad one is copied again.
-6. Copy the bytes of `backup.new` to the destination in the same way, last. (Old `.new` files there are removed before step 4.)
+6. Copy that file, a piece at a time and compared, to the destination in the same way, last. (Old `.new` files there are removed before step 4.)
 7. Save time, length, head and place in the settings. Keep the newest 10 records files and the newest of each of the last 12 months; delete others of exactly this name form, never the newest one. Documents in the backup are never deleted.
 
 - **A lost document blocks nothing.** If one is missing or damaged both here and in the backup, the rest goes on, the records file is written, and the backup is good for everything it holds. `Good::missing` counts such documents; they show on their own rows and as `documents_missing`, not as a failed backup.
@@ -197,16 +197,25 @@ Sealed files never change, so only new ones are copied; one large archive would 
 - **When.** Two minutes after the last change, when nothing is being taken in or read; every 15 minutes during a long intake; after a start with changes not backed up; on "Back up now"; when the updater asks. If the place is gone: `backup_place_missing`, tried again every minute without a sound. After 7 days without a good backup the status bar warns.
 - **Where.** He chooses; HARVEST proposes nothing. Refused, with `place_overlap`: a folder inside, or around, the records folder, the inbox or the watched folder. A separate folder in Google Drive is allowed. "Good" then means written and read back there; Google's app uploads it when it is online, and the text says so.
 - **Check backup** (a button): opens every sealed file and mends bad ones, copies the newest records file here, loads it and runs `check::all`. This builds a second graph beside the live one: about 216 MB more at 500,000 triples (S1), and an estimated 7 seconds on Windows. The updater does not call it.
-- **Nothing in the backup folder is ever opened with SQLite.** SQLite writes beside a file it opens, and fails on a protected disk. Every records file is first copied to `restore.new` in the records folder and opened there. `find` reads names only.
+- **Nothing in the backup folder is ever opened with SQLite.** SQLite writes beside a file it opens, and fails on a protected disk. Every records file is first copied to `restore.<writer>.new` in the records folder and opened there. `find` reads names only.
 - **Slot repair.** `good_slot` copies records files here, newest first, and returns the first slot-2 row of the same store whose proof stands under the data key. It is a function inside `backup.rs`. The worker writes it through the journal's own connection, so no second writer exists. His paper works again and he does nothing. A new sheet, for when no backup has the row, stays reserved.
 
 **Restore.** Offered on the set-up screen ("I have a backup") and on `damaged`, `no_key_possible` and `records_gone`.
-1. He picks the folder and types the eight words. Copy the newest records file to `restore.new`; the words open its slot 2 and give the data key. If that file cannot be read, take the next older one.
-2. **The live file first.** If `records.harvest` is here, this key fits its store proof, and it opens with a whole chain, only its keys were lost: mend slot 2 from the backup, save slot 1, open it. Nothing newer is thrown away.
-3. Otherwise check the chain of `restore.new`, load the graph (the only one in memory) and run `check::all`. If anything fails, take the next older file. If every file fails only in `check::all`, take the newest and show `records_fault`.
+1. He picks the folder and types the eight words. Copy the newest records file to `restore.<writer>.new`; the words open its slot 2 and give the data key. If that file cannot be read, take the next older one.
+2. **The records here first.** If `records.harvest` is here, this key fits its store proof, and it opens with a whole chain, compare its chain with that of the file of step 3, by `head_at`. Nothing is written while looking.
+   - The head here is a row of the file's chain and the file has more rows: the file is the same history further on. Go on with steps 4 to 6, which set the records here aside.
+   - The file's head is in the chain here (equal included), or no file of the backup loads: only keys were lost. Mend slot 2, save slot 1, fetch missing documents, open the records here.
+   - Neither: the two have gone different ways. Change nothing and answer `Parted { here, backup }`, each with its number of rows and the latest time written in it, so that the screen can ask him.
+3. Check the chain of `restore.<writer>.new`, load the graph (one at a time in memory) and run `check::all`. If anything fails, take the next older file. If every file fails only in `check::all`, take the newest and show `records_fault`. `Restored` says which file was used and names every newer one that was passed over, and why: unread, damaged, newer, faulty.
+
+**A newer version** is believed only when two things say it: in one file both `user_version` and the first byte of the key row, or two files (the one looked at and the next older). One alone may be a flipped bit, so that file is passed over and named. If no file is left to restore from, the answer is `Newer`. The model's version is sealed with the records and is believed by itself. A later format therefore raises both `user_version` and the first byte of the key row.
+
+**A file that cannot be read** (busy after the retries, or a read error) is not damaged and its document is not missing: `BackupError::Unread` and `VaultError::Unread` say "could not be read now", and `Good`, `Checked` and `Restored` count such documents as `unread`. A backup with `unread` above 0 is not complete: try again. An unread records file is passed over and named.
 4. Copy each listed document into `documents`, proved. Good ones already there are skipped, so an interrupted restore continues. He sees "12 of 400".
 5. Save slot 1 and read it back. Set aside, each if it exists and in this order, `records.harvest`, `-wal` and `-shm`, as `records.harvest set aside <n>`, `... <n>-wal`, `... <n>-shm`. The main file goes first, because it would open without its log as an older state without a warning. A log found alone gets the number of the last file set aside. Nothing is deleted.
-6. Refuse to go on while any of the three names exists. Then give `restore.new` its name, by link or rename as in `Vault::finish`.
+6. Refuse to go on while any of the three names exists. Then give the copy its name, by link or rename as in `Vault::finish`.
+
+**A normal start and recovery write nothing before they have checked.** The records file is opened and its chain verified on a connection that cannot write, and only then on one that can. The one exception is a file with a `-journal` beside it, which SQLite must be let to roll back.
 
 **No records file, but a sealed document or a set-aside file:** `start` answers `RecordsGone`, not `FirstRun`, and `begin` answers `WrongState`. So a crash between steps 4 and 6 never leads to a new, empty set-up. `start` also removes `backup.new` and `restore.new`, each with `-wal`, `-shm` and `-journal`.
 

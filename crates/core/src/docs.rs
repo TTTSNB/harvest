@@ -7,7 +7,7 @@ use crate::journal::DataKey;
 use crate::vault::{retry, WAITS};
 use chacha20poly1305::{aead::{AeadInPlace, KeyInit}, Tag, XChaCha20Poly1305, XNonce};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, ffi::OsString, fs::{self, File}, io::{self, Read, Write}, path::{Path, PathBuf}, time::Duration};
+use std::{collections::HashSet, ffi::OsString, fs::{self, File}, io::{self, Read, Write}, path::{Path, PathBuf}, sync::{atomic::{AtomicU32, Ordering}, OnceLock}, time::Duration};
 
 /// The largest file that is taken in.
 pub const LIMIT: usize = 100_000_000;
@@ -71,6 +71,22 @@ impl Small {
     }
 }
 
+/// Where a copy failed: a disk that takes nothing is not a file that cannot be read.
+#[derive(Debug)]
+pub(crate) enum Cut { From(io::Error), To(io::Error) }
+
+fn filled(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut n = 0;
+    while n < buffer.len() {
+        match file.read(&mut buffer[n..])? {
+            0 => break,
+            more => n += more,
+        }
+    }
+    Ok(n)
+}
+const PIECE: usize = 64 * 1024;
+
 /// Every file step of the store and of backup, so that tests can make one fail.
 #[derive(Clone, Copy)]
 pub(crate) struct Files {
@@ -85,6 +101,10 @@ pub(crate) struct Files {
     pub remove: fn(&Path) -> io::Result<()>,
     pub flush_dir: fn(&Path) -> io::Result<()>,
     pub wait: fn(Duration),
+    /// A file into a new one, a piece at a time.
+    pub copy: fn(&Path, &Path) -> Result<(), Cut>,
+    /// Whether two files hold the same bytes, a piece at a time.
+    pub same: fn(&Path, &Path) -> io::Result<bool>,
 }
 pub(crate) const FILES: Files = Files {
     list: |dir| fs::read_dir(dir)?.map(|entry| entry.map(|e| e.file_name())).collect(),
@@ -112,11 +132,80 @@ pub(crate) const FILES: Files = Files {
     // Windows does not open a folder as a file.
     flush_dir: |dir| if cfg!(windows) { Ok(()) } else { File::open(dir)?.sync_all() },
     wait: std::thread::sleep,
+    copy: |from, to| {
+        let mut from = File::open(from).map_err(Cut::From)?;
+        let mut to = File::create(to).map_err(Cut::To)?;
+        let mut piece = vec![0; PIECE];
+        loop {
+            match filled(&mut from, &mut piece).map_err(Cut::From)? {
+                0 => return Ok(()),
+                n => to.write_all(&piece[..n]).map_err(Cut::To)?,
+            }
+        }
+    },
+    same: |a, b| {
+        let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+        let (mut one, mut two) = (vec![0; PIECE], vec![0; PIECE]);
+        loop {
+            let n = filled(&mut a, &mut one)?;
+            if filled(&mut b, &mut two)? != n || one[..n] != two[..n] { return Ok(false); }
+            if n == 0 { return Ok(true); }
+        }
+    },
 };
 
-/// The unfinished form of a file: `<stem>.new`.
-pub(crate) fn new_name(path: &Path) -> PathBuf { path.with_extension("new") }
-/// Writes `<stem>.new`, flushes it, gives it the name, and flushes it and its folder again. On a
+/// What tells the unfinished files of this run of the program from any other's.
+fn run() -> &'static str {
+    static RUN: OnceLock<String> = OnceLock::new();
+    RUN.get_or_init(|| {
+        let mut bytes = [0u8; 8];
+        // Without random numbers nothing is sealed either; the id of the process still differs.
+        if getrandom::fill(&mut bytes).is_err() { bytes[..4].copy_from_slice(&std::process::id().to_be_bytes()); }
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    })
+}
+/// A name of its own for each writer: no two write one file.
+pub(crate) fn writer() -> String {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    format!("{}{:08x}", run(), COUNT.fetch_add(1, Ordering::Relaxed))
+}
+/// The unfinished form of a file: `<stem>.<writer>.new`.
+pub(crate) fn new_name(path: &Path) -> PathBuf { path.with_extension(format!("{}.new", writer())) }
+/// Whether a writer's mark is one that nothing running can own.
+pub(crate) fn abandoned(mark: &str) -> bool { !mark.starts_with(run()) }
+pub(crate) fn is_mark(text: &str) -> bool { text.len() == 24 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) }
+/// The stem of an unfinished file that no writer of this run can own, `<stem>.new` included.
+pub(crate) fn unfinished(name: &str) -> Option<&str> {
+    let rest = name.strip_suffix(".new")?;
+    match rest.rsplit_once('.') {
+        Some((stem, mark)) if is_mark(mark) => abandoned(mark).then_some(stem),
+        _ => Some(rest),
+    }
+}
+/// For tests: gives unfinished files the mark of another run, as the next start would see them.
+#[cfg(test)]
+pub(crate) fn as_after_a_restart(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() { as_after_a_restart(&path); continue; }
+        let name = entry.file_name().to_string_lossy().replace(&format!(".{}", run()), ".0000000000000000");
+        if name != entry.file_name().to_string_lossy() { fs::rename(path, folder.join(name)).unwrap(); }
+    }
+}
+/// Reads a file, again while it is busy.
+pub(crate) fn read(files: &Files, path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    retry(files.wait, WAITS, || (files.read)(path, limit))
+}
+/// Copies, again while either file is busy.
+pub(crate) fn copy(files: &Files, from: &Path, to: &Path) -> Result<(), Cut> {
+    let mut at_source = false;
+    retry(files.wait, WAITS, || (files.copy)(from, to).map_err(|cut| match cut {
+        Cut::From(e) => { at_source = true; e }
+        Cut::To(e) => { at_source = false; e }
+    }))
+    .map_err(|e| if at_source { Cut::From(e) } else { Cut::To(e) })
+}
+/// Writes an unfinished file, flushes it, gives it the name, and flushes it and its folder again. On a
 /// failure no `.new` file is left behind, as far as it can be removed.
 pub(crate) fn place(files: &Files, path: &Path, parts: &[&[u8]]) -> io::Result<()> {
     let new = new_name(path);
@@ -132,7 +221,7 @@ pub(crate) fn place(files: &Files, path: &Path, parts: &[&[u8]]) -> io::Result<(
     settle(files, path)
 }
 /// A named file counts as written only when it and its folder have been flushed.
-fn settle(files: &Files, path: &Path) -> io::Result<()> {
+pub(crate) fn settle(files: &Files, path: &Path) -> io::Result<()> {
     retry(files.wait, WAITS, || (files.flush)(path))?;
     path.parent().map_or(Ok(()), |dir| (files.flush_dir)(dir))
 }
@@ -213,7 +302,7 @@ impl Docs {
     }
     fn open(&self, name: &[u8; 32]) -> Result<([u8; 32], Sealed), DocError> {
         let path = self.path(name);
-        let file = (self.files.read)(&path, SEALED_LIMIT).map_err(|e| match e.kind() {
+        let file = read(&self.files, &path, SEALED_LIMIT).map_err(|e| match e.kind() {
             io::ErrorKind::InvalidData => DocError::Damaged,
             _ => doc_error(e),
         })?;
@@ -242,8 +331,13 @@ impl Docs {
         bytes.extend(added.to_be_bytes());
         bytes.extend(name.as_bytes());
         bytes.extend((length as u32).to_be_bytes());
-        let (head, body) = seal(&self.key, &document_aad(&sealed_name), nonce, bytes)?;
-        place(&self.files, &path, &[&head, &body]).map_err(doc_error)
+        {
+            // Dropped before the file is read back: one copy in memory at a time.
+            let (head, body) = seal(&self.key, &document_aad(&sealed_name), nonce, bytes)?;
+            place(&self.files, &path, &[&head, &body]).map_err(doc_error)?;
+        }
+        // Stored only when the file under the name opens.
+        self.open(&sealed_name).map(drop).map_err(|e| if e == DocError::Damaged { DocError::Io } else { e })
     }
 
     /// Key, name and hash all checked.
@@ -264,7 +358,7 @@ impl Docs {
         let mut here = HashSet::new();
         let mut orphans = Vec::new();
         for file in files.iter().filter_map(|f| f.to_str()) {
-            if named(file, ".new").is_some() {
+            if unfinished(file).is_some_and(|stem| unhex32(stem).is_some()) {
                 let _ = (self.files.remove)(&folder.join(file));
             } else if let Some(name) = named(file, ".sealed") {
                 here.insert(name);
@@ -289,7 +383,7 @@ impl Docs {
     }
     /// `None` if none was kept.
     pub fn kept(&self, what: Small) -> Result<Option<Vec<u8>>, DocError> {
-        let file = match (self.files.read)(&self.dir.join(what.file()), SEALED_LIMIT) {
+        let file = match read(&self.files, &self.dir.join(what.file()), SEALED_LIMIT) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(DocError::Damaged),
@@ -436,6 +530,8 @@ mod tests {
         remove: |p| step(|| (FILES.remove)(p)),
         flush_dir: |p| step(|| (FILES.flush_dir)(p)),
         wait: |_| {},
+        copy: |a, b| if alive() { (FILES.copy)(a, b) } else { Err(Cut::To(io::Error::other("stopped"))) },
+        same: |a, b| step(|| (FILES.same)(a, b)),
     };
 
     #[test]
@@ -449,6 +545,7 @@ mod tests {
             let done = put(&d, PDF);
             LEFT.with(|l| l.set(u32::MAX));
             d.files = FILES;
+            as_after_a_restart(dir.path());
             let look = d.look(&[]).unwrap();
             assert!(names(dir.path()).iter().all(|n| n.ends_with(".sealed")), "stop {stop}: {:?}", names(dir.path()));
             assert!(look.orphans.len() <= 1, "stop {stop}");
@@ -465,6 +562,49 @@ mod tests {
             }
         }
         assert!(reached_the_end);
+    }
+
+    #[test]
+    fn a_busy_file_is_read_again() {
+        thread_local! { static READS: Cell<u32> = const { Cell::new(0) }; }
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = store(dir.path());
+        put(&d, PDF).unwrap();
+        d.keep(Small::Seen, b"x").unwrap();
+        d.files.wait = |_| {};
+        d.files.read = |p, n| if READS.with(|r| { r.set(r.get() + 1); r.get() % 3 != 0 }) { Err(io::Error::from_raw_os_error(33)) } else { (FILES.read)(p, n) };
+        assert_eq!(d.get(&hash(PDF)).map(|s| s.bytes), Ok(PDF.to_vec()));
+        assert_eq!(d.kept(Small::Seen), Ok(Some(b"x".to_vec())));
+    }
+
+    #[test]
+    fn put_says_stored_only_after_the_file_was_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = store(dir.path());
+        // Written, and not what was meant.
+        d.files.write = |p, parts| {
+            let mut all = parts.concat();
+            *all.last_mut().unwrap() ^= 1;
+            fs::write(p, all)
+        };
+        assert!(put(&d, PDF).is_err());
+    }
+
+    #[test]
+    fn only_the_unfinished_files_of_an_earlier_run_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = store(dir.path());
+        put(&d, PDF).unwrap();
+        let folder = dir.path().join(FOLDER);
+        let ours = new_name(&folder.join(format!("{}.sealed", "a".repeat(64))));
+        let another = new_name(&folder.join(format!("{}.sealed", "a".repeat(64))));
+        assert_ne!(ours, another, "every writer has its own");
+        let earlier = folder.join(format!("{}.{}.new", "a".repeat(64), "0".repeat(24)));
+        for file in [&ours, &earlier] {
+            fs::write(file, b"x").unwrap();
+        }
+        d.look(&[]).unwrap();
+        assert!(ours.exists() && !earlier.exists());
     }
 
     #[test]

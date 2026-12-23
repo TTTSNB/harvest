@@ -168,7 +168,7 @@ The file steps of `start` and `finish` (list, build the new file, flush, link, r
 **Lock.** `acquire` holds an exclusive `File::try_lock` on `harvest.lock` for the life of the `Vault`; if it is taken, `Busy`. The operating system frees it after a crash.
 
 **Start.**
-1. Remove exactly `records.harvest.new`, `records.harvest.new-wal`, `records.harvest.new-shm` and `records.harvest.new-journal`. These names belong to an unfinished set-up. Never match by prefix: `records.harvest-wal` holds committed changes. If a removal fails, go on; `finish` tries again.
+1. Remove exactly `records.harvest.new`, `records.harvest.new-wal`, `records.harvest.new-shm` and `records.harvest.new-journal`. These names belong to an unfinished set-up, as do those of an earlier run of the form `records.harvest.new.<writer>` with the same endings (`W1-intake` section 5). Never match by a looser prefix: `records.harvest-wal` holds committed changes. If a removal fails, go on; `finish` tries again.
 2. No `records.harvest`: `FirstRun`. If `records.harvest-wal` exists without it: `Damaged`.
 3. A `records.harvest` of 0 bytes is `Damaged`, and SQLite never opens it: opening an empty database deletes its `-wal`, which may hold the only records. Open without the create flag, with `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` on this connection, and read `user_version` before anything else; above 1 is `Newer`. Read `store`; load slot 1; check the store proof; close this connection; open the journal; load the graph.
 4. Check the slot proof. If the proof fails, or the `keyslot` row or table is missing, still open, with `sheet_ok: false`.
@@ -177,10 +177,10 @@ The file steps of `start` and `finish` (list, build the new file, flush, link, r
 
 **Finish**, in this order:
 1. `WrongState` if `records.harvest` or `records.harvest-wal` exists. Compare what he typed: `printed` true, the pair `ask`; `printed` false, the whole code through `parse` (its errors are `Code`). A mismatch is `SheetWrong`. Nothing on disk has changed yet.
-2. Build `records.harvest.new` with `Journal::open` and both rows. Reopen it and prove that the code opens slot 2, that both proofs hold and that the key opens the journal. Close every connection to it.
+2. Build `records.harvest.new.<writer>`, a name of this set-up alone, with `Journal::open` and both rows. Reopen it and prove that the code opens slot 2, that both proofs hold and that the key opens the journal. Close every connection to it.
 3. Save slot 1 and read it back. A different or missing value is a failed save: `Store(Unavailable)`.
 4. Flush the file. Give it its name with `std::fs::hard_link` to `records.harvest`, which fails if that name exists, then remove the `.new` name. If the file system has no hard links, check again that the target is absent and use `rename`. On macOS flush the folder.
-5. Open `records.harvest` with a new connection. A connection made before step 4 would write to `records.harvest.new-wal`.
+5. Open `records.harvest` with a new connection. A connection made before step 4 would write to the log of the old name.
 
 Any failure before the link removes the `.new` files, and the same `Pending` can be used again. From the link on, nothing is undone: a `.new` name that cannot be removed is left for the next start, and any other failure is `Io`, after which `start` opens the finished store. A crash after step 3 leaves one unused credential and no records file, so set-up starts again with a new sheet.
 
