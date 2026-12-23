@@ -92,6 +92,8 @@ fn lines(input: &[Ln]) -> Vec<Line> {
                 reference: l.reference.as_ref().map(|r| traced(r.clone(), r.clone(), row, 30_000)),
                 merchant_code: None,
                 card: None,
+                fee: None,
+                through: None,
             }
         })
         .collect()

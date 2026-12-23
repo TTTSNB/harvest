@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     money::Money,
-    read::{Date, Kind, Proof, Reading},
+    read::{Date, Kind, Method, Proof, Reading},
     rows::{Region, Traced},
 };
 use oxigraph::model::{NamedNode, Term, TermRef};
@@ -794,6 +794,9 @@ fn same_papers(a: &[Paper], b: &[Paper]) -> bool {
 /// Adds everything one proven reading brings, then works the facts out again.
 pub(super) fn file(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, version: u32) -> Result<(), BuildError> {
     let reading = filing.intake.reading;
+    if reading.method() == Method::Table {
+        return Err(BuildError::TableNotYet);
+    }
     let document = &filing.document;
     // The statement as the latest proven reading of this document found it, before this one.
     let before = match facts::proven(work.view(), document)?.pop() {

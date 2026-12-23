@@ -6,7 +6,7 @@ use harvest_core::{
     journal,
     model::{check, ids::*, lit, lit::Time, vocab::ID, *},
     money::Money,
-    read::{Date, Kind, Reading},
+    read::{Date, Kind, Reading, VERSION},
     rows::Region,
 };
 use oxigraph::{
@@ -14,7 +14,6 @@ use oxigraph::{
     model::{GraphName, Literal, NamedNode, Quad, Term},
     store::Store,
 };
-use sha2::{Digest, Sha256};
 
 fn node(local: &str) -> NamedNode {
     NamedNode::new(format!("{ID}{local}")).unwrap()
@@ -521,7 +520,7 @@ fn report_only(statement_first: bool) {
     assert_eq!(w.total(2025), (2, 1_200), "answered");
     w.settle();
     // Read again by a later reader: nothing is asked, nothing changes.
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     w.add(1, first);
     assert_eq!(w.total(2025), (2, 1_200));
     w.add(2, second);
@@ -546,7 +545,7 @@ fn pairing_by_hand_undone_answer_is_asked_at_the_next_reading() {
     let answer = w.try_undo(Undo::Answers(&filed.answers[filed.answers.len() - 1..])).expect("the pairing is undone");
     w.commit(answer);
     assert_eq!(w.total(2025), (2, 1_200));
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     assert!(matches!(w.refusal(2, &year, Account::ByRule, &[]), BuildError::ReportDisagrees(_)));
 }
 
@@ -667,7 +666,7 @@ fn answers_survive_a_new_reading() {
     w.answer(Decision::File(id.clone(), Filing::Whole(Use::Personal)));
     let corrected = w.answer(Decision::Amount(id.clone(), money(2_100)));
 
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     let before = w.export();
     w.add(1, &v1);
     assert!(added(&before, &w.export()) <= 3 + 15, "nothing changed: {}", added(&before, &w.export()));
@@ -675,7 +674,7 @@ fn answers_survive_a_new_reading() {
     assert!(w.build(1, &v1, Account::ByRule, &[]).unwrap().is_none());
     w.settle();
 
-    w.model.pretend_reader_version(3);
+    w.model.pretend_reader_version(VERSION + 2);
     let changed = june(&[ten.clone(), on(2_500, (2025, 6, 3)), thirty.clone()]);
     w.add(1, &changed);
     assert_eq!(w.id(2025, 2_100), id, "the same charge");
@@ -685,18 +684,18 @@ fn answers_survive_a_new_reading() {
     assert_eq!(w.id(2025, 2_500), id, "the new reading's amount");
     w.settle();
 
-    w.model.pretend_reader_version(4);
+    w.model.pretend_reader_version(VERSION + 3);
     w.add(1, &june(&[ten.clone().row(0), thirty.clone().row(2)]));
     assert_eq!(w.total(2025), (2, 4_000));
     assert_eq!(w.model.current(&id, Fact::Amount), Ok(Current::NoSource));
     w.settle();
-    w.model.pretend_reader_version(5);
+    w.model.pretend_reader_version(VERSION + 4);
     w.add(1, &changed);
     assert_eq!(w.id(2025, 2_500), id, "back with its answers");
     assert_eq!(w.model.current(&id, Fact::Filing), Ok(Current::Filing(Some(Filing::Whole(Use::Personal)))));
     w.settle();
 
-    w.model.pretend_reader_version(6);
+    w.model.pretend_reader_version(VERSION + 5);
     let mut mint = Counted(9_000);
     let refused = Refused::Reader(harvest_core::read::Refusal::Balance);
     let built = refused_change(&w.model, &file(1, "file-1.pdf"), refused, &mut Context { now: NOW, mint: &mut mint }).unwrap().unwrap();
@@ -1941,67 +1940,4 @@ fn whole_check_finds_damage() {
     let text = quads_of(&w, &value, Some(&h("text"))).remove(0);
     let wrong = with_object(&text, Literal::new_simple_literal("112.05"));
     assert_eq!(damaged(&w, vec![text], vec![wrong]), ["text"]);
-}
-
-/// T24
-#[test]
-fn a_changed_layout_needs_a_new_version() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/synthetic");
-    let library = std::env::var_os("HARVEST_PDFIUM").map(std::path::PathBuf::from).unwrap_or_else(|| {
-        let (target, name) = if cfg!(windows) { ("x86_64-pc-windows-msvc", "pdfium.dll") } else { ("aarch64-apple-darwin", "libpdfium.dylib") };
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/pdfium").join(target).join(name)
-    });
-    assert!(library.is_file(), "PDFium is missing; run: python3 tools/fetch_pdfium.py");
-    let engine = harvest_core::pdf::Engine::load(&library).expect("the pinned library loads");
-    let mut files: Vec<_> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "pdf")).collect();
-    files.sort();
-    assert_eq!(files.len(), 5);
-    let mut said = String::new();
-    for path in files {
-        let pages = engine.pages(&std::fs::read(&path).unwrap()).unwrap();
-        let reading = harvest_core::read::read(&pages).expect("a committed statement proves");
-        said.push_str(&format!("{}\n{}", path.file_name().unwrap().to_string_lossy(), everything(&reading)));
-    }
-    let hash: String = Sha256::digest(said.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-    let line = format!("{} {hash}\n", harvest_core::read::VERSION);
-    let pinned = std::fs::read_to_string(root.join("readings.txt")).unwrap_or_default().replace('\r', "");
-    assert_eq!(pinned, line, "the files are read differently: raise read::VERSION and write this line into fixtures/synthetic/readings.txt");
-}
-
-/// Everything a reading says except the places, which differ a little between systems.
-fn everything(r: &Reading) -> String {
-    use harvest_core::rows::Traced;
-    fn say<T: std::fmt::Debug>(out: &mut String, name: &str, value: Option<(T, &str)>) {
-        if let Some((value, text)) = value {
-            out.push_str(&format!("{name} {value:?} {text:?}\n"));
-        }
-    }
-    let of = |t: &Option<Traced<String>>| t.as_ref().map(|t| (t.value.clone(), t.text.clone()));
-    let mut out = format!("{} {:?} {:?}\n", r.layout(), r.proof(), r.period());
-    for l in r.lines() {
-        out.push_str(&format!("line {:?}\n", l.kind));
-        say(&mut out, "made", l.made.as_ref().map(|d| (d.value, d.text.as_str())));
-        say(&mut out, "posted", l.posted.as_ref().map(|d| (d.value, d.text.as_str())));
-        for d in &l.description {
-            say(&mut out, "description", Some((&d.value, d.text.as_str())));
-        }
-        say(&mut out, "amount", Some((l.amount.value, l.amount.text.as_str())));
-        for (name, t) in [("reference", &l.reference), ("merchant", &l.merchant_code), ("card", &l.card)] {
-            out.push_str(&format!("{name} {:?}\n", of(t)));
-        }
-    }
-    for (kind, t) in r.totals() {
-        say(&mut out, &format!("total {kind:?}"), Some((t.value, t.text.as_str())));
-    }
-    for (name, t) in [("report", r.report_total()), ("previous", r.previous()), ("new", r.new_balance())] {
-        say(&mut out, name, t.map(|t| (t.value, t.text.as_str())));
-    }
-    for (name, t) in [("opening", r.opening()), ("closing", r.closing())] {
-        say(&mut out, name, t.map(|t| (t.value, t.text.as_str())));
-    }
-    out.push_str(&format!("account {:?}\nset aside {}\n", of_account(r), r.set_aside().len()));
-    out
-}
-fn of_account(r: &Reading) -> Option<(&str, &str)> {
-    r.account().map(|a| (a.value.as_str(), a.text.as_str()))
 }

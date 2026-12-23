@@ -177,6 +177,10 @@ pub enum BuildError {
     OtherAccount,
     #[error("those are two lines of one file")]
     SameDocument,
+    /// An export of a bank or an app. What it proves is less than a statement does, and the records
+    /// have no words for that yet (`W1-exports`, Part B).
+    #[error("tables cannot be filed yet")]
+    TableNotYet,
     #[error("the amount or date is out of range")]
     TooLarge,
     #[error("nothing was given")]
@@ -451,6 +455,8 @@ mod tests {
             reference: None,
             merchant_code: None,
             card: None,
+            fee: None,
+            through: None,
         };
         let draft = Draft {
             lines: vec![line],

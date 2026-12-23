@@ -3,7 +3,7 @@ mod common;
 use common::*;
 use harvest_core::{
     model::{ids::TransactionId, *},
-    read::Kind,
+    read::{Kind, VERSION},
 };
 
 fn june(lines: &[Ln]) -> harvest_core::read::Reading {
@@ -189,7 +189,7 @@ fn moved(second: &harvest_core::read::Reading) {
     w.undo(&undone);
     assert_eq!(w.total(2025), (2, 1_950));
     // A newer reader reads the moved paper: still not answered.
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     w.add(1, &statement);
     assert_eq!(w.total(2025), (2, 1_950));
     w.settle();
@@ -224,14 +224,14 @@ fn replacing_into_another_account_counts_nothing_twice() {
 #[test]
 fn an_older_reader_leaves_a_newer_reading_alone() {
     let mut w = World::new();
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     w.add(1, &june(&[on(1_250, (2025, 6, 2))]));
     let refused = w.build(9, &june(&[on(1, (2025, 6, 2))]), Account::ByRule, &[]);
     assert!(refused.is_err());
     let mut mint = Counted(9_000);
     let built = refused_change(&w.model, &file(9, "x.pdf"), Refused::MayRepeat, &mut Context { now: NOW, mint: &mut mint });
     w.commit(built.unwrap().unwrap());
-    w.model.pretend_reader_version(1);
+    w.model.pretend_reader_version(VERSION);
     assert!(w.build(1, &june(&[on(1_300, (2025, 6, 2))]), Account::ByRule, &[]).unwrap().is_none());
     let again = refused_change(&w.model, &file(9, "x.pdf"), Refused::MayRepeat, &mut Context { now: NOW, mint: &mut mint });
     assert!(again.unwrap().is_none());
@@ -274,7 +274,7 @@ fn a_question_names_the_line_of_the_newer_reading() {
     let built = w.try_undo(Undo::Answers(&filed.answers[filed.answers.len() - 1..])).unwrap();
     w.commit(built);
     // The newer reader finds one line more at the top.
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     let newer = year(&[on(300, (2025, 6, 9)).row(0), low(500, 1), low(700, 2), third]);
     let BuildError::ReportDisagrees(asked) = w.refusal(2, &newer, Account::ByRule, &[]) else { panic!("asked") };
     let numbers: Vec<_> = asked.iter().map(|a| a.0.clone()).collect();
@@ -299,7 +299,7 @@ fn a_reading_under_an_undone_answer_is_not_followed() {
     let totals = w.model.year_totals(2025).unwrap();
     let choice = w.add_as(1, &statement, Account::New, &[]);
     w.undo(&choice);
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     w.add(1, &statement);
     assert_eq!(w.model.year_totals(2025).unwrap(), totals);
     w.settle();
@@ -434,7 +434,7 @@ fn one_charge_said_from_the_other_paper_settles_it() {
     w.commit(built);
     let held_one = waiting(&w).remove(0).id;
     assert_eq!(w.model.may_be_one_with(&held_one).unwrap(), std::slice::from_ref(&tx));
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     let statement = june(&two());
     let BuildError::ReportDisagrees(asked) = w.refusal(1, &statement, Account::ByRule, &[]) else { panic!("asked") };
     // The report's line is asked about too; one answer says both.
@@ -486,7 +486,7 @@ fn a_parted_line_takes_one_charge_and_two() {
         assert_eq!(w.total(2025), if one { (2, 1_950) } else { (4, 3_900) }, "one: {one}");
         w.settle();
         // A newer reader changes nothing about it.
-        w.model.pretend_reader_version(2);
+        w.model.pretend_reader_version(VERSION + 1);
         w.add(1, &june(&two()));
         assert_eq!(w.total(2025), if one { (2, 1_950) } else { (4, 3_900) });
         w.settle();
@@ -509,9 +509,9 @@ fn taking_the_other_paper_out_ends_the_question() {
 #[test]
 fn an_older_reader_does_not_file_over_a_newer_reading_under_another_account() {
     let mut w = World::new();
-    w.model.pretend_reader_version(2);
+    w.model.pretend_reader_version(VERSION + 1);
     w.add(1, &june(&two()));
-    w.model.pretend_reader_version(1);
+    w.model.pretend_reader_version(VERSION);
     assert!(w.build(1, &june(&[on(1, (2025, 6, 2))]), Account::New, &[]).unwrap().is_none());
 }
 
@@ -566,7 +566,7 @@ fn questions(seeds: std::ops::Range<u64>) -> usize {
         for (n, paper) in papers.iter().enumerate().take(2 + r.below(3) as usize) {
             settle_paper(&mut w, n as u8 + 1, paper);
         }
-        let mut version = 1;
+        let mut version = VERSION;
         for step in 0..14u64 {
             let n = r.below(4) as usize;
             match r.below(6) {
@@ -658,4 +658,19 @@ fn every_held_charge_has_a_question_8() {
 #[test]
 fn every_held_charge_has_a_question_9() {
     assert!(questions(40..45) > 0);
+}
+
+/// Until the records have words for what an export proves, none is filed as if it were a statement.
+#[test]
+fn a_table_is_not_filed_yet() {
+    let mut w = World::new();
+    let lists = [
+        "Transaction Date,Transaction Description,Amount\n2025-03-04,An invented shop,- $40.5\n",
+        "Date,Time,TimeZone,Name,Type,Status,Currency,Amount,Balance\n03/04/2025,09:00:00,PST,A shop,General Payment,Completed,USD,-4.00,6.00\n",
+    ];
+    for (n, text) in (1..).zip(lists) {
+        let reading = harvest_core::read::read_table(text.as_bytes()).expect("it reads");
+        assert!(matches!(w.refusal(n, &reading, Account::ByRule, &[]), BuildError::TableNotYet));
+        assert!(matches!(w.refusal(n, &reading, Account::New, &[]), BuildError::TableNotYet));
+    }
 }

@@ -1,8 +1,9 @@
 //! The checks a draft must pass. The only maker of a [`Reading`].
 //!
 //! No absolute values, no tolerance, no rounding, and no second try with looser rules.
-use super::{Date, Draft, Kind, Label, Line, Proof, Reading, Refusal, Rules};
-use crate::money::Money;
+use super::{Date, Draft, Kind, Label, Line, Method, Proof, Reading, Refusal, Rules, Step};
+use crate::{money::Money, rows::Traced};
+use std::collections::HashMap;
 
 /// How long before the period a purchase may have been made.
 const MADE_BEFORE: i64 = 60;
@@ -20,6 +21,8 @@ pub fn prove(layout: &'static str, rules: &Rules, draft: Draft) -> Result<Readin
     let period = match rules.proof {
         Proof::Balanced => card_period(&draft)?,
         Proof::TotalOnly => report_period(&draft)?,
+        // Proofs of tables, which `export` checks.
+        Proof::Running | Proof::Listed => return Err(Refusal::UnknownLayout),
     };
     match rules.proof {
         Proof::Balanced => balances(rules, &draft)?,
@@ -29,8 +32,9 @@ pub fn prove(layout: &'static str, rules: &Rules, draft: Draft) -> Result<Readin
                 return Err(Refusal::Total);
             }
         }
+        Proof::Running | Proof::Listed => return Err(Refusal::UnknownLayout),
     }
-    Ok(Reading { layout, proof: rules.proof, period, draft })
+    Ok(Reading { layout, proof: rules.proof, period, method: Method::Text, first: None, draft })
 }
 
 fn present(draft: &Draft, label: Label) -> bool {
@@ -43,6 +47,58 @@ fn present(draft: &Draft, label: Label) -> bool {
         Label::Total(kind) => draft.totals.iter().any(|t| t.0 == kind),
         Label::ReportTotal => draft.report_total.is_some(),
     }
+}
+
+/// The checks of a table. There is one formula for each proof, no tolerance and no second try. The
+/// period of an export is the first and last day on its lines.
+pub(super) fn table(layout: &'static str, proof: Proof, mut draft: Draft) -> Result<Reading, Refusal> {
+    if draft.lines.is_empty() {
+        return Err(Refusal::NoRows);
+    }
+    let mut first = None;
+    match proof {
+        Proof::Balanced => {
+            let previous = draft.previous.as_ref().ok_or(Refusal::MissingLabel(Label::PreviousBalance))?.value;
+            let new = draft.new.as_ref().ok_or(Refusal::MissingLabel(Label::NewBalance))?.value;
+            let moved = draft.lines.iter().filter(|l| l.through.is_none()).map(|l| l.amount.value);
+            if sum([previous].into_iter().chain(moved))? != new {
+                return Err(Refusal::Balance);
+            }
+        }
+        Proof::Running => {
+            chains(&draft.steps)?;
+            let dollars = || draft.steps.iter().filter(|s| s.currency == "USD");
+            // The lines are what the balance moved by, turned.
+            let lines = sum(draft.lines.iter().map(|l| l.amount.value))?;
+            if sum([lines].into_iter().chain(dollars().map(|s| s.net)))? != Money::ZERO {
+                return Err(Refusal::Balance);
+            }
+            let turned = |s: &Step| Traced { value: -s.balance.value, ..s.balance.clone() };
+            // Rows that are set aside may stand above the first line; they moved nothing.
+            let top = draft.lines.iter().map(|l| l.amount.region.top).min();
+            first = dollars().find(|s| Some(s.balance.region.top) == top).map(turned);
+            draft.new = dollars().next_back().map(turned);
+        }
+        Proof::Listed => {}
+        // Only statements print one total for everything.
+        Proof::TotalOnly => return Err(Refusal::UnknownLayout),
+    }
+    let days = || draft.lines.iter().filter_map(|l| l.made.as_ref().map(|d| d.value));
+    let period = [days().min().ok_or(Refusal::NoRows)?, days().max().ok_or(Refusal::NoRows)?];
+    Ok(Reading { layout, proof, period, method: Method::Table, first, draft })
+}
+
+/// For each currency, each balance is the one before plus the net, in file order.
+fn chains(steps: &[Step]) -> Result<(), Refusal> {
+    let mut held: HashMap<&str, Money> = HashMap::new();
+    for step in steps {
+        if let Some(before) = held.insert(&step.currency, step.balance.value) {
+            if before.checked_add(step.net).ok_or(Refusal::Overflow)? != step.balance.value {
+                return Err(Refusal::BrokenChain(step.balance.region));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Every date of every line lies where it may.
@@ -83,7 +139,7 @@ fn report_period(draft: &Draft) -> Result<[Date; 2], Refusal> {
     // A charge made in one year and posted in the next is in the report of either year.
     let (first, last) = (range[0].number(), range[1].number());
     check_dates(&draft.lines, (first - MADE_BEFORE, last), (first, last + MADE_BEFORE))?;
-    let inside = |d: &Option<crate::rows::Traced<Date>>| d.as_ref().is_some_and(|d| (first..=last).contains(&d.value.number()));
+    let inside = |d: &Option<Traced<Date>>| d.as_ref().is_some_and(|d| (first..=last).contains(&d.value.number()));
     if let Some(line) = draft.lines.iter().find(|l| !inside(&l.made) && !inside(&l.posted)) {
         return Err(Refusal::DateOutsidePeriod(line.amount.region));
     }
@@ -131,7 +187,7 @@ mod tests {
     use crate::{
         money::Money,
         read::{Date, Kind, Label, Line, Proof},
-        rows::{Region, Traced},
+        rows::Region,
     };
 
     fn traced<T>(value: T) -> Traced<T> {
@@ -156,6 +212,8 @@ mod tests {
             reference: None,
             merchant_code: None,
             card: None,
+            through: None,
+            fee: None,
         }
     }
 
@@ -350,5 +408,44 @@ mod tests {
         let mut huge = report(2_000);
         huge.lines = vec![line(Kind::Purchase, i64::MAX), line(Kind::Purchase, 1)];
         assert_eq!(refusal(&rules, huge), Some(Refusal::Overflow));
+    }
+
+    /// Money held: 10.00, then 4.00 paid, in a running export.
+    fn running(balances: &[(&str, i64, i64)]) -> Draft {
+        let step = |(currency, net, balance): &(&str, i64, i64)| Step {
+            currency: (*currency).to_owned(),
+            net: Money::from_cents(*net),
+            balance: money(*balance),
+        };
+        Draft { lines: vec![line(Kind::Paid, 400)], steps: balances.iter().map(step).collect(), ..Draft::default() }
+    }
+
+    #[test]
+    fn the_proofs_of_tables() {
+        let good = running(&[("USD", -400, 600), ("EUR", -100, 900), ("EUR", 100, 1_000)]);
+        let reading = table("invented", Proof::Running, good).expect("it continues");
+        assert_eq!(reading.first_balance().map(|b| b.value.cents()), Some(-600));
+        assert_eq!(reading.new_balance().map(|b| b.value.cents()), Some(-600));
+        assert_eq!(format!("{:?}", running(&[("USD", -400, 600)]).steps[0]).find("600"), None);
+        let broken = running(&[("USD", -400, 600), ("USD", -1, 600)]);
+        assert!(matches!(table("invented", Proof::Running, broken).err(), Some(Refusal::BrokenChain(_))));
+        // Lines that are not what the balance moved by.
+        let lost = running(&[("USD", -400, 600), ("USD", -100, 500)]);
+        assert_eq!(table("invented", Proof::Running, lost).err(), Some(Refusal::Balance));
+        let huge = running(&[("USD", -400, i64::MAX), ("USD", 1, 0)]);
+        assert_eq!(table("invented", Proof::Running, huge).err(), Some(Refusal::Overflow));
+        let empty = Draft::default;
+        for proof in [Proof::Balanced, Proof::Running, Proof::Listed] {
+            assert_eq!(table("invented", proof, empty()).err(), Some(Refusal::NoRows));
+        }
+        let one = || Draft { lines: vec![line(Kind::Paid, 400)], ..Draft::default() };
+        assert_eq!(table("invented", Proof::TotalOnly, one()).err(), Some(Refusal::UnknownLayout));
+        assert_eq!(table("invented", Proof::Balanced, one()).err(), Some(Refusal::MissingLabel(Label::PreviousBalance)));
+        let half = Draft { previous: Some(money(-1_000)), ..one() };
+        assert_eq!(table("invented", Proof::Balanced, half).err(), Some(Refusal::MissingLabel(Label::NewBalance)));
+        for proof in [Proof::Running, Proof::Listed] {
+            let rules = Rules { proof, required: &[], signed_totals: true };
+            assert_eq!(refusal(&rules, draft(true)), Some(Refusal::UnknownLayout), "a statement has no such proof");
+        }
     }
 }

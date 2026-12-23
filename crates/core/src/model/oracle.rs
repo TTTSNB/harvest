@@ -144,7 +144,7 @@ fn paper_of(r: &mut Random) -> Reading {
             total += cents;
             let d = 1 + r.below(4) as u8;
             let posted = (!made_only).then(|| day(d, row));
-            crate::read::Line { kind: Kind::Purchase, made: Some(day(d, row)), posted, description: vec![], amount: amount(cents, row), reference: None, merchant_code: None, card: None }
+            crate::read::Line { kind: Kind::Purchase, made: Some(day(d, row)), posted, description: vec![], amount: amount(cents, row), reference: None, merchant_code: None, card: None, fee: None, through: None }
         })
         .collect();
     let mut draft = Draft { lines, account: Some(traced("1111".into(), "1111".into(), 90)), ..Draft::default() };

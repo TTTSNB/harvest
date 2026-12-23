@@ -162,6 +162,12 @@ pub(crate) fn kind_name(kind: Kind) -> &'static str {
         Kind::Payment => "payment",
         Kind::Credit => "credit",
         Kind::PaymentOrCredit => "payment-or-credit",
+        Kind::Paid => "paid",
+        Kind::Received => "received",
+        Kind::Transfer => "transfer",
+        Kind::Hold => "hold",
+        Kind::Pending => "pending",
+        Kind::Other => "other",
     }
 }
 fn kind_of(name: &str) -> Option<Kind> {
