@@ -2,3 +2,5 @@ fixtures/synthetic/** -text
 crates/core/src/bip39-english.txt -text
 # The tests compare these byte for byte.
 app/src/contract/*.json -text
+# Written by an earlier build; a test reads it byte for byte.
+crates/core/tests/data/*.harvest -text

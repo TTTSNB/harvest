@@ -1,12 +1,20 @@
 //! Append-only sealed journal. Each row is one change, encrypted, and bound to its position
 //! and to the row before it, so an edited, moved, swapped or missing row is always detected.
+//!
+//! What is sealed is a payload, and its first byte says its form: 0, the change itself, as long as
+//! it starts with that byte; 1, the change's length (u32, big-endian) and one zstd frame.
 use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, XChaCha20Poly1305, XNonce};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{borrow::Cow, io::Read, path::Path, time::Duration};
 use zeroize::Zeroizing;
 
 const FORMAT: i64 = 1;
+/// The largest change that is saved, and the largest length a compressed row may state.
+const LIMIT: usize = 64 << 20;
+const LEVEL: i32 = 3;
+/// How long a statement waits for another connection.
+const WAIT: Duration = Duration::from_secs(5);
 type Hash = [u8; 32];
 
 pub struct DataKey(Zeroizing<[u8; 32]>);
@@ -33,9 +41,48 @@ pub enum Error {
     Newer(i64),
     #[error("the system could not supply random numbers")]
     Random,
+    #[error("record {0} is damaged")]
+    Damaged(i64),
+    #[error("the change is too large to be saved")]
+    TooBig,
 }
 
-pub struct Journal { db: Connection, cipher: XChaCha20Poly1305, seq: i64, head: Hash }
+pub struct Journal {
+    db: Connection, cipher: XChaCha20Poly1305, seq: i64, head: Hash,
+    /// The busy timeout that was in force when the log was last emptied.
+    #[cfg(test)]
+    waited: Option<i64>,
+}
+
+/// The shorter form of a change. Uncompressed only if it can be told from a compressed one.
+fn pack(change: &[u8]) -> Result<Cow<'_, [u8]>, Error> {
+    let length = u32::try_from(change.len()).ok().filter(|_| change.len() <= LIMIT).ok_or(Error::TooBig)?;
+    let plain = change.first() == Some(&0);
+    match zstd::bulk::compress(change, LEVEL) {
+        Ok(frame) if !plain || frame.len() + 5 < change.len() => Ok([&[1][..], &length.to_be_bytes(), &frame].concat().into()),
+        _ if plain => Ok(change.into()),
+        // Only a lack of memory stops the compressor.
+        _ => Err(Error::TooBig),
+    }
+}
+/// The change that a payload holds.
+pub(crate) fn unpack(seq: i64, payload: &[u8]) -> Result<Cow<'_, [u8]>, Error> {
+    match payload.split_first() {
+        Some((0, _)) => Ok(payload.into()),
+        Some((1, rest)) => inflate(rest).map(Cow::Owned).ok_or(Error::Damaged(seq)),
+        _ => Err(Error::Damaged(seq)),
+    }
+}
+/// Exactly one frame of exactly the stated length. Memory grows with what comes out of the frame,
+/// never with what the length claims.
+fn inflate(stated: &[u8]) -> Option<Vec<u8>> {
+    let (length, frame) = stated.split_first_chunk::<4>()?;
+    let length = usize::try_from(u32::from_be_bytes(*length)).ok().filter(|n| *n <= LIMIT)?;
+    let mut decoder = zstd::stream::read::Decoder::with_buffer(frame).ok()?.single_frame();
+    let mut out = Vec::new();
+    (&mut decoder).take(length as u64 + 1).read_to_end(&mut out).ok()?;
+    (out.len() == length && decoder.finish().is_empty()).then_some(out)
+}
 
 fn bound(seq: i64, previous: &Hash) -> Vec<u8> {
     let mut a = b"harvest-journal-1".to_vec();
@@ -59,7 +106,11 @@ impl Journal {
             CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;
             CREATE TABLE IF NOT EXISTS head(one INTEGER PRIMARY KEY CHECK(one=1), seq INTEGER NOT NULL, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;")?;
         db.pragma_update(None, "user_version", FORMAT)?;
-        let mut j = Journal { db, cipher: XChaCha20Poly1305::new(key.0.as_ref().into()), seq: 0, head: [0; 32] };
+        let mut j = Journal {
+            db, cipher: XChaCha20Poly1305::new(key.0.as_ref().into()), seq: 0, head: [0; 32],
+            #[cfg(test)]
+            waited: None,
+        };
         j.verify()?;
         Ok(j)
     }
@@ -77,32 +128,56 @@ impl Journal {
         self.cipher.decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad }).map_err(|_| Error::Sealed(seq))
     }
 
-    /// Commits one change. When this returns, the change is on disk.
+    /// Commits one change. When this returns, the change is on disk. A change over 64 MiB is
+    /// refused before anything is written.
     pub fn append(&mut self, change: &[u8]) -> Result<i64, Error> {
         let seq = self.seq + 1;
         let aad = bound(seq, &self.head);
-        let (nonce, sealed) = self.seal(&aad, change)?;
+        let (nonce, sealed) = self.seal(&aad, &pack(change)?)?;
         let head = link(&aad, &nonce, &sealed);
         // The sealed head records how long the journal is, so rows cut from the end are noticed.
         let (hn, hs) = self.seal(b"harvest-head-1", &[&seq.to_be_bytes()[..], &head].concat())?;
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("INSERT INTO journal(seq,nonce,sealed) VALUES(?,?,?)", params![seq, nonce, sealed])?;
-        tx.execute("INSERT INTO head(one,seq,nonce,sealed) VALUES(1,?,?,?) ON CONFLICT(one) DO UPDATE SET seq=excluded.seq,nonce=excluded.nonce,sealed=excluded.sealed", params![seq, hn, hs])?;
+        let row = tx.execute("INSERT INTO journal(seq,nonce,sealed) VALUES(?,?,?)", params![seq, nonce, sealed])?;
+        let end = tx.execute("INSERT INTO head(one,seq,nonce,sealed) VALUES(1,?,?,?) ON CONFLICT(one) DO UPDATE SET seq=excluded.seq,nonce=excluded.nonce,sealed=excluded.sealed", params![seq, hn, hs])?;
+        // A file can be made to drop a row without an error.
+        if (row, end) != (1, 1) { return Err(rusqlite::Error::StatementChangedRows(row.min(end)).into()); }
         tx.commit()?;
         (self.seq, self.head) = (seq, head);
+        self.empty_log();
         Ok(seq)
+    }
+
+    /// Copies the log into the records file and cuts it to nothing, so that the file alone is
+    /// complete. The change is already safe in the log, so a failure here is not one: the next
+    /// commit tries again.
+    fn empty_log(&mut self) {
+        // No waiting: while a backup reads, every answer would wait the whole timeout.
+        let _ = self.db.busy_timeout(Duration::ZERO);
+        #[cfg(test)]
+        { self.waited = self.db.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).ok(); }
+        let _ = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        let _ = self.db.busy_timeout(WAIT);
     }
 
     /// Hands every change to `each`, oldest first, checking the chain on the way.
     pub fn replay(&self, mut each: impl FnMut(i64, &[u8])) -> Result<(i64, Hash), Error> {
-        let mut q = self.db.prepare("SELECT seq,nonce,sealed FROM journal ORDER BY seq")?;
-        let mut rows = q.query([])?;
+        self.payloads(|seq, payload| {
+            each(seq, &unpack(seq, &payload)?);
+            Ok(())
+        })
+    }
+    /// The same, with each row's payload as it is stored, for `unpack`.
+    pub(crate) fn payloads<E: From<Error>>(&self, mut each: impl FnMut(i64, Vec<u8>) -> Result<(), E>) -> Result<(i64, Hash), E> {
+        let mut q = self.db.prepare("SELECT seq,nonce,sealed FROM journal ORDER BY seq").map_err(Error::from)?;
+        let mut rows = q.query([]).map_err(Error::from)?;
         let (mut at, mut head) = (0i64, [0u8; 32]);
-        while let Some(r) = rows.next()? {
-            let (seq, nonce, sealed): (i64, Vec<u8>, Vec<u8>) = (r.get(0)?, r.get(1)?, r.get(2)?);
-            if seq != at + 1 { return Err(Error::Order(at + 1)); }
+        while let Some(r) = rows.next().map_err(Error::from)? {
+            let row: rusqlite::Result<(i64, Vec<u8>, Vec<u8>)> = (|| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))();
+            let (seq, nonce, sealed) = row.map_err(Error::from)?;
+            if seq != at + 1 { return Err(Error::Order(at + 1).into()); }
             let aad = bound(seq, &head);
-            each(seq, &self.unseal(seq, &aad, &nonce, &sealed)?);
+            each(seq, self.unseal(seq, &aad, &nonce, &sealed)?)?;
             head = link(&aad, &nonce, &sealed);
             at = seq;
         }
@@ -121,5 +196,34 @@ impl Journal {
         }
         (self.seq, self.head) = (at, head);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// J4: the log is emptied without waiting, and the usual wait is back afterwards.
+    #[test]
+    fn j4_the_log_is_emptied_without_waiting() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let mut j = Journal::open(&dir.path().join("j"), &DataKey::from_bytes([1; 32])).expect("opens");
+        j.append(b"one").expect("saved");
+        assert_eq!(j.waited, Some(0), "the busy timeout while the log was emptied");
+        let after: i64 = j.db.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).expect("read back");
+        assert_eq!(after, 5000);
+    }
+
+    /// A change counts as saved only when it has reached the disk, not the system's cache.
+    #[test]
+    fn a_commit_waits_for_the_disk() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let mut j = Journal::open(&dir.path().join("j"), &DataKey::from_bytes([1; 32])).expect("opens");
+        for _ in 0..2 {
+            let mode: String = j.db.query_row("PRAGMA journal_mode", [], |r| r.get(0)).expect("mode");
+            let number = |name: &str| j.db.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0)).expect("number");
+            assert_eq!((mode.as_str(), number("synchronous"), number("fullfsync")), ("wal", 2, 1));
+            j.append(b"one").expect("saved");
+        }
     }
 }
