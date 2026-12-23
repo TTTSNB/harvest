@@ -68,15 +68,27 @@ pub struct Opened {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct History {
     pub rows: i64,
+    /// The head of the journal at that many rows.
+    pub head: [u8; 32],
     /// The latest time written in the records, in seconds since 1970.
     pub last: Option<i64>,
 }
 
+/// What he was shown when he was asked to choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    /// `None`: the records here could not be read.
+    pub here: Option<History>,
+    pub backup: History,
+}
+
+/// His choice between the records here and those of the backup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side { Backup, Here }
+
 /// Why a restore did not use a file newer than the one it used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Passed {
-    /// It could not be read now.
-    Unread,
     Damaged,
     /// It says it is of a newer version, and nothing else says so.
     Newer,
@@ -107,6 +119,14 @@ struct Loaded { model: Model, sound: bool }
 enum Candidate { Loads(Box<Loaded>), Not(Passed), Newer(i64), Other }
 /// The file to restore from, with its place among the files, and those passed over.
 struct Choice { loaded: Option<(usize, Model)>, passed: Vec<(usize, Passed)>, fault: bool, newer: Option<i64> }
+
+/// What the words have opened.
+struct Keys { id: StoreId, key: DataKey, row: SlotRow, docs: Arc<Docs> }
+
+fn history(records: &Records) -> History {
+    let rows = records.len();
+    History { rows, head: records.head_at(rows).unwrap_or_default(), last: model::last_time(records) }
+}
 
 /// How many things in a file say it is of a newer version, and the number to say: the version
 /// number, which nothing seals, and the first byte of the key row.
@@ -168,6 +188,10 @@ pub enum VaultError {
     Unread,
     #[error("the records here and in the backup have gone different ways")]
     Parted { here: History, backup: History },
+    #[error("the records here cannot be read")]
+    LiveUnread { backup: History },
+    #[error("a file of the backup could not be read now")]
+    FileUnread { file: Found },
     #[error("the records could not be read or written")]
     Io,
 }
@@ -277,7 +301,7 @@ impl Rows {
         let body = &self.slot.as_ref().ok_or(VaultError::NoKeyPossible)?.body;
         match slot::inspect(body) {
             Ok(id) if id == self.id => Ok(body),
-            Err(SlotError::Newer(v)) => Err(VaultError::Newer(v.into())),
+            // Also a row that alone says it is newer: a really newer file says it twice.
             _ => Err(VaultError::NoKeyPossible),
         }
     }
@@ -294,7 +318,12 @@ fn rows_of(path: &Path, access: OpenFlags) -> Result<Rows, VaultError> {
     // Looking must not rewrite the file or remove its log, above all when it turns out to be damaged.
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true).map_err(sql_error)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(sql_error)?;
-    if version > FORMAT { return Err(VaultError::Newer(version)); }
+    // Nothing seals the number, so it is believed only when the key row says newer too.
+    if version > FORMAT {
+        let row = db.query_row("SELECT body FROM keyslot", [], |r| r.get::<_, Vec<u8>>(0));
+        let said = row.is_ok_and(|body| matches!(slot::inspect(&body), Err(SlotError::Newer(_))));
+        return Err(if said { VaultError::Newer(version) } else { VaultError::Damaged });
+    }
     let has_table = |name: &str| db.query_row("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name=?", [name], |r| r.get::<_, i64>(0)).map(|n| n > 0).map_err(sql_error);
     // Opening the journal creates tables that are missing, and lost records would look like none.
     for name in ["store", "journal", "head"] {
@@ -521,12 +550,21 @@ impl Vault {
     /// told of each document and can stop. Nothing here is deleted and the backup is not touched.
     /// The caller has dropped any open records of this folder.
     pub fn restore(&self, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
+        self.restore_as(None, from, typed, s, step)
+    }
+    /// His answer after `Parted` or `LiveUnread`, with the figures he was shown. `Here` keeps the
+    /// records here. `Backup` sets them aside and restores; if either side is no longer what was
+    /// shown, nothing changes and the answer is `Parted` or `LiveUnread` with the new figures.
+    pub fn restore_parted(&self, side: Side, shown: &Shown, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
+        self.restore_as(Some((side, shown)), from, typed, s, step)
+    }
+    fn restore_as(&self, answer: Option<(Side, &Shown)>, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
         let code = RecoveryCode::parse(typed).map_err(VaultError::Code)?;
         let mut from: Vec<&Found> = from.iter().collect();
         from.sort_by(|a, b| (b.made, &b.path).cmp(&(a.made, &a.path)));
         if from.is_empty() { return Err(VaultError::NoBackup); }
         let copy = docs::new_name(&self.dir.join("restore"));
-        let done = self.restoring(&from, &code, &copy, s, step);
+        let done = self.restoring(answer, &from, &code, &copy, s, step);
         self.discard(&copy);
         done
     }
@@ -557,12 +595,12 @@ impl Vault {
 
     /// The newest file the words open: the store, its data key and the key row.
     fn key_from(&self, from: &[&Found], code: &RecoveryCode, copy: &Path) -> Result<(StoreId, DataKey, Vec<u8>), VaultError> {
-        let (mut wrong, mut unread, mut newer) = (false, false, None);
+        let (mut wrong, mut newer) = (false, None);
         let mut tried: Vec<Vec<u8>> = Vec::new();
         for i in 0..from.len() {
             let rows = match self.peek(from, i, copy)? {
                 Peek::Rows(rows) => rows,
-                Peek::Unread => { unread = true; continue; }
+                Peek::Unread => return Err(VaultError::FileUnread { file: from[i].clone() }),
                 Peek::Newer(v) => { newer = newer.or(Some(v)); continue; }
                 Peek::Damaged => continue,
             };
@@ -581,7 +619,6 @@ impl Vault {
         Err(match newer {
             _ if wrong => VaultError::WrongCode,
             Some(v) => VaultError::Newer(v),
-            None if unread => VaultError::Unread,
             None => VaultError::Damaged,
         })
     }
@@ -601,11 +638,23 @@ impl Vault {
         }
     }
 
+    /// `sound`, again while the records here cannot be read.
+    fn sound_in_time(&self, id: &StoreId, key: &DataKey) -> Result<Option<Journal>, VaultError> {
+        for _ in 0..WAITS {
+            match self.sound(id, key) {
+                Err(VaultError::Io) => (self.steps.wait)(WAIT),
+                done => return done,
+            }
+        }
+        self.sound(id, key)
+    }
+
     /// The records of one backup file, loaded from the copy without writing to it.
     fn candidate(&self, from: &[&Found], i: usize, id: &StoreId, key: &DataKey, copy: &Path) -> Result<Candidate, VaultError> {
         let rows = match self.peek(from, i, copy)? {
             Peek::Rows(rows) => rows,
-            Peek::Unread => return Ok(Candidate::Not(Passed::Unread)),
+            // An older file is never taken in its place without a word.
+            Peek::Unread => return Err(VaultError::FileUnread { file: from[i].clone() }),
             Peek::Newer(v) => return Ok(Candidate::Newer(v)),
             Peek::Damaged => return Ok(Candidate::Not(Passed::Damaged)),
         };
@@ -659,60 +708,78 @@ impl Vault {
         Ok(Choice { loaded, passed, fault: faulty.is_some(), newer })
     }
 
-    fn restoring(&self, from: &[&Found], code: &RecoveryCode, copy: &Path, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
+    fn restoring(&self, answer: Option<(Side, &Shown)>, from: &[&Found], code: &RecoveryCode, copy: &Path, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
         let (id, key, body) = self.key_from(from, code, copy)?;
         // The row the words have just opened, with a fresh proof.
         let (nonce, proof) = prove_key(&key, &slot_aad(&body))?;
-        let row = SlotRow { body, nonce: nonce.to_vec(), proof };
-        let docs = Arc::new(self.docs(&key));
-        let path = self.dir.join(DB);
-        let here = if self.has(DB)? { self.sound(&id, &key)? } else { None };
-        let Choice { loaded, passed, fault, newer } = self.choose(from, &id, &key, copy)?;
+        let keys = Keys { id, row: SlotRow { body, nonce: nonce.to_vec(), proof }, docs: Arc::new(self.docs(&key)), key };
+        let (here, unreadable) = match if self.has(DB)? { self.sound_in_time(&id, &keys.key) } else { Ok(None) } {
+            Ok(here) => (here, false),
+            Err(VaultError::Io) => (None, true),
+            Err(e) => return Err(e),
+        };
+        if matches!(answer, Some((Side::Here, _))) {
+            return match here {
+                Some(here) => {
+                    drop(here);
+                    self.keep_here(keys, from, s, step, Vec::new())
+                }
+                None if unreadable => Err(VaultError::Unread),
+                None => Err(VaultError::Damaged),
+            };
+        }
+        let Choice { loaded, passed, fault, newer } = self.choose(from, &id, &keys.key, copy)?;
         let passed_over: Vec<(Found, Passed)> = passed.iter().map(|(i, why)| (from[*i].clone(), *why)).collect();
 
-        if let Some(here) = here {
-            // Which holds more of the same history: the records here, or the copy?
-            let keep = match &loaded {
-                None => true,
-                Some((_, there)) => {
-                    let (mine, theirs) = (here.len(), there.records().len());
-                    if theirs > mine && there.head_at(mine) == here.head_at(mine) {
-                        false
-                    } else if theirs <= mine && here.head_at(theirs) == there.head_at(theirs) {
-                        true
-                    } else {
-                        let backup = History { rows: theirs, last: model::last_time(there.records()) };
-                        drop(loaded);
-                        let records = Records::load(here).map_err(graph_error)?;
-                        return Err(VaultError::Parted { here: History { rows: mine, last: model::last_time(&records) }, backup });
-                    }
-                }
-            };
-            if keep {
-                drop(loaded);
+        // What he was shown, or nothing for a restore that has not asked yet.
+        let shown = answer.map(|a| *a.1);
+        let here = match (here, &loaded, shown) {
+            (Some(here), None, None) => {
                 drop(here);
-                let mut records = open_records(&path, &key)?;
-                if !read_rows(&path)?.slot_proof_holds(&key) {
-                    records.mend_slot(&row).map_err(journal_error)?;
-                }
-                let key_saved = save_key(s, &id, &key);
-                let listed = model::hashes(&records).map_err(|_| VaultError::Io)?;
-                let (missing, unread) = self.bring_documents(&docs, &listed, from, step)?;
-                let opened = Opened { records, sheet_ok: true, key_saved, docs };
-                return Ok(Restored { opened, missing, unread, kept_live: true, fault: false, used: None, passed_over });
+                return self.keep_here(keys, from, s, step, passed_over);
             }
-        }
+            // Which holds more of the same history: the records here, or the copy?
+            (Some(here), Some((_, there)), None) => {
+                let (mine, theirs) = (here.len(), there.records().len());
+                if theirs > mine && there.head_at(mine) == here.head_at(mine) {
+                    Some(here)
+                } else if theirs <= mine && here.head_at(theirs) == there.head_at(theirs) {
+                    drop(loaded);
+                    drop(here);
+                    return self.keep_here(keys, from, s, step, passed_over);
+                } else {
+                    let backup = history(there.records());
+                    drop(loaded);
+                    let records = Records::load(here).map_err(graph_error)?;
+                    return Err(VaultError::Parted { here: history(&records), backup });
+                }
+            }
+            (here, ..) => here,
+        };
 
         let Some((used, model)) = loaded else {
-            let unread = passed_over.iter().any(|p| p.1 == Passed::Unread);
-            return Err(match newer {
-                Some(v) => VaultError::Newer(v),
-                None if unread => VaultError::Unread,
-                None => VaultError::Damaged,
-            });
+            return Err(newer.map_or(VaultError::Damaged, VaultError::Newer));
         };
+        let backup = history(model.records());
         let listed = model::hashes(model.records()).map_err(|_| VaultError::Io)?;
         drop(model);
+        // One graph at a time: that of the backup is gone before the one here is loaded.
+        match (here, shown) {
+            (here, Some(shown)) => {
+                let here = here.map(|h| Records::load(h).map_err(graph_error)).transpose()?.map(|r| history(&r));
+                if (Shown { here, backup }) != shown {
+                    return Err(match here {
+                        Some(here) => VaultError::Parted { here, backup },
+                        None => VaultError::LiveUnread { backup },
+                    });
+                }
+            }
+            (None, None) if unreadable => return Err(VaultError::LiveUnread { backup }),
+            // The records here are behind the backup, or there are none that open.
+            (here, None) => drop(here),
+        }
+        let Keys { id, key, row, docs } = keys;
+        let path = self.dir.join(DB);
         let (missing, unread) = self.bring_documents(&docs, &listed, from, step)?;
         // The file must be complete by itself before it gets the records' name.
         if fs::metadata(beside(copy, "-wal")).is_ok_and(|m| m.len() > 0) { return Err(VaultError::Io); }
@@ -730,6 +797,21 @@ impl Vault {
         }
         let opened = Opened { records, sheet_ok: true, key_saved: true, docs };
         Ok(Restored { opened, missing, unread, kept_live: false, fault, used: Some(from[used].clone()), passed_over })
+    }
+
+    /// Only the keys were lost: the records here are kept, their key saved and key row mended.
+    fn keep_here(&self, keys: Keys, from: &[&Found], s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool, passed_over: Vec<(Found, Passed)>) -> Result<Restored, VaultError> {
+        let Keys { id, key, row, docs } = keys;
+        let path = self.dir.join(DB);
+        let mut records = open_records(&path, &key)?;
+        if !read_rows(&path)?.slot_proof_holds(&key) {
+            records.mend_slot(&row).map_err(journal_error)?;
+        }
+        let key_saved = save_key(s, &id, &key);
+        let listed = model::hashes(&records).map_err(|_| VaultError::Io)?;
+        let (missing, unread) = self.bring_documents(&docs, &listed, from, step)?;
+        let opened = Opened { records, sheet_ok: true, key_saved, docs };
+        Ok(Restored { opened, missing, unread, kept_live: true, fault: false, used: None, passed_over })
     }
 
     /// Copies each listed document into the store, proved. Good ones already there stay, so an
@@ -1067,6 +1149,7 @@ mod tests {
             wait: |_| {},
             copy: |a, b| if alive() { (FILES.copy)(a, b) } else { Err(Cut::To(io::Error::other("stopped"))) },
             same: |a, b| step(|| (FILES.same)(a, b)),
+            through: |p| step(|| (FILES.through)(p)),
         },
     };
 
@@ -1216,11 +1299,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut vault = Vault::acquire(dir.path()).unwrap();
         vault.steps.files.copy = |_, _| Err(Cut::From(io::Error::other("unplugged")));
-        assert_eq!(vault.restore(&found, &words, &One::default(), &|_, _| true).err(), Some(VaultError::Unread));
+        assert_eq!(vault.restore(&found, &words, &One::default(), &|_, _| true).err(), Some(VaultError::FileUnread { file: found[0].clone() }));
     }
 
     #[test]
-    fn a_newest_file_that_cannot_be_read_now_is_passed_over_by_name() {
+    fn a_newest_file_that_cannot_be_read_now_is_named_and_not_passed_over() {
         let (target, words, export) = backed_up();
         let mut found = Backup::find(target.path()).unwrap();
         // A second file, newer by its name, that no one can read.
@@ -1231,9 +1314,33 @@ mod tests {
         let mut vault = Vault::acquire(dir.path()).unwrap();
         vault.steps.wait = |_| {};
         vault.steps.files.copy = |a, b| if a.to_string_lossy().contains("2099") { Err(Cut::From(io::Error::from_raw_os_error(33))) } else { (FILES.copy)(a, b) };
-        let done = vault.restore(&found, &words, &One::default(), &|_, _| true).unwrap();
+        let done = vault.restore(&found, &words, &One::default(), &|_, _| true);
+        assert_eq!(done.err(), Some(VaultError::FileUnread { file: found[0].clone() }));
+        assert!(!dir.path().join(DB).exists());
+        // He leaves it out.
+        let done = vault.restore(&found[1..], &words, &One::default(), &|_, _| true).unwrap();
         assert_eq!(done.opened.records.export().unwrap(), export);
-        assert_eq!(done.passed_over, [(found[0].clone(), Passed::Unread)]);
         assert_eq!(done.used.as_ref(), Some(&found[1]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn r9_records_that_cannot_be_set_aside_leave_everything_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let (target, words, _) = backed_up();
+        let found = Backup::find(target.path()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = Vault::acquire(dir.path()).unwrap();
+        vault.steps.wait = |_| {};
+        vault.restore(&found, &words, &One::default(), &|_, _| true).map(drop).unwrap();
+        let mode = |m| fs::set_permissions(dir.path().join(DB), fs::Permissions::from_mode(m)).unwrap();
+        let before = contents(dir.path());
+        mode(0o000);
+        let Err(VaultError::LiveUnread { backup }) = vault.restore(&found, &words, &One::default(), &|_, _| true) else { panic!("expected LiveUnread") };
+        vault.steps.rename = |_, _| Err(io::Error::other("made to fail"));
+        let done = vault.restore_parted(Side::Backup, &Shown { here: None, backup }, &found, &words, &One::default(), &|_, _| true);
+        mode(0o600);
+        assert_eq!(done.err(), Some(VaultError::Io));
+        assert!(contents(dir.path()) == before);
     }
 }
