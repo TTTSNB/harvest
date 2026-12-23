@@ -47,13 +47,24 @@ const appProcesses = () => execFileSync('tasklist', ['/FI', 'IMAGENAME eq harves
 const webViews = () => Number(powershell(
   "@(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object CommandLine -like '*io.github.tttsnb.harvest*').Count"));
 
+// What is running, for the log of a failed start. No page content is in it.
+const state = (child, port) => [
+  `port ${port}; app exit code ${child.exitCode}; app processes ${appProcesses()}`,
+  powershell('(Get-Process harvest -ErrorAction SilentlyContinue | ForEach-Object { "window: $($_.MainWindowTitle)" }) -join "; "'),
+  powershell("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object CommandLine -notlike '*--type=*' | ForEach-Object CommandLine"),
+].join('\n');
+
 const start = (env) => spawn(exe, [], { env: { ...process.env, ...env }, stdio: 'ignore' });
 
 async function launch() {
   const port = await freePort();
   const child = start({ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` });
   const exited = new Promise((resolve) => child.once('exit', resolve));
-  const browser = await until('the debugging port', () => chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null));
+  const browser = await until('the debugging port', () => chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null))
+    .catch((error) => {
+      console.error(state(child, port));
+      throw error;
+    });
   const page = await until('the page', () => browser.contexts()[0].pages().find((p) => p.url().startsWith(OWN[0])));
   page.setDefaultTimeout(60_000);
   app = { child, exited, browser, page };
