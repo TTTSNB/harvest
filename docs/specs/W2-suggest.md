@@ -251,6 +251,6 @@ These get exact steps once their prerequisite is on `main`; writing them now wou
 Approved one by one by the classifier's owner, 2026-12-23. None may be changed without a yes from the classifier's owner to that change.
 
 1. In every held-out year, the mean squared error is lower than always showing the account's average over the earlier years.
-2. In every held-out year, leaving out merchants answered both ways, the average percentage shown is within 10 points of the share that was business.
+2. In every held-out year, leaving out merchants answered both ways in the earlier years, the average chance of business is within 10 points of the share that was business.
 3. Learning takes under 2 seconds on the owner's PC.
 4. A charge is filed automatically only when the filing settings allow it. Every automatic filing is marked, can be undone, and never counts as one of his answers.
