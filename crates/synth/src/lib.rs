@@ -4,6 +4,7 @@
 //! Every merchant, account ending, amount and position here is invented. Label wording and which totals
 //! exist are typed by hand to match the reader's lists.
 mod pdf;
+pub mod table;
 
 use pdf::{area_at, width, width_at, Font, Frame, Item, Text, PAGE_H, PAGE_W, SIZE};
 

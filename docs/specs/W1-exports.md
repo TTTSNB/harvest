@@ -48,14 +48,14 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 - **Encoding:** UTF-8, with or without the mark at its start. Anything else is `Resaved`: no exporter here writes it, a spreadsheet program does.
 - **Separator:** the comma. If no layout matches, but one would with `;` or a tab as the separator, that is `Resaved`.
 - **Width:** from the heading row on, each row that is not blank has as many cells as the heading. A short last row, or an open quote at the end of the file, is `CutShort`; any other difference is `BadTable`.
-- **Size:** over 20,000,000 bytes or 200,000 rows is `TooLarge`. Reading 20 MB takes 0.08 s on the Mac.
+- **Size:** over 20,000,000 bytes, 200,000 rows or 250,000 cells is `TooLarge`; cells are counted while reading. Reading 20 MB takes 0.08 s on the Mac.
 
 **Saved again by a spreadsheet program.** Such a file has lost digits for good: a 19-digit id becomes `3.5E+18`, a date changes its form. No second form is accepted. In an id column, a cell such as `3.5E+18` or `4E+18`, or a file in which every id of 16 or more digits has only zeros after its 15th, is `Resaved`. A date in another form than the layout's is `BadDate`, and its text for the owner gives the same advice.
 
 **Formulas** are text. `=1+1` in an amount cell is `BadAmount`; in a note it is a note. The workbook export (W3) must write every such text as text.
 
 ## 4. Layouts
-**Recognition.** Among the first five rows, one holds the layout's *needed headings*, each exactly once, compared after trimming spaces at both ends. A heading with a service's name in it is matched by its other words (`Statement Period … Fees`). Layouts without a balance must also have exactly the number of columns given. Exactly one layout must match; none is `UnknownLayout`, two is `AmbiguousLayout`. After a match every problem is a refusal, never "unknown". File names are not looked at.
+**Recognition.** Among the first five rows, one holds the layout's *needed headings*, each exactly once, compared after trimming spaces at both ends. A heading with a service's name in it is matched by its other words (`Statement Period … Fees`). Layouts without a balance must also have exactly the number of columns given; for `app-month` the balance decides, and 19 or 22 is not required. Exactly one layout must match; none is `UnknownLayout`, two is `AmbiguousLayout`. After a match every problem is a refusal, never "unknown". Before one there is no other refusal: a text whose headings are not found is `UnknownLayout` whatever its quotes, line ends, encoding or size, so the headings are looked for leniently. File names are not looked at.
 
 | Layout | Needed headings | Columns | Amount, date as printed |
 |---|---|---|---|
@@ -64,7 +64,7 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 | `app-list` | `Date`, `Transaction ID`, `Transaction Type`, `Currency`, `Amount`, `Fee`, `Net Amount`, `Status`, `Notes`, `Account` | 14 | `-$40.00`; `2025-03-04 10:15:00 EST` |
 | `bank-list` | `Transaction Date`, `Transaction Description`, `Amount` | 3 | `- $40.5`; `2025-03-04` |
 | `card-list` | `Transaction Date`, `Post Date`, `Description`, `Category`, `Type`, `Amount`, `Memo` | 7 | `-40.00`; `03/04/2025` |
-| `pay-list` | `Date`, `Type`, `Description`, `Amount` | 4 | `-40.000000`; `March 4, 2025` |
+| `pay-list` | `Date`, `Type`, `Description`, `Amount` | 4 | `-40.000000`; `Mar 04, 2025` |
 
 - **Forms are exact for each layout.** Commas may group by three. `bank-list` drops zeros at the end, so there two, one or no decimals are read. `pay-list` must have six decimals, the last four zero. Elsewhere two decimals are required. The `$` is as shown. Balances have a form of their own: in `app-month` `$1,250.00` or `-$40.00`, in `app-running` as the amount. Everything goes through one function, `read::printed(layout, cell, text)`, which `check::all` uses too.
 - **Days** are the printed day. A time zone is never applied.
@@ -81,7 +81,7 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 
 **Special rows**
 - `app-month`: the title row holds his name in the app between `(@` and `)`; this is `Draft::holder`, required. The first row after the heading holds the beginning balance and no id. The last holds the ending balance, the fees and the disclaimer. Both are required, so this layout cannot be cut without notice. A row without an id elsewhere is `UnreadRow`.
-- **Fees.** In `app-running` and `app-list` a fee that is not zero is a line of its own, of kind `Fee`, with the same day and id and the place of the fee cell; the other line carries the amount before the fee. In `app-month` a fee makes no line: the printed total already holds fee, tip and tax (measured: only then does the balance fit), and the line is that total. Its fee cell, if not zero, is kept on the line as `fee`, for W2. Tip and tax are not kept.
+- **Fees.** In `app-running` and `app-list` a fee that is not zero is a line of its own, of kind `Fee`, with the same day and id and the place of the fee cell; the other line carries the amount before the fee. On a row that is `Pending` or a `Hold`, the fee line has that kind too. In `app-month` a fee makes no line: the printed total already holds fee, tip and tax (measured: only then does the balance fit), and the line is that total. Its fee cell, if not zero, is kept on the line as `fee`, for W2. Tip and tax are not kept.
 - **Zero.** An export row whose amount and fee are both zero changes nothing. It is set aside. A file without any line is `NoRows`.
 - **Row sum.** Where a net or total column exists, amount plus signed fee must equal it, else `RowSum`. `app-list` prints the fee without a sign; it always lowers the net.
 - **Other currencies.** Only `USD` rows become lines. In `app-running` rows of another currency are set aside, and their own balance must continue too. In the other layouts a currency that is not `USD` is `UnknownWord`.
@@ -95,13 +95,13 @@ No new crate, so `Cargo.lock` and `THIRD-PARTY.md` do not change.
 | Kind | From | Shown as | Asks him? |
 |---|---|---|---|
 | `Paid`, `Received` | app payments, bank rows, `pay-list`; by sign | Paid, Received | yes |
-| `Transfer` | types `Standard Transfer`, `Instant Transfer`, `General Card Deposit`, `Withdrawal`, and those beginning `Bank Deposit to` | Moved between your accounts | no |
+| `Transfer` | types `Standard Transfer`, `Instant Transfer`, `General Card Deposit`, `General Withdrawal`, `Withdrawal`, and those beginning `Bank Deposit to` | Moved between your accounts | no |
 | `Hold` | `Account Hold for Open Authorization`, `Reversal of General Account Hold` | Held and released | no |
 | `Pending` | status `Pending`, unless the type is a transfer or a hold | Not final yet | no |
 | `Other` | a type that is not on the layout's list | HARVEST does not know this kind of row | yes |
 | `Purchase`, `Payment`, `Credit`, `Fee` (exist) | `card-list`: `Sale`, `Payment`, `Return`, `Fee` | as before | as before |
 
-- Payment types: `app-month` `Payment`; `app-running` `Mobile Payment`, `General Payment`, `Express Checkout Payment`, `Website Payment`, `PreApproved Payment Bill User Payment`; `app-list` `P2P` (and `Account Notifications`, whose rows are zero and are set aside); `pay-list` `Payment`.
+- Payment types: `app-month` `Payment`; `app-running` `Mobile Payment`, `General Payment`, `Express Checkout Payment`, `Website Payment`, `PreApproved Payment Bill User Payment`, `Mass Pay Payment`, `Payment Refund`; `app-list` `P2P` (and `Account Notifications`, whose rows are zero and are set aside); `pay-list` `Payment`.
 - **An unknown type** does not refuse the file: the balance or his acceptance covers the amount, and no rule may file `Other`. **An unknown status** does: it says whether money moved at all. Known: `Complete`, `Issued`; `Completed`, `Pending`; `COMPLETE`. Anything else is `UnknownWord`.
 - A bank row is `Paid` or `Received` even if its text looks like a card payment. No name is ever used here; W2 finds the other side.
 - `Kind::asks()` is false for `Transfer`, `Hold` and `Pending`. They have their own slots in `year_totals`, are never in "Needs review", and are never filed by a rule. This is behaviour 2 of the plan.
@@ -137,7 +137,7 @@ A failed step in `Running` is `BrokenChain` at the later row. There is one formu
 | six words of `h:printedKind` | `paid`, `received`, `transfer`, `hold`, `pending`, `other` |
 | `h:fee` | fact of a line: the fee inside an `app-month` total. No total rests on it |
 | `h:through` | on a line, text: the account that paid, as printed |
-| `h:firstBalance` | fact of a statement: the balance printed on the first USD row of a running export. `h:newBalance` is the last one |
+| `h:firstBalance` | fact of a statement: the balance printed on the row of the first line of a running export (a row set aside above it moved nothing). `h:newBalance` is the last one |
 | `h:accountName` | fact of a statement: his name in the app, as printed |
 | `h:Acceptance` | answer about a document: "this file is complete", with the figures he saw: `h:rows`, `h:out`, `h:into` (both money without a sign) |
 | `h:NotAccount` | answer about a document, `h:to` an account: "this file is not from that account" |

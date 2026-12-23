@@ -6,7 +6,7 @@ use std::{
 };
 
 const BIN: &str = env!("CARGO_BIN_EXE_harvest-cli");
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 11] = [
     "files",
     "repeated",
     "not-pdf",
@@ -14,6 +14,8 @@ const KEYS: [&str; 9] = [
     "not-recognised",
     "statements-passed",
     "reports-passed",
+    "exports-passed",
+    "exports-listed",
     "refused",
     "lines",
 ];
@@ -90,7 +92,9 @@ fn prints_only_the_fixed_lines() {
     assert_eq!(got.status.code(), Some(0), "{text}");
     assert!(text.ends_with("result pass\n") && got.stderr.is_empty(), "{text}");
     let number = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).unwrap().trim().parse::<usize>().unwrap();
-    assert_eq!((number("files "), number("statements-passed "), number("reports-passed ")), (5, 4, 1));
+    // Five PDFs, six exports, and `readings.txt`, which is text of no layout.
+    assert_eq!((number("files "), number("statements-passed "), number("reports-passed ")), (12, 4, 1));
+    assert_eq!((number("exports-passed "), number("exports-listed "), number("not-pdf ")), (2, 4, 1));
     assert!(number("lines ") > 100, "{text}");
 }
 
@@ -312,4 +316,78 @@ fn a_pipe_is_unreadable_and_is_never_opened() {
     }
     let got = child.wait_with_output().unwrap();
     assert_eq!((out(&got), got.status.code()), (report(&[("files", 1), ("unreadable", 1)], &[], "fail"), Some(1)));
+}
+
+/// E9: one of each, with words planted in names and cells that must not come out.
+#[test]
+fn the_command_says_only_counts() {
+    use harvest_synth::table::{make_table, TableFlaw, TablePlan, TableShape};
+    const MARK: &str = "ZQXMARKER";
+    let export = |shape, seed, flaws: Vec<TableFlaw>| {
+        let made = make_table(&TablePlan { shape, seed, lines: 4, traits: vec![], flaws });
+        let lines = made.truth.lines.len();
+        let mut text = String::from_utf8(made.csv).unwrap();
+        for word in ["COPPER MEADOW MARKET", "BLUE KETTLE CAFE", "Robin Sample", "Jordan Invented", "Casey Placeholder", "Alex Madeup"] {
+            text = text.replace(word, MARK);
+        }
+        (text.into_bytes(), lines)
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join(format!("{MARK}-folder"));
+    std::fs::create_dir(&root).unwrap();
+    let put = |name: &str, bytes: &[u8]| std::fs::write(root.join(format!("{MARK}-{name}")), bytes).unwrap();
+    let (month, month_lines) = export(TableShape::AppMonth(22), 1, vec![]);
+    let (running, running_lines) = export(TableShape::AppRunning(41), 2, vec![]);
+    let (bank, bank_lines) = export(TableShape::BankList, 3, vec![]);
+    put("month.csv", &month);
+    put("running", &running);
+    put("bank.txt", &bank);
+    put("notes.txt", format!("{MARK},notes\n1,2\n").as_bytes());
+    put("binary", &[0, 1, 2, 3]);
+    let clean = |output: &Output, code: i32| {
+        let said = [out(output), String::from_utf8_lossy(&output.stderr).into_owned()].concat();
+        assert!(!said.contains("MARKER") && !said.contains("panic"), "{said}");
+        assert_eq!(output.status.code(), Some(code), "{said}");
+    };
+    let got = run(&root);
+    let lines = month_lines + running_lines + bank_lines;
+    let numbers = [("files", 5), ("not-pdf", 2), ("exports-passed", 2), ("exports-listed", 1), ("lines", lines)];
+    assert_eq!(out(&got), report(&numbers, &[], "pass"));
+    clean(&got, 0);
+
+    // Texts that are no export, whatever their quotes and encoding.
+    put("data.json", b"{\"a\": 1}\n");
+    put("quoted.txt", b"he said \"no\" and caf\xe9\n");
+    let got = run(&root);
+    let numbers = [("files", 7), ("not-pdf", 4), ("exports-passed", 2), ("exports-listed", 1), ("lines", lines)];
+    assert_eq!(out(&got), report(&numbers, &[], "pass"));
+
+    put("broken.csv", &export(TableShape::AppRunning(15), 4, vec![TableFlaw::RowMissing(2)]).0);
+    put("cut.csv", &export(TableShape::CardList, 5, vec![TableFlaw::CutInRow]).0);
+    put("statement.pdf", &statement(Shape::OneDateCard, 2, vec![]));
+    put("report.pdf", &statement(Shape::CardYearReport, 2, vec![]));
+    // Over 20,000,000 bytes: an export is refused, other text is passed over.
+    let large = |head: &str| {
+        let mut bytes = head.as_bytes().to_vec();
+        bytes.resize(20_000_001, b'x');
+        bytes
+    };
+    put("large.csv", &large("Date,Type,Description,Amount\n"));
+    put("large.log", &large(&format!("{MARK}\n")));
+    let got = run(&root);
+    let text = out(&got);
+    for wanted in ["files 13\n", "not-pdf 5\n", "statements-passed 1\n", "reports-passed 1\n", "refused 3\n"] {
+        assert!(text.contains(wanted), "{text}");
+    }
+    assert!(text.contains("refused-broken-chain 1\nrefused-cut-short 1\nrefused-too-large 1\nresult fail\n"), "{text}");
+    clean(&got, 1);
+
+    // A file that makes the reader panic, with its own first row as the message.
+    let only = root.join(format!("{MARK}-bank.txt"));
+    let got = command(&["read".as_ref(), only.as_os_str(), "--pdfium".as_ref(), library().as_os_str()])
+        .env("HARVEST_TEST_PANIC", MARK)
+        .output()
+        .unwrap();
+    clean(&got, 1);
+    assert_eq!(out(&got), report(&[("files", 1), ("refused", 1)], &[("internal", 1)], "fail"));
 }
