@@ -161,6 +161,20 @@ fn what_cannot_be_opened_is_unreadable() {
     assert_eq!(out(&got), report(&[("files", 2), ("unreadable", 2)], &[], "fail"));
 }
 
+/// Another program has the file open and shares it with nobody.
+#[cfg(windows)]
+#[test]
+fn a_file_in_use_is_unreadable() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("busy.pdf");
+    std::fs::write(&file, b"%PDF-").unwrap();
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+    let got = run(folder.path());
+    drop(held);
+    assert_eq!(out(&got), report(&[("files", 1), ("unreadable", 1)], &[], "fail"));
+}
+
 #[test]
 fn leaks_nothing() {
     const MARK: &str = "ZQXMARKER";
