@@ -104,7 +104,7 @@ Write-Host 'ok  4 uninstall removed the program; records and credential remain'
 
 Run-Silent $Installer @('/S')
 
-# A start that cannot work says so in a box: here the web view's folder cannot be made.
+# A start that cannot work says so in a box: here the web view is looked for where there is none.
 Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
 public static class Windows {
@@ -135,8 +135,8 @@ public static class Windows {
   }
 }
 '@
-Remove-Item -Recurse -Force $identifier
-New-Item -ItemType File $identifier | Out-Null
+$policy = 'HKLM\Software\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder'
+reg add $policy /v harvest.exe /d "$env:TEMP\no-web-view" /f | Out-Null
 $broken = Start-Process $exe -PassThru
 try {
   $message = 'HARVEST could not start. Restart the computer and try again. Nothing has been deleted.'
@@ -150,7 +150,7 @@ try {
 } finally {
   Stop-Process -Id $broken.Id -Force -ErrorAction SilentlyContinue
   $broken.WaitForExit()
-  Remove-Item -Force $identifier
+  reg delete $policy /v harvest.exe /f | Out-Null
 }
 Assert-Kept 'a failed start'
 Write-Host 'ok  a start that fails shows the fixed message'
