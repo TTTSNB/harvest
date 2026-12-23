@@ -1,0 +1,11 @@
+{
+  "engine": "P1",
+  "setting": 1,
+  "turning": "own",
+  "system": "mac",
+  "pictures": 20,
+  "median_seconds": 0.1050599995,
+  "slowest_seconds": 0.11947925,
+  "peak_memory_bytes": 672677888,
+  "load_average": 6.44775390625
+}

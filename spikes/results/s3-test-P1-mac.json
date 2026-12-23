@@ -1,0 +1,4335 @@
+{
+  "set": "test",
+  "engine": "P1",
+  "setting": 1,
+  "setting_name": "detector's longest side at most 1536",
+  "system": "mac",
+  "set_sha256": "963d5f3b2c28763aa161a784cdc05bce4fb15f0690d67cf8348be8fd45af1480",
+  "load_average": 9.279296875,
+  "seconds": 57.669125834,
+  "errors": 0,
+  "methods": {
+    "own": [
+      {
+        "receipt": 1,
+        "turn": 0,
+        "total_found": "197.62",
+        "date_found": "2024-07-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 1,
+        "turn": 90,
+        "total_found": "197.62",
+        "date_found": "2024-07-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 1,
+        "turn": 180,
+        "total_found": "197.62",
+        "date_found": "2024-07-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 1,
+        "turn": 270,
+        "total_found": "197.62",
+        "date_found": "2024-07-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 2,
+        "turn": 0,
+        "total_found": "150.26",
+        "date_found": "2026-08-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 2,
+        "turn": 90,
+        "total_found": "150.26",
+        "date_found": "2026-08-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 2,
+        "turn": 180,
+        "total_found": "150.26",
+        "date_found": "2026-08-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 2,
+        "turn": 270,
+        "total_found": "150.26",
+        "date_found": "2026-08-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 3,
+        "turn": 0,
+        "total_found": "18.95",
+        "date_found": "2026-01-01",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 3,
+        "turn": 90,
+        "total_found": "18.95",
+        "date_found": "2026-01-01",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 3,
+        "turn": 180,
+        "total_found": "18.95",
+        "date_found": "2026-01-01",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 3,
+        "turn": 270,
+        "total_found": "18.95",
+        "date_found": "2026-01-01",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 4,
+        "turn": 0,
+        "total_found": "105.34",
+        "date_found": "2025-05-24",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 4,
+        "turn": 90,
+        "total_found": "105.34",
+        "date_found": "2025-05-24",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 4,
+        "turn": 180,
+        "total_found": "105.34",
+        "date_found": "2025-05-24",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 4,
+        "turn": 270,
+        "total_found": "105.34",
+        "date_found": "2025-05-24",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 5,
+        "turn": 0,
+        "total_found": "124.75",
+        "date_found": "2025-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 5,
+        "turn": 90,
+        "total_found": "124.75",
+        "date_found": "2025-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 5,
+        "turn": 180,
+        "total_found": "124.75",
+        "date_found": "2025-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 5,
+        "turn": 270,
+        "total_found": "124.75",
+        "date_found": "2025-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 6,
+        "turn": 0,
+        "total_found": "7.07",
+        "date_found": "2025-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 6,
+        "turn": 90,
+        "total_found": "7.07",
+        "date_found": "2025-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 6,
+        "turn": 180,
+        "total_found": "7.07",
+        "date_found": "2025-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 6,
+        "turn": 270,
+        "total_found": "7.07",
+        "date_found": "2025-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 7,
+        "turn": 0,
+        "total_found": "49.31",
+        "date_found": "2025-06-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 7,
+        "turn": 90,
+        "total_found": "49.31",
+        "date_found": "2025-06-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 7,
+        "turn": 180,
+        "total_found": "49.31",
+        "date_found": "2025-06-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 7,
+        "turn": 270,
+        "total_found": "49.31",
+        "date_found": "2025-06-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 8,
+        "turn": 0,
+        "total_found": "120.08",
+        "date_found": "2024-12-08",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 8,
+        "turn": 90,
+        "total_found": "120.08",
+        "date_found": "2024-12-08",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 8,
+        "turn": 180,
+        "total_found": "120.08",
+        "date_found": "2024-12-08",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 8,
+        "turn": 270,
+        "total_found": "120.08",
+        "date_found": "2024-12-08",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 9,
+        "turn": 0,
+        "total_found": "102.07",
+        "date_found": "2026-10-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 9,
+        "turn": 90,
+        "total_found": "102.07",
+        "date_found": "2026-10-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 9,
+        "turn": 180,
+        "total_found": "102.07",
+        "date_found": "2026-10-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 9,
+        "turn": 270,
+        "total_found": "102.07",
+        "date_found": "2026-10-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 10,
+        "turn": 0,
+        "total_found": "109.17",
+        "date_found": "2025-12-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 10,
+        "turn": 90,
+        "total_found": "109.17",
+        "date_found": "2025-12-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 10,
+        "turn": 180,
+        "total_found": "109.17",
+        "date_found": "2025-12-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 10,
+        "turn": 270,
+        "total_found": "109.17",
+        "date_found": "2025-12-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 11,
+        "turn": 0,
+        "total_found": "74.64",
+        "date_found": "2025-02-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 11,
+        "turn": 90,
+        "total_found": "74.64",
+        "date_found": "2025-02-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 11,
+        "turn": 180,
+        "total_found": "74.64",
+        "date_found": "2025-02-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 11,
+        "turn": 270,
+        "total_found": "74.64",
+        "date_found": "2025-02-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 12,
+        "turn": 0,
+        "total_found": "174.72",
+        "date_found": "2024-10-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 12,
+        "turn": 90,
+        "total_found": "174.72",
+        "date_found": "2024-10-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 12,
+        "turn": 180,
+        "total_found": "174.72",
+        "date_found": "2024-10-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 12,
+        "turn": 270,
+        "total_found": "174.72",
+        "date_found": "2024-10-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 13,
+        "turn": 0,
+        "total_found": "135.45",
+        "date_found": "2025-02-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 13,
+        "turn": 90,
+        "total_found": "135.45",
+        "date_found": "2025-02-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 13,
+        "turn": 180,
+        "total_found": "135.45",
+        "date_found": "2025-02-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 13,
+        "turn": 270,
+        "total_found": "135.45",
+        "date_found": "2025-02-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 14,
+        "turn": 0,
+        "total_found": "97.95",
+        "date_found": "2025-07-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 14,
+        "turn": 90,
+        "total_found": "97.95",
+        "date_found": "2025-07-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 14,
+        "turn": 180,
+        "total_found": "97.95",
+        "date_found": "2025-07-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 14,
+        "turn": 270,
+        "total_found": "97.95",
+        "date_found": "2025-07-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 15,
+        "turn": 0,
+        "total_found": "161.29",
+        "date_found": "2026-10-02",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 15,
+        "turn": 90,
+        "total_found": "161.29",
+        "date_found": "2026-10-02",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 15,
+        "turn": 180,
+        "total_found": "161.29",
+        "date_found": "2026-10-02",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 15,
+        "turn": 270,
+        "total_found": "161.29",
+        "date_found": "2026-10-02",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 16,
+        "turn": 0,
+        "total_found": "243.98",
+        "date_found": "2024-09-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 16,
+        "turn": 90,
+        "total_found": "243.98",
+        "date_found": "2024-09-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 16,
+        "turn": 180,
+        "total_found": "243.98",
+        "date_found": "2024-09-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 16,
+        "turn": 270,
+        "total_found": "243.98",
+        "date_found": "2024-09-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 17,
+        "turn": 0,
+        "total_found": "599.24",
+        "date_found": "2026-02-18",
+        "total": "Wrong",
+        "date": "Right",
+        "seen": false
+      },
+      {
+        "receipt": 17,
+        "turn": 90,
+        "total_found": "599.24",
+        "date_found": "2026-02-18",
+        "total": "Wrong",
+        "date": "Right",
+        "seen": false
+      },
+      {
+        "receipt": 17,
+        "turn": 180,
+        "total_found": "599.24",
+        "date_found": "2026-02-18",
+        "total": "Wrong",
+        "date": "Right",
+        "seen": false
+      },
+      {
+        "receipt": 17,
+        "turn": 270,
+        "total_found": "599.24",
+        "date_found": "2026-02-18",
+        "total": "Wrong",
+        "date": "Right",
+        "seen": false
+      },
+      {
+        "receipt": 18,
+        "turn": 0,
+        "total_found": "316.27",
+        "date_found": "2026-10-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 18,
+        "turn": 90,
+        "total_found": "316.27",
+        "date_found": "2026-10-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 18,
+        "turn": 180,
+        "total_found": "316.27",
+        "date_found": "2026-10-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 18,
+        "turn": 270,
+        "total_found": "316.27",
+        "date_found": "2026-10-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 19,
+        "turn": 0,
+        "total_found": "161.24",
+        "date_found": "2025-06-08",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 19,
+        "turn": 90,
+        "total_found": "161.24",
+        "date_found": "2025-06-08",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 19,
+        "turn": 180,
+        "total_found": "161.24",
+        "date_found": "2025-06-08",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 19,
+        "turn": 270,
+        "total_found": "161.24",
+        "date_found": "2025-06-08",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 20,
+        "turn": 0,
+        "total_found": "210.66",
+        "date_found": "2026-12-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 20,
+        "turn": 90,
+        "total_found": "210.66",
+        "date_found": "2026-12-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 20,
+        "turn": 180,
+        "total_found": "210.66",
+        "date_found": "2026-12-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 20,
+        "turn": 270,
+        "total_found": "210.66",
+        "date_found": "2026-12-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 21,
+        "turn": 0,
+        "total_found": "185.08",
+        "date_found": "2024-12-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 21,
+        "turn": 90,
+        "total_found": "185.08",
+        "date_found": "2024-12-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 21,
+        "turn": 180,
+        "total_found": "185.08",
+        "date_found": "2024-12-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 21,
+        "turn": 270,
+        "total_found": "185.08",
+        "date_found": "2024-12-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 22,
+        "turn": 0,
+        "total_found": "91.52",
+        "date_found": "2026-10-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 22,
+        "turn": 90,
+        "total_found": "91.52",
+        "date_found": "2026-10-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 22,
+        "turn": 180,
+        "total_found": "91.52",
+        "date_found": "2026-10-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 22,
+        "turn": 270,
+        "total_found": "91.52",
+        "date_found": "2026-10-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 23,
+        "turn": 0,
+        "total_found": "54.36",
+        "date_found": "2026-06-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 23,
+        "turn": 90,
+        "total_found": "54.36",
+        "date_found": "2026-06-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 23,
+        "turn": 180,
+        "total_found": "54.36",
+        "date_found": "2026-06-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 23,
+        "turn": 270,
+        "total_found": "54.36",
+        "date_found": "2026-06-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 24,
+        "turn": 0,
+        "total_found": "102.23",
+        "date_found": "2024-12-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 24,
+        "turn": 90,
+        "total_found": "102.23",
+        "date_found": "2024-12-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 24,
+        "turn": 180,
+        "total_found": "102.23",
+        "date_found": "2024-12-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 24,
+        "turn": 270,
+        "total_found": "102.23",
+        "date_found": "2024-12-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 25,
+        "turn": 0,
+        "total_found": "174.01",
+        "date_found": "2025-01-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 25,
+        "turn": 90,
+        "total_found": "174.01",
+        "date_found": "2025-01-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 25,
+        "turn": 180,
+        "total_found": "174.01",
+        "date_found": "2025-01-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 25,
+        "turn": 270,
+        "total_found": "174.01",
+        "date_found": "2025-01-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 26,
+        "turn": 0,
+        "total_found": "66.72",
+        "date_found": "2026-11-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 26,
+        "turn": 90,
+        "total_found": "66.72",
+        "date_found": "2026-11-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 26,
+        "turn": 180,
+        "total_found": "66.72",
+        "date_found": "2026-11-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 26,
+        "turn": 270,
+        "total_found": "66.72",
+        "date_found": "2026-11-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 27,
+        "turn": 0,
+        "total_found": "142.78",
+        "date_found": "2026-04-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 27,
+        "turn": 90,
+        "total_found": "142.78",
+        "date_found": "2026-04-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 27,
+        "turn": 180,
+        "total_found": "142.78",
+        "date_found": "2026-04-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 27,
+        "turn": 270,
+        "total_found": "142.78",
+        "date_found": "2026-04-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 28,
+        "turn": 0,
+        "total_found": "91.48",
+        "date_found": "2024-07-21",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 28,
+        "turn": 90,
+        "total_found": "91.48",
+        "date_found": "2024-07-21",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 28,
+        "turn": 180,
+        "total_found": "91.48",
+        "date_found": "2024-07-21",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 28,
+        "turn": 270,
+        "total_found": "91.48",
+        "date_found": "2024-07-21",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 29,
+        "turn": 0,
+        "total_found": "171.47",
+        "date_found": "2026-12-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 29,
+        "turn": 90,
+        "total_found": "171.47",
+        "date_found": "2026-12-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 29,
+        "turn": 180,
+        "total_found": "171.47",
+        "date_found": "2026-12-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 29,
+        "turn": 270,
+        "total_found": "171.47",
+        "date_found": "2026-12-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 30,
+        "turn": 0,
+        "total_found": "75.67",
+        "date_found": "2025-06-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 30,
+        "turn": 90,
+        "total_found": "75.67",
+        "date_found": "2025-06-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 30,
+        "turn": 180,
+        "total_found": "75.67",
+        "date_found": "2025-06-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 30,
+        "turn": 270,
+        "total_found": "75.67",
+        "date_found": "2025-06-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 31,
+        "turn": 0,
+        "total_found": "56.15",
+        "date_found": "2025-09-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 31,
+        "turn": 90,
+        "total_found": "56.15",
+        "date_found": "2025-09-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 31,
+        "turn": 180,
+        "total_found": "56.15",
+        "date_found": "2025-09-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 31,
+        "turn": 270,
+        "total_found": "56.15",
+        "date_found": "2025-09-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 32,
+        "turn": 0,
+        "total_found": "6.47",
+        "date_found": "2026-07-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 32,
+        "turn": 90,
+        "total_found": "6.47",
+        "date_found": "2026-07-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 32,
+        "turn": 180,
+        "total_found": "6.47",
+        "date_found": "2026-07-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 32,
+        "turn": 270,
+        "total_found": "6.47",
+        "date_found": "2026-07-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 33,
+        "turn": 0,
+        "total_found": "52.71",
+        "date_found": "2024-05-18",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 33,
+        "turn": 90,
+        "total_found": "52.71",
+        "date_found": "2024-05-18",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 33,
+        "turn": 180,
+        "total_found": "52.71",
+        "date_found": "2024-05-18",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 33,
+        "turn": 270,
+        "total_found": "52.71",
+        "date_found": "2024-05-18",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 34,
+        "turn": 0,
+        "total_found": "101.15",
+        "date_found": "2025-12-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 34,
+        "turn": 90,
+        "total_found": "101.15",
+        "date_found": "2025-12-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 34,
+        "turn": 180,
+        "total_found": "101.15",
+        "date_found": "2025-12-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 34,
+        "turn": 270,
+        "total_found": "101.15",
+        "date_found": "2025-12-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 35,
+        "turn": 0,
+        "total_found": "139.96",
+        "date_found": "2026-04-10",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 35,
+        "turn": 90,
+        "total_found": "139.96",
+        "date_found": "2026-04-10",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 35,
+        "turn": 180,
+        "total_found": "139.96",
+        "date_found": "2026-04-10",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 35,
+        "turn": 270,
+        "total_found": "139.96",
+        "date_found": "2026-04-10",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 36,
+        "turn": 0,
+        "total_found": "99.20",
+        "date_found": "2026-01-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 36,
+        "turn": 90,
+        "total_found": "99.20",
+        "date_found": "2026-01-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 36,
+        "turn": 180,
+        "total_found": "99.20",
+        "date_found": "2026-01-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 36,
+        "turn": 270,
+        "total_found": "99.20",
+        "date_found": "2026-01-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 37,
+        "turn": 0,
+        "total_found": "105.77",
+        "date_found": "2024-11-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 37,
+        "turn": 90,
+        "total_found": "105.77",
+        "date_found": "2024-11-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 37,
+        "turn": 180,
+        "total_found": "105.77",
+        "date_found": "2024-11-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 37,
+        "turn": 270,
+        "total_found": "105.77",
+        "date_found": "2024-11-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 38,
+        "turn": 0,
+        "total_found": "197.49",
+        "date_found": "2025-03-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 38,
+        "turn": 90,
+        "total_found": "197.49",
+        "date_found": "2025-03-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 38,
+        "turn": 180,
+        "total_found": "197.49",
+        "date_found": "2025-03-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 38,
+        "turn": 270,
+        "total_found": "197.49",
+        "date_found": "2025-03-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 39,
+        "turn": 0,
+        "total_found": "247.32",
+        "date_found": "2024-03-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 39,
+        "turn": 90,
+        "total_found": "247.32",
+        "date_found": "2024-03-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 39,
+        "turn": 180,
+        "total_found": "247.32",
+        "date_found": "2024-03-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 39,
+        "turn": 270,
+        "total_found": "247.32",
+        "date_found": "2024-03-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 40,
+        "turn": 0,
+        "total_found": "83.61",
+        "date_found": "2025-10-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 40,
+        "turn": 90,
+        "total_found": "83.61",
+        "date_found": "2025-10-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 40,
+        "turn": 180,
+        "total_found": "83.61",
+        "date_found": "2025-10-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 40,
+        "turn": 270,
+        "total_found": "83.61",
+        "date_found": "2025-10-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 41,
+        "turn": 0,
+        "total_found": "52.38",
+        "date_found": "2025-09-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 41,
+        "turn": 90,
+        "total_found": "52.38",
+        "date_found": "2025-09-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 41,
+        "turn": 180,
+        "total_found": "52.38",
+        "date_found": "2025-09-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 41,
+        "turn": 270,
+        "total_found": "52.38",
+        "date_found": "2025-09-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 42,
+        "turn": 0,
+        "total_found": "75.18",
+        "date_found": "2025-08-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 42,
+        "turn": 90,
+        "total_found": "75.18",
+        "date_found": "2025-08-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 42,
+        "turn": 180,
+        "total_found": "75.18",
+        "date_found": "2025-08-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 42,
+        "turn": 270,
+        "total_found": "75.18",
+        "date_found": "2025-08-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 43,
+        "turn": 0,
+        "total_found": "286.19",
+        "date_found": "2025-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 43,
+        "turn": 90,
+        "total_found": "286.19",
+        "date_found": "2025-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 43,
+        "turn": 180,
+        "total_found": "286.19",
+        "date_found": "2025-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 43,
+        "turn": 270,
+        "total_found": "286.19",
+        "date_found": "2025-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 44,
+        "turn": 0,
+        "total_found": "127.85",
+        "date_found": "2026-01-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 44,
+        "turn": 90,
+        "total_found": "127.85",
+        "date_found": "2026-01-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 44,
+        "turn": 180,
+        "total_found": "127.85",
+        "date_found": "2026-01-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 44,
+        "turn": 270,
+        "total_found": "127.85",
+        "date_found": "2026-01-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 45,
+        "turn": 0,
+        "total_found": "116.74",
+        "date_found": "2026-09-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 45,
+        "turn": 90,
+        "total_found": "116.74",
+        "date_found": "2026-09-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 45,
+        "turn": 180,
+        "total_found": "116.74",
+        "date_found": "2026-09-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 45,
+        "turn": 270,
+        "total_found": "116.74",
+        "date_found": "2026-09-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 46,
+        "turn": 0,
+        "total_found": "188.81",
+        "date_found": "2024-01-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 46,
+        "turn": 90,
+        "total_found": "188.81",
+        "date_found": "2024-01-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 46,
+        "turn": 180,
+        "total_found": "188.81",
+        "date_found": "2024-01-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 46,
+        "turn": 270,
+        "total_found": "188.81",
+        "date_found": "2024-01-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 47,
+        "turn": 0,
+        "total_found": "134.89",
+        "date_found": "2025-01-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 47,
+        "turn": 90,
+        "total_found": "134.89",
+        "date_found": "2025-01-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 47,
+        "turn": 180,
+        "total_found": "134.89",
+        "date_found": "2025-01-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 47,
+        "turn": 270,
+        "total_found": "134.89",
+        "date_found": "2025-01-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 48,
+        "turn": 0,
+        "total_found": "60.95",
+        "date_found": "2025-10-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 48,
+        "turn": 90,
+        "total_found": "60.95",
+        "date_found": "2025-10-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 48,
+        "turn": 180,
+        "total_found": "60.95",
+        "date_found": "2025-10-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 48,
+        "turn": 270,
+        "total_found": "60.95",
+        "date_found": "2025-10-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 49,
+        "turn": 0,
+        "total_found": "215.77",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 49,
+        "turn": 90,
+        "total_found": "215.77",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 49,
+        "turn": 180,
+        "total_found": "215.77",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 49,
+        "turn": 270,
+        "total_found": "215.77",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 50,
+        "turn": 0,
+        "total_found": "193.01",
+        "date_found": "2024-05-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 50,
+        "turn": 90,
+        "total_found": "6.99",
+        "date_found": "2024-05-15",
+        "total": "Wrong",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 50,
+        "turn": 180,
+        "total_found": "193.01",
+        "date_found": "2024-05-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 50,
+        "turn": 270,
+        "total_found": "193.01",
+        "date_found": "2024-05-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 51,
+        "turn": 0,
+        "total_found": "202.53",
+        "date_found": "2024-09-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 51,
+        "turn": 90,
+        "total_found": "202.53",
+        "date_found": "2024-09-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 51,
+        "turn": 180,
+        "total_found": "202.53",
+        "date_found": "2024-09-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 51,
+        "turn": 270,
+        "total_found": "202.53",
+        "date_found": "2024-09-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 52,
+        "turn": 0,
+        "total_found": "50.62",
+        "date_found": "2025-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 52,
+        "turn": 90,
+        "total_found": "50.62",
+        "date_found": "2025-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 52,
+        "turn": 180,
+        "total_found": "50.62",
+        "date_found": "2025-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 52,
+        "turn": 270,
+        "total_found": null,
+        "date_found": null,
+        "total": "None",
+        "date": "None",
+        "seen": false
+      },
+      {
+        "receipt": 53,
+        "turn": 0,
+        "total_found": "132.60",
+        "date_found": "2024-03-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 53,
+        "turn": 90,
+        "total_found": "132.60",
+        "date_found": "2024-03-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 53,
+        "turn": 180,
+        "total_found": "132.60",
+        "date_found": "2024-03-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 53,
+        "turn": 270,
+        "total_found": "132.60",
+        "date_found": "2024-03-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 54,
+        "turn": 0,
+        "total_found": "74.58",
+        "date_found": "2026-04-21",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 54,
+        "turn": 90,
+        "total_found": "74.58",
+        "date_found": "2026-04-21",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 54,
+        "turn": 180,
+        "total_found": "74.58",
+        "date_found": "2026-04-21",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 54,
+        "turn": 270,
+        "total_found": "74.58",
+        "date_found": "2026-04-21",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 55,
+        "turn": 0,
+        "total_found": "40.35",
+        "date_found": "2026-05-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 55,
+        "turn": 90,
+        "total_found": "40.35",
+        "date_found": "2026-05-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 55,
+        "turn": 180,
+        "total_found": "40.35",
+        "date_found": "2026-05-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 55,
+        "turn": 270,
+        "total_found": "40.35",
+        "date_found": "2026-05-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 56,
+        "turn": 0,
+        "total_found": "108.51",
+        "date_found": "2024-10-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 56,
+        "turn": 90,
+        "total_found": "108.51",
+        "date_found": "2024-10-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 56,
+        "turn": 180,
+        "total_found": "108.51",
+        "date_found": "2024-10-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 56,
+        "turn": 270,
+        "total_found": "108.51",
+        "date_found": "2024-10-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 57,
+        "turn": 0,
+        "total_found": "40.83",
+        "date_found": "2026-11-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 57,
+        "turn": 90,
+        "total_found": "40.83",
+        "date_found": "2026-11-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 57,
+        "turn": 180,
+        "total_found": "40.83",
+        "date_found": "2026-11-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 57,
+        "turn": 270,
+        "total_found": "40.83",
+        "date_found": "2026-11-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 58,
+        "turn": 0,
+        "total_found": "101.39",
+        "date_found": "2026-12-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 58,
+        "turn": 90,
+        "total_found": "101.39",
+        "date_found": "2026-12-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 58,
+        "turn": 180,
+        "total_found": "101.39",
+        "date_found": "2026-12-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 58,
+        "turn": 270,
+        "total_found": "101.39",
+        "date_found": "2026-12-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 59,
+        "turn": 0,
+        "total_found": "94.40",
+        "date_found": "2025-01-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 59,
+        "turn": 90,
+        "total_found": "94.40",
+        "date_found": "2025-01-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 59,
+        "turn": 180,
+        "total_found": "94.40",
+        "date_found": "2025-01-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 59,
+        "turn": 270,
+        "total_found": "94.40",
+        "date_found": "2025-01-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 60,
+        "turn": 0,
+        "total_found": "138.31",
+        "date_found": "2025-04-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 60,
+        "turn": 90,
+        "total_found": "138.31",
+        "date_found": "2025-04-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 60,
+        "turn": 180,
+        "total_found": "138.31",
+        "date_found": "2025-04-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 60,
+        "turn": 270,
+        "total_found": "138.31",
+        "date_found": "2025-04-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 61,
+        "turn": 0,
+        "total_found": "191.80",
+        "date_found": "2024-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 61,
+        "turn": 90,
+        "total_found": "191.80",
+        "date_found": "2024-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 61,
+        "turn": 180,
+        "total_found": "191.80",
+        "date_found": "2024-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 61,
+        "turn": 270,
+        "total_found": "191.80",
+        "date_found": "2024-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 62,
+        "turn": 0,
+        "total_found": "81.36",
+        "date_found": "2026-03-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 62,
+        "turn": 90,
+        "total_found": "81.36",
+        "date_found": "2026-03-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 62,
+        "turn": 180,
+        "total_found": "81.36",
+        "date_found": "2026-03-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 62,
+        "turn": 270,
+        "total_found": "81.36",
+        "date_found": "2026-03-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 63,
+        "turn": 0,
+        "total_found": "109.20",
+        "date_found": "2024-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 63,
+        "turn": 90,
+        "total_found": "109.20",
+        "date_found": "2024-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 63,
+        "turn": 180,
+        "total_found": "109.20",
+        "date_found": "2024-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 63,
+        "turn": 270,
+        "total_found": "109.20",
+        "date_found": "2024-08-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 64,
+        "turn": 0,
+        "total_found": "35.73",
+        "date_found": "2025-12-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 64,
+        "turn": 90,
+        "total_found": "35.73",
+        "date_found": "2025-12-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 64,
+        "turn": 180,
+        "total_found": "35.73",
+        "date_found": "2025-12-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 64,
+        "turn": 270,
+        "total_found": "35.73",
+        "date_found": "2025-12-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 65,
+        "turn": 0,
+        "total_found": "264.67",
+        "date_found": "2026-07-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 65,
+        "turn": 90,
+        "total_found": "264.67",
+        "date_found": "2026-07-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 65,
+        "turn": 180,
+        "total_found": "264.67",
+        "date_found": "2026-07-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 65,
+        "turn": 270,
+        "total_found": "264.67",
+        "date_found": "2026-07-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 66,
+        "turn": 0,
+        "total_found": "186.72",
+        "date_found": "2025-06-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 66,
+        "turn": 90,
+        "total_found": "186.72",
+        "date_found": "2025-06-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 66,
+        "turn": 180,
+        "total_found": "186.72",
+        "date_found": "2025-06-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 66,
+        "turn": 270,
+        "total_found": "186.72",
+        "date_found": "2025-06-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 67,
+        "turn": 0,
+        "total_found": "169.58",
+        "date_found": "2025-08-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 67,
+        "turn": 90,
+        "total_found": "169.58",
+        "date_found": "2025-08-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 67,
+        "turn": 180,
+        "total_found": "169.58",
+        "date_found": "2025-08-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 67,
+        "turn": 270,
+        "total_found": "169.58",
+        "date_found": "2025-08-22",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 68,
+        "turn": 0,
+        "total_found": "231.74",
+        "date_found": "2026-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 68,
+        "turn": 90,
+        "total_found": "231.74",
+        "date_found": "2026-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 68,
+        "turn": 180,
+        "total_found": "231.74",
+        "date_found": "2026-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 68,
+        "turn": 270,
+        "total_found": "231.74",
+        "date_found": "2026-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 69,
+        "turn": 0,
+        "total_found": "65.84",
+        "date_found": "2024-01-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 69,
+        "turn": 90,
+        "total_found": "65.84",
+        "date_found": "2024-01-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 69,
+        "turn": 180,
+        "total_found": "65.84",
+        "date_found": "2024-01-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 69,
+        "turn": 270,
+        "total_found": "65.84",
+        "date_found": "2024-01-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 70,
+        "turn": 0,
+        "total_found": "108.24",
+        "date_found": "2025-05-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 70,
+        "turn": 90,
+        "total_found": "108.24",
+        "date_found": "2025-05-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 70,
+        "turn": 180,
+        "total_found": "108.24",
+        "date_found": "2025-05-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 70,
+        "turn": 270,
+        "total_found": "108.24",
+        "date_found": "2025-05-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 71,
+        "turn": 0,
+        "total_found": "60.26",
+        "date_found": "2025-05-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 71,
+        "turn": 90,
+        "total_found": "60.26",
+        "date_found": "2025-05-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 71,
+        "turn": 180,
+        "total_found": "60.26",
+        "date_found": "2025-05-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 71,
+        "turn": 270,
+        "total_found": "60.26",
+        "date_found": "2025-05-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 72,
+        "turn": 0,
+        "total_found": "16.42",
+        "date_found": "2026-11-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 72,
+        "turn": 90,
+        "total_found": "16.42",
+        "date_found": "2026-11-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 72,
+        "turn": 180,
+        "total_found": "16.42",
+        "date_found": "2026-11-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 72,
+        "turn": 270,
+        "total_found": "16.42",
+        "date_found": "2026-11-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 73,
+        "turn": 0,
+        "total_found": "123.65",
+        "date_found": "2026-05-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 73,
+        "turn": 90,
+        "total_found": "123.65",
+        "date_found": "2026-05-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 73,
+        "turn": 180,
+        "total_found": "123.65",
+        "date_found": "2026-05-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 73,
+        "turn": 270,
+        "total_found": "123.65",
+        "date_found": "2026-05-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 74,
+        "turn": 0,
+        "total_found": "133.85",
+        "date_found": "2024-10-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 74,
+        "turn": 90,
+        "total_found": "133.85",
+        "date_found": "2024-10-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 74,
+        "turn": 180,
+        "total_found": "133.85",
+        "date_found": "2024-10-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 74,
+        "turn": 270,
+        "total_found": "133.85",
+        "date_found": "2024-10-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 75,
+        "turn": 0,
+        "total_found": "68.78",
+        "date_found": "2024-07-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 75,
+        "turn": 90,
+        "total_found": "68.78",
+        "date_found": "2024-07-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 75,
+        "turn": 180,
+        "total_found": "68.78",
+        "date_found": "2024-07-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 75,
+        "turn": 270,
+        "total_found": "68.78",
+        "date_found": "2024-07-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 76,
+        "turn": 0,
+        "total_found": "200.46",
+        "date_found": "2025-05-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 76,
+        "turn": 90,
+        "total_found": "200.46",
+        "date_found": "2025-05-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 76,
+        "turn": 180,
+        "total_found": "200.46",
+        "date_found": "2025-05-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 76,
+        "turn": 270,
+        "total_found": "200.46",
+        "date_found": "2025-05-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 77,
+        "turn": 0,
+        "total_found": "104.11",
+        "date_found": "2024-12-27",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 77,
+        "turn": 90,
+        "total_found": "104.11",
+        "date_found": "2024-12-27",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 77,
+        "turn": 180,
+        "total_found": "104.11",
+        "date_found": "2024-12-27",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 77,
+        "turn": 270,
+        "total_found": "104.11",
+        "date_found": "2024-12-27",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 78,
+        "turn": 0,
+        "total_found": "33.18",
+        "date_found": "2025-10-02",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 78,
+        "turn": 90,
+        "total_found": "33.18",
+        "date_found": "2025-10-02",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 78,
+        "turn": 180,
+        "total_found": "33.18",
+        "date_found": "2025-10-02",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 78,
+        "turn": 270,
+        "total_found": "33.18",
+        "date_found": "2025-10-02",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 79,
+        "turn": 0,
+        "total_found": "207.88",
+        "date_found": "2026-01-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 79,
+        "turn": 90,
+        "total_found": "207.88",
+        "date_found": "2026-01-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 79,
+        "turn": 180,
+        "total_found": "207.88",
+        "date_found": "2026-01-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 79,
+        "turn": 270,
+        "total_found": "207.88",
+        "date_found": "2026-01-03",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 80,
+        "turn": 0,
+        "total_found": "170.53",
+        "date_found": null,
+        "total": "Right",
+        "date": "None",
+        "seen": true
+      },
+      {
+        "receipt": 80,
+        "turn": 90,
+        "total_found": "170.53",
+        "date_found": null,
+        "total": "Right",
+        "date": "None",
+        "seen": true
+      },
+      {
+        "receipt": 80,
+        "turn": 180,
+        "total_found": "170.53",
+        "date_found": null,
+        "total": "Right",
+        "date": "None",
+        "seen": true
+      },
+      {
+        "receipt": 80,
+        "turn": 270,
+        "total_found": "170.53",
+        "date_found": null,
+        "total": "Right",
+        "date": "None",
+        "seen": true
+      },
+      {
+        "receipt": 81,
+        "turn": 0,
+        "total_found": "193.87",
+        "date_found": "2024-08-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 81,
+        "turn": 90,
+        "total_found": "193.87",
+        "date_found": "2024-08-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 81,
+        "turn": 180,
+        "total_found": "193.87",
+        "date_found": "2024-08-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 81,
+        "turn": 270,
+        "total_found": "193.87",
+        "date_found": "2024-08-12",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 82,
+        "turn": 0,
+        "total_found": "121.53",
+        "date_found": "2025-11-01",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 82,
+        "turn": 90,
+        "total_found": "121.53",
+        "date_found": "2025-11-01",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 82,
+        "turn": 180,
+        "total_found": "121.53",
+        "date_found": "2025-11-01",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 82,
+        "turn": 270,
+        "total_found": "121.53",
+        "date_found": "2025-11-01",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 83,
+        "turn": 0,
+        "total_found": "218.76",
+        "date_found": "2026-05-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 83,
+        "turn": 90,
+        "total_found": "218.76",
+        "date_found": "2026-05-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 83,
+        "turn": 180,
+        "total_found": "218.76",
+        "date_found": "2026-05-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 83,
+        "turn": 270,
+        "total_found": "218.76",
+        "date_found": "2026-05-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 84,
+        "turn": 0,
+        "total_found": "87.73",
+        "date_found": "2025-12-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 84,
+        "turn": 90,
+        "total_found": "87.73",
+        "date_found": "2025-12-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 84,
+        "turn": 180,
+        "total_found": "87.73",
+        "date_found": "2025-12-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 84,
+        "turn": 270,
+        "total_found": "87.73",
+        "date_found": "2025-12-13",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 85,
+        "turn": 0,
+        "total_found": "228.65",
+        "date_found": "2026-11-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 85,
+        "turn": 90,
+        "total_found": "228.65",
+        "date_found": "2026-11-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 85,
+        "turn": 180,
+        "total_found": "228.65",
+        "date_found": "2026-11-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 85,
+        "turn": 270,
+        "total_found": "228.65",
+        "date_found": "2026-11-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 86,
+        "turn": 0,
+        "total_found": "192.00",
+        "date_found": "2026-11-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 86,
+        "turn": 90,
+        "total_found": "192.00",
+        "date_found": "2026-11-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 86,
+        "turn": 180,
+        "total_found": "192.00",
+        "date_found": "2026-11-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 86,
+        "turn": 270,
+        "total_found": "192.00",
+        "date_found": "2026-11-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 87,
+        "turn": 0,
+        "total_found": "70.76",
+        "date_found": "2024-07-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 87,
+        "turn": 90,
+        "total_found": "70.76",
+        "date_found": "2024-07-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 87,
+        "turn": 180,
+        "total_found": "70.76",
+        "date_found": "2024-07-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 87,
+        "turn": 270,
+        "total_found": "70.76",
+        "date_found": "2024-07-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 88,
+        "turn": 0,
+        "total_found": "45.94",
+        "date_found": "2024-02-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 88,
+        "turn": 90,
+        "total_found": "45.94",
+        "date_found": "2024-02-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 88,
+        "turn": 180,
+        "total_found": "45.94",
+        "date_found": "2024-02-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 88,
+        "turn": 270,
+        "total_found": null,
+        "date_found": null,
+        "total": "None",
+        "date": "None",
+        "seen": false
+      },
+      {
+        "receipt": 89,
+        "turn": 0,
+        "total_found": "240.06",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 89,
+        "turn": 90,
+        "total_found": "240.06",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 89,
+        "turn": 180,
+        "total_found": "240.06",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 89,
+        "turn": 270,
+        "total_found": "240.06",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 90,
+        "turn": 0,
+        "total_found": "169.74",
+        "date_found": "2025-12-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 90,
+        "turn": 90,
+        "total_found": "169.74",
+        "date_found": "2025-12-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 90,
+        "turn": 180,
+        "total_found": "169.74",
+        "date_found": "2025-12-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 90,
+        "turn": 270,
+        "total_found": "169.74",
+        "date_found": "2025-12-05",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 91,
+        "turn": 0,
+        "total_found": "256.06",
+        "date_found": "2024-07-18",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 91,
+        "turn": 90,
+        "total_found": "256.06",
+        "date_found": "2024-07-18",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 91,
+        "turn": 180,
+        "total_found": "256.06",
+        "date_found": "2024-07-18",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 91,
+        "turn": 270,
+        "total_found": "256.06",
+        "date_found": "2024-07-18",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 92,
+        "turn": 0,
+        "total_found": "134.77",
+        "date_found": "2024-01-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 92,
+        "turn": 90,
+        "total_found": "134.77",
+        "date_found": "2024-01-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 92,
+        "turn": 180,
+        "total_found": "134.77",
+        "date_found": "2024-01-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 92,
+        "turn": 270,
+        "total_found": "134.77",
+        "date_found": "2024-01-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 93,
+        "turn": 0,
+        "total_found": "161.13",
+        "date_found": "2024-05-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 93,
+        "turn": 90,
+        "total_found": "161.13",
+        "date_found": "2024-05-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 93,
+        "turn": 180,
+        "total_found": "161.13",
+        "date_found": "2024-05-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 93,
+        "turn": 270,
+        "total_found": "161.13",
+        "date_found": "2024-05-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 94,
+        "turn": 0,
+        "total_found": "188.20",
+        "date_found": "2024-09-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 94,
+        "turn": 90,
+        "total_found": "188.20",
+        "date_found": "2024-09-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 94,
+        "turn": 180,
+        "total_found": "188.20",
+        "date_found": "2024-09-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 94,
+        "turn": 270,
+        "total_found": "188.20",
+        "date_found": "2024-09-06",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 95,
+        "turn": 0,
+        "total_found": "265.91",
+        "date_found": "2024-04-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 95,
+        "turn": 90,
+        "total_found": "265.91",
+        "date_found": "2024-04-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 95,
+        "turn": 180,
+        "total_found": "265.91",
+        "date_found": "2024-04-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 95,
+        "turn": 270,
+        "total_found": "265.91",
+        "date_found": "2024-04-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 96,
+        "turn": 0,
+        "total_found": "162.34",
+        "date_found": "2024-12-24",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 96,
+        "turn": 90,
+        "total_found": "162.34",
+        "date_found": "2024-12-24",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 96,
+        "turn": 180,
+        "total_found": "162.34",
+        "date_found": "2024-12-24",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 96,
+        "turn": 270,
+        "total_found": "162.34",
+        "date_found": "2024-12-24",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 97,
+        "turn": 0,
+        "total_found": "171.17",
+        "date_found": "2024-05-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 97,
+        "turn": 90,
+        "total_found": "171.17",
+        "date_found": "2024-05-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 97,
+        "turn": 180,
+        "total_found": "171.17",
+        "date_found": "2024-05-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 97,
+        "turn": 270,
+        "total_found": "171.17",
+        "date_found": "2024-05-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 98,
+        "turn": 0,
+        "total_found": "67.56",
+        "date_found": "2025-12-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 98,
+        "turn": 90,
+        "total_found": "67.56",
+        "date_found": "2025-12-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 98,
+        "turn": 180,
+        "total_found": "67.56",
+        "date_found": "2025-12-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 98,
+        "turn": 270,
+        "total_found": "67.56",
+        "date_found": "2025-12-28",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 99,
+        "turn": 0,
+        "total_found": "240.51",
+        "date_found": "2025-07-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 99,
+        "turn": 90,
+        "total_found": "240.51",
+        "date_found": "2025-07-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 99,
+        "turn": 180,
+        "total_found": "240.51",
+        "date_found": "2025-07-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 99,
+        "turn": 270,
+        "total_found": "240.51",
+        "date_found": "2025-07-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 100,
+        "turn": 0,
+        "total_found": "221.20",
+        "date_found": "2025-06-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 100,
+        "turn": 90,
+        "total_found": "221.20",
+        "date_found": "2025-06-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 100,
+        "turn": 180,
+        "total_found": "221.20",
+        "date_found": "2025-06-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 100,
+        "turn": 270,
+        "total_found": "221.20",
+        "date_found": "2025-06-07",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 101,
+        "turn": 0,
+        "total_found": "294.14",
+        "date_found": "2026-06-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 101,
+        "turn": 90,
+        "total_found": "294.14",
+        "date_found": "2026-06-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 101,
+        "turn": 180,
+        "total_found": "294.14",
+        "date_found": "2026-06-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 101,
+        "turn": 270,
+        "total_found": "294.14",
+        "date_found": "2026-06-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 102,
+        "turn": 0,
+        "total_found": "155.71",
+        "date_found": "2024-05-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 102,
+        "turn": 90,
+        "total_found": "155.71",
+        "date_found": "2024-05-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 102,
+        "turn": 180,
+        "total_found": "155.71",
+        "date_found": "2024-05-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 102,
+        "turn": 270,
+        "total_found": "155.71",
+        "date_found": "2024-05-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 103,
+        "turn": 0,
+        "total_found": "157.70",
+        "date_found": "2026-08-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 103,
+        "turn": 90,
+        "total_found": "157.70",
+        "date_found": "2026-08-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 103,
+        "turn": 180,
+        "total_found": "157.70",
+        "date_found": "2026-08-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 103,
+        "turn": 270,
+        "total_found": "157.70",
+        "date_found": "2026-08-25",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 104,
+        "turn": 0,
+        "total_found": "202.36",
+        "date_found": "2025-04-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 104,
+        "turn": 90,
+        "total_found": "202.36",
+        "date_found": "2025-04-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 104,
+        "turn": 180,
+        "total_found": "202.36",
+        "date_found": "2025-04-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 104,
+        "turn": 270,
+        "total_found": "202.36",
+        "date_found": "2025-04-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 105,
+        "turn": 0,
+        "total_found": "22.87",
+        "date_found": "2024-12-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 105,
+        "turn": 90,
+        "total_found": "22.87",
+        "date_found": "2024-12-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 105,
+        "turn": 180,
+        "total_found": "22.87",
+        "date_found": "2024-12-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 105,
+        "turn": 270,
+        "total_found": "22.87",
+        "date_found": "2024-12-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 106,
+        "turn": 0,
+        "total_found": null,
+        "date_found": "2025-01-01",
+        "total": "None",
+        "date": "Right",
+        "seen": false
+      },
+      {
+        "receipt": 106,
+        "turn": 90,
+        "total_found": null,
+        "date_found": "2025-01-01",
+        "total": "None",
+        "date": "Right",
+        "seen": false
+      },
+      {
+        "receipt": 106,
+        "turn": 180,
+        "total_found": null,
+        "date_found": "2025-01-01",
+        "total": "None",
+        "date": "Right",
+        "seen": false
+      },
+      {
+        "receipt": 106,
+        "turn": 270,
+        "total_found": null,
+        "date_found": "2025-01-01",
+        "total": "None",
+        "date": "Right",
+        "seen": false
+      },
+      {
+        "receipt": 107,
+        "turn": 0,
+        "total_found": "73.19",
+        "date_found": "2025-07-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 107,
+        "turn": 90,
+        "total_found": "73.19",
+        "date_found": "2025-07-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 107,
+        "turn": 180,
+        "total_found": "73.19",
+        "date_found": "2025-07-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 107,
+        "turn": 270,
+        "total_found": "73.19",
+        "date_found": "2025-07-15",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 108,
+        "turn": 0,
+        "total_found": "135.34",
+        "date_found": "2026-06-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 108,
+        "turn": 90,
+        "total_found": "135.34",
+        "date_found": "2026-06-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 108,
+        "turn": 180,
+        "total_found": "135.34",
+        "date_found": "2026-06-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 108,
+        "turn": 270,
+        "total_found": "135.34",
+        "date_found": "2026-06-14",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 109,
+        "turn": 0,
+        "total_found": "95.05",
+        "date_found": "2024-06-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 109,
+        "turn": 90,
+        "total_found": "95.05",
+        "date_found": "2024-06-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 109,
+        "turn": 180,
+        "total_found": "95.05",
+        "date_found": "2024-06-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 109,
+        "turn": 270,
+        "total_found": "95.05",
+        "date_found": "2024-06-19",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 110,
+        "turn": 0,
+        "total_found": "56.40",
+        "date_found": "2024-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 110,
+        "turn": 90,
+        "total_found": "56.40",
+        "date_found": "2024-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 110,
+        "turn": 180,
+        "total_found": "56.40",
+        "date_found": "2024-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 110,
+        "turn": 270,
+        "total_found": "56.40",
+        "date_found": "2024-06-17",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 111,
+        "turn": 0,
+        "total_found": "166.57",
+        "date_found": null,
+        "total": "Right",
+        "date": "None",
+        "seen": true
+      },
+      {
+        "receipt": 111,
+        "turn": 90,
+        "total_found": "166.57",
+        "date_found": null,
+        "total": "Right",
+        "date": "None",
+        "seen": true
+      },
+      {
+        "receipt": 111,
+        "turn": 180,
+        "total_found": null,
+        "date_found": null,
+        "total": "None",
+        "date": "None",
+        "seen": false
+      },
+      {
+        "receipt": 111,
+        "turn": 270,
+        "total_found": "166.57",
+        "date_found": null,
+        "total": "Right",
+        "date": "None",
+        "seen": true
+      },
+      {
+        "receipt": 112,
+        "turn": 0,
+        "total_found": null,
+        "date_found": null,
+        "total": "None",
+        "date": "None",
+        "seen": false
+      },
+      {
+        "receipt": 112,
+        "turn": 90,
+        "total_found": "161.11",
+        "date_found": "2025-08-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 112,
+        "turn": 180,
+        "total_found": "161.11",
+        "date_found": "2025-08-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 112,
+        "turn": 270,
+        "total_found": "161.11",
+        "date_found": "2025-08-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 113,
+        "turn": 0,
+        "total_found": "299.74",
+        "date_found": "2026-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 113,
+        "turn": 90,
+        "total_found": "299.74",
+        "date_found": "2026-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 113,
+        "turn": 180,
+        "total_found": "299.74",
+        "date_found": "2026-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 113,
+        "turn": 270,
+        "total_found": "299.74",
+        "date_found": "2026-05-09",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 114,
+        "turn": 0,
+        "total_found": "84.64",
+        "date_found": "2025-08-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 114,
+        "turn": 90,
+        "total_found": "84.64",
+        "date_found": "2025-08-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 114,
+        "turn": 180,
+        "total_found": "84.64",
+        "date_found": "2025-08-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 114,
+        "turn": 270,
+        "total_found": "84.64",
+        "date_found": "2025-08-26",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 115,
+        "turn": 0,
+        "total_found": "91.88",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 115,
+        "turn": 90,
+        "total_found": "91.88",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 115,
+        "turn": 180,
+        "total_found": "91.88",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 115,
+        "turn": 270,
+        "total_found": "91.88",
+        "date_found": "2024-02-04",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 116,
+        "turn": 0,
+        "total_found": "265.57",
+        "date_found": "2024-09-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 116,
+        "turn": 90,
+        "total_found": "265.57",
+        "date_found": "2024-09-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 116,
+        "turn": 180,
+        "total_found": "265.57",
+        "date_found": "2024-09-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 116,
+        "turn": 270,
+        "total_found": "265.57",
+        "date_found": "2024-09-11",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 117,
+        "turn": 0,
+        "total_found": "193.61",
+        "date_found": "2025-02-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 117,
+        "turn": 90,
+        "total_found": "193.61",
+        "date_found": "2025-02-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 117,
+        "turn": 180,
+        "total_found": "193.61",
+        "date_found": "2025-02-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 117,
+        "turn": 270,
+        "total_found": "193.61",
+        "date_found": "2025-02-23",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 118,
+        "turn": 0,
+        "total_found": "197.08",
+        "date_found": "2024-09-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 118,
+        "turn": 90,
+        "total_found": "197.08",
+        "date_found": "2024-09-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 118,
+        "turn": 180,
+        "total_found": "197.08",
+        "date_found": "2024-09-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 118,
+        "turn": 270,
+        "total_found": "197.08",
+        "date_found": "2024-09-16",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 119,
+        "turn": 0,
+        "total_found": "96.90",
+        "date_found": "2025-03-27",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 119,
+        "turn": 90,
+        "total_found": "96.90",
+        "date_found": "2025-03-27",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 119,
+        "turn": 180,
+        "total_found": "96.90",
+        "date_found": "2025-03-27",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 119,
+        "turn": 270,
+        "total_found": "96.90",
+        "date_found": "2025-03-27",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 120,
+        "turn": 0,
+        "total_found": "70.17",
+        "date_found": "2026-07-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 120,
+        "turn": 90,
+        "total_found": "70.17",
+        "date_found": "2026-07-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      },
+      {
+        "receipt": 120,
+        "turn": 180,
+        "total_found": null,
+        "date_found": null,
+        "total": "None",
+        "date": "None",
+        "seen": false
+      },
+      {
+        "receipt": 120,
+        "turn": 270,
+        "total_found": "70.17",
+        "date_found": "2026-07-20",
+        "total": "Right",
+        "date": "Right",
+        "seen": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "engine": "P2",
+  "setting": 1,
+  "turning": "shared",
+  "system": "windows",
+  "pictures": 20,
+  "median_seconds": 3.42456745,
+  "slowest_seconds": 3.8946674,
+  "peak_memory_bytes": 400351232,
+  "load_average": null
+}

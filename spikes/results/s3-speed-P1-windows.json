@@ -1,0 +1,11 @@
+{
+  "engine": "P1",
+  "setting": 1,
+  "turning": "own",
+  "system": "windows",
+  "pictures": 20,
+  "median_seconds": 0.3091254,
+  "slowest_seconds": 0.3530682,
+  "peak_memory_bytes": 309067776,
+  "load_average": null
+}

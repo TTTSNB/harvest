@@ -1,0 +1,11 @@
+{
+  "engine": "T2",
+  "setting": 3,
+  "turning": "shared",
+  "system": "windows",
+  "pictures": 20,
+  "median_seconds": 0.89040775,
+  "slowest_seconds": 1.1917656,
+  "peak_memory_bytes": 121114624,
+  "load_average": null
+}

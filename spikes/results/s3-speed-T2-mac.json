@@ -1,0 +1,11 @@
+{
+  "engine": "T2",
+  "setting": 3,
+  "turning": "shared",
+  "system": "mac",
+  "pictures": 20,
+  "median_seconds": 0.462351791,
+  "slowest_seconds": 0.640506292,
+  "peak_memory_bytes": 197935104,
+  "load_average": 6.41162109375
+}
