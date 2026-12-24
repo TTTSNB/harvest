@@ -25,7 +25,7 @@ pub enum Code {
     /// A charge whose papers do not agree.
     Held,
     // Why nothing was done.
-    NotThere, NameTaken, NotEqual, SameOne, DaysReversed, ReasonNeeded, SplitSum, OutOfRange, NotOffered,
+    NotThere, NameTaken, NotEqual, SameOne, TwoPayments, DaysReversed, ReasonNeeded, SplitSum, OutOfRange, NotOffered,
     RuleThere, EmptyYear, NotStored,
     // With the words the rest of the app has for them.
     WrongState, DiskFull, Io,

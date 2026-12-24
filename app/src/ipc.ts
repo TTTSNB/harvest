@@ -5,7 +5,7 @@ export type FilingCode =
   | 'whose_account' | 'whose_card' | 'own_return' | 'pay_or_moved' | 'which_source' | 'route' | 'which_payment' | 'filed_twice'
   | 'filed_but_moved' | 'not_mine' | 'not_shown' | 'waiting_paper' | 'no_paper' | 'rules_differ' | 'same_shop' | 'payee'
   | 'split_zero' | 'list_ends' | 'no_more_papers' | 'closed' | 'also_changes' | 'also_changed' | 'held' | 'not_there'
-  | 'name_taken' | 'not_equal' | 'same_one' | 'days_reversed' | 'reason_needed' | 'split_sum' | 'out_of_range' | 'not_offered'
+  | 'name_taken' | 'not_equal' | 'same_one' | 'two_payments' | 'days_reversed' | 'reason_needed' | 'split_sum' | 'out_of_range' | 'not_offered'
   | 'rule_there' | 'empty_year' | 'not_stored';
 export type Code =
   | FilingCode

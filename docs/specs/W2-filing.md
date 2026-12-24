@@ -405,14 +405,14 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 - Where only a part of a payment came from the bank and he had filed that row, the app row stays not filed: the bank row cannot stand for the whole.
 
 **As built (Part D).**
-- The worker holds `Books`, which reads as a `Model`; only `Books::commit` writes. The day is the UTC day.
+- The worker holds `Books`, which reads as a `Model`; only `Books::commit` writes. The day is the one on his computer's clock (`clock.rs`); a development build not on Windows counts in UTC.
 - Each changing command takes `on: { year, seen }`. `seen` is the token that came with `also_changes`, so a yes to other figures is none. Figures are places, "between you and the business" and "on the way"; a year that only becomes complete is not one.
 - `undo`, `remove_document` and `that_payment` without a year are stored as before: the Documents screen sorts none. W3 passes the year.
-- `also_changed` comes with `todo`, for the papers filed since the app was opened. It is not kept over a restart, and a "Yes" to "same account?" is not told.
+- `also_changed` comes with `todo`, for the papers filed since the app was opened. It is not kept over a restart, and a "Yes" to "same account?" is not told. What he loses when the app closes first: the notice that a paper changed a year it is not of, and its Undo or "Take the paper out" button. The figures are right and are not marked; he can still take the paper out under Documents.
 - A `category` command is added, since `file` needs one; `rename` takes an account or a category and is no answer, so it has no click.
 - "Another company" is stored by its name in a change of its own, before the rest is shown or stored; it changes no figure.
 - Codes added to the table: `held` (amounts that do not agree) and one for each reason a command does nothing.
-- "This is that payment" pairs the row's lines with the charge he picks, which keeps its amount. It stands in the details of the file.
+- "This is that payment" pairs the row's lines with the charge he picks, which keeps its amount. It stands in the details of the file. For two payments that two statements show on different days nothing is done (`two_payments`).
 - `learned_due` is not asked yet (Part E).
 
 **Speed**, 12,000 charges in 8 accounts over 4 years, 95th percentile on the Windows runner. Not timed yet; a Python draft of an earlier `settle` took 11 ms on the Mac. If a budget is missed: stop and report. A group is never cut into several clicks.

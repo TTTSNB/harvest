@@ -4,7 +4,7 @@ use super::*;
 use crate::intake::{common, fixture::Home};
 use harvest_core::{
     file::ledger::Books,
-    model::{self, Account, Context, Intake, Random},
+    model::{self, ids::ClickId, Account, Context, Intake, Random},
     read::Reading,
 };
 
@@ -156,17 +156,18 @@ fn same_shop_is_asked_beside_an_always_and_not_again_after_no() {
     });
 }
 
-/// Would fail if the second row kept a charge of its own, or stayed held for its other amount.
+/// Would fail if two payments of two statements could be made one, or the refusal had no words of
+/// its own. The case the command is for is in `intake/exports_tests.rs`.
 #[test]
-fn this_is_that_payment_counts_it_once() {
+fn two_payments_of_two_statements_stay_two() {
     let home = june(&[shop(1_250, (2025, 6, 2), "PRAIRIE GAS")]);
     home.look(|books| {
         let july = common::card("1111", Some((2025, 6, 21)), (2025, 7, 20), &[shop(1_300, (2025, 7, 2), "PRAIRIE GAS")]);
         add(books, 2, &july);
+        let records = books.records().len();
         let ask = Ask::ThatPayment { charge: charge(books, 1_300), with: charge(books, 1_250) };
-        assert_eq!(code(&change(books, &ask, None, None, NOW)), None);
-        let rows = books.ledger().rows(2025);
-        assert_eq!(rows.iter().map(|r| (r.amount.cents(), r.held)).collect::<Vec<_>>(), [(1_250, None)]);
+        assert_eq!(code(&change(books, &ask, Some(2025), None, NOW)), Some(Code::TwoPayments));
+        assert_eq!((books.records().len(), books.ledger().rows(2025).len()), (records, 2));
     });
 }
 
@@ -183,5 +184,48 @@ fn a_name_is_his_and_only_once() {
         assert_eq!(rename(books, &b, "supplies "), Some(Code::NameTaken));
         assert_eq!(rename(books, &a, "SUPPLIES"), None);
         assert_eq!(books.categories().expect("reads").iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["Repairs", "SUPPLIES"]);
+    });
+}
+
+/// Would fail if a command changed the ledger before the records were stored, or called a change
+/// that was dropped saved.
+#[test]
+fn a_write_that_fails_leaves_records_and_ledger_as_they_were() {
+    let mut home = june(&[shop(1_250, (2025, 6, 2), "PRAIRIE GAS")]);
+    let file_of_records = home.dir.path().join("records").join("records.harvest");
+    rusqlite::Connection::open(file_of_records)
+        .expect("opens")
+        .execute_batch("CREATE TRIGGER t BEFORE INSERT ON journal BEGIN SELECT RAISE(IGNORE); END")
+        .expect("set");
+    let seen = |books: &mut Books| (books.records().len(), transactions(books, 2025).expect("lists"));
+    let before = home.look(|books| {
+        let before = seen(books);
+        let ask = file(&charge(books, 1_250), used("personal", None));
+        assert_eq!(code(&change(books, &ask, Some(2025), None, NOW)), Some(Code::Io));
+        assert!(seen(books) == before, "as they were");
+        before
+    });
+    home.restart();
+    assert!(home.look(seen) == before, "and in the file");
+}
+
+/// Would fail if a paper's own years were told as others, a change of another year were not told,
+/// or a paper no longer counted stayed on the list.
+#[test]
+fn a_paper_that_changed_another_year_is_on_the_list_of_work() {
+    let home = june(&[shop(1_250, (2025, 6, 2), "PRAIRIE GAS")]);
+    home.look(|books| {
+        let later = common::card("1111", Some((2026, 1, 21)), (2026, 2, 20), &[shop(900, (2026, 2, 5), "PRAIRIE GAS")]);
+        add(books, 3, &later);
+        // What the last commit changed, as if the paper of 2026 had brought it.
+        let ask = file(&charge(books, 1_250), used("personal", None));
+        let Done::Stored { click, .. } = change(books, &ask, Some(2025), None, NOW) else { panic!("stored") };
+        let click = click.and_then(|c| ClickId::parse(&c));
+        assert!(crate::intake::other_years(books, &common::doc(1), click.as_ref()).is_none(), "its own year");
+        let told = crate::intake::other_years(books, &common::doc(3), click.as_ref()).expect("2025 is not its year");
+        assert!(told.changes.iter().all(|c| c.year == 2025));
+        let gone = Told { document: common::doc(9).as_str().to_owned(), ..told.clone() };
+        let view = todo(books, 2025).expect("a list");
+        assert_eq!(with_told(books, view, vec![told.clone(), gone]).also_changed, [told]);
     });
 }

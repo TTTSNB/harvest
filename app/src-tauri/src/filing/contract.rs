@@ -149,7 +149,7 @@ fn samples() -> serde_json::Value {
         Done::Refused { code: Code::SplitZero, charge: Some(text("urn:harvest:txn/1")) },
     ];
     let why = [
-        Code::NotThere, Code::NameTaken, Code::NotEqual, Code::SameOne, Code::DaysReversed, Code::ReasonNeeded, Code::SplitSum,
+        Code::NotThere, Code::NameTaken, Code::NotEqual, Code::SameOne, Code::TwoPayments, Code::DaysReversed, Code::ReasonNeeded, Code::SplitSum,
         Code::OutOfRange, Code::NotOffered, Code::RuleThere, Code::NotStored, Code::WrongState, Code::DiskFull, Code::Io,
     ];
     let empty: Read<YearView> = Read::Code { code: Code::EmptyYear };

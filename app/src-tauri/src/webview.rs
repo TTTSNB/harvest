@@ -1,5 +1,5 @@
 //! What keeps a crash from sending memory anywhere, and the one message shown when there is no
-//! window: a dump could hold the recovery words or the data key. The only file with `unsafe` code.
+//! window: a dump could hold the recovery words or the data key. The other `unsafe` code is one call in `clock.rs`.
 #[cfg(any(windows, test))]
 use std::path::Path;
 

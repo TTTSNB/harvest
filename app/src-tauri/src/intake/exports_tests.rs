@@ -9,6 +9,7 @@ use super::{
     Code,
 };
 use super::settings::Noted;
+use crate::filing;
 use harvest_core::model::{self, ids::{AccountId, DocumentId}};
 use std::sync::{atomic::{AtomicBool, AtomicI64, Ordering}, Arc};
 
@@ -531,6 +532,40 @@ fn a_yes_names_the_payments_that_only_one_list_shows() {
     assert_eq!(here.only.iter().map(|o| o.amount.as_str()).collect::<Vec<_>>(), ["12.00"]);
     click(intake.undo(&yes));
     assert_eq!(intake.only_here(&id("june.csv")), None);
+}
+
+/// Would fail if "this is that payment" of a row only one list shows were refused, left both
+/// counted, or held the charge for its two amounts.
+#[test]
+fn this_is_that_payment_counts_a_row_of_one_list_once() {
+    let home = Home::new();
+    let intake = open(&home);
+    let card = card_list(&[(6, 2, 1_200, "RIVER HARDWARE"), (6, 9, 700, "COPPER MARKET")]);
+    let bank = "Transaction Date,Transaction Description,Amount\n2025-06-02,RIVER HARDWARE,- $13.00\n2025-06-09,COPPER MARKET,- $7.00\n";
+    for (name, bytes) in [("june.csv", card.as_slice()), ("june again.csv", bank.as_bytes())] {
+        drop_in(&home, &intake, &[(name, bytes)]);
+        let q = one_question(&intake, Code::NotProven);
+        click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    }
+    work(&home, &intake);
+    let q = one_question(&intake, Code::SameAccount);
+    let done = intake.answer(&q.id, &q.ask, Reply::Same(true));
+    assert!(matches!(done, Done::Joined { .. }), "{done:?}");
+    let june = intake.documents().into_iter().find(|r| r.name == "june.csv").expect("listed").id;
+    let only = intake.only_here(&june).expect("kept in the records").only;
+    let [one] = only.as_slice() else { panic!("{only:?}") };
+    let [other] = one.may_be.as_slice() else { panic!("{:?}", one.may_be) };
+    assert_eq!((one.amount.as_str(), other.amount.as_str()), ("12.00", "13.00"));
+    let ask = filing::Ask::ThatPayment { charge: one.charge.clone(), with: other.id.clone() };
+    home.look(|books| {
+        let done = filing::change(books, &ask, Some(2025), None, 1_900_000_000);
+        assert!(matches!(done, filing::Done::Stored { .. }), "{done:?}");
+        let rows = books.ledger().rows(2025);
+        let found: Vec<_> = rows.iter().map(|r| (r.amount.cents(), r.held.is_some())).collect();
+        assert_eq!(found, [(1_300, false), (700, false)]);
+    });
+    assert_eq!(total(&home), 1_300 + 700);
+    assert_eq!(intake.only_here(&june).map_or(0, |here| here.only.len()), 0);
 }
 
 // ---- one file of a click asks something else, and answers that are none ----

@@ -311,7 +311,11 @@ fn that_payment(books: &Books, charge: &str, with: &str) -> Result<Vec<Answer>, 
 
 /// The change his command asks for, and the id of what it makes.
 fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> Result<(Built, Option<String>), Done> {
-    let bad = |e: BuildError| refused(built_code(&e));
+    // The core refuses one charge for two statements' payments on different days.
+    let bad = |e: BuildError| match (ask, &e) {
+        (Ask::ThatPayment { .. }, BuildError::WouldConflict(_)) => refused(Code::TwoPayments),
+        _ => refused(built_code(&e)),
+    };
     let sorting = || year.ok_or_else(|| refused(Code::WrongState));
     let answers: Vec<Answer> = match ask {
         Ask::File { charges, used, payee, offered } => {

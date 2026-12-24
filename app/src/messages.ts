@@ -130,6 +130,7 @@ export const CODES: Record<Code, string> = {
   name_taken: 'There is already one with that name.',
   not_equal: 'These two amounts cannot be one payment.',
   same_one: 'Please choose two different ones.',
+  two_payments: 'The statements show these as two separate payments, so they cannot be one.',
   days_reversed: 'The first day is after the last.',
   reason_needed: 'Please say why, in a few words.',
   split_sum: 'The parts do not add up to the whole.',

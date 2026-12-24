@@ -8,7 +8,7 @@ use harvest_core::recovery::CodeError;
 use harvest_core::{docs::Docs, slot::StoreId};
 use harvest_core::vault::{Opened, Pending, SecretStore, Start, Vault, VaultError, Why};
 use serde::Serialize;
-use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc}, thread, time::{SystemTime, UNIX_EPOCH}};
+use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc}, thread};
 use tauri::async_runtime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -112,17 +112,11 @@ fn problem_code(e: &VaultError) -> Code {
 }
 pub type OnOpen = Box<dyn FnMut(Arc<Docs>, StoreId)>;
 
-/// The day in UTC: the ledger counts whole days from it, so that the hours do not matter.
-fn now() -> Date {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    Date::of_unix(since)
-}
-
 fn refused(code: Code) -> Answer { Answer::Refused(Refusal { code, at: None }) }
 
 impl Session {
     pub fn new(dir: PathBuf, store: Box<dyn SecretStore>, build: Build) -> Self {
-        Session { books: None, day: now(), today: now, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default() }
+        Session { books: None, day: crate::clock::today(), today: crate::clock::today, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default() }
     }
 
     pub fn on_open(&mut self, told: OnOpen) { self.on_open = Some(told); }
