@@ -1165,6 +1165,25 @@ fn a_shop_of_the_same_amount_is_not_taken_for_a_payment_paid_in_part() {
     assert_eq!(places(&l, &half), vec![Place::NotFiled]);
 }
 
+/// Would fail if his word about one person he paid by Zelle spoke for everyone he pays by Zelle.
+#[test]
+fn a_payment_to_one_person_teaches_nothing_about_another() {
+    let case = |text: &str| {
+        let mut c = Case::new();
+        let ed = c.app_paid((2025, 6, 2), 20_000);
+        let bank = c.row(CHECK, (2025, 6, 2), 20_000, Kind::Paid, "ZELLE TO ED ELM");
+        c.input.answers.same.push([ed, bank]);
+        let list = c.app_paid((2025, 7, 1), 15_000);
+        let near = c.row(CHECK, (2025, 7, 2), 15_000, Kind::Paid, text);
+        c.row(CHECK, (2025, 7, 7), 15_000, Kind::Paid, "CHECK 1042");
+        let l = ledger(&c.input);
+        (places(&l, &list), places(&l, &near))
+    };
+    let which = vec![Place::Held(Why::WhichPayment)];
+    assert_eq!(case("ZELLE TO CY CLOVER"), (which.clone(), which));
+    assert_eq!(case("ZELLE TO ED ELM").1, vec![Place::Twin]);
+}
+
 // ---- row 8 asks what the shop usually is ----
 
 #[test]
