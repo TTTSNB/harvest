@@ -304,5 +304,46 @@
         "year": 2025
       }
     }
+  },
+  {
+    "cmd": "detail",
+    "args": {
+      "charge": "urn:harvest:txn/1"
+    }
+  },
+  {
+    "cmd": "correct",
+    "args": {
+      "charge": "urn:harvest:txn/1",
+      "amount": "13.00",
+      "date": "2025-06-04",
+      "reason": "misread",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "correct",
+    "args": {
+      "charge": "urn:harvest:txn/1",
+      "amount": "13.00",
+      "reason": "misread",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "correct",
+    "args": {
+      "charge": "urn:harvest:txn/1",
+      "amount": "-13.00",
+      "reason": "a refund",
+      "turned": true,
+      "on": {
+        "year": 2025
+      }
+    }
   }
 ]
