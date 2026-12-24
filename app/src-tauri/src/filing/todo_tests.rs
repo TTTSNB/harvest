@@ -501,14 +501,17 @@ fn a_route_a_refused_row_and_a_files_question() {
 #[test]
 fn a_row_waits_for_the_year_the_apps_row_is_asked_in() {
     let mut c = Case::new();
-    let said = c.row(CHECK, (2024, 2, 6), 222, Kind::Paid, "PAYPAL *SHOP");
-    let paid = c.app_paid((2024, 2, 5), 222);
-    c.input.answers.same.push([paid, said]);
+    // He has told both banks' words for this app, so no question about names holds its row.
+    for (cents, text) in [(222, "PAYPAL *SHOP"), (333, "SAVER TRANSFER")] {
+        let said = c.row(CHECK, (2024, 2, 6), cents, Kind::Paid, text);
+        let paid = c.app_paid((2024, 2, 5), cents);
+        c.input.answers.same.push([paid, said]);
+    }
     c.paper(CHECK, false, (2025, 12, 1), (2026, 1, 31));
     c.paper(PAYAPP, true, (2025, 12, 1), (2026, 1, 31));
     let app = c.app_paid((2025, 12, 30), 4_000);
-    let moved = c.row(PAYAPP, (2026, 1, 1), -4_000, Kind::Transfer, "Moved");
-    let route = c.row(CHECK, (2026, 1, 2), 4_000, Kind::Paid, "SAVER TRANSFER");
+    let moved = c.row(PAYAPP, (2026, 1, 5), -4_000, Kind::Transfer, "Moved");
+    let route = c.row(CHECK, (2026, 1, 6), 4_000, Kind::Paid, "SAVER TRANSFER");
     let bank = c.row(CHECK, (2026, 1, 3), 4_000, Kind::Paid, "PAYPAL *SHOP");
     c.input.answers.not_same.push([moved, bank.clone()]);
     let ledger = c.ledger();
