@@ -849,7 +849,7 @@ impl<'a> Table<'a> {
 
 /// A charge that is absent from the result is an ordinary charge.
 pub fn settle(charges: &[Charge], said: &Said, cover: &Cover) -> HashMap<TransactionId, Link> {
-    let table = Table::new(charges, said);
+    let mut table = Table::new(charges, said);
     let days: Vec<AccountDays<'_>> = table.accounts.iter().map(|a| cover.of(a)).collect();
     let mut found = vec![None; table.all.len()];
     table.his_pairs(&mut found);
