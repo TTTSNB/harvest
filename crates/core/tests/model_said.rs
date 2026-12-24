@@ -92,6 +92,11 @@ fn said(w: &World) -> Answers {
     w.model.answers().expect("reads")
 }
 
+/// What a rule's charge shows.
+fn on(w: &World, charge: &TransactionId) -> OnCharge {
+    w.model.on_charge(charge).expect("reads").expect("a paper showed it")
+}
+
 /// The graphs the node of an answer is in.
 fn graphs(w: &World, node: &str) -> Vec<String> {
     let export = w.export();
@@ -284,13 +289,13 @@ fn a_rule_stays_with_the_merchant_and_not_with_the_year() {
     assert!(graph_of(&t.w, &undone) == ["shared"]);
     let rules = said(&t.w).rules;
     assert!(rules.len() == 1 && rules[0].always == business);
-    assert_eq!(rules[0].on.texts, ["RIVER HARDWARE #0412 DOVER NH"]);
-    assert_eq!(rules[0].on.printed, money(1_250));
+    assert_eq!(on(&t.w, &rules[0].on).texts, ["RIVER HARDWARE #0412 DOVER NH"]);
+    assert_eq!(on(&t.w, &rules[0].on).printed, money(1_250));
     // The paper of the charge it points to taken out: the rule still holds.
     t.w.remove(1);
     let rules = said(&t.w).rules;
-    assert!(rules.len() == 1 && rules[0].on.id == shop);
-    assert_eq!(rules[0].on.texts, ["RIVER HARDWARE #0412 DOVER NH"]);
+    assert!(rules.len() == 1 && rules[0].on == shop);
+    assert_eq!(on(&t.w, &rules[0].on).texts, ["RIVER HARDWARE #0412 DOVER NH"]);
     t.w.settle();
 }
 
@@ -308,8 +313,8 @@ fn a_rule_outlives_a_charge_that_was_put_on_another() {
     let line = t.w.model.lines(&theirs).expect("its lines")[0].0.clone();
     t.w.answer(Decision::Pair(line, Pair::With(june)));
     let rules = said(&t.w).rules;
-    assert!(rules.len() == 1 && rules[0].on.id == theirs);
-    assert_eq!(rules[0].on.texts, ["RIVER HARDWARE SALEM"]);
+    assert!(rules.len() == 1 && rules[0].on == theirs);
+    assert_eq!(on(&t.w, &rules[0].on).texts, ["RIVER HARDWARE SALEM"]);
     t.w.settle();
 }
 
@@ -337,7 +342,7 @@ fn a_new_rule_takes_the_old_ones_back_in_the_same_click() {
     let new = Always { used: AlwaysUse::SetAside(None), since };
     let click = replace(&mut t.w, &other, &new, &first);
     let rules = said(&t.w).rules;
-    assert!(rules.len() == 1 && rules[0].on.id == other);
+    assert!(rules.len() == 1 && rules[0].on == other);
     // What is no longer live cannot be replaced, and nothing is written.
     let dead = always_change(&t.w.model, &other, &new, &first.answers, &mut Context { now: NOW, mint: &mut t.w.mint }).err();
     assert_eq!(dead, Some(BuildError::NothingToUndo));
@@ -377,7 +382,7 @@ fn routes_and_merchants() {
     let join = t.w.answer(Decision::Join(shop.clone(), check.clone()));
     assert!(graph_of(&t.w, &join) == ["shared"]);
     let joins = said(&t.w).joins;
-    assert!(joins.len() == 1 && joins[0][0].id == shop && joins[0][1].id == check);
+    assert!(joins.len() == 1 && joins[0][0] == shop && joins[0][1] == check);
     let route = |to: &AccountId| AlwaysUse::Transfer(vec![to.clone()]);
     t.w.answer(Decision::Always(shop.clone(), Always { used: route(&b), since }));
     let found = said(&t.w);
@@ -405,7 +410,7 @@ fn not_one_merchant_is_remembered() {
     let not = t.w.answer(Decision::NotJoined(check.clone(), shop.clone()));
     assert!(graph_of(&t.w, &not) == ["shared"]);
     let found = said(&t.w);
-    assert!(found.joins.is_empty() && found.not_joined.len() == 1 && found.not_joined[0][0].id == check);
+    assert!(found.joins.is_empty() && found.not_joined.len() == 1 && found.not_joined[0][0] == check);
     t.w.undo(&not);
     let found = said(&t.w);
     assert!(found.joins.len() == 1 && found.not_joined.is_empty());

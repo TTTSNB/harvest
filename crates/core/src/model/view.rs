@@ -6,7 +6,10 @@ use oxigraph::{
     model::{NamedNode, NamedNodeRef, NamedOrBlankNode, Quad, Term, TermRef},
     store::{Store, Transaction},
 };
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 pub(crate) type Read<T> = Result<T, String>;
 
@@ -36,6 +39,25 @@ macro_rules! graphs {
 }
 graphs!(Store);
 graphs!(Transaction<'_>);
+
+/// What one node says, read once, so that each of its properties costs no lookup in the store.
+impl Graphs for Vec<Quad> {
+    fn find(&self, s: Option<NamedNodeRef<'_>>, p: Option<NamedNodeRef<'_>>, o: Option<TermRef<'_>>) -> Read<Vec<Quad>> {
+        let wanted = |q: &&Quad| {
+            s.is_none_or(|s| q.subject.as_ref() == s.into()) && p.is_none_or(|p| q.predicate.as_ref() == p) && o.is_none_or(|o| q.object.as_ref() == o)
+        };
+        Ok(self.iter().filter(wanted).cloned().collect())
+    }
+    fn find_in(&self, p: Option<NamedNodeRef<'_>>, o: TermRef<'_>, graph: NamedNodeRef<'_>) -> Read<Vec<NamedNode>> {
+        let found = self.find(None, p, Some(o))?.into_iter().filter(|q| q.graph_name.as_ref() == graph.into());
+        let mut out: Vec<NamedNode> = found.filter_map(|q| match q.subject {
+            NamedOrBlankNode::NamedNode(n) => Some(n),
+            NamedOrBlankNode::BlankNode(_) => None,
+        }).collect();
+        out.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+        Ok(out)
+    }
+}
 
 pub(crate) fn iri(text: &str) -> NamedNode {
     NamedNode::new_unchecked(text)
@@ -115,6 +137,13 @@ impl View<'_> {
     }
     pub fn int(&self, s: &NamedNode, p: &str) -> Read<Option<i64>> {
         Ok(self.object(s, p)?.and_then(|t| lit::read_int(&t)))
+    }
+
+    /// Every answer that some undo points to, that undo live or not. An answer that is not here
+    /// is live, without a lookup of its own.
+    pub fn undone(&self) -> Read<HashSet<NamedNode>> {
+        let found = self.0.find(None, Some(NamedNodeRef::new_unchecked(vocab::UNDOES)), None)?;
+        Ok(found.into_iter().filter_map(|q| named(q.object)).collect())
     }
 
     /// An answer is live while no live undo points to it. Walked without recursion: a long chain

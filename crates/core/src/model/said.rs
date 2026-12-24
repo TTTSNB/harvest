@@ -23,8 +23,8 @@ use super::{
     work::Work,
     Model, QueryError, Undo,
 };
-use oxigraph::model::{NamedNode, Term};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use oxigraph::model::{NamedNode, Quad, Term};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::{
     file::{days::NoPaper, links},
     money::Money,
@@ -109,7 +109,8 @@ pub struct OnCharge {
 pub struct Rule {
     pub id: AnswerId,
     pub number: u32,
-    pub on: OnCharge,
+    /// The charge it was made on.
+    pub on: TransactionId,
     pub always: Always,
 }
 
@@ -136,8 +137,8 @@ pub struct Answers {
     /// By number.
     pub paid_from: Vec<links::PaidFrom>,
     pub rules: Vec<Rule>,
-    pub joins: Vec<[OnCharge; 2]>,
-    pub not_joined: Vec<[OnCharge; 2]>,
+    pub joins: Vec<[TransactionId; 2]>,
+    pub not_joined: Vec<[TransactionId; 2]>,
     pub same: Vec<[TransactionId; 2]>,
     pub not_same: Vec<[TransactionId; 2]>,
     pub no_paper: Vec<NoPaper>,
@@ -176,7 +177,7 @@ impl Answers {
         // By merchant and first day: what each rule says about accounts.
         let mut rules: BTreeMap<(u32, i64), (Date, Told<'_>)> = BTreeMap::new();
         for rule in &self.rules {
-            if let Some(m) = merchant(&rule.on.id) {
+            if let Some(m) = merchant(&rule.on) {
                 let to = match &rule.always.used {
                     AlwaysUse::Transfer(to) => Some(to.iter().collect()),
                     _ => None,
@@ -224,16 +225,37 @@ fn accounts(v: View<'_>, answer: &NamedNode, p: &str) -> Result<Vec<AccountId>, 
     v.nodes(answer, p)?.iter().map(|n| id(n, AccountId::parse)).collect()
 }
 
-/// The live answers of one class with their numbers, in the order given; never the store's.
-fn live(v: View<'_>, class: &str) -> Result<Vec<(u32, NamedNode)>, QueryError> {
+/// A live answer with all it says.
+struct Stored {
+    number: u32,
+    node: NamedNode,
+    said: Vec<Quad>,
+}
+
+impl Stored {
+    /// What the answer itself says; nothing about any other node.
+    fn says(&self) -> View<'_> {
+        View(&self.said, None)
+    }
+    fn about(&self) -> Result<NamedNode, QueryError> {
+        need(self.says().node(&self.node, vocab::ABOUT)?)
+    }
+}
+
+/// The live answers of one class, in the order of their numbers; never the store's. Each is read
+/// once, and only one that an undo points to is walked.
+fn live(v: View<'_>, undone: &HashSet<NamedNode>, class: &str) -> Result<Vec<Stored>, QueryError> {
     let mut out = vec![];
     for node in v.all_of(class)? {
-        if v.live(&node)? {
-            let number = need(v.int(&node, vocab::NUMBER)?)?;
-            out.push((u32::try_from(number).map_err(|_| QueryError::Damaged("a number is too large"))?, node));
+        if undone.contains(&node) && !v.live(&node)? {
+            continue;
         }
+        let said = v.about(&node)?;
+        let number = need(View(&said, None).int(&node, vocab::NUMBER)?)?;
+        let number = u32::try_from(number).map_err(|_| QueryError::Damaged("a number is too large"))?;
+        out.push(Stored { number, node, said });
     }
-    out.sort_by(|a, b| (a.0, a.1.as_str()).cmp(&(b.0, b.1.as_str())));
+    out.sort_by(|a, b| (a.number, a.node.as_str()).cmp(&(b.number, b.node.as_str())));
     Ok(out)
 }
 
@@ -300,10 +322,11 @@ fn role_of(v: View<'_>, entity: &NamedNode) -> Result<Role, QueryError> {
     })
 }
 
-fn owner_of(v: View<'_>, answer: &NamedNode) -> Result<Owner, QueryError> {
-    let entity = need(v.node(answer, vocab::ENTITY)?)?;
+fn owner_of(v: View<'_>, answer: &Stored) -> Result<Owner, QueryError> {
+    let (says, answer) = (answer.says(), &answer.node);
+    let entity = need(says.node(answer, vocab::ENTITY)?)?;
     let used_for = || {
-        Ok::<_, QueryError>(match v.text(answer, vocab::USED_FOR)?.as_deref() {
+        Ok::<_, QueryError>(match says.text(answer, vocab::USED_FOR)?.as_deref() {
             Some("business") => UsedFor::Business,
             Some("personal") => UsedFor::Personal,
             Some("both") => UsedFor::Both,
@@ -315,7 +338,7 @@ fn owner_of(v: View<'_>, answer: &NamedNode) -> Result<Owner, QueryError> {
         Role::Own => Whose::Own(used_for()?),
         Role::Other => Whose::Other(id(&entity, PartyId::parse)?),
     };
-    Ok(Owner { whose, card: v.text(answer, vocab::CARD)?, since: v.date(answer, vocab::SINCE)? })
+    Ok(Owner { whose, card: says.text(answer, vocab::CARD)?, since: says.date(answer, vocab::SINCE)? })
 }
 
 /// The endings of accounts and of the cards printed on their charges.
@@ -346,83 +369,95 @@ impl Model {
         endings_of(View(self.records().store(), Some(&papers)))
     }
 
+    /// What a charge shows, for one whose paper may be out: the rows of a year show only the
+    /// charges that are there. `None`: nothing ever showed it. It reads every line of the charge,
+    /// so ask only for those the rows do not have.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn on_charge(&self, charge: &TransactionId) -> Result<Option<OnCharge>, QueryError> {
+        let papers = Default::default();
+        on_charge(View(self.records().store(), Some(&papers)), &charge.node())
+    }
+
     /// All his live answers but filings and corrections. An answer about a charge that is gone is
     /// none, except a rule or a join, which are about its merchant.
+    ///
+    /// The caller asks after each change, so it reads no line of any paper: what a charge shows
+    /// is in its rows, or `on_charge`.
     ///
     /// # Errors
     /// The records are damaged.
     pub fn answers(&self) -> Result<Answers, QueryError> {
-        let papers = Default::default();
-        let v = View(self.records().store(), Some(&papers));
+        let v = View(self.records().store(), None);
+        let undone = v.undone()?;
+        let live = |class| live(v, &undone, class);
+        let charge = |node: &NamedNode| id(node, TransactionId::parse);
         let mut out = Answers::default();
         for node in v.all_of(class::PARTY)? {
             let name = need(v.text(&node, vocab::LABEL)?)?;
             out.parties.push(Party { id: id(&node, PartyId::parse)?, name, role: role_of(v, &node)? });
         }
         // The last of the list holds.
-        for (_, answer) in live(v, class::OWN_TAX_RETURN)? {
-            out.own_tax_return = Some(v.text(&answer, vocab::SAYS)?.as_deref() == Some("yes"));
+        for a in live(class::OWN_TAX_RETURN)? {
+            out.own_tax_return = Some(a.says().text(&a.node, vocab::SAYS)?.as_deref() == Some("yes"));
         }
-        for (number, answer) in live(v, class::OWNERSHIP)? {
-            let account = id(&need(v.node(&answer, vocab::ABOUT)?)?, AccountId::parse)?;
-            out.owned.push(Owned { number, account, owner: owner_of(v, &answer)? });
+        for a in live(class::OWNERSHIP)? {
+            let account = id(&a.about()?, AccountId::parse)?;
+            out.owned.push(Owned { number: a.number, account, owner: owner_of(v, &a)? });
         }
-        for (number, answer) in live(v, class::PAID_FROM)? {
-            let about = need(v.node(&answer, vocab::ABOUT)?)?;
-            let about = if !v.is_a(&about, class::TRANSACTION)? {
-                Ok(id(&about, AccountId::parse)?)
-            } else if there(v, &about)? {
-                Err(id(&about, TransactionId::parse)?)
-            } else {
-                continue;
+        for a in live(class::PAID_FROM)? {
+            let node = a.about()?;
+            let about = match AccountId::parse(node.as_str()) {
+                Some(account) => Ok(account),
+                None if there(v, &node)? => Err(charge(&node)?),
+                None => continue,
             };
             out.paid_from.push(links::PaidFrom {
-                number,
+                number: a.number,
                 about,
-                through: v.text(&answer, vocab::THROUGH)?,
-                to: accounts(v, &answer, vocab::PAID_BY)?,
-                not_from: accounts(v, &answer, vocab::NOT_FROM)?,
+                through: a.says().text(&a.node, vocab::THROUGH)?,
+                to: accounts(a.says(), &a.node, vocab::PAID_BY)?,
+                not_from: accounts(a.says(), &a.node, vocab::NOT_FROM)?,
             });
         }
         // Every live rule: they are told apart by their first days.
-        for (number, answer) in live(v, class::ALWAYS)? {
-            let Some(on) = on_charge(v, &need(v.node(&answer, vocab::ABOUT)?)?)? else { continue };
-            out.rules.push(Rule { id: id(&answer, AnswerId::parse)?, number, on, always: always_of(v, &answer)? });
+        for a in live(class::ALWAYS)? {
+            let on = charge(&a.about()?)?;
+            out.rules.push(Rule { id: id(&a.node, AnswerId::parse)?, number: a.number, on, always: always_of(a.says(), &a.node)? });
         }
         // "One merchant" and "not one" about one pair are one thing.
-        for (join, a, b) in latest_of_pairs(v, class::JOIN, class::NOT_JOINED)? {
-            if let (Some(a), Some(b)) = (on_charge(v, &a)?, on_charge(v, &b)?) {
-                let list = if join { &mut out.joins } else { &mut out.not_joined };
-                list.push([a, b]);
-            }
+        for (join, a, b) in latest_of_pairs(live(class::JOIN)?, live(class::NOT_JOINED)?)? {
+            let list = if join { &mut out.joins } else { &mut out.not_joined };
+            list.push([charge(&a)?, charge(&b)?]);
         }
         // So are "the same money" and "not the same".
-        for (same, a, b) in latest_of_pairs(v, class::SAME_MONEY, class::NOT_SAME)? {
+        for (same, a, b) in latest_of_pairs(live(class::SAME_MONEY)?, live(class::NOT_SAME)?)? {
             if there(v, &a)? && there(v, &b)? {
-                let both = [id(&a, TransactionId::parse)?, id(&b, TransactionId::parse)?];
                 let list = if same { &mut out.same } else { &mut out.not_same };
-                list.push(both);
+                list.push([charge(&a)?, charge(&b)?]);
             }
         }
         // Of two about one account and first day the later holds.
         let mut days = BTreeMap::new();
-        for (number, answer) in live(v, class::NO_STATEMENT)? {
-            let account = id(&need(v.node(&answer, vocab::ABOUT)?)?, AccountId::parse)?;
-            let from = need(v.date(&answer, vocab::FROM)?)?;
-            days.insert((account.clone(), from.number()), (number, NoPaper { account, from, to: v.date(&answer, vocab::TO)? }));
+        for a in live(class::NO_STATEMENT)? {
+            let account = id(&a.about()?, AccountId::parse)?;
+            let from = need(a.says().date(&a.node, vocab::FROM)?)?;
+            let to = a.says().date(&a.node, vocab::TO)?;
+            days.insert((account.clone(), from.number()), (a.number, NoPaper { account, from, to }));
         }
         let mut days: Vec<(u32, NoPaper)> = days.into_values().collect();
         days.sort_by_key(|d| d.0);
         out.no_paper = days.into_iter().map(|d| d.1).collect();
         let mut sides = BTreeMap::new();
-        for (_, answer) in live(v, class::FILES_FROM_HISTORY)? {
-            let business = v.text(&answer, vocab::SIDE)?.as_deref() == Some("business");
-            let since = need(v.date(&answer, vocab::SINCE)?)?;
-            sides.insert(business, FilesFromHistory { id: id(&answer, AnswerId::parse)?, business, since });
+        for a in live(class::FILES_FROM_HISTORY)? {
+            let business = a.says().text(&a.node, vocab::SIDE)?.as_deref() == Some("business");
+            let since = need(a.says().date(&a.node, vocab::SINCE)?)?;
+            sides.insert(business, FilesFromHistory { id: id(&a.node, AnswerId::parse)?, business, since });
         }
         out.files_from_history = sides.into_values().collect();
-        for (_, answer) in live(v, class::CERTAINTY)? {
-            let at_least = need(v.int(&answer, vocab::AT_LEAST)?)?;
+        for a in live(class::CERTAINTY)? {
+            let at_least = need(a.says().int(&a.node, vocab::AT_LEAST)?)?;
             out.certainty = u8::try_from(at_least).map_err(|_| QueryError::Damaged("a limit is out of range"))?;
         }
         Ok(out)
@@ -431,15 +466,15 @@ impl Model {
 
 /// Of the answers of two classes about one pair of charges the latest, in the order of the
 /// numbers: whether it is of the first class, and its two charges.
-fn latest_of_pairs(v: View<'_>, first: &str, second: &str) -> Result<Vec<(bool, NamedNode, NamedNode)>, QueryError> {
-    let mut all = live(v, first)?;
-    all.extend(live(v, second)?);
-    all.sort_by(|a, b| (a.0, a.1.as_str()).cmp(&(b.0, b.1.as_str())));
+fn latest_of_pairs(first: Vec<Stored>, second: Vec<Stored>) -> Result<Vec<(bool, NamedNode, NamedNode)>, QueryError> {
+    let mut all: Vec<(bool, Stored)> = first.into_iter().map(|a| (true, a)).collect();
+    all.extend(second.into_iter().map(|a| (false, a)));
+    all.sort_by(|a, b| (a.1.number, a.1.node.as_str()).cmp(&(b.1.number, b.1.node.as_str())));
     let mut latest = HashMap::new();
-    for (at, (_, answer)) in all.iter().enumerate() {
-        let a = need(v.node(answer, vocab::ABOUT)?)?;
-        let b = need(v.node(answer, vocab::WITH)?)?;
-        latest.insert(pair(&a, &b), (at, v.is_a(answer, first)?, a, b));
+    for (at, (is_first, answer)) in all.iter().enumerate() {
+        let a = answer.about()?;
+        let b = need(answer.says().node(&answer.node, vocab::WITH)?)?;
+        latest.insert(pair(&a, &b), (at, *is_first, a, b));
     }
     let mut holding: Vec<_> = latest.into_values().collect();
     holding.sort_by_key(|h| h.0);

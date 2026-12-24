@@ -351,6 +351,10 @@ impl Ledger {
 }
 
 // model/said.rs; ids.rs gains PartyId, `id:e/`. Owner, Always, PaidFrom carry the properties of section 3
+// Model::answers() -> Answers: the caller asks after each commit, so it is one full read (limit 20 ms for 3,000 answers) that
+// reads no line of any paper. Rules, joins and pairs name charges by id; what a charge shows is in the rows of its year, and for
+// one that is in no row, Model::on_charge(id) -> Option<OnCharge> { id, texts, card, printed }. Model::endings() is kept until
+// the papers change.
 pub enum Decision { /* as before */ Owner(AccountId, Owner), OwnTaxReturn(bool), PaidFrom(PaidFrom), Always(TransactionId, Always), Join(TransactionId, TransactionId), NotJoined(TransactionId, TransactionId), SameMoney(TransactionId, TransactionId),
     NotSame(TransactionId, TransactionId), NoStatement(NoPaper), Certainty(u8), Check(TransactionId, Filing, String), Offered(TransactionId, Filing, Offer), Moved(TransactionId, AccountId), SplitTo(TransactionId, Vec<(Use, Money, Option<AccountId>)>) }
 pub fn party_change(..) -> Result<(PartyId, Built), BuildError>;   pub fn account_change(..) -> Result<(AccountId, Built), BuildError>;   // a name; an account without papers
