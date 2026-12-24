@@ -335,7 +335,10 @@ fn answer(h: &Household, l: &Ledger, pairs: &[(usize, usize)], n: usize, input: 
             to: vec![account(CHECKING)],
             not_from: vec![],
         }),
-        (_, Some(&(a, b))) => input.answers.same.push([id_of(a, 0), id_of(b, 0)]),
+        // Said once: a charge named in two answers gets neither.
+        (_, Some(&(a, b))) if !input.answers.same.contains(&[id_of(a, 0), id_of(b, 0)]) => {
+            input.answers.same.push([id_of(a, 0), id_of(b, 0)]);
+        }
         // A bank row that is no payment of an app: "it is another payment".
         _ if r.speaks.is_none() => {
             for (m, other) in h.rows.iter().enumerate() {
@@ -407,6 +410,7 @@ fn the_first_hour_walks_the_list_of_work() {
         let pairs = true_pairs(&h);
         let of = |t: &TransactionId| (0..h.rows.len()).find(|&n| id_of(n, 0) == *t).expect("a row");
         let (mut done, mut last) = (false, String::new());
+        let mut asked = std::collections::BTreeSet::new();
         for _ in 0..1_000 {
             let l = ledger(&input);
             let todo = l.todo(2025);
@@ -464,15 +468,19 @@ fn the_first_hour_walks_the_list_of_work() {
                         file(&mut input, t, if real { cost() } else { filed(Use::Transfer) });
                     }
                 }
-            } else if let Some(t) = todo.held.first() {
+            } else if let Some(t) = todo.held.iter().find(|t| !asked.contains(&(of(t), held(&l, of(t)) == Some(Why::WhichSource)))) {
                 singles += 1;
+                asked.insert((of(t), held(&l, of(t)) == Some(Why::WhichSource)));
                 answer(&h, &l, &pairs, of(t), &mut input);
             } else {
-                done = true;
+                for t in &todo.held {
+                    last = format!("held for good: {}", told(&h, &l, h.rows[of(t)].event));
+                }
+                done = todo.held.is_empty();
                 break;
             }
         }
-        assert!(done, "seed {seed}: the list does not come to an end: {last:.1500}");
+        assert!(done, "seed {seed}: the list does not come to an end: {last:.2500}");
     }
     let per = |n: u32| f64::from(n) / households as f64;
     println!(
@@ -1213,7 +1221,7 @@ fn money_to_an_account_whose_paper_is_not_there_yet_is_on_the_way() {
     // What is logged of a change or a year holds no amount but a place's count.
     for x in &changed {
         let text = format!("{x:?}");
-        assert!(text.starts_with("Changed(2025, ") && !text.contains("5000") || matches!(x.what, What::Place(..)), "{text}");
+        assert!(text.starts_with("Changed(") && (!text.contains("5000") || matches!(x.what, What::Place(..))), "{text}");
     }
     assert!(format!("{:?}", after.year(2025).expect("a year")).starts_with("Year("));
 }

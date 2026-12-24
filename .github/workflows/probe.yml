@@ -19,7 +19,7 @@ jobs:
       - if: ${{ !cancelled() }}
         run: |
           { cargo test --locked --no-fail-fast -p harvest-synth; cargo test --locked --no-fail-fast -p harvest-cli --test effort; } 2>&1 | grep -E 'test result|FAILED|panicked|^error' | sed 's/^/OTHER /'
-          cargo test --release --locked -p harvest-core --test ledger -- --nocapture what_is_held first_hour 2>&1 | grep -E 'FIGURES|FIRSTHOUR|test result|panicked|over|held row|come to an end'
+          cargo test --release --locked -p harvest-core --test ledger -- --nocapture what_is_held first_hour 2>&1 | grep -E 'FIGURES|FIRSTHOUR|test result|panicked|over|held row|come to an end|^[* ] [0-9]+:|^     '
           start=$(date +%s)
           HARVEST_HOUSEHOLDS=2000 cargo test --release --locked --no-fail-fast -p harvest-core --test ledger --test links 2>&1 | grep -E 'test result|FAILED|panicked|failures|^seed|^Event|FIGURES|^[* ] [0-9]+:|^     ' | sed 's/^/MANY /'
           echo "MANY took $(( $(date +%s) - start )) s"

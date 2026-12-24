@@ -384,7 +384,7 @@ fn a_change_of_day_or_of_what_is_asked_tells_what_it_altered() {
     let changed = run.books.set_today(date((2027, 1, 5))).expect("a new day");
     assert_eq!(differences(&before, &run.figures()), changed);
     let before = run.figures();
-    let asked = run.books.model().accounts().expect("reads").into_iter().map(|a| a.id).collect();
+    let asked = run.rows().iter().map(|r| r.account.clone()).collect();
     let changed = run.books.set_asked(asked).expect("asks");
     assert_eq!(differences(&before, &run.figures()), changed);
     let model = run.books.into_model();
