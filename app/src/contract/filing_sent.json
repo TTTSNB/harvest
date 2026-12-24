@@ -345,5 +345,28 @@
         "year": 2025
       }
     }
+  },
+  {
+    "cmd": "certainty",
+    "args": {}
+  },
+  {
+    "cmd": "set_certainty",
+    "args": {
+      "at_least": 95,
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "set_certainty",
+    "args": {
+      "at_least": 100,
+      "on": {
+        "year": 2025,
+        "seen": "0123456789abcdef"
+      }
+    }
   }
 ]

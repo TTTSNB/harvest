@@ -46,6 +46,7 @@ impl Intake {
             Look::Would { charge, used, year } => value(filing::would(books, &charge, &used, year)),
             Look::Answers {} => value(filing::answers(books)),
             Look::Years {} => value(Ok(filing::years(books))),
+            Look::Certainty {} => value(Ok(filing::certainty(books))),
             Look::Detail { charge } => value(filing::detail(books, &charge, &missing)),
         })
     }

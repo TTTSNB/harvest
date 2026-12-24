@@ -232,7 +232,11 @@ export type YearView = {
 };
 type Way = 'business' | 'personal' | 'transfer' | 'set_aside';
 export type FiledAs = { used: Way | 'review' | 'split'; category?: string; parts?: { used: Way; category?: string; amount: string }[] };
-export type Shown = { id: string; date: string; amount: string; account: string; text?: string; filed?: FiledAs };
+/** A note beside a payment. `other_party` without `code`: the account paid is another's; with
+    `other_party_perhaps`: only an equal amount on `account` says so. */
+export type NoteRef = { kind: string; rules?: string[]; category?: string; code?: Code; account?: string };
+/** `notes`: of the lists of work only, the notes of kind `other_party` ("This may be the other party"). */
+export type Shown = { id: string; date: string; amount: string; account: string; text?: string; filed?: FiledAs; notes?: NoteRef[] };
 /** One question. What it has not is absent. */
 export type Item = { code: FilingCode; account?: string; ending?: string; accounts?: string[]; charges?: Shown[]; others?: Shown[]; rules?: string[]; parts?: Shown[];
   /** Of a route: each open pair, for "No". */
@@ -271,7 +275,7 @@ export type TxView = Shown & {
   card?: string;
   payee?: string;
   pieces: Piece[];
-  notes: { kind: string; rules?: string[]; category?: string; code?: Code; account?: string }[];
+  notes: NoteRef[];
   suggestion: Suggest;
   offers_always: boolean;
 };
@@ -296,7 +300,8 @@ export type RuleView = {
   filed: YearSum[];
   otherwise: number;
 };
-export type Would = { years: YearSum[]; offered: boolean; same_shop: Item[] };
+/** `replaces`: the rule of his that an "Always" would replace, as the core knows the shop. */
+export type Would = { years: YearSum[]; offered: boolean; same_shop: Item[]; replaces?: { used: Way | 'review'; category?: string } };
 /** Stored; or nothing is, until it is sent again with `seen`; or why not. */
 export type Filed =
   | { click: string | null; changed: Change[]; id?: string }

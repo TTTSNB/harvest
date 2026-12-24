@@ -58,6 +58,10 @@ pub struct Shown {
     /// How he has filed it, also where it does not stand so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filed: Option<FiledAs>,
+    /// What the page says above the choices: that the other party may be this payment's. Only the
+    /// lists of work fill it; a payment's own view (`TxView`) has all its notes in its own field.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<NoteRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -113,11 +117,19 @@ pub(super) fn shown(r: &Row) -> Shown {
         account: r.account.as_str().to_owned(),
         text: r.texts.first().cloned(),
         filed: r.filing.as_ref().map(filed_as),
+        notes: Vec::new(),
     }
 }
 
+/// A payment of a list of work: with the note that the other party may be its. Every place that
+/// sends this note sends it through `note`, so that it has one shape.
+fn shown_in(ledger: &Ledger, r: &Row) -> Shown {
+    let others = ledger.notes(&r.id).into_iter().filter(|n| matches!(n, Note::OtherParty | Note::PerhapsOtherParty(_)));
+    Shown { notes: others.map(note).collect(), ..shown(r) }
+}
+
 fn shown_of(ledger: &Ledger, charges: &[TransactionId]) -> Vec<Shown> {
-    charges.iter().filter_map(|t| ledger.row(t)).map(shown).collect()
+    charges.iter().filter_map(|t| ledger.row(t)).map(|r| shown_in(ledger, r)).collect()
 }
 
 fn ids(list: &[AccountId]) -> Vec<String> { list.iter().map(|a| a.as_str().to_owned()).collect() }
@@ -387,7 +399,7 @@ pub struct GroupView {
 
 fn group(ledger: &Ledger, g: &Group) -> GroupView {
     let charge = |(t, money): &(TransactionId, Money)| {
-        ledger.row(t).map(|r| Shown { amount: money.to_string(), ..shown(r) })
+        ledger.row(t).map(|r| Shown { amount: money.to_string(), ..shown_in(ledger, r) })
     };
     GroupView { charges: g.charges.iter().filter_map(charge).collect(), card: g.card.clone(), suggestion: suggest(&g.suggestion) }
 }
@@ -763,7 +775,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
         let at = asked_in_year.get(row.id.as_str()).copied().unwrap_or(year);
         if at != year && asked.insert(row.id.as_str().to_owned()) {
             let others = shown_of(ledger, &look.candidates(&row.id));
-            then.push(Item { year: Some(at), charges: vec![shown(row)], others, ..Item::new(Code::WaitingAnswer) });
+            then.push(Item { year: Some(at), charges: vec![shown_in(ledger, row)], others, ..Item::new(Code::WaitingAnswer) });
         }
     }
     let mut unasked = |found: &[Group]| -> Vec<GroupView> {
@@ -843,7 +855,7 @@ fn alone(look: &Look, row: &Row) -> Item {
         });
         // Held without a question of its own: the papers say which.
         let code = if why.is_some() { Code::Held } else { Code::NoName };
-        Item { why: why.as_ref().and_then(why_word), charges: vec![shown(row)], ..Item::new(code) }
+        Item { why: why.as_ref().and_then(why_word), charges: vec![shown_in(look.ledger, row)], ..Item::new(code) }
     })
 }
 
@@ -1142,6 +1154,27 @@ pub struct Would {
     pub offered: bool,
     /// "Are these the same shop?", asked only beside what he is doing with one of the two.
     pub same_shop: Vec<Item>,
+    /// The rule of his that this one would replace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<Replaced>,
+}
+
+/// A rule of his, as the sentence "This replaces your rule: always Personal." names it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Replaced {
+    pub used: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+}
+
+fn replaced(used: &AlwaysUse) -> Replaced {
+    match used {
+        AlwaysUse::Business(c, _) => Replaced { used: "business", category: Some(c.as_str().to_owned()) },
+        AlwaysUse::Personal(_) => Replaced { used: "personal", category: None },
+        AlwaysUse::SetAside(_) => Replaced { used: "set_aside", category: None },
+        AlwaysUse::Transfer(_) => Replaced { used: "transfer", category: None },
+        AlwaysUse::Review => Replaced { used: "review", category: None },
+    }
 }
 
 /// # Errors
@@ -1152,7 +1185,7 @@ pub fn would(books: &Books, charge: &str, used: &Used, year: i32) -> Result<Woul
     let row = ledger.row(&t).ok_or(Code::NotThere)?;
     let rule = rule_of(used, year)?;
     let same = |other: TransactionId| Item {
-        charges: vec![shown(row)],
+        charges: vec![shown_in(ledger, row)],
         others: shown_of(ledger, std::slice::from_ref(&other)),
         ..Item::new(Code::SameShop)
     };
@@ -1160,7 +1193,23 @@ pub fn would(books: &Books, charge: &str, used: &Used, year: i32) -> Result<Woul
         years: year_sums(ledger.would(&t, &rule)),
         offered: matches!(rule.used, AlwaysUse::Transfer(_)) || ledger.offers_always(&t),
         same_shop: ledger.alike_shops(&t).into_iter().map(same).collect(),
+        replaces: ledger.rules_of(&t, rule.since).into_iter().max_by_key(|r| (r.always.since, r.number)).map(|r| replaced(&r.always.used)),
     })
+}
+
+// ---- how sure HARVEST must be ----
+
+/// How sure HARVEST must be before it files by itself (D22), and whether it may begin to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Certainty {
+    /// 90, 95, 99, or 100 for "never, only suggest".
+    pub at_least: u8,
+    pub may_start: bool,
+}
+
+/// The one setting: the percentages of the suggest module will read this same number.
+pub fn certainty(books: &Books) -> Certainty {
+    Certainty { at_least: books.ledger().answers().certainty, may_start: harvest_core::file::ledger::LEARNED_MAY_START }
 }
 
 // ---- what he has said ----

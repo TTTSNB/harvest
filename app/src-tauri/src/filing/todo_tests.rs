@@ -614,3 +614,90 @@ fn todo_of_within_budget() {
 
 #[path = "sorting_todo_tests.rs"]
 mod sorting;
+
+// ---- the note "this may be the other party", sent with the payment ----
+
+const OTHER: usize = 2;
+
+/// `OTHER` belongs to a company that is not his; its statement is there.
+fn with_other() -> Case {
+    let mut c = Case::new();
+    let party = PartyId::parse(&format!("https://github.com/TTTSNB/harvest/id/e/{:032x}", 1)).expect("an id");
+    c.owner(OTHER, Whose::Other(party));
+    c.paper(OTHER, false, (2025, 5, 1), (2025, 7, 31));
+    c.input.endings.push(("9999".to_owned(), account(OTHER)));
+    c
+}
+
+/// Every place of the list where this payment is shown.
+fn shown_everywhere<'a>(view: &'a TodoView, t: &TransactionId) -> Vec<&'a Shown> {
+    let items = view.first.iter().chain(&view.then);
+    let from_items = items.flat_map(|i| i.charges.iter().chain(&i.others).chain(&i.parts));
+    let from_groups = view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges);
+    from_items.chain(from_groups).filter(|s| s.id == t.as_str()).collect()
+}
+
+/// Would fail if the note stayed in `TxView` alone, so that the page had to ask for each payment,
+/// or if a payment without it carried an empty one.
+#[test]
+fn a_payment_that_may_be_the_other_party_says_so_where_it_is_asked() {
+    let mut c = with_other();
+    let load = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Moved");
+    c.row(OTHER, (2025, 6, 5), 8_000, Kind::Paid, "SHOP ALDER");
+    let plain = c.row(CHECK, (2025, 6, 9), 1_900, Kind::Paid, "SHOP BIRCH");
+    let view = c.todo();
+    let found = shown_everywhere(&view, &load);
+    assert!(!found.is_empty(), "the load is asked about");
+    for s in found {
+        let said: Vec<_> = s.notes.iter().map(|n| (n.kind, n.code, n.account.as_deref())).collect();
+        assert_eq!(said, vec![("other_party", Some(Code::OtherPartyPerhaps), Some(account(OTHER).as_str()))]);
+    }
+    assert!(shown_everywhere(&view, &plain).iter().all(|s| s.notes.is_empty()));
+}
+
+/// Would fail if an account that is only named by its ending were told as "perhaps".
+#[test]
+fn a_payment_that_names_the_other_party_says_so_without_an_account() {
+    let mut c = with_other();
+    let named = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Added from x-9999");
+    let view = c.todo();
+    let found = shown_everywhere(&view, &named);
+    assert!(!found.is_empty());
+    for s in found {
+        let said: Vec<_> = s.notes.iter().map(|n| (n.kind, n.code, n.account.as_deref())).collect();
+        assert_eq!(said, vec![("other_party", None, None)]);
+    }
+}
+
+/// Would fail if both sent the note in a shape of their own: the same `NoteRef` stands in the list,
+/// in Transactions and on a payment's page, and a payment's own fields keep one `notes`.
+#[test]
+fn the_note_has_one_shape_everywhere_it_is_sent() {
+    let mut c = with_other();
+    let load = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Moved");
+    c.row(OTHER, (2025, 6, 5), 8_000, Kind::Paid, "SHOP ALDER");
+    let ledger = c.ledger();
+    let view = todo_of(&ledger, 2025);
+    let in_list = shown_everywhere(&view, &load)[0].notes[0].clone();
+    let sent = super::views::note(ledger.notes(&load).into_iter().next().expect("a note"));
+    assert_eq!(in_list, sent);
+    let list = serde_json::to_value(&view).expect("json");
+    let wire = &list["groups"][0]["charges"][0]["notes"][0];
+    assert_eq!(wire["kind"], "other_party");
+    assert_eq!(wire["code"], "other_party_perhaps");
+    assert_eq!(wire["account"], account(OTHER).as_str());
+    assert_eq!(wire, &serde_json::to_value(&sent).expect("json"));
+    // A page that reads `TxView` finds exactly one list under `notes`.
+    let row = ledger.row(&load).expect("the row");
+    let tx = TxView {
+        charge: super::views::shown(row),
+        card: None,
+        payee: None,
+        pieces: Vec::new(),
+        notes: ledger.notes(&load).into_iter().map(super::views::note).collect(),
+        suggestion: suggest(&Suggestion::New),
+        offers_always: false,
+    };
+    let text = serde_json::to_string(&tx).expect("json");
+    assert_eq!(text.matches(r#""notes""#).count(), 1, "{text}");
+}

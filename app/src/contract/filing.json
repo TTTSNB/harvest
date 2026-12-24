@@ -31,6 +31,10 @@
       "until": "2025-03-31"
     }
   ],
+  "certainty": {
+    "at_least": 90,
+    "may_start": false
+  },
   "coverage": {
     "accounts": [
       {
@@ -557,6 +561,11 @@
             "amount": "12.50",
             "date": "2025-03-04",
             "id": "urn:harvest:txn/2",
+            "notes": [
+              {
+                "kind": "other_party"
+              }
+            ],
             "text": "INVENTED SHOP"
           }
         ],
@@ -877,6 +886,10 @@
   ],
   "would": {
     "offered": true,
+    "replaces": {
+      "category": "urn:harvest:category/1",
+      "used": "business"
+    },
     "same_shop": [
       {
         "charges": [
