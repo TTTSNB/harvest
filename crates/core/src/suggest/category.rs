@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::{FilingRule, Label, Labels, Tally};
+use super::{FilingRule, Given, Label, Labels, Source, Tally};
 
 /// The category of one business charge answered before. A charge split between two categories is left out.
 #[derive(Clone)]
@@ -12,8 +12,7 @@ pub struct PastCategory<C> {
     /// As in [`Past::merchant`](super::Past::merchant).
     pub merchant: Option<String>,
     pub category: C,
-    /// Answered in the app, not read from a workbook.
-    pub own: bool,
+    pub source: Source,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,7 +23,7 @@ pub struct CategorySuggestion<C> {
     /// The merchant's answers with this category, and all of them.
     pub answers: u32,
     pub total: u32,
-    /// How many of all of them he gave in the app.
+    /// How many of all of them are his own ([`Source::Own`]).
     pub own_answers: u32,
     /// What is added to the answers with this category, and to all of them.
     added: f64,
@@ -47,7 +46,7 @@ pub const LEAST_CATEGORY_HISTORY: u32 = 20;
 /// The least chance at which a category is suggested.
 const LEAST_CHANCE: f64 = 0.5;
 
-/// Answers at one merchant, by category; `own`: given in the app.
+/// Answers at one merchant, by category; `own`: of [`Source::Own`].
 struct Shop<C> { by_category: BTreeMap<C, u32>, total: u32, own: u32 }
 
 impl<C> Default for Shop<C> {
@@ -59,15 +58,15 @@ impl<C: Ord> Shop<C> {
 }
 
 impl<C: Ord + Clone> Tally<C> for Shop<C> {
-    fn count(&mut self, category: &C, own: bool) {
+    fn count(&mut self, category: &C, source: Source) {
         *self.by_category.entry(category.clone()).or_default() += 1;
         self.total += 1;
-        self.own += u32::from(own);
+        self.own += u32::from(source == Source::Own);
     }
-    fn uncount(&mut self, category: &C, own: bool) {
+    fn uncount(&mut self, category: &C, source: Source) {
         if let Some(answers) = self.by_category.get_mut(category) { *answers -= 1; }
         self.total -= 1;
-        self.own -= u32::from(own);
+        self.own -= u32::from(source == Source::Own);
     }
 }
 
@@ -85,26 +84,26 @@ pub struct Categories<C> {
 
 impl<C: Ord + Clone> Categories<C> {
     /// `list`: all his categories, also unused ones. One that is only in `past` is treated as if it were in the
-    /// list too, even when only a workbook label has it that his own answer replaced. Later rows are later
-    /// answers. For one charge his latest own answer counts, else the latest workbook label. `None`: too few
+    /// list too, even when only a workbook label has it that his answer replaced. Later rows are later
+    /// answers. For one charge his latest answer in the app counts, else the latest workbook label. `None`: too few
     /// answers.
     pub fn learn(list: &[C], past: impl IntoIterator<Item = PastCategory<C>>) -> Option<Categories<C>> {
         let mut all: BTreeSet<C> = list.iter().cloned().collect();
         let mut labels = Labels::new();
-        for PastCategory { id, merchant, category, own } in past {
+        for PastCategory { id, merchant, category, source } in past {
             all.insert(category.clone());
-            labels.add(id, Label { merchant, value: category }, own);
+            labels.add(id, Label { merchant, value: category, source });
         }
 
         let mut shops: HashMap<String, Shop<C>> = HashMap::new();
         let mut alone = Vec::new();
-        for (label, own) in labels.all_counting() {
+        for label in labels.all_counting() {
             match &label.merchant {
-                Some(merchant) => shops.entry(merchant.clone()).or_default().count(&label.value, own),
+                Some(merchant) => shops.entry(merchant.clone()).or_default().count(&label.value, label.source),
                 // A shop of its own, with this one answer.
                 None => {
                     let mut shop = Shop::default();
-                    shop.count(&label.value, own);
+                    shop.count(&label.value, label.source);
                     alone.push(shop);
                 }
             }
@@ -144,11 +143,11 @@ impl<C: Ord + Clone> Categories<C> {
         let (answers, added) = (shop.answers(&category), self.added(&category));
         Some(CategorySuggestion { category, chance, answers, total: shop.total, own_answers: shop.own, added, weight: self.weight })
     }
-    /// His own answer on a charge. It replaces what the charge counted as; the shares and their weight stay as
+    /// His answer on a charge. It replaces what the charge counted as; the shares and their weight stay as
     /// they were learned. A category they do not have yet has a share of 0 until the next [`Categories::learn`]:
     /// it is among the chances only at a merchant with an answer for it.
-    pub fn answer(&mut self, id: &str, merchant: Option<&str>, category: C) {
-        self.labels.answer(&mut self.shops, id, merchant, category);
+    pub fn answer(&mut self, id: &str, merchant: Option<&str>, category: C, given: Given) {
+        self.labels.answer(&mut self.shops, id, merchant, category, given);
     }
     /// Takes back his latest answer on a charge; what it replaced counts again. Without one, nothing changes.
     pub fn undo(&mut self, id: &str) { self.labels.undo(&mut self.shops, id); }
@@ -277,7 +276,7 @@ mod tests {
     fn mixed_shares() -> BTreeMap<&'static str, f64> { shares([REPAIRS, SUPPLIES, TRAVEL].into(), &mixed().iter().collect::<Vec<_>>()) }
 
     fn past(id: impl ToString, merchant: Option<&str>, category: &'static str) -> PastCategory<&'static str> {
-        PastCategory { id: id.to_string(), merchant: merchant.map(str::to_owned), category, own: false }
+        PastCategory { id: id.to_string(), merchant: merchant.map(str::to_owned), category, source: Source::Workbook }
     }
     /// A merchant with 3 answers, two of them his own, all in this category; 2 and 1 are added.
     fn suggestion(chance: f64) -> CategorySuggestion<&'static str> {

@@ -13,7 +13,7 @@
 //! asking him or filed wrongly. So the figures are those of a business whose books are completed every year.
 use harvest_core::{
     money::Money,
-    suggest::{merchant_key, Categories, FilingRule, Past, PastCategory, Side, Suggester, LEAST_CATEGORY_HISTORY, LEAST_HISTORY},
+    suggest::{merchant_key, Categories, FilingRule, Given, Past, PastCategory, Side, Source, Suggester, LEAST_CATEGORY_HISTORY, LEAST_HISTORY},
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -171,7 +171,7 @@ fn check_year<'a, W: Write>(
 ) -> Result<(String, bool), Failure> {
     let name = year[0].year();
     let (suggester, seconds) = log.stage("learn", Some(name), earlier.len(), || {
-        let suggester = Suggester::learn(earlier.iter().map(|charge| charge.past(false)));
+        let suggester = Suggester::learn(earlier.iter().map(|charge| charge.past(Source::Workbook)));
         let used = if suggester.is_some() { earlier.len() } else { 0 };
         (suggester, used, String::new())
     })?;
@@ -235,8 +235,8 @@ impl<'a> Charge<'a> {
     fn year(&self) -> &'a str { &self.day[..4] }
     /// The file names no merchant, so it is read out of the description.
     fn merchant(&self) -> Option<String> { merchant_key(self.text) }
-    fn past(&self, own: bool) -> Past {
-        Past { id: self.id.to_owned(), merchant: self.merchant(), business: self.business, own }
+    fn past(&self, source: Source) -> Past {
+        Past { id: self.id.to_owned(), merchant: self.merchant(), business: self.business, source }
     }
 }
 
@@ -418,10 +418,15 @@ struct Filed {
     personal: Count,
 }
 
+/// `answered`: the ids of the charges he answered himself. All other labels are as from a workbook.
+fn source(charge: &Charge, answered: &HashSet<&str>) -> Source {
+    if answered.contains(charge.id) { Source::Own } else { Source::Workbook }
+}
+
 /// One year in date order: what the rule files is filed, all else he answers. `answered` holds the ids he
 /// answered in the years before, and gets those of this year. `corrected`: he answers a wrong filing at once.
 fn replay<'a>(earlier: &[Charge], year: &[Charge<'a>], rule: &FilingRule, corrected: bool, answered: &mut HashSet<&'a str>) -> Filed {
-    let past = earlier.iter().map(|charge| charge.past(answered.contains(charge.id)));
+    let past = earlier.iter().map(|charge| charge.past(source(charge, answered)));
     let mut suggester = Suggester::learn(past).expect("the same charges were enough for the score");
     let mut filed = Filed::default();
     for charge in year {
@@ -438,7 +443,7 @@ fn replay<'a>(earlier: &[Charge], year: &[Charge<'a>], rule: &FilingRule, correc
                 continue;
             }
         }
-        suggester.answer(charge.id, merchant.as_deref(), charge.business);
+        suggester.answer(charge.id, merchant.as_deref(), charge.business, Given::Own);
         answered.insert(charge.id);
     }
     filed
@@ -478,7 +483,7 @@ struct Hits {
 /// those of the years before, and gets those of this year. `None`: too few categories in the earlier years.
 fn score_categories<'a>(earlier: &[Charge<'a>], year: &[Charge<'a>], rule: &FilingRule, answered: &mut HashSet<&'a str>) -> Option<CategoryScore> {
     let past = earlier.iter().filter_map(|charge| {
-        Some(PastCategory { id: charge.id.to_owned(), merchant: charge.merchant(), category: charge.category?, own: answered.contains(charge.id) })
+        Some(PastCategory { id: charge.id.to_owned(), merchant: charge.merchant(), category: charge.category?, source: source(charge, answered) })
     });
     // The file has no list of his categories. One that is new this year stays unknown until it is an answer.
     let mut categories = Categories::learn(&[], past)?;
@@ -511,7 +516,7 @@ fn score_categories<'a>(earlier: &[Charge<'a>], year: &[Charge<'a>], rule: &Fili
                 enough.wrong += usize::from(!right);
             }
         }
-        categories.answer(charge.id, merchant.as_deref(), category);
+        categories.answer(charge.id, merchant.as_deref(), category, Given::Own);
         answered.insert(charge.id);
         merchants.extend(merchant);
     }
