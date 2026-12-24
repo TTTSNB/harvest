@@ -76,9 +76,9 @@ fn ids(list: &[AccountId]) -> Vec<String> { list.iter().map(|a| a.as_str().to_ow
 /// hold a whole account number.
 pub fn ending_of(through: &str) -> Option<String> {
     let words = through.split(|c: char| !c.is_ascii_alphanumeric());
-    let digits = words.map(|w| w.trim_start_matches(['X', 'x']));
+    let mut digits = words.map(|w| w.trim_start_matches(['X', 'x']));
     let ending = |d: &&str| (4..=6).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit());
-    digits.filter(ending).next_back().map(str::to_owned)
+    digits.rfind(ending).map(str::to_owned)
 }
 
 // ---- year ----
