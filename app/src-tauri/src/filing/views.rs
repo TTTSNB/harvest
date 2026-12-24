@@ -614,7 +614,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
         then.push(item);
     }
     then.extend(list.checks.iter().map(|t| Item { charges: shown_of(ledger, std::slice::from_ref(t)), ..Item::new(Code::Payee) }));
-    // LEFT OUT ON PURPOSE
+    then.extend(beside(ledger, year));
     // A charge is asked about in one place: the earlier question keeps it. A question that cannot
     // be built keeps none.
     let mut asked: BTreeSet<String> = BTreeSet::new();
@@ -657,7 +657,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
         views
     };
     let (suggested, groups) = (unasked(&list.suggested), unasked(&list.groups));
-    then.extend(left_over(ledger, year, &asked));
+    // LEFT OUT ON PURPOSE
     TodoView { year, app_names, first, suggested, groups, then, also_changed: Vec::new() }
 }
 
