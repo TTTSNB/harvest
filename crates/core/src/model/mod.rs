@@ -1,5 +1,6 @@
 //! The records model: facts, answers, sources and their rules.
 mod answer;
+mod books;
 mod build;
 pub mod check;
 mod facts;
@@ -156,6 +157,19 @@ impl Model {
         let change = self.prepared(built)?;
         let mut guard = guard::Guard::new(&change).map_err(WriteError::Graph)?;
         self.records.try_with(&change, &mut guard).map_err(written)
+    }
+
+    /// What a commit would leave, read and then rolled back.
+    ///
+    /// # Errors
+    /// What a commit would be refused with.
+    pub(crate) fn try_read<T>(&self, built: &Built, read: impl FnOnce(view::View<'_>) -> Result<T, QueryError>) -> Result<T, WriteError> {
+        let change = self.prepared(built)?;
+        let mut guard = guard::Guard::new(&change).map_err(WriteError::Graph)?;
+        // A copy of what is known: what a change that is rolled back shows must not be kept.
+        let papers = self.known();
+        let found = self.records.try_read(&change, &mut guard, |t| read(view::View(t, Some(&papers)))).map_err(written)?;
+        found.map_err(|e| WriteError::Graph(e.to_string()))
     }
 
     /// Returns the row number.

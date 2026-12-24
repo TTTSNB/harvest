@@ -78,7 +78,7 @@ impl fmt::Debug for Source {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Held {
     SourcesDisagree,
     SplitDiffers,
@@ -110,6 +110,8 @@ pub struct Row {
     pub posted: Option<Date>,
     /// He filed it as "look again": `filing` is empty, as with no answer.
     pub sent_back: bool,
+    /// The answer in force that filed it, or sent it back.
+    pub filed_by: Option<AnswerId>,
     /// He accepted the filing from this sort of suggestion.
     pub offered: Option<Offer>,
     pub payee: Option<String>,
@@ -232,7 +234,7 @@ pub(super) fn description(v: View<'_>, line: &NamedNode) -> Result<Vec<String>, 
     Ok(rows.into_iter().map(|r| r.2).collect())
 }
 
-fn row(v: View<'_>, tx: &NamedNode) -> Result<Option<Placed>, QueryError> {
+pub(super) fn row(v: View<'_>, tx: &NamedNode) -> Result<Option<Placed>, QueryError> {
     let held = match v.text(tx, vocab::HELD)?.as_deref() {
         Some("no-source") => return Ok(None),
         Some("sources-disagree") => Some(Held::SourcesDisagree),
@@ -264,9 +266,13 @@ fn row(v: View<'_>, tx: &NamedNode) -> Result<Option<Placed>, QueryError> {
     let amount = v.money(tx, vocab::AMOUNT)?.ok_or(QueryError::Damaged("a charge has no amount"))?;
     // What a filing says beside its use holds only while the filing is in force.
     let filed = v.node(tx, vocab::FILING)?;
+    let mut filed_by = filed.as_ref().map(|a| id(a, AnswerId::parse)).transpose()?;
     if filed.is_none() {
         if let Some(answer) = v.winner(tx, class::FILING)? {
             sent_back = v.text(&answer, vocab::USE)?.as_deref() == Some("review");
+            if sent_back {
+                filed_by = Some(id(&answer, AnswerId::parse)?);
+            }
         }
     }
     if let Some(answer) = filed {
@@ -307,6 +313,7 @@ fn row(v: View<'_>, tx: &NamedNode) -> Result<Option<Placed>, QueryError> {
         made: lines.iter().filter_map(|l| l.made).min(),
         posted: lines.iter().filter_map(|l| l.posted).min(),
         sent_back,
+        filed_by,
         offered,
         payee,
         to,

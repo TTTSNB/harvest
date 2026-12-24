@@ -380,6 +380,13 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 | `list_ends`; `no_more_papers`; `closed` | The list ends on {day}. *Nothing more happened; add a newer list* / There is no paper for these days. / This account is closed. |
 | `also_changes`; `also_changed` | This also changes {year}: {place} was {before}, will be {after}. *Go on; stop* / This also changed {year}: {place} was {before}, is now {after}. *Undo* |
 
+**As built (Part C, the ledger).**
+- `would(on, always)` also takes the charge: an `Always` alone names no shop.
+- `Ledger::notes` carries what section 11 has no name for: rules that differ (`rules_differ`; the place is `NotFiled`), a limit passed, a card that is only personal, the rule on a twin's text, another party. `Ledger::stale` lists once the answers about a charge that is now part of another.
+- An account with an open "same account?" question is told to the books (`Books::set_asked`); the worker of Part D does that after each scan.
+- Step 8 knows the merchant's own filings only; past workbook rows come with `history::suggested`, and step 10 is a hook that says no.
+- Where only a part of a payment came from the bank and he had filed that row, the app row stays not filed: the bank row cannot stand for the whole.
+
 **Speed**, 12,000 charges in 8 accounts over 4 years, 95th percentile on the Windows runner. Not timed yet; a Python draft of an earlier `settle` took 11 ms on the Mac. If a budget is missed: stop and report. A group is never cut into several clicks.
 
 | What | Budget |

@@ -1,0 +1,1122 @@
+//! Where every charge stands (W2 sections 6, 7 and 9). The ledger is worked out in full from plain
+//! rows and his answers, never stored, and depends on nothing else: [`Books`] keeps the rows up to
+//! date and makes the ledger again after each change.
+use super::{
+    days::{cover, Cover, Missing, PaperDays},
+    links::{self, Alone, Charge, Link, Relation},
+    merchant::{self, Key},
+};
+use crate::{
+    model::{
+        ids::*, vocab, Always, AlwaysRule, AlwaysUse, Answers, Built, Filing, Held, Model, OnCharge, Owned, QueryError,
+        Row, Use, UsedFor, Whose, WriteError,
+    },
+    money::Money,
+    read::{Date, Kind},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fmt,
+    sync::Arc,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Place {
+    Business(CategoryId),
+    Personal,
+    SetAside,
+    Moved,
+    Twin,
+    OtherBooks,
+    NotFinal,
+    Waiting(AccountId),
+    Held(Why),
+    NotFiled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Why {
+    Model(Held),
+    WhichPayment,
+    WhichSource,
+    FiledTwice,
+    FiledButMoved,
+    PayOrMoved,
+    NotMine,
+    /// The first of several accounts.
+    NotShown(AccountId),
+}
+
+/// What a place rests on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    Paper,
+    Pair(TransactionId),
+    Route(AnswerId),
+    Filed(AnswerId),
+    Account(AnswerId),
+    Always(AnswerId),
+    Learned(AnswerId, u32),
+    Nothing,
+}
+
+/// What is to be said beside a place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// Two rules of one shop from one day that differ: neither files.
+    RulesDiffer(AnswerId, AnswerId),
+    /// The rule that would file it, but the amount is above what it covers.
+    AboveLimit(AnswerId),
+    /// He files this shop for the business, but the card is only personal.
+    CardIsPersonal(CategoryId),
+    /// His rule for the bank text filed this until the paper of the app came.
+    RuleOnTwin(AnswerId),
+    /// The account that was paid is another company's or person's.
+    OtherParty,
+}
+
+/// Everything the ledger is made of.
+#[derive(Clone, Default)]
+pub struct Input {
+    /// Every charge that has a source.
+    pub rows: BTreeMap<TransactionId, Arc<Row>>,
+    /// The charges that rules and joins point to and no row shows.
+    pub gone: Vec<OnCharge>,
+    pub answers: Answers,
+    /// Endings of accounts and of cards on charges.
+    pub endings: Vec<(String, AccountId)>,
+    /// The endings statements print as the account's own.
+    pub own_endings: Vec<(AccountId, String)>,
+    pub papers: Vec<PaperDays>,
+    /// The files that wait to be read or were refused.
+    pub documents: Vec<DocumentId>,
+    /// Answers about a charge that is now part of another charge.
+    pub stale: Vec<(AnswerId, TransactionId)>,
+    /// The accounts with an open "same account?" question: nothing files itself on them.
+    pub asked: Vec<AccountId>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Year {
+    /// How many pieces stand in each place, and their sum.
+    pub places: BTreeMap<Place, (u32, Money)>,
+    /// Of `Moved`: what went from the business to him.
+    pub you_and_business: Money,
+    pub on_the_way: Money,
+    /// Percent of the amounts that are sorted.
+    pub share: Option<u8>,
+}
+impl fmt::Debug for Year {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Year({} places)", self.places.len())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Changed {
+    pub year: i32,
+    pub place: Place,
+    pub before: (u32, Money),
+    pub after: (u32, Money),
+}
+impl fmt::Debug for Changed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Changed({}, {:?}, {} to {})", self.year, self.place, self.before.0, self.after.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Complete {
+    /// All papers are here.
+    pub papers: bool,
+    /// And everything is sorted.
+    pub sorted: bool,
+    pub open: Vec<Open>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Open {
+    NotOver,
+    Missing(Missing),
+    Whose(AccountId),
+    Document(DocumentId),
+    Place(Place),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Stand {
+    year: i32,
+    pieces: Vec<(Place, Money, Step)>,
+    notes: Vec<Note>,
+}
+
+/// Where every charge stands.
+pub struct Ledger {
+    input: Input,
+    today: Date,
+    cover: Cover,
+    stands: BTreeMap<TransactionId, Stand>,
+    years: BTreeMap<i32, Year>,
+}
+
+// ---- merchants ----
+
+fn root(parent: &mut [usize], mut n: usize) -> usize {
+    while parent[n] != n {
+        parent[n] = parent[parent[n]];
+        n = parent[n];
+    }
+    n
+}
+
+fn union(parent: &mut [usize], a: usize, b: usize) {
+    let (a, b) = (root(parent, a), root(parent, b));
+    parent[a] = b;
+}
+
+fn first_word(k: &Key) -> &str {
+    k.as_str().split(' ').next().unwrap_or_default()
+}
+
+/// The keys seen so far, each with its place in the union.
+#[derive(Default)]
+struct Keys {
+    numbers: HashMap<Key, usize>,
+    parent: Vec<usize>,
+}
+
+impl Keys {
+    fn number(&mut self, k: &Key) -> usize {
+        if let Some(&n) = self.numbers.get(k) {
+            return n;
+        }
+        let n = self.parent.len();
+        self.parent.push(n);
+        self.numbers.insert(k.clone(), n);
+        n
+    }
+}
+
+/// The merchant of each charge: keys are one by the texts of a charge, or by a join.
+fn merchants(input: &Input) -> HashMap<TransactionId, u32> {
+    let rows = input.rows.values().map(|r| (&r.id, &r.texts));
+    let all = rows.chain(input.gone.iter().map(|g| (&g.id, &g.texts)));
+    let mut read: HashMap<&str, Option<Key>> = HashMap::new();
+    let mut keys = Keys::default();
+    let mut of_charge: HashMap<&TransactionId, usize> = HashMap::new();
+    for (id, texts) in all {
+        let found: Vec<Key> = texts.iter().filter_map(|t| read.entry(t.as_str()).or_insert_with(|| merchant::key(t)).clone()).collect();
+        let Some(first) = found.first().filter(|_| !found.iter().any(merchant::is_check)) else { continue };
+        let mine = keys.number(first);
+        for other in found.iter().filter(|k| first_word(k) == first_word(first)) {
+            let other = keys.number(other);
+            union(&mut keys.parent, mine, other);
+        }
+        of_charge.insert(id, mine);
+    }
+    for [a, b] in &input.answers.joins {
+        if let (Some(&a), Some(&b)) = (of_charge.get(a), of_charge.get(b)) {
+            union(&mut keys.parent, a, b);
+        }
+    }
+    let number = |n: usize, parent: &mut [usize]| u32::try_from(root(parent, n)).unwrap_or(u32::MAX);
+    of_charge.into_iter().map(|(id, n)| (id.clone(), number(n, &mut keys.parent))).collect()
+}
+
+// ---- what a row is ----
+
+/// The day of section 5.
+fn day(r: &Row) -> Option<Date> {
+    r.posted.or(r.made)
+}
+
+fn speaks(r: &Row) -> Option<Relation> {
+    if r.kind == Kind::Transfer {
+        Some(Relation::Load)
+    } else if r.through.is_some() || r.layout == "pay-list" {
+        Some(Relation::Behind)
+    } else if r.kind == Kind::Payment || (r.kind == Kind::PaymentOrCredit && r.printed.cents() < 0) {
+        Some(Relation::Card)
+    } else {
+        None
+    }
+}
+
+/// Words that may be the ending of an account.
+fn digits(texts: &[String]) -> Vec<String> {
+    let words = texts.iter().flat_map(|t| t.split(|c: char| !c.is_ascii_alphanumeric()));
+    let ending = |w: &&str| {
+        let d = w.trim_start_matches(['X', 'x']);
+        (4..=6).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit())
+    };
+    words.filter(ending).map(str::to_owned).collect()
+}
+
+/// The part of the amount that is a fee inside a transfer, and a piece of its own.
+fn fee_inside(r: &Row) -> Option<Money> {
+    let fee = r.fee?.cents().checked_abs()?;
+    (r.kind == Kind::Transfer && fee > 0 && fee < r.amount.cents()).then_some(Money::from_cents(fee))
+}
+
+/// Whether he filed it, or a part of it, as a cost or as personal. A split that only parts the fee
+/// from the money moved is not that.
+fn cost_filed(r: &Row) -> bool {
+    let cost = |u: &Use| matches!(u, Use::Business(_) | Use::Personal);
+    match &r.filing {
+        Some(Filing::Whole(u)) => cost(u),
+        Some(Filing::Split(parts)) => {
+            let rest = parts.iter().filter(|p| p.0 != Use::Transfer).fold(0i64, |sum, p| sum.saturating_add(p.1.cents()));
+            parts.iter().any(|p| cost(&p.0)) && fee_inside(r).is_none_or(|fee| fee.cents() != rest)
+        }
+        _ => false,
+    }
+}
+
+/// A piece of a charge.
+struct Piece<'a> {
+    amount: Money,
+    filed: Option<&'a Use>,
+    to: Option<&'a AccountId>,
+    /// The fee inside a transfer: it is not filed until he files the charge in parts.
+    fee: bool,
+}
+
+/// The parts of his split, each moved one with the account it went to.
+fn parts<'a>(r: &'a Row, split: &'a [(Use, Money)]) -> Vec<Piece<'a>> {
+    let mut went: Vec<&(Money, AccountId)> = r.to.iter().collect();
+    let mut out = Vec::with_capacity(split.len());
+    for (used, amount) in split {
+        let at = went.iter().position(|t| *used == Use::Transfer && t.0 == *amount);
+        let to = at.map(|at| &went.remove(at).1);
+        out.push(Piece { amount: *amount, filed: Some(used), to, fee: false });
+    }
+    out
+}
+
+/// The pieces of a charge: the parts of his split, or transfer and fee, or one.
+fn pieces(r: &Row) -> Vec<Piece<'_>> {
+    let filed = match &r.filing {
+        Some(Filing::Split(split)) => return parts(r, split),
+        Some(Filing::Whole(u)) => Some(u),
+        _ => None,
+    };
+    let to = r.to.first().map(|t| &t.1);
+    let piece = |amount| Piece { amount, filed, to, fee: false };
+    match fee_inside(r).filter(|_| matches!(filed, None | Some(Use::Transfer))) {
+        Some(fee) => {
+            let rest = Money::from_cents(r.amount.cents().saturating_sub(fee.cents()));
+            vec![piece(rest), Piece { amount: fee, filed: None, to: None, fee: true }]
+        }
+        None => vec![piece(r.amount)],
+    }
+}
+
+/// Whose a charge is on its day.
+struct Standing {
+    other: bool,
+    only_personal: bool,
+    /// The account and the card have an answer.
+    answered: bool,
+    answer: Option<AnswerId>,
+}
+
+/// What a pair makes of a charge, before his filing.
+enum Paired {
+    No,
+    Held(Why),
+    Moved,
+    Twin,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OfBooks {
+    Business,
+    Own,
+}
+
+fn used_for(whose: &Whose) -> Option<UsedFor> {
+    match whose {
+        Whose::Business(u) | Whose::Own(u) => Some(*u),
+        Whose::Other(_) => None,
+    }
+}
+
+fn only_personal(o: Option<&Owned>) -> bool {
+    o.is_some_and(|o| used_for(&o.owner.whose) == Some(UsedFor::Personal))
+}
+
+fn second_card<'r>(input: &Input, r: &'r Row) -> Option<&'r str> {
+    let card = r.card.as_deref()?;
+    let own = input.own_endings.iter().any(|(a, e)| *a == r.account && e == card);
+    (!own).then_some(card)
+}
+
+// ---- the ledger ----
+
+/// What is looked up while the places are worked out.
+struct Index<'a> {
+    input: &'a Input,
+    merchants: HashMap<TransactionId, u32>,
+    /// The second cards on each account.
+    cards: HashMap<&'a AccountId, BTreeSet<&'a str>>,
+    /// The rules of each merchant.
+    rules: HashMap<u32, Vec<&'a AlwaysRule>>,
+    /// The amounts of each merchant with their days.
+    seen: HashMap<u32, Vec<(Date, i64)>>,
+    /// Charges of a merchant on one card that he filed himself.
+    on_card: HashMap<(u32, &'a AccountId, &'a str), u32>,
+    /// The category of a merchant he has only ever filed for the business, under one.
+    business: HashMap<u32, Option<&'a CategoryId>>,
+    /// The app rows that one bank or card row stands behind.
+    behind: HashMap<TransactionId, Vec<&'a Row>>,
+    links: HashMap<TransactionId, Link>,
+    /// The merchants whose route names another company's account.
+    other_party: BTreeSet<u32>,
+}
+
+impl<'a> Index<'a> {
+    fn new(input: &'a Input) -> Self {
+        let mut index = Index {
+            input,
+            merchants: merchants(input),
+            cards: HashMap::new(),
+            rules: HashMap::new(),
+            seen: HashMap::new(),
+            on_card: HashMap::new(),
+            business: HashMap::new(),
+            behind: HashMap::new(),
+            links: HashMap::new(),
+            other_party: BTreeSet::new(),
+        };
+        for r in input.rows.values() {
+            let card = second_card(input, r);
+            if let Some(card) = card {
+                index.cards.entry(&r.account).or_default().insert(card);
+            }
+            let Some(&m) = index.merchants.get(&r.id) else { continue };
+            index.seen.entry(m).or_default().push((r.date, r.amount.cents()));
+            if let (Some(card), Some(_)) = (card, &r.filing) {
+                *index.on_card.entry((m, &r.account, card)).or_default() += 1;
+            }
+            index.note_filing(m, r);
+        }
+        for rule in &input.answers.rules {
+            if let Some(&m) = index.merchants.get(&rule.on) {
+                index.rules.entry(m).or_default().push(rule);
+            }
+        }
+        index
+    }
+
+    /// Money moved says nothing of what a shop is.
+    fn note_filing(&mut self, m: u32, r: &'a Row) {
+        let category = match &r.filing {
+            Some(Filing::Whole(Use::Business(c))) => Some(c),
+            Some(Filing::Whole(Use::Transfer)) | None => return,
+            Some(_) => None,
+        };
+        let known = self.business.entry(m).or_insert(category);
+        if *known != category {
+            *known = None;
+        }
+    }
+
+    fn standing(&self, r: &Row) -> Standing {
+        let answers = &self.input.answers;
+        let account = answers.owner(&r.account, None, r.date);
+        let mut answered = account.is_some();
+        let mut effective = account;
+        let mut personal = only_personal(account);
+        if let Some(card) = second_card(self.input, r) {
+            let word = answers.owner(&r.account, Some(card), r.date);
+            answered &= word.is_some();
+            effective = word.or(account);
+            personal = only_personal(effective);
+        } else if r.card.is_none() {
+            // A charge that prints no card is treated like the most careful of the cards.
+            for card in self.cards.get(&r.account).into_iter().flatten() {
+                let word = answers.owner(&r.account, Some(card), r.date);
+                answered &= word.is_some();
+                personal &= only_personal(word);
+            }
+        }
+        Standing {
+            other: effective.is_some_and(|o| matches!(o.owner.whose, Whose::Other(_))),
+            only_personal: personal,
+            answered,
+            answer: effective.map(|o| o.id.clone()),
+        }
+    }
+
+    fn is_other(&self, a: &AccountId, d: Date) -> bool {
+        self.input.answers.owner(a, None, d).is_some_and(|o| matches!(o.owner.whose, Whose::Other(_)))
+    }
+
+    fn books_of(&self, r: &Row) -> Option<OfBooks> {
+        match self.input.answers.owner(&r.account, None, r.date)?.owner.whose {
+            Whose::Business(_) => Some(OfBooks::Business),
+            Whose::Own(_) => Some(OfBooks::Own),
+            Whose::Other(_) => None,
+        }
+    }
+
+    fn charge(&self, r: &Row) -> Charge {
+        Charge {
+            id: r.id.clone(),
+            account: r.account.clone(),
+            day: day(r),
+            printed: r.printed,
+            fee: r.fee,
+            kind: r.kind,
+            speaks: speaks(r),
+            through: r.through.clone(),
+            merchant: self.merchants.get(&r.id).copied(),
+            digits: digits(&r.texts),
+            filed: r.filing.clone(),
+            held: r.held.is_some(),
+            reference: r.reference.clone(),
+        }
+    }
+
+    /// Money between accounts, without the accounts of others. Returns the days covered.
+    fn settle(&mut self, today: Date) -> Cover {
+        let input = self.input;
+        let merchants = &self.merchants;
+        let mut said = input.answers.links(&input.endings, &|t| merchants.get(t).copied());
+        let mut other_party = BTreeSet::new();
+        for (&m, timeline) in &mut said.routes {
+            for (from, to) in timeline {
+                let before = to.len();
+                to.retain(|a| !self.is_other(a, *from));
+                if to.len() < before {
+                    other_party.insert(m);
+                }
+            }
+        }
+        self.other_party = other_party;
+        // An account that is only named is expected from its first to its last payment.
+        let mut named: BTreeMap<AccountId, [Date; 2]> = BTreeMap::new();
+        let mut name = |a: &AccountId, d: Date| {
+            let span = named.entry(a.clone()).or_insert([d, d]);
+            *span = [span[0].min(d), span[1].max(d)];
+        };
+        for r in input.rows.values() {
+            r.to.iter().for_each(|t| name(&t.1, r.date));
+            let timeline = self.merchants.get(&r.id).and_then(|m| said.routes.get(m));
+            let route = timeline.and_then(|t| t.iter().filter(|e| e.0 <= r.date).max_by_key(|e| e.0));
+            route.into_iter().flat_map(|e| &e.1).for_each(|a| name(a, r.date));
+        }
+        let named: Vec<(AccountId, [Date; 2])> = named.into_iter().collect();
+        let covered = cover(&input.papers, &input.answers.no_paper, &named, today);
+        let own = input.rows.values().filter(|r| !self.standing(r).other);
+        let charges: Vec<Charge> = own.map(|r| self.charge(r)).collect();
+        self.links = links::settle(&charges, &said, &covered);
+        for r in input.rows.values() {
+            if let Some(Link::Pair { with, relation: Relation::Behind, speaker: true }) = self.links.get(&r.id) {
+                self.behind.entry(with.clone()).or_default().push(r);
+            }
+        }
+        covered
+    }
+
+    /// Whether the bank or card row stands in place of the app rows: he filed it, and none of them,
+    /// and it shows the whole of them.
+    fn twin_stands(&self, twin: &Row) -> bool {
+        let Some(app) = self.behind.get(&twin.id) else { return false };
+        let whole = app.iter().fold(0i64, |sum, r| sum.saturating_add(r.printed.cents()));
+        cost_filed(twin) && whole == twin.printed.cents() && app.iter().all(|r| r.filing.is_none() && !r.sent_back)
+    }
+
+    /// Section 5, "What a pair means" and "When a pair meets his earlier filing".
+    fn paired(&self, r: &Row) -> Paired {
+        let Some(Link::Pair { with, relation, speaker }) = self.links.get(&r.id) else { return Paired::No };
+        let Some(other) = self.input.rows.get(with) else { return Paired::No };
+        if *relation == Relation::Behind {
+            return if !*speaker {
+                if self.twin_stands(r) { Paired::No } else { Paired::Twin }
+            } else if self.twin_stands(other) {
+                Paired::Twin
+            } else if r.filing.is_some() && other.filing.is_some() && r.filing != other.filing {
+                Paired::Held(Why::FiledTwice)
+            } else {
+                Paired::No
+            };
+        }
+        let sides = (self.books_of(r), self.books_of(other));
+        let two_books = matches!(sides, (Some(OfBooks::Business), Some(OfBooks::Own)) | (Some(OfBooks::Own), Some(OfBooks::Business)));
+        if two_books && self.input.answers.own_tax_return == Some(true) {
+            let business: &Row = if sides.0 == Some(OfBooks::Business) { r } else { other };
+            return if business.filing.is_none() {
+                Paired::Held(Why::PayOrMoved)
+            } else if business.id == r.id {
+                Paired::No
+            } else {
+                Paired::Moved
+            };
+        }
+        if cost_filed(r) {
+            Paired::Held(Why::FiledButMoved)
+        } else if r.filing.is_some() || r.sent_back {
+            Paired::No
+        } else {
+            Paired::Moved
+        }
+    }
+
+    /// The rules of one shop that hold on a day: those of the latest first day not after it.
+    fn holding(&self, m: u32, d: Date) -> Vec<&'a AlwaysRule> {
+        let rules = self.rules.get(&m).map(Vec::as_slice).unwrap_or_default();
+        let since = rules.iter().map(|r| r.always.since).filter(|&s| s <= d).max();
+        rules.iter().copied().filter(|r| Some(r.always.since) == since).collect()
+    }
+
+    /// The amount and card of the charge a rule was made on.
+    fn made_on(&self, rule: &AlwaysRule) -> Option<(i64, Option<&str>)> {
+        match self.input.rows.get(&rule.on) {
+            Some(r) => Some((r.amount.cents(), r.card.as_deref())),
+            None => self.input.gone.iter().find(|g| g.id == rule.on).map(|g| (g.printed.cents(), g.card.as_deref())),
+        }
+    }
+
+    /// The rule that fits a charge, by section 7; why none does is noted.
+    fn rule_for(&self, r: &Row, notes: &mut Vec<Note>) -> Option<&'a AlwaysRule> {
+        let &m = self.merchants.get(&r.id)?;
+        let holding = self.holding(m, r.date);
+        let rule = *holding.iter().max_by_key(|x| x.number)?;
+        if let Some(other) = holding.iter().find(|x| x.always.used != rule.always.used) {
+            notes.push(Note::RulesDiffer(other.id.clone(), rule.id.clone()));
+            return None;
+        }
+        let (on, on_card) = self.made_on(rule)?;
+        let amount = r.amount.cents();
+        // A rule for money going out also takes a refund of something bought there.
+        let bought = |&(d, a): &(Date, i64)| d <= r.date && a > 0 && a.unsigned_abs() >= amount.unsigned_abs();
+        let refund = on > 0 && amount < 0 && self.seen.get(&m).is_some_and(|s| s.iter().any(bought));
+        if amount.signum() != on.signum() && !refund {
+            return None;
+        }
+        if let Some(card) = second_card(self.input, r) {
+            let filed = self.on_card.get(&(m, &r.account, card)).copied().unwrap_or(0);
+            if on_card != Some(card) && filed < 3 {
+                return None;
+            }
+        }
+        let up_to = match &rule.always.used {
+            AlwaysUse::Business(_, up_to) | AlwaysUse::Personal(up_to) | AlwaysUse::SetAside(up_to) => *up_to,
+            AlwaysUse::Transfer(_) | AlwaysUse::Review => None,
+        };
+        if up_to.is_some_and(|limit| amount.unsigned_abs() > limit.cents().unsigned_abs()) {
+            notes.push(Note::AboveLimit(rule.id.clone()));
+            return None;
+        }
+        Some(rule)
+    }
+
+    /// Step 10: the learned rule. Nothing is filed by it until Part E.
+    fn learned_rule(&self, _r: &Row) -> Option<(Place, Step)> {
+        None
+    }
+
+    /// The transfer rule behind a route, for `Step::Route`.
+    fn route_step(&self, r: &Row) -> Step {
+        let Some(&m) = self.merchants.get(&r.id) else { return Step::Paper };
+        let holding = self.holding(m, r.date);
+        let rule = holding.iter().filter(|x| matches!(x.always.used, AlwaysUse::Transfer(_))).max_by_key(|x| x.number);
+        rule.map_or(Step::Paper, |x| Step::Route(x.id.clone()))
+    }
+
+    /// Step 4: why section 5 holds a charge.
+    fn held_by_section_5(&self, r: &Row) -> Option<(Why, Step)> {
+        let behind = speaks(r) == Some(Relation::Behind);
+        match self.links.get(&r.id) {
+            Some(Link::Open(others)) => Some((Why::WhichPayment, others.first().map_or(Step::Paper, |t| Step::Pair(t.clone())))),
+            Some(Link::NoSource) => Some((Why::WhichSource, Step::Paper)),
+            Some(Link::Alone(Alone::NotShown(accounts))) => {
+                // A silent charge leaves this place when he files it.
+                let held = behind || (r.filing.is_none() && !r.sent_back);
+                let first = accounts.iter().find(|a| !self.is_other(a, r.date))?;
+                held.then(|| (Why::NotShown(first.clone()), self.route_step(r)))
+            }
+            _ => (behind && day(r).is_none()).then_some((Why::WhichPayment, Step::Paper)),
+        }
+    }
+
+    /// Section 6: the first row of the table that applies. Each is marked with its number.
+    fn place(&self, r: &Row, piece: &Piece<'_>, standing: &Standing, notes: &mut Vec<Note>) -> (Place, Step) {
+        let filed_step = || r.filed_by.clone().map_or(Step::Paper, Step::Filed);
+        let account_step = || standing.answer.clone().map_or(Step::Paper, Step::Account);
+        // 1
+        if let Some(held) = r.held {
+            return (Place::Held(Why::Model(held)), Step::Paper);
+        }
+        // 2
+        if standing.other {
+            let place = if r.filing.is_some() { Place::Held(Why::NotMine) } else { Place::OtherBooks };
+            return (place, account_step());
+        }
+        // 3
+        if r.kind == Kind::Hold || (r.kind == Kind::Pending && r.filing.is_none()) {
+            return (Place::NotFinal, Step::Paper);
+        }
+        // 4
+        if let Some((why, step)) = self.held_by_section_5(r) {
+            return (Place::Held(why), step);
+        }
+        // 5
+        let partner = || match self.links.get(&r.id) {
+            Some(Link::Pair { with, .. }) => Step::Pair(with.clone()),
+            _ => Step::Paper,
+        };
+        match self.paired(r) {
+            Paired::Held(why) => return (Place::Held(why), partner()),
+            Paired::Twin => return (Place::Twin, partner()),
+            Paired::Moved if !piece.fee => return (Place::Moved, partner()),
+            Paired::Moved | Paired::No => {}
+        }
+        // 6
+        if r.sent_back {
+            return (Place::NotFiled, filed_step());
+        }
+        if let Some(used) = piece.filed {
+            let place = match used {
+                Use::Business(c) => Place::Business(c.clone()),
+                Use::Personal => Place::Personal,
+                Use::SetAside => Place::SetAside,
+                Use::Transfer => Place::Moved,
+            };
+            return (place, filed_step());
+        }
+        // 7
+        if !piece.fee {
+            if let Some(found) = self.without_partner(r) {
+                return found;
+            }
+        }
+        if self.merchants.get(&r.id).is_some_and(|m| self.other_party.contains(m)) {
+            notes.push(Note::OtherParty);
+        }
+        // Steps 8 to 10 need an answer for the account and the card.
+        let may_file = standing.answered && r.kind.asks() && r.kind != Kind::Other && !self.input.asked.contains(&r.account);
+        if may_file && !piece.fee {
+            // 8
+            if standing.only_personal {
+                return match self.filed_for_business(r) {
+                    Some(category) => {
+                        notes.push(Note::CardIsPersonal(category));
+                        (Place::NotFiled, account_step())
+                    }
+                    None => (Place::Personal, account_step()),
+                };
+            }
+            // 9
+            if let Some(found) = self.always(r, notes) {
+                return found;
+            }
+            // 10
+            if let Some(found) = self.learned_rule(r) {
+                return found;
+            }
+        }
+        // 11
+        (Place::NotFiled, Step::Nothing)
+    }
+
+    /// Step 7: a side without a partner.
+    fn without_partner(&self, r: &Row) -> Option<(Place, Step)> {
+        match self.links.get(&r.id) {
+            Some(Link::Alone(Alone::Moved)) => return Some((Place::Moved, Step::Paper)),
+            Some(Link::Alone(Alone::Waiting(to))) => {
+                if let Some(first) = to.first() {
+                    return Some((Place::Waiting(first.clone()), self.route_step(r)));
+                }
+            }
+            Some(Link::Alone(Alone::NoPaper(_))) => return Some((Place::NotFiled, self.route_step(r))),
+            _ => {}
+        }
+        match speaks(r) {
+            // It may be a refund.
+            Some(Relation::Card) if r.kind == Kind::PaymentOrCredit => Some((Place::NotFiled, Step::Paper)),
+            Some(Relation::Load | Relation::Card) if !matches!(self.links.get(&r.id), Some(Link::Pair { .. })) => {
+                Some((Place::Moved, Step::Paper))
+            }
+            _ => None,
+        }
+    }
+
+    /// Step 8: the category under which a rule, the learned rule or his own filings say this shop
+    /// is a cost of the business.
+    fn filed_for_business(&self, r: &Row) -> Option<CategoryId> {
+        let ruled = self.rule_for(r, &mut Vec::new()).and_then(|x| match &x.always.used {
+            AlwaysUse::Business(c, _) => Some(c.clone()),
+            _ => None,
+        });
+        let learned = || {
+            self.learned_rule(r).and_then(|x| match x.0 {
+                Place::Business(c) => Some(c),
+                _ => None,
+            })
+        };
+        let before = || self.merchants.get(&r.id).and_then(|m| self.business.get(m).copied().flatten()).cloned();
+        ruled.or_else(learned).or_else(before)
+    }
+
+    /// Step 9. A route was looked at above, and "review" asks each time.
+    fn always(&self, r: &Row, notes: &mut Vec<Note>) -> Option<(Place, Step)> {
+        let rule = self.rule_for(r, notes)?;
+        let place = match &rule.always.used {
+            AlwaysUse::Business(c, _) => Place::Business(c.clone()),
+            AlwaysUse::Personal(_) => Place::Personal,
+            AlwaysUse::SetAside(_) => Place::SetAside,
+            AlwaysUse::Transfer(_) | AlwaysUse::Review => return None,
+        };
+        Some((place, Step::Always(rule.id.clone())))
+    }
+
+    fn stand(&self, r: &Row) -> Stand {
+        let standing = self.standing(r);
+        let mut notes = Vec::new();
+        let mut out = Vec::new();
+        for piece in pieces(r) {
+            let (place, step) = self.place(r, &piece, &standing, &mut notes);
+            out.push((place, piece.amount, step));
+        }
+        // The row that stands says that his rule for the bank text no longer files it.
+        if let Some(Link::Pair { with, relation: Relation::Behind, speaker: true }) = self.links.get(&r.id) {
+            let open = out.iter().any(|p| p.0 == Place::NotFiled);
+            let twin = self.input.rows.get(with).filter(|_| open);
+            if let Some(rule) = twin.and_then(|t| self.rule_for(t, &mut Vec::new())) {
+                notes.push(Note::RuleOnTwin(rule.id.clone()));
+            }
+        }
+        notes.dedup();
+        Stand { year: r.date.year, pieces: out, notes }
+    }
+
+    /// The account money moved to or from: of the pair, of his filing, or of the route.
+    fn other_account<'s>(&'s self, r: &Row, piece: &Piece<'s>) -> Option<&'s AccountId> {
+        if let Some(Link::Pair { with, .. }) = self.links.get(&r.id) {
+            return self.input.rows.get(with).map(|o| &o.account);
+        }
+        if piece.to.is_some() {
+            return piece.to;
+        }
+        let &m = self.merchants.get(&r.id)?;
+        self.holding(m, r.date).into_iter().find_map(|x| match &x.always.used {
+            AlwaysUse::Transfer(to) if to.len() == 1 => to.first(),
+            _ => None,
+        })
+    }
+
+    /// What this moved money adds to "between you and the business": once for a pair, on the
+    /// side of the business.
+    fn between_books<'s>(&'s self, r: &Row, piece: &Piece<'s>) -> i64 {
+        let Some(other) = self.other_account(r, piece) else { return 0 };
+        let theirs = self.input.answers.owner(other, None, r.date).map(|o| &o.owner.whose);
+        let paired = matches!(self.links.get(&r.id), Some(Link::Pair { .. }));
+        let amount = piece.amount.cents();
+        match (self.books_of(r), theirs) {
+            (Some(OfBooks::Business), Some(Whose::Own(_))) => amount,
+            (Some(OfBooks::Own), Some(Whose::Business(_))) if !paired => amount.saturating_neg(),
+            _ => 0,
+        }
+    }
+
+    /// The other year of a transfer whose sides lie in two, seen from the silent side.
+    fn year_across(&self, r: &Row) -> Option<i32> {
+        let Some(Link::Pair { with, relation: Relation::Load | Relation::Card, speaker: false }) = self.links.get(&r.id) else {
+            return None;
+        };
+        self.input.rows.get(with).map(|o| o.date.year).filter(|&y| y != r.date.year)
+    }
+}
+
+/// The sums of one year while they are added up.
+#[derive(Default)]
+struct Sums {
+    year: Year,
+    sorted: u64,
+    all: u64,
+}
+
+fn add(to: &mut Money, amount: i64) -> Result<(), QueryError> {
+    *to = to.checked_add(Money::from_cents(amount)).ok_or(QueryError::Overflow)?;
+    Ok(())
+}
+
+impl Sums {
+    fn piece(&mut self, place: &Place, amount: Money) -> Result<(), QueryError> {
+        let total = self.year.places.entry(place.clone()).or_insert((0, Money::ZERO));
+        total.0 = total.0.checked_add(1).ok_or(QueryError::Overflow)?;
+        add(&mut total.1, amount.cents())?;
+        let size = amount.cents().unsigned_abs();
+        match place {
+            Place::Business(_) | Place::Personal | Place::SetAside => {
+                self.sorted = self.sorted.saturating_add(size);
+                self.all = self.all.saturating_add(size);
+            }
+            Place::NotFiled | Place::Held(_) | Place::Waiting(_) => self.all = self.all.saturating_add(size),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Year {
+        if self.all > 0 {
+            let percent = u128::from(self.sorted) * 100 / u128::from(self.all);
+            self.year.share = Some(u8::try_from(percent).unwrap_or(100));
+        }
+        self.year
+    }
+}
+
+type Worked = (Cover, BTreeMap<TransactionId, Stand>, BTreeMap<i32, Year>);
+
+fn work_out(input: &Input, today: Date) -> Result<Worked, QueryError> {
+    let mut index = Index::new(input);
+    let covered = index.settle(today);
+    let mut stands = BTreeMap::new();
+    let mut sums: BTreeMap<i32, Sums> = BTreeMap::new();
+    for r in input.rows.values() {
+        let stand = index.stand(r);
+        for (piece, (place, amount, _)) in pieces(r).iter().zip(&stand.pieces) {
+            sums.entry(stand.year).or_default().piece(place, *amount)?;
+            if *place != Place::Moved {
+                continue;
+            }
+            let between = index.between_books(r, piece);
+            add(&mut sums.entry(stand.year).or_default().year.you_and_business, between)?;
+            // Two sides of a transfer in two years: on the way at the end of the earlier.
+            if let Some(year) = index.year_across(r) {
+                let size = amount.cents().saturating_abs();
+                add(&mut sums.entry(year.min(stand.year)).or_default().year.on_the_way, size)?;
+            }
+        }
+        stands.insert(r.id.clone(), stand);
+    }
+    let years = sums.into_iter().map(|(y, s)| (y, s.finish())).collect();
+    Ok((covered, stands, years))
+}
+
+/// The differences of all years.
+fn changes(before: &Ledger, after: &Ledger) -> Vec<Changed> {
+    let empty = Year::default();
+    let years: BTreeSet<i32> = before.years.keys().chain(after.years.keys()).copied().collect();
+    let mut out = Vec::new();
+    for year in years {
+        let a = before.years.get(&year).unwrap_or(&empty);
+        let b = after.years.get(&year).unwrap_or(&empty);
+        let places: BTreeSet<&Place> = a.places.keys().chain(b.places.keys()).collect();
+        for place in places {
+            let of = |y: &Year| y.places.get(place).copied().unwrap_or((0, Money::ZERO));
+            if of(a) != of(b) {
+                out.push(Changed { year, place: place.clone(), before: of(a), after: of(b) });
+            }
+        }
+    }
+    out
+}
+
+impl Ledger {
+    /// # Errors
+    /// A total is too large.
+    pub fn new(input: Input, today: Date) -> Result<Ledger, QueryError> {
+        let (cover, stands, years) = work_out(&input, today)?;
+        Ok(Ledger { input, today, cover, stands, years })
+    }
+
+    /// # Errors
+    /// None; a total that is too large stops the ledger from being made.
+    pub fn year(&self, y: i32) -> Result<Year, QueryError> {
+        Ok(self.years.get(&y).cloned().unwrap_or_default())
+    }
+
+    /// What a figure of a year is made of.
+    pub fn behind(&self, y: i32, p: &Place) -> Vec<(TransactionId, Money)> {
+        let of_year = self.stands.iter().filter(|s| s.1.year == y);
+        of_year.flat_map(|(t, s)| s.pieces.iter().filter(|x| x.0 == *p).map(|x| (t.clone(), x.1))).collect()
+    }
+
+    /// The pieces of a charge, where each stands, and on what that rests.
+    pub fn why(&self, t: &TransactionId) -> Vec<(Place, Money, Step)> {
+        self.stands.get(t).map(|s| s.pieces.clone()).unwrap_or_default()
+    }
+
+    pub fn notes(&self, t: &TransactionId) -> Vec<Note> {
+        self.stands.get(t).map(|s| s.notes.clone()).unwrap_or_default()
+    }
+
+    /// Answers about a charge that is now part of another, each once.
+    pub fn stale(&self) -> &[(AnswerId, TransactionId)] {
+        &self.input.stale
+    }
+
+    /// The pieces of a year that the learned rule filed.
+    pub fn learned(&self, y: i32) -> Vec<(TransactionId, Money)> {
+        let mut out = Vec::new();
+        for (t, s) in self.stands.iter().filter(|s| s.1.year == y) {
+            out.extend(s.pieces.iter().filter(|x| matches!(x.2, Step::Learned(..))).map(|x| (t.clone(), x.1)));
+        }
+        out
+    }
+
+    /// What "always" on this charge would file, by year: how many pieces and their sum. The rules
+    /// of its shop from the same or a later day give way, as in the click. A ledger that cannot be
+    /// made shows nothing.
+    pub fn would(&self, on: &TransactionId, a: &Always) -> BTreeMap<i32, (u32, Money)> {
+        let mut out = BTreeMap::new();
+        let merchants = merchants(&self.input);
+        let Some(&m) = merchants.get(on) else { return out };
+        let Some(id) = AnswerId::parse(&format!("{}x/{}", vocab::ID, "f".repeat(32))) else { return out };
+        let mut input = self.input.clone();
+        input.answers.rules.retain(|r| merchants.get(&r.on) != Some(&m) || r.always.since < a.since);
+        input.answers.rules.push(AlwaysRule { id: id.clone(), number: u32::MAX, on: on.clone(), always: a.clone() });
+        let Ok(next) = Ledger::new(input, self.today) else { return out };
+        let route = matches!(a.used, AlwaysUse::Transfer(_));
+        for (t, stand) in &next.stands {
+            let of_shop = route && merchants.get(t) == Some(&m) && next.input.rows.get(t).is_some_and(|r| r.date >= a.since);
+            for (place, amount, step) in &stand.pieces {
+                let ruled = *step == Step::Always(id.clone()) || *step == Step::Route(id.clone());
+                if ruled || (of_shop && matches!(place, Place::Moved | Place::Waiting(_))) {
+                    let total = out.entry(stand.year).or_insert((0u32, Money::ZERO));
+                    total.0 = total.0.saturating_add(1);
+                    total.1 = total.1.checked_add(*amount).unwrap_or(total.1);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether the account, or a card on it, is used for the business at the end of a year.
+    fn for_business(&self, a: &AccountId, end: Date) -> bool {
+        let answers = &self.input.answers;
+        let cards: BTreeSet<Option<&str>> = answers.owned.iter().filter(|o| o.account == *a).map(|o| o.owner.card.as_deref()).collect();
+        cards.into_iter().any(|card| {
+            let used = answers.owner(a, card, end).and_then(|o| used_for(&o.owner.whose));
+            used.is_some_and(|u| u != UsedFor::Personal)
+        })
+    }
+
+    /// The accounts with a charge or a paper in the year.
+    fn accounts_of(&self, y: i32) -> BTreeSet<&AccountId> {
+        let rows = self.input.rows.values().filter(|r| r.date.year == y).map(|r| &r.account);
+        let papers = self.input.papers.iter().filter(|p| p.first.year <= y && p.last.year >= y).map(|p| &p.account);
+        rows.chain(papers).collect()
+    }
+
+    pub fn complete(&self, y: i32) -> Complete {
+        let mut open = Vec::new();
+        let end = Date { year: y, month: 12, day: 31 };
+        if self.today <= end {
+            open.push(Open::NotOver);
+        }
+        let unanswered = self.accounts_of(y).into_iter().filter(|a| self.input.answers.owner(a, None, end).is_none());
+        open.extend(unanswered.map(|a| Open::Whose(a.clone())));
+        for missing in self.cover.missing(y) {
+            let (Missing::Days(a, ..) | Missing::Break(a, ..)) = &missing;
+            if self.for_business(a, end) {
+                open.push(Open::Missing(missing));
+            }
+        }
+        open.extend(self.input.documents.iter().map(|d| Open::Document(d.clone())));
+        let papers = open.is_empty();
+        let places = self.years.get(&y).into_iter().flat_map(|year| year.places.keys());
+        let unsorted = places.filter(|p| matches!(p, Place::NotFiled | Place::Held(_) | Place::Waiting(_)));
+        open.extend(unsorted.map(|p| Open::Place(p.clone())));
+        Complete { papers, sorted: open.is_empty(), open }
+    }
+
+    /// For tests: whether two ledgers say the same of every charge and every year.
+    #[doc(hidden)]
+    pub fn same(&self, other: &Ledger) -> bool {
+        self.stands == other.stands && self.years == other.years && self.input.stale == other.input.stale
+    }
+}
+
+// ---- with the records ----
+
+/// The records and the ledger made of them. The records change only through [`Books::commit`].
+pub struct Books {
+    model: Model,
+    ledger: Ledger,
+}
+
+impl Books {
+    /// # Errors
+    /// The records are damaged, or a total is too large.
+    pub fn open(m: Model, today: Date) -> Result<Books, QueryError> {
+        let ledger = Ledger::new(m.ledger_input()?, today)?;
+        Ok(Books { model: m, ledger })
+    }
+
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    pub fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    pub fn into_model(self) -> Model {
+        self.model
+    }
+
+    /// What the change would alter, in all years. Nothing is written.
+    ///
+    /// # Errors
+    /// What a commit would be refused with.
+    pub fn preview(&self, b: &Built) -> Result<Vec<Changed>, WriteError> {
+        let input = self.model.input_after(b, &self.ledger.input)?;
+        let next = Ledger::new(input, self.ledger.today).map_err(|e| WriteError::Graph(e.to_string()))?;
+        Ok(changes(&self.ledger, &next))
+    }
+
+    /// The row number, and what changed.
+    ///
+    /// # Errors
+    /// As [`Model::commit`].
+    pub fn commit(&mut self, b: Built) -> Result<(i64, Vec<Changed>), WriteError> {
+        let mut input = self.ledger.input.clone();
+        let number = self.model.commit_and_read(b, &mut input)?;
+        let next = Ledger::new(input, self.ledger.today).map_err(|_| WriteError::Broken)?;
+        let changed = changes(&self.ledger, &next);
+        self.ledger = next;
+        Ok((number, changed))
+    }
+
+    fn again(&mut self, input: Input, today: Date) -> Result<Vec<Changed>, QueryError> {
+        let next = Ledger::new(input, today)?;
+        let changed = changes(&self.ledger, &next);
+        self.ledger = next;
+        Ok(changed)
+    }
+
+    /// A change of the date.
+    ///
+    /// # Errors
+    /// A total is too large.
+    pub fn set_today(&mut self, today: Date) -> Result<Vec<Changed>, QueryError> {
+        let input = self.ledger.input.clone();
+        self.again(input, today)
+    }
+
+    /// The accounts with an open "same account?" question.
+    ///
+    /// # Errors
+    /// A total is too large.
+    pub fn set_asked(&mut self, asked: Vec<AccountId>) -> Result<Vec<Changed>, QueryError> {
+        let mut input = self.ledger.input.clone();
+        input.asked = asked;
+        self.again(input, self.ledger.today)
+    }
+
+    /// For tests: a ledger read from the records from the start.
+    ///
+    /// # Errors
+    /// As [`Books::open`].
+    #[doc(hidden)]
+    pub fn afresh(&self) -> Result<Ledger, QueryError> {
+        let mut input = self.model.ledger_input()?;
+        input.asked.clone_from(&self.ledger.input.asked);
+        Ledger::new(input, self.ledger.today)
+    }
+}

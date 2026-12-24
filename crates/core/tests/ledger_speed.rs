@@ -1,15 +1,23 @@
-//! F6, Part A: `settle` and `cover` on 12,000 charges. Release build, started by hand.
+//! F6: `settle` and `cover` on 12,000 charges, and everything of the ledger. Release build,
+//! started by hand.
+#[path = "common/house.rs"]
+mod house;
+
 use harvest_core::{
     file::{
         days::{cover, PaperDays},
+        ledger::Ledger,
         links::{settle, Charge, Relation, Said},
     },
-    model::ids::{AccountId, TransactionId},
+    model::{ids::{AccountId, TransactionId}, Filing, Use},
     money::Money,
     read::{Date, Kind},
 };
 use harvest_synth::household::{household, Day, Speaks, Type, CARD_TEXT, ENDINGS};
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 fn account(n: usize) -> AccountId {
     AccountId::parse(&format!("https://github.com/TTTSNB/harvest/id/a/{n:032x}")).unwrap()
@@ -121,4 +129,29 @@ fn equal_amounts_within_a_second() {
     assert_eq!(links.len(), 6_000);
     println!("3,000 equal amounts a side: {took:?}");
     assert!(took <= Duration::from_secs(1), "{took:?}");
+}
+
+/// 12,000 charges over four years, one in three filed, with the routes and sources answered.
+#[test]
+#[ignore = "a timing: run in release"]
+fn everything_of_the_ledger_within_budget() {
+    let h = (1..).map(|scale| household(1, 2022, 48, scale)).find(|h| h.rows.len() >= 12_000).unwrap();
+    let mut input = house::input(&h, 0);
+    house::routes_and_sources(&mut input);
+    for row in input.rows.values_mut().step_by(3) {
+        Arc::make_mut(row).filing = Some(Filing::Whole(Use::Business(house::category())));
+    }
+    let mut times: Vec<Duration> = (0..20)
+        .map(|_| {
+            let copy = input.clone();
+            let start = Instant::now();
+            let ledger = Ledger::new(copy, Date { year: 2026, month: 3, day: 1 }).unwrap();
+            let took = start.elapsed();
+            assert!(!ledger.year(2023).unwrap().places.is_empty());
+            took
+        })
+        .collect();
+    times.sort();
+    println!("{} charges, the whole ledger: 95th percentile {:?}", input.rows.len(), times[18]);
+    assert!(times[18] <= Duration::from_millis(40), "{:?}", times[18]);
 }

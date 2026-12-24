@@ -1,0 +1,635 @@
+//! W2 sections 6, 7 and 9: where every charge stands. F9 on invented households; F10, F13, F14,
+//! F15, F17 and the rows of the table of section 6 by hand. Every value is invented, and what is
+//! expected comes from the generator or is written here.
+#[path = "common/house.rs"]
+mod house;
+
+use harvest_core::{
+    file::{
+        days::{NoPaper, PaperDays},
+        ledger::{Input, Ledger, Note, Open, Place, Step, Why, Year},
+        links,
+    },
+    model::{ids::*, Always, AlwaysRule, AlwaysUse, Filing, Held, Row, Use, UsedFor, Whose},
+    money::Money,
+    read::Kind,
+};
+use harvest_synth::household::*;
+use house::*;
+use std::{collections::BTreeMap, sync::Arc};
+
+const TODAY: Day = (2026, 3, 1);
+
+fn ledger(input: &Input) -> Ledger {
+    Ledger::new(input.clone(), date(TODAY)).expect("a ledger")
+}
+fn money(cents: i64) -> Money {
+    Money::from_cents(cents)
+}
+fn business() -> Place {
+    Place::Business(category())
+}
+fn filed(used: Use) -> Option<Filing> {
+    Some(Filing::Whole(used))
+}
+fn cost() -> Option<Filing> {
+    filed(Use::Business(category()))
+}
+fn edit(input: &mut Input, t: &TransactionId, change: impl FnOnce(&mut Row)) {
+    change(Arc::make_mut(input.rows.get_mut(t).expect("the row")));
+}
+fn file(input: &mut Input, t: &TransactionId, filing: Option<Filing>) {
+    edit(input, t, |r| {
+        r.filing = filing;
+        r.filed_by = Some(answer_id(900));
+    });
+}
+fn places(l: &Ledger, t: &TransactionId) -> Vec<Place> {
+    l.why(t).into_iter().map(|p| p.0).collect()
+}
+fn total(l: &Ledger, year: i32, place: &Place) -> (u32, i64) {
+    let found = l.year(year).expect("a year").places.get(place).copied();
+    found.map_or((0, 0), |f| (f.0, f.1.cents()))
+}
+
+// ---- F9 ----
+
+const HOUSES: u64 = 200;
+
+fn home(seed: u64) -> Household {
+    household(seed, 2025, 3, 1)
+}
+
+/// The row of one payment that names it, and the row that only shows the money.
+fn true_pairs(h: &Household) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for event in 0..h.events.len() {
+        let rows = h.rows.iter().enumerate().filter(move |(_, r)| r.event == event);
+        let spoken = rows.clone().filter(|(_, r)| r.speaks.is_some()).max_by_key(|(_, r)| r.cents);
+        let silent = rows.clone().find(|(_, r)| r.speaks.is_none() && r.account != APP && r.account != PAY_LIST);
+        out.extend(spoken.zip(silent).map(|(a, b)| (a.0, b.0)));
+    }
+    out
+}
+
+/// Every answer from the truth.
+fn all_answered(h: &Household, salt: u64) -> Input {
+    let mut input = input(h, salt);
+    routes_and_sources(&mut input);
+    input.answers.same = true_pairs(h).into_iter().map(|(a, b)| [id_of(a, salt), id_of(b, salt)]).collect();
+    // A refund is no payment to the card, whatever bank row has its amount.
+    for (a, r) in h.rows.iter().enumerate().filter(|(_, r)| r.kind == Type::PaymentOrCredit) {
+        for (b, _) in h.rows.iter().enumerate().filter(|(_, s)| s.speaks.is_none() && s.cents == -r.cents) {
+            input.answers.not_same.push([id_of(a, salt), id_of(b, salt)]);
+        }
+    }
+    for (n, r) in h.rows.iter().enumerate() {
+        let real = h.events[r.event].meaning == Meaning::Real;
+        file(&mut input, &id_of(n, salt), if real { cost() } else { filed(Use::Transfer) });
+    }
+    input
+}
+
+/// (d): each piece stands in one place, and every figure is the sum of what is behind it.
+fn adds_up(input: &Input, l: &Ledger) {
+    let mut amounts: BTreeMap<i32, i64> = BTreeMap::new();
+    for (t, r) in &input.rows {
+        let pieces = l.why(t);
+        assert_eq!(pieces.iter().map(|p| p.1.cents()).sum::<i64>(), r.amount.cents());
+        *amounts.entry(r.date.year).or_default() += r.amount.cents();
+    }
+    for (year, amount) in amounts {
+        let found = l.year(year).expect("a year");
+        assert_eq!(found.places.values().map(|p| p.1.cents()).sum::<i64>(), amount);
+        for (place, (count, sum)) in &found.places {
+            let behind = l.behind(year, place);
+            assert_eq!(behind.len(), *count as usize);
+            assert_eq!(behind.iter().map(|b| b.1.cents()).sum::<i64>(), sum.cents());
+        }
+    }
+}
+
+#[test]
+fn nothing_twice_nothing_lost_with_every_answer() {
+    for seed in 0..HOUSES {
+        let h = home(seed);
+        let seen: std::collections::BTreeSet<usize> = h.rows.iter().map(|r| r.event).collect();
+        let truth: i64 = seen.iter().map(|&e| h.events[e]).filter(|e| e.meaning == Meaning::Real).map(|e| e.cents).sum();
+        let mut first: Option<Vec<Year>> = None;
+        for salt in 0..5 {
+            let input = all_answered(&h, salt);
+            let l = ledger(&input);
+            let years: Vec<Year> = [2025, 2026].map(|y| l.year(y).expect("a year")).into();
+            let costs: i64 = [2025, 2026].iter().map(|&y| total(&l, y, &business()).1).sum();
+            assert_eq!(costs, truth, "seed {seed}");
+            let held = years.iter().flat_map(|y| y.places.keys()).any(|p| matches!(p, Place::Held(_)));
+            assert!(!held, "seed {seed}");
+            adds_up(&input, &l);
+            assert_eq!(*first.get_or_insert_with(|| years.clone()), years, "seed {seed}, order {salt}");
+        }
+    }
+}
+
+/// Files every row that is wholly not filed as a cost, until none is left.
+fn careless(input: &mut Input) -> Ledger {
+    for _ in 0..10 {
+        let l = ledger(input);
+        let open: Vec<TransactionId> = input
+            .rows
+            .iter()
+            .filter(|(t, r)| r.filing.is_none() && places(&l, t).iter().all(|p| *p == Place::NotFiled))
+            .map(|(t, _)| t.clone())
+            .collect();
+        if open.is_empty() {
+            return l;
+        }
+        for t in &open {
+            file(input, t, cost());
+        }
+    }
+    panic!("filing does not come to an end");
+}
+
+#[test]
+fn a_careless_owner_counts_nothing_twice() {
+    for seed in 0..HOUSES {
+        let h = home(seed);
+        for answered in [true, false] {
+            let mut input = input(&h, 0);
+            if answered {
+                routes_and_sources(&mut input);
+            }
+            let l = careless(&mut input);
+            let counts = |n: usize| places(&l, &id_of(n, 0)).contains(&business());
+            for (event, e) in h.events.iter().enumerate() {
+                let rows: Vec<usize> = (0..h.rows.len()).filter(|&n| h.rows[n].event == event).collect();
+                let named = rows.iter().any(|&n| h.rows[n].speaks.is_some() && counts(n));
+                let shown = rows.iter().any(|&n| h.rows[n].speaks.is_none() && counts(n));
+                match e.meaning {
+                    Meaning::Real => assert!(!(named && shown), "seed {seed}: one payment twice"),
+                    Meaning::Moved if rows.len() > 1 => assert!(!named && !shown, "seed {seed}: moved money counts"),
+                    Meaning::Moved | Meaning::Own => {}
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_paper_left_out_hides_no_cost() {
+    for seed in 0..HOUSES {
+        let whole = home(seed);
+        for paper in 0..whole.papers.len() {
+            let h = whole.without(paper);
+            let mut input = input(&h, 0);
+            routes_and_sources(&mut input);
+            let l = ledger(&input);
+            for (event, e) in h.events.iter().enumerate().filter(|e| e.1.meaning == Meaning::Real) {
+                let rows: Vec<usize> = (0..h.rows.len()).filter(|&n| h.rows[n].event == event).collect();
+                let hidden = |n: &usize| {
+                    places(&l, &id_of(*n, 0)).iter().all(|p| matches!(p, Place::Moved | Place::Twin | Place::Waiting(_)))
+                };
+                assert!(rows.is_empty() || !rows.iter().all(hidden), "seed {seed}, paper {paper}: {} is hidden", e.payee);
+            }
+        }
+    }
+}
+
+// ---- by hand ----
+
+const CHECK: usize = 0;
+const PAYAPP: usize = 1;
+const OTHER: usize = 2;
+const LENDER: usize = 7;
+
+struct Case {
+    input: Input,
+    rows: u64,
+    answers: u32,
+}
+
+impl Case {
+    /// Two accounts of his own for both uses, each with papers from May to July 2025.
+    fn new() -> Case {
+        let mut c = Case { input: Input::default(), rows: 0, answers: 10 };
+        c.owner(CHECK, Whose::Own(UsedFor::Both), None);
+        c.owner(PAYAPP, Whose::Own(UsedFor::Both), None);
+        c.statement(CHECK, (2025, 5, 1), (2025, 7, 31));
+        c.export(PAYAPP, (2025, 5, 1), (2025, 7, 31));
+        c.input.endings.push(("1010".to_owned(), account(CHECK)));
+        c.input.own_endings.push((account(CHECK), "1010".to_owned()));
+        c
+    }
+    fn owner(&mut self, on: usize, whose: Whose, since: Option<Day>) {
+        self.answers += 1;
+        self.input.answers.owned.push(owned(self.answers, on, whose, None, since));
+    }
+    fn statement(&mut self, on: usize, from: Day, to: Day) {
+        let p = PaperDays { account: account(on), export: false, opening: Some(date(from)), first: date(from), last: date(to), balances: None };
+        self.input.papers.push(p);
+    }
+    fn export(&mut self, on: usize, from: Day, to: Day) {
+        let p = PaperDays { account: account(on), export: true, opening: None, first: date(from), last: date(to), balances: None };
+        self.input.papers.push(p);
+    }
+    fn row(&mut self, on: usize, day: Day, cents: i64, kind: Kind, text: &str) -> TransactionId {
+        self.rows += 1;
+        let r = row(charge_id(1_000 + self.rows), on, day, cents, kind, text);
+        let id = r.id.clone();
+        self.input.rows.insert(id.clone(), Arc::new(r));
+        id
+    }
+    fn shop(&mut self, day: Day, cents: i64) -> TransactionId {
+        self.row(CHECK, day, cents, Kind::Paid, "SHOP ALDER")
+    }
+    /// A payment the app lists as paid from the checking account.
+    fn app_paid(&mut self, day: Day, cents: i64) -> TransactionId {
+        let t = self.row(PAYAPP, day, cents, Kind::Paid, "ANN ASH");
+        edit(&mut self.input, &t, |r| {
+            r.through = Some("Town Bank x-1010".to_owned());
+            r.layout = "app-list".to_owned();
+        });
+        t
+    }
+    fn rule(&mut self, on: &TransactionId, used: AlwaysUse, since: Day) -> AnswerId {
+        self.answers += 1;
+        let id = answer_id(self.answers);
+        let always = Always { used, since: date(since) };
+        self.input.answers.rules.push(AlwaysRule { id: id.clone(), number: self.answers, on: on.clone(), always });
+        id
+    }
+}
+
+fn personal_rule() -> AlwaysUse {
+    AlwaysUse::Personal(None)
+}
+fn business_rule(up_to: Option<i64>) -> AlwaysUse {
+    AlwaysUse::Business(category(), up_to.map(money))
+}
+
+// ---- F10, rows 4, 5 and 6 ----
+
+#[test]
+fn the_apps_paper_that_comes_later() {
+    let mut c = Case::new();
+    let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    file(&mut c.input, &bank, cost());
+    assert_eq!(total(&ledger(&c.input), 2025, &business()), (1, 5_000));
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &bank), places(&l, &app)), (vec![business()], vec![Place::Twin]));
+    assert_eq!(total(&l, 2025, &business()), (1, 5_000));
+    file(&mut c.input, &app, cost());
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &app), places(&l, &bank)), (vec![business()], vec![Place::Twin]));
+    file(&mut c.input, &app, filed(Use::Personal));
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &app), vec![Place::Held(Why::FiledTwice)]);
+    assert_eq!(places(&l, &bank), vec![Place::Twin]);
+    assert_eq!(total(&l, 2025, &business()), (0, 0));
+}
+
+#[test]
+fn a_transfer_filed_as_a_cost_is_held() {
+    let mut c = Case::new();
+    let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    let app = c.row(PAYAPP, (2025, 6, 3), -5_000, Kind::Transfer, "Moved");
+    c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
+    file(&mut c.input, &bank, cost());
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &bank), vec![Place::Held(Why::FiledButMoved)]);
+    assert_eq!(places(&l, &app), vec![Place::Moved]);
+    // "It only moved".
+    let mut moved = c.input.clone();
+    file(&mut moved, &bank, filed(Use::Transfer));
+    assert_eq!(places(&ledger(&moved), &bank), vec![Place::Moved]);
+    // "It is another payment".
+    c.input.answers.not_same.push([bank.clone(), app]);
+    assert_eq!(total(&ledger(&c.input), 2025, &business()), (1, 5_000));
+}
+
+#[test]
+fn a_rule_for_the_bank_text_does_not_file_the_app_row() {
+    let mut c = Case::new();
+    let earlier = c.row(CHECK, (2025, 5, 10), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    let rule = c.rule(&earlier, business_rule(None), (2025, 1, 1));
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &earlier), vec![business()]);
+    assert_eq!((places(&l, &app), places(&l, &bank)), (vec![Place::NotFiled], vec![Place::Twin]));
+    assert_eq!(l.notes(&app), vec![Note::RuleOnTwin(rule)]);
+}
+
+#[test]
+fn a_late_bank_row_is_held_or_missed() {
+    let mut late = Case::new();
+    let app = late.app_paid((2025, 6, 2), 5_000);
+    let bank = late.row(CHECK, (2025, 6, 10), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    let l = ledger(&late.input);
+    assert_eq!(places(&l, &app), vec![Place::Held(Why::WhichPayment)]);
+    assert_eq!(places(&l, &bank), vec![Place::Held(Why::WhichPayment)]);
+
+    let mut gone = Case::new();
+    let app = gone.app_paid((2025, 6, 2), 5_000);
+    let bank = gone.row(CHECK, (2025, 6, 22), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    let l = ledger(&gone.input);
+    assert_eq!(places(&l, &app), vec![Place::Held(Why::NotShown(account(CHECK)))]);
+    assert_eq!(places(&l, &bank), vec![Place::NotFiled]);
+    // "It was paid another way".
+    let other_way = links::PaidFrom { number: 99, about: Err(app.clone()), through: None, to: vec![], not_from: vec![account(CHECK)] };
+    gone.input.answers.paid_from.push(other_way);
+    assert_eq!(places(&ledger(&gone.input), &app), vec![Place::NotFiled]);
+}
+
+#[test]
+fn a_filed_pending_payment_counts_once() {
+    let mut c = Case::new();
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    edit(&mut c.input, &app, |r| r.kind = Kind::Pending);
+    assert_eq!(places(&ledger(&c.input), &app), vec![Place::NotFinal], "row 3");
+    file(&mut c.input, &app, cost());
+    let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &app), places(&l, &bank)), (vec![business()], vec![Place::Twin]));
+}
+
+// ---- rows 1, 3, 7 and 11 ----
+
+#[test]
+fn what_the_model_holds_and_what_is_not_final() {
+    let mut c = Case::new();
+    let held = c.shop((2025, 6, 2), 1_000);
+    file(&mut c.input, &held, cost());
+    edit(&mut c.input, &held, |r| r.held = Some(Held::SourcesDisagree));
+    let hold = c.row(CHECK, (2025, 6, 3), 700, Kind::Hold, "SHOP BIRCH");
+    let plain = c.row(CHECK, (2025, 6, 4), 900, Kind::Paid, "SHOP CEDAR");
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &held), vec![Place::Held(Why::Model(Held::SourcesDisagree))], "row 1");
+    assert_eq!(places(&l, &hold), vec![Place::NotFinal], "row 3");
+    assert_eq!(l.why(&plain), vec![(Place::NotFiled, money(900), Step::Nothing)], "row 11");
+}
+
+#[test]
+fn a_payment_alone_moved_and_a_refund_does_not() {
+    let mut c = Case::new();
+    let paid = c.row(PAYAPP, (2025, 6, 2), -5_000, Kind::Payment, "PAYMENT RECEIVED");
+    let either = c.row(PAYAPP, (2025, 6, 12), -700, Kind::PaymentOrCredit, "RETURNED GOODS");
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &paid), places(&l, &either)), (vec![Place::Moved], vec![Place::NotFiled]), "row 7");
+}
+
+#[test]
+fn a_fee_inside_a_transfer_is_a_piece() {
+    let mut c = Case::new();
+    let app = c.row(PAYAPP, (2025, 6, 3), 10_000, Kind::Transfer, "Moved");
+    edit(&mut c.input, &app, |r| r.fee = Some(money(175)));
+    let bank = c.row(CHECK, (2025, 6, 4), -9_825, Kind::Received, "PAYAPP TRANSFER");
+    c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &app), vec![Place::Moved, Place::NotFiled]);
+    assert_eq!(l.why(&app)[1].1, money(175));
+}
+
+// ---- row 9: "always" ----
+
+#[test]
+fn always_by_day_amount_and_direction() {
+    let mut c = Case::new();
+    let first = c.shop((2025, 6, 1), 1_000);
+    let before = c.shop((2024, 12, 30), 1_000);
+    let larger = c.shop((2025, 6, 5), 1_500);
+    let too_large = c.shop((2025, 6, 9), 2_500);
+    let refund = c.row(CHECK, (2025, 7, 2), -1_000, Kind::Credit, "SHOP ALDER");
+    let deposit = c.row(CHECK, (2025, 7, 3), -9_000, Kind::Received, "SHOP ALDER");
+    let rule = c.rule(&first, business_rule(Some(2_000)), (2025, 1, 1));
+    let l = ledger(&c.input);
+    for t in [&first, &larger, &refund] {
+        assert_eq!(l.why(t)[0].0, business());
+        assert_eq!(l.why(t)[0].2, Step::Always(rule.clone()));
+    }
+    for t in [&before, &too_large, &deposit] {
+        assert_eq!(places(&l, t), vec![Place::NotFiled]);
+    }
+    assert_eq!(l.notes(&too_large), vec![Note::AboveLimit(rule)]);
+}
+
+#[test]
+fn a_second_cardholders_card_needs_his_own_filings() {
+    let mut c = Case::new();
+    let plain = c.shop((2025, 6, 1), 1_000);
+    let other: Vec<TransactionId> = (2..6).map(|d| c.shop((2025, 6, d), 1_000)).collect();
+    for t in &other {
+        edit(&mut c.input, t, |r| r.card = Some("8820".to_owned()));
+    }
+    c.rule(&plain, business_rule(None), (2025, 1, 1));
+    assert_eq!(places(&ledger(&c.input), &other[3]), vec![Place::NotFiled], "the card has no answer");
+    c.input.answers.owned.push(owned(80, CHECK, Whose::Own(UsedFor::Both), Some("8820"), None));
+    for t in &other[..2] {
+        file(&mut c.input, t, cost());
+    }
+    assert_eq!(places(&ledger(&c.input), &other[3]), vec![Place::NotFiled], "two of his own are not enough");
+    file(&mut c.input, &other[2], cost());
+    assert_eq!(places(&ledger(&c.input), &other[3]), vec![business()]);
+}
+
+#[test]
+fn two_rules_of_one_day_that_differ_file_nothing() {
+    let mut c = Case::new();
+    let a = c.shop((2025, 6, 1), 1_000);
+    let b = c.shop((2025, 6, 2), 1_000);
+    let third = c.shop((2025, 6, 3), 1_000);
+    let older = c.rule(&a, business_rule(None), (2025, 1, 1));
+    let newer = c.rule(&b, personal_rule(), (2025, 1, 1));
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &third), vec![Place::NotFiled]);
+    assert_eq!(l.notes(&third), vec![Note::RulesDiffer(older.clone(), newer.clone())]);
+    // Undo of the newer: the older holds again.
+    c.input.answers.rules.retain(|r| r.id != newer);
+    assert_eq!(ledger(&c.input).why(&third)[0].2, Step::Always(older));
+}
+
+#[test]
+fn always_names_every_year_it_would_file() {
+    let mut c = Case::new();
+    let a = c.shop((2023, 6, 1), 1_000);
+    c.shop((2022, 6, 1), 5_000);
+    c.shop((2025, 6, 2), 2_000);
+    c.shop((2025, 7, 2), 3_000);
+    let would = ledger(&c.input).would(&a, &Always { used: personal_rule(), since: date((2023, 1, 1)) });
+    let found: Vec<(i32, u32, i64)> = would.into_iter().map(|(y, w)| (y, w.0, w.1.cents())).collect();
+    assert_eq!(found, vec![(2023, 1, 1_000), (2025, 2, 5_000)]);
+}
+
+// ---- F13, rows 2 and 8 ----
+
+#[test]
+fn owners() {
+    // No answer: nothing is filed by a rule.
+    let mut c = Case::new();
+    c.input.answers.owned.clear();
+    let a = c.shop((2025, 6, 1), 1_000);
+    let b = c.shop((2025, 6, 2), 1_000);
+    c.rule(&a, personal_rule(), (2025, 1, 1));
+    assert_eq!(places(&ledger(&c.input), &b), vec![Place::NotFiled]);
+
+    // "Both", then "only personal" from 2026.
+    let mut c = Case::new();
+    c.owner(CHECK, Whose::Own(UsedFor::Personal), Some((2026, 1, 1)));
+    let old = c.shop((2025, 6, 2), 1_000);
+    let new = c.shop((2026, 1, 5), 1_000);
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &old), places(&l, &new)), (vec![Place::NotFiled], vec![Place::Personal]), "row 8");
+
+    // A shop filed for the business elsewhere.
+    let mut c = Case::new();
+    c.owner(OTHER, Whose::Own(UsedFor::Personal), None);
+    let elsewhere = c.shop((2025, 6, 1), 1_000);
+    file(&mut c.input, &elsewhere, cost());
+    let same = c.row(OTHER, (2025, 6, 2), 800, Kind::Paid, "SHOP ALDER");
+    let never = c.row(OTHER, (2025, 6, 3), 900, Kind::Paid, "SHOP BIRCH");
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &same), places(&l, &never)), (vec![Place::NotFiled], vec![Place::Personal]), "row 8");
+    assert_eq!(l.notes(&same), vec![Note::CardIsPersonal(category())]);
+
+    // Another company's account.
+    let party = PartyId::parse(&format!("https://github.com/TTTSNB/harvest/id/e/{:032x}", 9)).expect("an id");
+    let mut c = Case::new();
+    c.owner(CHECK, Whose::Other(party), None);
+    let filed_one = c.shop((2025, 6, 1), 1_000);
+    let open = c.shop((2025, 6, 2), 1_000);
+    file(&mut c.input, &filed_one, cost());
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &filed_one), vec![Place::Held(Why::NotMine)], "row 2");
+    assert_eq!(places(&l, &open), vec![Place::OtherBooks], "row 2");
+}
+
+#[test]
+fn a_business_with_its_own_tax_return() {
+    let mut c = Case::new();
+    c.owner(CHECK, Whose::Business(UsedFor::Business), None);
+    let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    let app = c.row(PAYAPP, (2025, 6, 3), -5_000, Kind::Transfer, "Moved");
+    c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
+    c.input.answers.own_tax_return = Some(true);
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &bank), vec![Place::Held(Why::PayOrMoved)]);
+    assert_eq!(places(&l, &app), vec![Place::Held(Why::PayOrMoved)]);
+    let mut rent = c.input.clone();
+    file(&mut rent, &bank, cost());
+    let l = ledger(&rent);
+    assert_eq!((places(&l, &bank), places(&l, &app)), (vec![business()], vec![Place::Moved]));
+    c.input.answers.own_tax_return = Some(false);
+    let year = ledger(&c.input).year(2025).expect("a year");
+    assert_eq!(year.places.get(&Place::Moved), Some(&(2, money(0))));
+    assert_eq!(year.you_and_business, money(5_000));
+}
+
+// ---- F14 ----
+
+#[test]
+fn loans_and_splits() {
+    let mut c = Case::new();
+    c.statement(CHECK, (2025, 1, 1), (2025, 12, 31));
+    let paid: Vec<TransactionId> = (1..=12).map(|m| c.row(CHECK, (2025, m, 4), 40_000, Kind::Paid, "LAKE LENDING LOAN")).collect();
+    c.rule(&paid[0], AlwaysUse::Transfer(vec![account(LENDER)]), (2025, 1, 1));
+    let l = ledger(&c.input);
+    assert_eq!(total(&l, 2025, &Place::NotFiled), (12, 480_000));
+    assert_eq!(l.year(2025).expect("a year").share, Some(0));
+
+    let mut split = c.input.clone();
+    let parts = vec![(Use::Business(category()), money(10_000)), (Use::Transfer, money(30_000))];
+    edit(&mut split, &paid[0], |r| r.to = vec![(money(30_000), account(LENDER))]);
+    file(&mut split, &paid[0], Some(Filing::Split(parts)));
+    let l = ledger(&split);
+    assert_eq!((total(&l, 2025, &business()), total(&l, 2025, &Place::Moved)), ((1, 10_000), (1, 30_000)));
+
+    // The lender's paper is expected; then "there is none".
+    c.statement(LENDER, (2024, 12, 1), (2024, 12, 31));
+    assert_eq!(total(&ledger(&c.input), 2025, &Place::Waiting(account(LENDER))), (12, 480_000), "row 7");
+    c.input.answers.no_paper.push(NoPaper { account: account(LENDER), from: date((2025, 1, 1)), to: None });
+    assert_eq!(total(&ledger(&c.input), 2025, &Place::NotFiled), (12, 480_000));
+
+    let halves = vec![(Use::Business(category()), money(20_000)), (Use::Personal, money(20_000))];
+    for t in &paid {
+        file(&mut c.input, t, Some(Filing::Split(halves.clone())));
+    }
+    let l = ledger(&c.input);
+    assert_eq!(total(&l, 2025, &business()), (12, 240_000));
+    assert_eq!(total(&l, 2025, &Place::Personal), (12, 240_000));
+}
+
+// ---- F15 ----
+
+#[test]
+fn a_new_year_is_empty_and_money_is_on_the_way() {
+    let mut c = Case::new();
+    c.statement(CHECK, (2025, 12, 1), (2026, 1, 31));
+    c.export(PAYAPP, (2025, 12, 1), (2026, 1, 31));
+    let bank = c.row(CHECK, (2025, 12, 30), 50_000, Kind::Paid, "PAYAPP TRANSFER");
+    c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
+    assert_eq!(ledger(&c.input).year(2026).expect("a year"), Year::default());
+    c.row(PAYAPP, (2026, 1, 2), -50_000, Kind::Transfer, "Moved");
+    let l = ledger(&c.input);
+    assert_eq!(l.year(2025).expect("a year").on_the_way, money(50_000));
+    assert_eq!(total(&l, 2025, &business()), (0, 0));
+    assert_eq!(total(&l, 2026, &business()), (0, 0));
+
+    let mut c = Case::new();
+    c.statement(CHECK, (2025, 12, 1), (2026, 1, 31));
+    c.export(PAYAPP, (2025, 12, 1), (2026, 1, 31));
+    let app = c.app_paid((2025, 12, 30), 5_000);
+    c.row(CHECK, (2026, 1, 2), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    file(&mut c.input, &app, cost());
+    let l = ledger(&c.input);
+    assert_eq!(total(&l, 2025, &business()), (1, 5_000));
+    assert_eq!((total(&l, 2026, &business()), total(&l, 2026, &Place::Twin)), ((0, 0), (1, 5_000)));
+}
+
+// ---- F17 ----
+
+/// One account with a statement for the whole year and one filed row.
+fn whole_year() -> (Case, TransactionId) {
+    let mut c = Case { input: Input::default(), rows: 0, answers: 10 };
+    c.owner(CHECK, Whose::Own(UsedFor::Both), None);
+    c.statement(CHECK, (2025, 1, 1), (2025, 12, 31));
+    let t = c.shop((2025, 6, 1), 1_000);
+    file(&mut c.input, &t, cost());
+    (c, t)
+}
+
+#[test]
+fn complete() {
+    let (c, _) = whole_year();
+    let done = ledger(&c.input).complete(2025);
+    assert!(done.papers && done.sorted && done.open.is_empty(), "{:?}", done.open);
+
+    let early = Ledger::new(c.input.clone(), date((2025, 12, 1))).expect("a ledger").complete(2025);
+    assert!(!early.papers && early.open.contains(&Open::NotOver));
+
+    let (mut c, t) = whole_year();
+    edit(&mut c.input, &t, |r| r.filing = None);
+    let unsorted = ledger(&c.input).complete(2025);
+    assert!(unsorted.papers && !unsorted.sorted);
+    assert_eq!(unsorted.open, vec![Open::Place(Place::NotFiled)]);
+
+    for (used, open) in [(UsedFor::Both, true), (UsedFor::Personal, false)] {
+        let (mut c, _) = whole_year();
+        c.owner(OTHER, Whose::Own(used), None);
+        c.statement(OTHER, (2025, 1, 1), (2025, 1, 31));
+        c.statement(OTHER, (2025, 3, 1), (2025, 12, 31));
+        assert_eq!(ledger(&c.input).complete(2025).papers, !open);
+    }
+
+    let (mut c, _) = whole_year();
+    c.statement(OTHER, (2025, 1, 1), (2025, 12, 31));
+    let asked = ledger(&c.input).complete(2025);
+    assert_eq!(asked.open, vec![Open::Whose(account(OTHER))]);
+
+    let (mut c, _) = whole_year();
+    let waiting = DocumentId::parse(&format!("https://github.com/TTTSNB/harvest/id/d/{:064x}", 3)).expect("an id");
+    c.input.documents.push(waiting.clone());
+    let done = ledger(&c.input).complete(2025);
+    assert!(!done.papers);
+    assert_eq!(done.open, vec![Open::Document(waiting)]);
+}
