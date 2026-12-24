@@ -82,8 +82,10 @@ fn records() -> Home {
     home
 }
 
-fn stored(books: &mut Books, ask: &Ask) -> Option<String> {
-    match change(books, ask, Some(2025), None, NOW) {
+fn stored(books: &mut Books, ask: &Ask) -> Option<String> { sorted(books, 2025, ask) }
+
+fn sorted(books: &mut Books, year: i32, ask: &Ask) -> Option<String> {
+    match change(books, ask, Some(year), None, NOW) {
         Done::Stored { click, .. } => click,
         other => panic!("{other:?}"),
     }
@@ -103,7 +105,8 @@ fn a_click_within_budget() {
         let accounts: Vec<String> = year(books, 2025).expect("a year").accounts.into_iter().map(|a| a.id).collect();
         assert_eq!(accounts.len(), CARDS);
         let owns = |account| Owns { account, card: None, choice: "both".to_owned(), name: None };
-        stored(books, &Ask::Own { accounts: accounts.into_iter().map(owns).collect() });
+        // Set up as if he were sorting 2023, where all that he files lies: nothing is asked first.
+        sorted(books, 2023, &Ask::Own { accounts: accounts.into_iter().map(owns).collect() });
         let ask = Ask::Category { name: "Supplies".to_owned(), kind: "expense".to_owned() };
         let Done::Stored { id: Some(supplies), .. } = change(books, &ask, Some(2025), None, NOW) else { panic!("made") };
         // Each shop filed once, so that the rest of it is suggested.
@@ -119,7 +122,7 @@ fn a_click_within_budget() {
         let shops: Vec<String> = first.into_values().collect();
         for n in [0, 1] {
             let charges = shops.iter().skip(n).step_by(2).cloned().collect();
-            stored(books, &Ask::File { charges, used: used(n), payee: None, offered: false });
+            sorted(books, 2023, &Ask::File { charges, used: used(n), payee: None, offered: false });
         }
         println!("speed: {} payments of 2025 in {CARDS} accounts", books.ledger().rows(2025).len());
 
