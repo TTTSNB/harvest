@@ -78,9 +78,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       # Release only: how long he waits for the checks, on 12,000 charges.
-      - run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture
+      - run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture --test-threads=1
       # Money between accounts: 12,000 charges, and 3,000 equal amounts on each side.
-      - run: cargo test --locked --release -p harvest-core --test ledger_speed -- --ignored --nocapture
+      - run: cargo test --locked --release -p harvest-core --test ledger_speed -- --ignored --nocapture --test-threads=1
       # The same for an export of one year.
       - run: cargo test --locked --release -p harvest-core --test model_exports check_a_year_list -- --ignored --nocapture
   restore:
