@@ -53,6 +53,10 @@ fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     let window = window.build()?;
     let open = app.state::<intake_commands::Open>().inner().clone();
     window.on_window_event(move |event| {
+        // What the page sent last is on disk before the window goes.
+        if let (WindowEvent::CloseRequested { .. }, Some(intake)) = (event, open.get()) {
+            intake.write_out();
+        }
         if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
             if let Some(intake) = open.get() {
                 let (intake, paths) = (Arc::clone(intake), paths.clone());
@@ -134,6 +138,8 @@ fn main() {
         intake_commands::check_backup,
         intake_commands::page_image,
         intake_commands::table_rows,
+        intake_commands::remember,
+        intake_commands::remembered,
         filing_commands::year,
         filing_commands::todo,
         filing_commands::transactions,

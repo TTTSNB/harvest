@@ -263,7 +263,36 @@
         ],
         "click": null,
         "code": "also_changed",
-        "document": "urn:harvest:document/01"
+        "document": "urn:harvest:document/01",
+        "why": "file"
+      },
+      {
+        "because": {
+          "account": "urn:harvest:account/1",
+          "count": 12,
+          "other": "urn:harvest:account/2"
+        },
+        "changes": [
+          {
+            "after": {
+              "amount": "1250.00",
+              "count": 4
+            },
+            "before": {
+              "amount": "1210.00",
+              "count": 3
+            },
+            "place": {
+              "id": "urn:harvest:category/1",
+              "kind": "business",
+              "name": "Supplies"
+            },
+            "year": 2025
+          }
+        ],
+        "click": null,
+        "code": "also_changed",
+        "why": "account"
       }
     ],
     "app_names": [

@@ -1,4 +1,5 @@
 // The wording of updates. Written for Windows; `say` turns it into the Mac's.
+import { TEXT } from './messages';
 import type { UpdateCode } from './updateIpc';
 
 export const UPDATE_CODES: Record<UpdateCode, string> = {
@@ -42,8 +43,11 @@ export const UPDATE_TEXT = {
   goingBack: (v: string) => `Going back to HARVEST ${v}. HARVEST will close and open again by itself. Your records stay as they are.`,
   installingTitle: 'Updating HARVEST',
   goingBackTitle: 'Going back',
-  unfinished: (screen: string) => `You have not finished ${screen}. Finish it first, or update now: you can type it again after the update.`,
-  anyway: 'Update and type it again',
+  // What he types on a screen is kept (W3 section 9), except the words of recovery, which are
+  // written nowhere.
+  unfinished: (screen: string) =>
+    `You have not finished ${screen}. Finish it first, or update now: ${screen === TEXT.recover.title ? 'you can type it again after the update' : 'what you typed will still be there'}.`,
+  anyway: 'Update now',
   cancel: 'Finish it first',
   isNew: (running: string, back: string) => `HARVEST ${running} is new on this PC. If something looks wrong, you can go back to HARVEST ${back}. Your records stay as they are.`,
   tryFirst: 'Try this first.',

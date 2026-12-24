@@ -113,12 +113,24 @@ fn samples() -> serde_json::Value {
             Item { document: Some(text("urn:harvest:document/01")), ..item(Code::FileQuestion) },
             Item { year: Some(2024), others: vec![shown(2)], ..item(Code::WaitingAnswer) },
         ],
-        also_changed: vec![Told {
-            code: Code::AlsoChanged,
-            document: text("urn:harvest:document/01"),
-            click: None,
-            changes: vec![change(2024)],
-        }],
+        also_changed: vec![
+            Told {
+                code: Code::AlsoChanged,
+                why: Cause::File,
+                document: Some(text("urn:harvest:document/01")),
+                click: None,
+                changes: vec![change(2024)],
+                because: None,
+            },
+            Told {
+                code: Code::AlsoChanged,
+                why: Cause::Account,
+                document: None,
+                click: None,
+                changes: vec![change(2025)],
+                because: Some(Because { account: text("urn:harvest:account/1"), other: text("urn:harvest:account/2"), count: 12 }),
+            },
+        ],
     };
     let transactions = vec![TxView {
         charge: shown(1),
@@ -239,7 +251,7 @@ fn c1_f20_the_filing_contract_is_what_the_real_types_serialise_with_each_code_on
     for part in ["/Users", "C:", "\\\\", "Error"] {
         assert!(!made.contains(part), "the contract holds {part}");
     }
-    // Every code of the enum, once: the source is the list.
+    // Every code of the enum: the source is the list.
     let body = include_str!("mod.rs").split("pub enum Code {").nth(1).and_then(|rest| rest.split("\n}").next()).expect("the enum");
     let lines = body.lines().map(|l| l.split("//").next().unwrap_or_default());
     let names = lines.flat_map(|l| l.split(',')).map(str::trim).filter(|n| !n.is_empty());
@@ -248,7 +260,9 @@ fn c1_f20_the_filing_contract_is_what_the_real_types_serialise_with_each_code_on
             .char_indices()
             .flat_map(|(at, c)| (c.is_ascii_uppercase() && at > 0).then_some('_').into_iter().chain([c.to_ascii_lowercase()]))
             .collect();
-        assert_eq!(made.matches(&format!("\"code\": \"{snake}\"")).count(), 1, "{snake}");
+        // A line of what also changed is there once for each cause the app sends.
+        let times = if snake == "also_changed" { 2 } else { 1 };
+        assert_eq!(made.matches(&format!("\"code\": \"{snake}\"")).count(), times, "{snake}");
     }
     if std::env::var_os("HARVEST_WRITE_CONTRACT").is_some_and(|v| v == "1") {
         fs::write(&path, &made).expect("writes the contract");
