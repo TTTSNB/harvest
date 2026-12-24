@@ -69,6 +69,9 @@ fn a2_the_contract_files_are_what_the_real_types_serialise() {
         state(Screen::Problem, Some(Code::Damaged), None, vec![]),
         state(Screen::Problem, Some(Code::NoKeyPossible), None, vec![]),
         state(Screen::Problem, Some(Code::Io), None, vec![]),
+        state(Screen::Problem, Some(Code::RecordsGone), None, vec![]),
+        state(Screen::Open, None, None, vec![Code::RestoredLive]),
+        state(Screen::Open, None, None, vec![Code::RestoredMissing, Code::RecordsFault, Code::RestoredUnread]),
         AppState::new(Build { system: System::Macos, ..BUILD }, Screen::FirstRun, None, None, vec![]),
     ];
     contract("states.json", value(states));
@@ -292,4 +295,35 @@ fn every_credential_call_is_made_on_the_one_worker_thread() {
     let calls = calls.lock().unwrap();
     assert_eq!(calls.len(), 4);
     assert!(calls.iter().all(|t| *t == calls[0] && *t != thread::current().id()));
+}
+
+#[test]
+fn background_work_is_held_until_release_and_opened_records_are_told_once() {
+    use crate::intake::Books;
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("records");
+    let worker = Worker::spawn(move || Session::new(path, Box::new(Memory::default()), BUILD));
+    let (told, opened) = std::sync::mpsc::channel();
+    worker.on_open(move |_, id| told.send(id.sheet()).expect("heard"));
+    let (ran, run) = std::sync::mpsc::channel::<&str>();
+    // No records yet: an answer's job is dropped unrun.
+    let early = ran.clone();
+    assert!(worker.run_now(Box::new(move |_| early.send("early").expect("heard"))));
+    let sheet = async_runtime::block_on(worker.ask(|s| {
+        let Answer::Setup(setup) = s.setup_begin() else { panic!("set-up starts") };
+        let typed = setup.words.join(" ");
+        assert!(matches!(s.setup_finish(&typed, false), Answer::State(_)));
+        setup.sheet
+    })).expect("runs");
+    assert_eq!(opened.recv().expect("told"), sheet);
+    let job = ran.clone();
+    assert!(!worker.ready() && !worker.run(Box::new(move |_| job.send("held").expect("heard"))));
+    assert_eq!(worker.background(|_| ()), Err(Held));
+    let job = ran.clone();
+    assert!(worker.run_now(Box::new(move |_| job.send("his").expect("heard"))));
+    assert_eq!(run.recv(), Ok("his"));
+    worker.release();
+    let job = ran.clone();
+    assert!(worker.ready() && worker.run(Box::new(move |_| job.send("intake").expect("heard"))));
+    assert_eq!(run.recv(), Ok("intake"));
 }

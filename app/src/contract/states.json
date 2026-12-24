@@ -91,6 +91,34 @@
     "version": "0.0.0"
   },
   {
+    "code": "records_gone",
+    "notices": [],
+    "screen": "problem",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "notices": [
+      "restored_live"
+    ],
+    "screen": "open",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
+    "notices": [
+      "restored_missing",
+      "records_fault",
+      "restored_unread"
+    ],
+    "screen": "open",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  {
     "notices": [],
     "screen": "first_run",
     "system": "macos",

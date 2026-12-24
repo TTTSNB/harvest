@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": {
+      "../../vendor/pdfium/x86_64-pc-windows-msvc/pdfium.dll": "pdfium.dll",
+      "../../vendor/pdfium/x86_64-pc-windows-msvc/LICENSE": "pdfium/LICENSE",
+      "../../vendor/pdfium/x86_64-pc-windows-msvc/licenses": "pdfium/licenses"
+    }
+  }
+}

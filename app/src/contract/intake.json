@@ -1,0 +1,739 @@
+[
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 400,
+    "stored": 390,
+    "to_read": 353,
+    "read": 37,
+    "repeated": 2,
+    "adding": true,
+    "now": "invented statement.pdf",
+    "not_taken": [
+      {
+        "name": "invented 0.bin",
+        "code": "empty"
+      },
+      {
+        "name": "invented 1.bin",
+        "code": "too_big"
+      },
+      {
+        "name": "invented 2.bin",
+        "code": "program"
+      },
+      {
+        "name": "invented 3.bin",
+        "code": "archive"
+      },
+      {
+        "name": "invented 4.bin",
+        "code": "shortcut"
+      },
+      {
+        "name": "invented 5.bin",
+        "code": "google_link"
+      },
+      {
+        "name": "invented 6.bin",
+        "code": "in_use"
+      },
+      {
+        "name": "invented 7.bin",
+        "code": "disk_full"
+      },
+      {
+        "name": "invented 8.bin",
+        "code": "io"
+      },
+      {
+        "name": "invented 9.bin",
+        "code": "bad_name"
+      },
+      {
+        "name": "invented 10.bin",
+        "code": "bin_refused"
+      },
+      {
+        "name": "invented 11.bin",
+        "code": "unreadable"
+      },
+      {
+        "name": "invented gone.pdf",
+        "code": "not_found",
+        "dismiss": "00112233aabbccdd",
+        "folder": "invented folder"
+      }
+    ],
+    "questions": 3,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 1
+    },
+    "watched": {
+      "label": "My Drive › HARVEST",
+      "state": "drive_waiting",
+      "waiting": 2
+    },
+    "backup": {
+      "label": "Backups › Stick",
+      "code": "backup_good",
+      "at": 1900000000,
+      "late": false,
+      "missing": 1
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": {
+      "label": "My Drive › HARVEST",
+      "state": "watching",
+      "waiting": 0
+    },
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": {
+      "label": "My Drive › HARVEST",
+      "state": "paused",
+      "waiting": 0
+    },
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": {
+      "label": "My Drive › HARVEST",
+      "state": "drive_waiting",
+      "waiting": 0
+    },
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": {
+      "label": "My Drive › HARVEST",
+      "state": "drive_slow",
+      "waiting": 0
+    },
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": {
+      "label": "My Drive › HARVEST",
+      "state": "folder_missing",
+      "waiting": 0
+    },
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": {
+      "label": "My Drive › HARVEST",
+      "state": "too_many_files",
+      "waiting": 0
+    },
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": {
+      "label": "My Drive › HARVEST",
+      "state": "part_stopped",
+      "waiting": 0
+    },
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_good",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_running",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_late",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_place_missing",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_full",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_no_sheet",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_failed",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "records_fault",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "documents_missing",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": null
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": "disk_full"
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": "io"
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": "reader_stuck"
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": "settings_lost"
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": "list_unread"
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": "list_lost"
+  },
+  {
+    "found": 0,
+    "stored": 0,
+    "to_read": 0,
+    "read": 0,
+    "repeated": 0,
+    "adding": false,
+    "now": null,
+    "not_taken": [],
+    "questions": 0,
+    "inbox": {
+      "label": "Documents › HARVEST Inbox",
+      "state": "watching",
+      "waiting": 0
+    },
+    "watched": null,
+    "backup": {
+      "label": null,
+      "code": "backup_none",
+      "at": null,
+      "late": false,
+      "missing": 0
+    },
+    "pause": "part_stopped"
+  }
+]
