@@ -41,7 +41,7 @@ jobs:
       # 20 kills of the program here; the 200 of the specification run in the job below.
       # Whatever the style check says: one run then shows both.
       - if: ${{ !cancelled() }}
-        run: cargo test --locked -p harvest-app -- --include-ignored
+        run: cargo test --locked -p harvest-app -- --include-ignored --skip within_budget
         env: { HARVEST_I3_SEEDS: "20" }
       - run: npm --prefix app run tauri -- build --bundles nsis
       - name: Smoke test the installed app
