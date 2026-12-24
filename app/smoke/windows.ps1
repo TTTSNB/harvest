@@ -98,8 +98,12 @@ function Assert-Kept($when) {
   Assert ((Test-Path $records) -and (Get-FileHash $records).Hash -eq $hash) "the records file did not survive $when"
   Assert (@(Get-Keys) -contains $keys[0]) "the credential did not survive $when"
 }
+$documents = "$env:LOCALAPPDATA\HARVEST Records\documents"
+$stored = @(Get-ChildItem $documents -Filter *.sealed).Count
+Assert ($stored -eq 20) "E5: expected 20 stored documents, found $stored"
 Uninstall @('/S')
 Assert-Kept 'uninstall'
+Assert (@(Get-ChildItem $documents -Filter *.sealed).Count -eq $stored) 'E5: uninstall did not keep the documents'
 Write-Host 'ok  4 uninstall removed the program; records and credential remain'
 
 Run-Silent $Installer @('/S')

@@ -66,6 +66,7 @@ impl Records {
         apply(&self.store, change)?;
         Ok(seq)
     }
+    pub fn store_id(&self) -> Option<crate::slot::StoreId> { self.journal.store_id() }
     pub fn len(&self) -> i64 { self.journal.len() }
     pub fn is_empty(&self) -> bool { self.journal.is_empty() }
     pub fn head_at(&self, length: i64) -> Option<[u8; 32]> { self.journal.head_at(length) }

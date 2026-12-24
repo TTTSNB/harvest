@@ -105,6 +105,15 @@ struct Figures {
     p95: Duration,
 }
 
+/// The limits are this Mac's targets; a CI runner is taken to be 3.6 times slower.
+fn factor() -> f64 {
+    if std::env::var_os("CI").is_some() {
+        3.6
+    } else {
+        1.0
+    }
+}
+
 /// Times each call after the first `warm`.
 fn timed(what: &str, warm: usize, runs: usize, mut call: impl FnMut(usize)) -> Figures {
     let mut times: Vec<Duration> = (0..warm + runs)
@@ -182,9 +191,7 @@ fn check_within_budget() {
 
     let whole = timed("check::all", 0, 3, |_| assert_eq!(harvest_core::model::check::all(&w.model).expect("checks"), vec![]));
 
-    // This Mac's targets; a CI runner is taken to be 3.6 times slower.
-    let factor = if std::env::var_os("CI").is_some() { 3.6 } else { 1.0 };
-    let within = |f: &Figures, ms: u64| f.p95.as_secs_f64() * 1_000.0 <= ms as f64 * factor;
+    let within = |f: &Figures, ms: u64| f.p95.as_secs_f64() * 1_000.0 <= ms as f64 * factor();
     let over: Vec<&str> = [
         (within(&answer, 14), "one answer, 14 ms"),
         (within(&pairing, 25), "a pairing click, 25 ms"),
@@ -198,5 +205,39 @@ fn check_within_budget() {
     .filter(|c| !c.0)
     .map(|c| c.1)
     .collect();
+    assert!(over.is_empty(), "over budget: {over:?}");
+}
+
+/// What intake asks of the worker, at 12,000 charges and 400 documents.
+#[test]
+#[ignore = "release only: builds 12,000 charges"]
+fn listing_at_400_documents() {
+    let mut w = World::new();
+    records_of_years(&mut w);
+    let held = w.model.documents().len();
+    for n in held..400 {
+        let built = store_change(&w.model, &file_number(20_000 + n), &mut Context { now: NOW, mint: &mut w.mint }).expect("builds").expect("new");
+        w.commit(built);
+    }
+    assert_eq!(w.model.documents().len(), 400);
+    let mut over = vec![];
+    let mut limit = |what: String, f: Figures, ms: u64| {
+        if f.p95.as_secs_f64() * 1_000.0 > ms as f64 * factor() {
+            over.push(format!("{what}, {ms} ms"));
+        }
+    };
+    // On the hosted Windows machine: 1 s, 50 ms for a part, 200 ms for one with yearly reports.
+    let all = timed("documents()", 1, 20, |_| assert_eq!(w.model.documents().len(), 400));
+    limit("documents()".into(), all, 275);
+    timed("queue()", 1, 20, |_| assert_eq!(w.model.queue().len(), 400));
+    // The list for the page takes the worker a part at a time.
+    let ids: Vec<_> = w.model.queue().into_iter().map(|d| d.id).collect();
+    for (n, part) in ids.chunks(40).enumerate() {
+        let what = format!("rows_of() part {n}");
+        let reports = w.model.rows_of(part).iter().any(|row| row.lines as usize > LINES);
+        let figures = timed(&what, 1, 20, |_| assert_eq!(w.model.rows_of(part).len(), part.len()));
+        limit(what, figures, if reports { 55 } else { 14 });
+    }
+    timed("not_answered()", 1, 20, |_| assert!(w.model.not_answered().is_empty()));
     assert!(over.is_empty(), "over budget: {over:?}");
 }
