@@ -8,3 +8,7 @@ description = "Invented card statements with known truth, for HARVEST's tests"
 [[bin]]
 name = "synth"
 path = "src/main.rs"
+
+[dependencies]
+# The version calamine 0.40.0, the workbook reader, uses.
+zip = { version = "9", default-features = false, features = ["deflate"] }

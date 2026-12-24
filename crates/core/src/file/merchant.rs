@@ -60,21 +60,64 @@ impl fmt::Debug for Key {
     }
 }
 
-/// `None` if no word without a digit is left.
-pub fn key(text: &str) -> Option<Key> {
+/// The words of a text as they are compared: capitals without accents, dates out, stars apart.
+fn normal(text: &str) -> String {
     let capitals = text.to_uppercase();
     let text: String = capitals.chars().filter(|c| !matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{2bc}')).filter_map(plain).collect();
     let text = SLASHED.replace_all(&text, " ");
-    let text = DASHED.replace_all(&text, "$1 $2").replace('*', " * ");
-    let all: Vec<&str> = text.split(|c: char| !(c.is_alphanumeric() || c == '&' || c == '*')).filter(|w| !w.is_empty()).collect();
-    let mut words = &all[..];
-    while let Some(lead) = LEADS.iter().find(|lead| words.len() >= lead.split(' ').count() && lead.split(' ').zip(words).all(|(a, b)| a == *b)) {
+    let spaced = DASHED.replace_all(&text, "$1 $2").replace('*', " * ");
+    spaced
+}
+
+fn split(text: &str) -> Vec<&str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '&' || c == '*')).filter(|w| !w.is_empty()).collect()
+}
+
+/// The words after the opening words that `leads` takes, and the codes that follow them.
+fn after<'a, 'w>(mut words: &'a [&'w str], leads: impl Fn(&str) -> bool) -> &'a [&'w str] {
+    while let Some(lead) = LEADS
+        .iter()
+        .filter(|lead| leads(lead))
+        .find(|lead| words.len() >= lead.split(' ').count() && lead.split(' ').zip(words).all(|(a, b)| a == *b))
+    {
         words = &words[lead.split(' ').count()..];
         // What follows may begin with a code.
         while words.first().is_some_and(|w| *w == "*" || has_digit(w)) {
             words = &words[1..];
         }
     }
+    words
+}
+
+/// The apps that name themselves before whom they paid. Not ZELLE: it pays people from the bank
+/// itself and has no list, so his word about one payee must not speak for the others.
+fn is_app(word: &str) -> bool {
+    matches!(word, "PAYPAL" | "VENMO")
+}
+
+/// Who carried the money, as a bank text begins: the app or the processor, whoever was paid. The
+/// words of an app, or those before a star; else the merchant key.
+pub fn carrier(text: &str) -> Option<Key> {
+    let normal = normal(text);
+    let all = split(&normal);
+    let words = after(&all, |lead| !lead.split(' ').next().is_some_and(is_app));
+    if let Some(app) = words.first().filter(|w| is_app(w)) {
+        return Some(Key((*app).to_owned()));
+    }
+    let star = words.iter().position(|w| *w == "*").unwrap_or(0);
+    let before: Vec<&str> = words[..star].iter().copied().filter(|w| !has_digit(w)).collect();
+    if before.is_empty() {
+        key(text)
+    } else {
+        Some(Key(before.join(" ")))
+    }
+}
+
+/// `None` if no word without a digit is left.
+pub fn key(text: &str) -> Option<Key> {
+    let text = normal(text);
+    let all = split(&text);
+    let words = after(&all, |_| true);
     let first = words.iter().position(|w| !has_digit(w) && w.chars().any(char::is_alphabetic))?;
     // Numbers after the first word are store numbers and codes; a short one directly after it stays.
     let mut kept: Vec<&str> = words
@@ -118,14 +161,27 @@ pub fn common(keys: &[Key]) -> Vec<Vec<String>> {
     out
 }
 
+/// Words that name nobody inside a name.
+const SMALL: [&str; 10] = ["THE", "OF", "AT", "AND", "&", "A", "ON", "IN", "FOR", "*"];
+
+/// What is left of a key to compare: without the opening words of its bank, without who took the
+/// card, and without small words.
+fn name<'a>(k: &'a Key, common: &[Vec<String>]) -> Vec<&'a str> {
+    let words: Vec<&str> = k.0.split(' ').collect();
+    let opens = |lead: &&Vec<String>| lead.len() <= words.len() && lead.iter().zip(&words).all(|(a, b)| a == b);
+    let lead = common.iter().filter(opens).map(Vec::len).max().unwrap_or(0);
+    let mut rest = &words[lead..];
+    // A star before the last word: what stands before it took the card.
+    if let Some(star) = rest.iter().position(|w| *w == "*").filter(|star| star + 1 < rest.len()) {
+        rest = &rest[star + 1..];
+    }
+    rest.iter().copied().filter(|w| !SMALL.contains(w)).collect()
+}
+
 /// Whether to ask "Same shop?".
 pub fn alike(a: &Key, b: &Key, common: &[Vec<String>]) -> bool {
-    let rest = |k: &Key| {
-        let words: Vec<String> = k.0.split(' ').map(str::to_owned).collect();
-        let lead = common.iter().filter(|c| words.starts_with(c)).map(Vec::len).max().unwrap_or(0);
-        words[lead..].to_vec()
-    };
-    let (a, b) = (rest(a), rest(b));
+    let (a, b) = (name(a, common), name(b, common));
     let two = a.len() >= 2 && b.len() >= 2 && a[..2] == b[..2];
-    two || a.first().is_some_and(|w| w.chars().count() >= 6 && b.first() == Some(w))
+    let begins = |one: &[&str], other: &[&str]| matches!(one, [w] if w.chars().count() >= 6 && other.first() == Some(w));
+    two || begins(&a, &b) || begins(&b, &a)
 }

@@ -641,3 +641,38 @@ fn the_way_back_is_the_pending_one_the_one_on_disk_or_his_own() {
     );
     assert_eq!(state.pending.unwrap().screen, "open");
 }
+
+/// Where `tidy` has nothing to go by, the names still follow the version that runs: its installer
+/// has the plain name, nothing above it is offered, and nothing is deleted.
+#[test]
+fn true_names_follow_the_running_version_without_a_record() {
+    let named = |names: &[&str], running: &str, state: &State| {
+        let (folder, shelf) = holding(names);
+        shelf.true_names(&v(running), state).unwrap();
+        let once = files(folder.path());
+        shelf.true_names(&v(running), state).unwrap();
+        assert_eq!(files(folder.path()), once);
+        once
+    };
+    // A hand-over of 0.1.2 that did not come about.
+    let left = ["Go back to HARVEST 0.1.1.exe", "HARVEST 0.1.2.exe"];
+    assert_eq!(
+        named(&left, "0.1.1", &State::default()),
+        ["HARVEST 0.1.1.exe", "internal/HARVEST 0.1.2.setup"]
+    );
+    // A way back that is older stays, and a newer "Go back" file does not.
+    let both = [
+        "Go back to HARVEST 0.1.0.exe",
+        "Go back to HARVEST 0.1.3.exe",
+    ];
+    assert_eq!(
+        named(&both, "0.1.1", &State::default()),
+        [
+            "Go back to HARVEST 0.1.0.exe",
+            "internal/HARVEST 0.1.3.setup"
+        ]
+    );
+    // With a record, `tidy` decides.
+    assert_eq!(named(&left, "0.1.1", &proved("0.1.1")), left);
+    assert_eq!(named(&left, "0.1.1", &pending("0.1.2", "0.1.1")), left);
+}

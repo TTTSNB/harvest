@@ -34,8 +34,10 @@ jobs:
           key: ${{ matrix.os }}-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/core/pdfium.lock') }}
       - run: ${{ matrix.python }} tools/fetch_pdfium.py
       # harvest-update's tests talk to a server of their own on 127.0.0.1, behind the feature `loopback`.
-      - run: cargo clippy --locked -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback --all-targets -- -D warnings
-      - run: cargo test --locked -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback
+      - run: cargo clippy --keep-going --locked -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback --all-targets -- -D warnings
+      # The tests run whatever the style check says: one run then shows both.
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback
       # Without it: a release build has no such server's address (one of these must not compile).
       - run: cargo test --locked -p harvest-update --doc
       - run: ${{ matrix.python }} tools/test_release.py
@@ -67,7 +69,7 @@ jobs:
           key: ${{ matrix.os }}-coverage-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/core/pdfium.lock') }}
       - run: ${{ matrix.python }} tools/fetch_pdfium.py
       - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
-      - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli -p harvest-update --features harvest-update/loopback --ignore-filename-regex 'core.src.money\.rs|crates.synth.' --fail-under-lines 95 --fail-under-file-lines 95
+      - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli -p harvest-update --features harvest-update/loopback --ignore-filename-regex 'core.src.money\.rs|crates.synth.' --show-missing-lines --fail-under-lines 95 --fail-under-file-lines 95
   speed:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     # On his system only: the hosted Macs are shared and vary by a factor of two.
@@ -76,11 +78,15 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       # Release only: how long he waits for the checks, on 12,000 charges.
-      - run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture
+      - run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture --test-threads=1
       # Money between accounts: 12,000 charges, and 3,000 equal amounts on each side.
-      - run: cargo test --locked --release -p harvest-core --test ledger_speed -- --ignored --nocapture
+      - run: cargo test --locked --release -p harvest-core --test ledger_speed -- --ignored --nocapture --test-threads=1
       # The same for an export of one year.
       - run: cargo test --locked --release -p harvest-core --test model_exports check_a_year_list -- --ignored --nocapture
+      # What he waits for on a screen: the list of work and his clicks. The build wants a page and PDFium.
+      - run: python tools/fetch_pdfium.py
+      - run: python -c "import os; os.makedirs('app/dist', exist_ok=True); open('app/dist/index.html', 'w').write('<!doctype html>')"
+      - run: cargo test --locked --release -p harvest-app within_budget -- --ignored --nocapture --test-threads=1
   restore:
     needs: core
     strategy:

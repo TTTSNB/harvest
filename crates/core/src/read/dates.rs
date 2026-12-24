@@ -23,13 +23,18 @@ impl Date {
     }
 
     /// Days since 1970-01-01.
-    pub(crate) fn number(self) -> i64 {
+    pub fn number(self) -> i64 {
         let year = i64::from(self.year) - i64::from(self.month <= 2);
         let era = year.div_euclid(400);
         let of_era = year - era * 400;
         let month = (i64::from(self.month) + 9) % 12;
         let of_year = (153 * month + 2) / 5 + i64::from(self.day) - 1;
         era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+    }
+
+    /// The day, in UTC, of a time in seconds since 1970. A clock outside 1970 to 2999 is clamped.
+    pub fn of_unix(seconds: i64) -> Date {
+        Date::from_number(seconds.clamp(0, 32_503_679_999) / 86_400)
     }
 
     /// The day `number` days after 1970-01-01.

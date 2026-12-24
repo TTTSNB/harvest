@@ -73,7 +73,7 @@ fn traced_date(d: Day, row: u32, left: i32) -> Traced<Date> {
     traced(date(d), format!("{:02}/{:02}", d.1, d.2), row, left)
 }
 
-fn lines(input: &[Ln]) -> Vec<Line> {
+pub fn lines(input: &[Ln]) -> Vec<Line> {
     input
         .iter()
         .enumerate()

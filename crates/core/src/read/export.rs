@@ -275,6 +275,11 @@ fn recognise(records: &[Record]) -> Result<Found, Refusal> {
     }
 }
 
+/// Which of these rows holds the headings, counted from 0, if they are those of a known export.
+pub fn heading_row(records: &[Record]) -> Option<usize> {
+    recognise(records).ok().map(|f| f.at)
+}
+
 /// The layout of a table, by its headings alone.
 pub fn layout_of(bytes: &[u8]) -> Option<&'static str> {
     recognise(&table::head(bytes, ',', 5)).ok().map(|f| f.sheet.id)

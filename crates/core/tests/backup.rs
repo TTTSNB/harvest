@@ -1338,6 +1338,24 @@ fn b12_the_committed_backup_still_opens() {
     assert_eq!(expected.lines().count(), 4);
 }
 
+/// Would fail if records stored by an earlier version showed no detail of a payment, or lost the
+/// place of its values on the paper.
+#[test]
+fn every_payment_of_the_committed_backup_has_its_detail() {
+    let (_fresh, done) = restored(&find(&fixtures()), FIXTURE_WORDS);
+    let model = harvest_core::model::Model::open(done.opened.records).expect("opens");
+    let today = harvest_core::read::Date { year: 2026, month: 1, day: 5 };
+    let books = harvest_core::file::ledger::Books::open(model, today).expect("works out");
+    let rows = books.ledger().rows(2025);
+    assert_eq!(rows.len(), 1);
+    for row in rows {
+        let files = books.on_paper(&row.id).expect("the files");
+        assert_eq!(files.len(), 1);
+        assert!(files[0].whole.is_some() && files[0].amount_at.is_some() && files[0].read.is_some(), "{:?}", files[0]);
+        assert!(books.history(&row.id).expect("the history").is_empty());
+    }
+}
+
 // ---- run by name in CI: across systems, and the first steps on Windows ----
 
 fn from_env(name: &str) -> PathBuf { PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("set {name}"))) }
