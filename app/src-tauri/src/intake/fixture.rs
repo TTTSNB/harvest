@@ -2,8 +2,10 @@
 use super::{Books, Desk, Job, Shared};
 use harvest_core::{
     docs::Docs,
+    file::ledger,
     journal::DataKey,
     model::Model,
+    read::Date,
     slot::StoreId,
     vault::{Opened, SecretStore, Start, StoreError, Vault},
 };
@@ -21,7 +23,7 @@ impl SecretStore for Memory {
 
 /// The records, as the worker holds them.
 #[derive(Clone)]
-pub struct Held(pub Arc<Mutex<Option<Model>>>);
+pub struct Held(pub Arc<Mutex<Option<ledger::Books>>>);
 impl Books for Held {
     fn run(&self, job: Job) -> bool {
         let mut model = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -41,7 +43,10 @@ pub struct Home {
     vault: Option<Vault>,
 }
 
-fn model(opened: Opened) -> Model { Model::open(opened.records).expect("a model") }
+pub fn books(opened: Opened) -> ledger::Books {
+    let model = Model::open(opened.records).expect("a model");
+    ledger::Books::open(model, Date::of_unix(1_900_000_000)).expect("a ledger")
+}
 
 impl Home {
     pub fn new() -> Home {
@@ -55,7 +60,7 @@ impl Home {
         std::fs::create_dir(dir.path().join("inbox")).expect("makes");
         // 2030, so that every file written by a test is old.
         let now = Arc::new(AtomicI64::new(1_900_000_000));
-        Home { id, docs, held: Held(Arc::new(Mutex::new(Some(model(opened))))), now, store, vault: Some(vault), dir }
+        Home { id, docs, held: Held(Arc::new(Mutex::new(Some(books(opened))))), now, store, vault: Some(vault), dir }
     }
     /// Lets the records go, for another process.
     pub fn close(&mut self) {
@@ -80,7 +85,7 @@ impl Home {
         let (vault, store, opened) = opened(&dir.path().join("records"), self.key());
         let (docs, id) = (Arc::clone(&opened.docs), self.id);
         let now = Arc::new(AtomicI64::new(self.now.load(Ordering::SeqCst)));
-        Home { id, docs, held: Held(Arc::new(Mutex::new(Some(model(opened))))), now, store, vault: Some(vault), dir }
+        Home { id, docs, held: Held(Arc::new(Mutex::new(Some(books(opened))))), now, store, vault: Some(vault), dir }
     }
     pub fn inbox(&self) -> PathBuf { self.dir.path().join("inbox") }
     /// What the intake threads share, as made when the records open.
@@ -96,9 +101,9 @@ impl Home {
         let vault = self.vault.get_or_insert_with(|| Vault::acquire(&records).expect("locks"));
         let Ok(Start::Open(opened)) = vault.start(&self.store) else { panic!("opens again") };
         self.docs = Arc::clone(&opened.docs);
-        *self.held.0.lock().expect("free") = Some(model(opened));
+        *self.held.0.lock().expect("free") = Some(books(opened));
     }
-    pub fn look<T>(&self, f: impl FnOnce(&mut Model) -> T) -> T {
+    pub fn look<T>(&self, f: impl FnOnce(&mut ledger::Books) -> T) -> T {
         f(self.held.0.lock().expect("free").as_mut().expect("open"))
     }
 }

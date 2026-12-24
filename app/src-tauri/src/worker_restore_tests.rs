@@ -3,7 +3,8 @@ use super::*;
 use harvest_core::{
     backup::Live,
     journal::{DataKey, SlotRow},
-    model::{self, Model},
+    file::ledger,
+    model,
     slot::StoreId,
     vault::{SecretStore, StoreError, VaultError},
 };
@@ -55,7 +56,7 @@ fn add(pc: &mut Pc, n: u8) {
     let built = model::store_change(m, &file, &mut model::Context { now: model::lit::Time(i64::from(n)), mint: &mut mint });
     m.commit(built.expect("builds").expect("new")).expect("commits");
 }
-struct Books<'a>(RefCell<&'a mut Model>);
+struct Books<'a>(RefCell<&'a mut ledger::Books>);
 impl Live for Books<'_> {
     fn head_at(&self, length: i64) -> Option<[u8; 32]> { self.0.borrow().head_at(length) }
     fn documents(&self) -> Vec<[u8; 32]> { self.0.borrow().queue().iter().map(|d| d.id.sha256()).collect() }

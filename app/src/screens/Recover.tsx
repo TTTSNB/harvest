@@ -1,11 +1,12 @@
 // The stored key is gone or will not do: the sheet alone opens the records.
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { Apply } from '../App';
 import * as ipc from '../ipc';
 import type { AppState, Refusal } from '../ipc';
 import { TEXT, codeText } from '../messages';
 import { Frame, Heading } from '../shell/Frame';
 import { QUIET } from './quiet';
+import { UpdateBlock } from './Updates';
 
 const T = TEXT.recover;
 
@@ -13,6 +14,8 @@ export function Recover({ state, apply, lost }: { state: AppState; apply: Apply;
   const [typed, setTyped] = useState('');
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
+  const started = typed !== '';
+  useEffect(() => (started ? ipc.unsaved(T.title) : undefined), [started]);
 
   const send = (call: () => Promise<AppState | Refusal>) => {
     if (busy) return;
@@ -58,6 +61,7 @@ export function Recover({ state, apply, lost }: { state: AppState; apply: Apply;
         </p>
         <div className="actions end">{again ? [retry, submit] : [retry, submit].reverse()}</div>
       </form>
+      <UpdateBlock />
     </Frame>
   );
 }

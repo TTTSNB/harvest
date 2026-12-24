@@ -7,6 +7,7 @@ import type { BackupState, Code, Status, System, Which } from '../ipc';
 import { TEXT, codeText, say } from '../messages';
 import { useAsk } from '../poll';
 import { Heading } from '../shell/Frame';
+import { UpdateBlock } from './Updates';
 
 const T = TEXT.settings;
 const TROUBLE: Code[] = ['backup_none', 'backup_late', 'backup_place_missing', 'backup_full', 'backup_failed', 'backup_no_sheet', 'records_fault'];
@@ -136,6 +137,7 @@ export function Settings({ system, status, refresh }: Props) {
           </div>
         </div>
       )}
+      <UpdateBlock />
     </div>
   );
 }

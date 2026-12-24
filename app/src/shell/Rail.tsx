@@ -20,7 +20,8 @@ const GROUPS: [string, ScreenId[]][] = [
   [TEXT.rail.application, ['settings']],
 ];
 
-export function Rail({ screen, go, waiting = 0 }: { screen: ScreenId; go: (to: ScreenId) => void; waiting?: number }) {
+/** `waiting`: what needs him in Documents; `questions`: how many Needs review has. */
+export function Rail({ screen, go, waiting = 0, questions = 0 }: { screen: ScreenId; go: (to: ScreenId) => void; waiting?: number; questions?: number }) {
   const season = SEASONS[screen];
   return (
     <div className="rail">
@@ -31,7 +32,7 @@ export function Rail({ screen, go, waiting = 0 }: { screen: ScreenId; go: (to: S
               {title}
             </div>
             {ids.map((id) => {
-              const count = id === 'documents' ? waiting : 0;
+              const count = id === 'documents' ? waiting : id === 'review' ? questions : 0;
               return (
                 <button
                   key={id}

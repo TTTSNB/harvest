@@ -144,7 +144,7 @@ describe('01R3 and 01R4: questions in his words', () => {
     const calls = await ask(account);
     const list = await needs();
     expect(list).toHaveTextContent('This statement shows a number ending 4417 that HARVEST has not seen before. Is it one of your accounts?');
-    expect(list).toHaveTextContent('Card · Papers from Feb 21 to Mar 20, 2025');
+    expect(list).toHaveTextContent('Card · Files from Feb 21 to Mar 20, 2025');
     expect(list).not.toHaveTextContent('two-date-card');
     expect(list).toHaveTextContent('You can undo this straight afterwards.');
     expect(screen.getByRole('button', { name: 'Save answer' })).toHaveAccessibleDescription('Choose one first.');
@@ -219,7 +219,7 @@ describe('01R5: stop counting, count again, and the Drive folder', () => {
     expect(await screen.findByText(`${ROWS[0].name} is no longer counted. HARVEST keeps the stored copy.`)).toBeInTheDocument();
     await go(ROWS[1].name);
     await userEvent.click(within(panel()).getByRole('button', { name: 'Count again' }));
-    expect(sent(calls, 'count_again')).toEqual([{ id: ROWS[1].id, ask: undefined }]);
+    expect(sent(calls, 'count_again')).toEqual([{ id: ROWS[1].id, ask: undefined, year: 2031 }]);
   });
 
   it('says what Pause and stopping do', async () => {
@@ -347,7 +347,7 @@ describe('what the engine says now', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Count May.pdf' }));
     expect(sent(calls, 'count_again')).toHaveLength(1);
     await go('Save answer');
-    expect(sent(calls, 'count_again')[1]).toEqual({ id, ask: 'q1' });
+    expect(sent(calls, 'count_again')[1]).toEqual({ id, ask: 'q1', year: 2031 });
     expect(await screen.findByText('May.pdf counts again.')).toBeInTheDocument();
   });
 

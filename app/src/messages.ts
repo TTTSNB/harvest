@@ -66,7 +66,20 @@ export const CODES: Record<Code, string> = {
   filed: 'Read. It adds up to the totals printed on it.',
   to_read: 'Stored. HARVEST will read it in a moment.',
   later: 'Stored safely. HARVEST cannot read this kind yet and will do so after an update.',
-  export: 'Stored safely. HARVEST will add it after an update.',
+  export: 'Stored safely. HARVEST does not know this kind of table yet. You can report it, so that it can be added.',
+  resaved: 'This file seems to have been opened and saved in a spreadsheet program, which changes numbers and dates. Please download it again and add it without opening it.',
+  cut_short: 'This file stops in the middle of a row. Please download it again.',
+  bad_row: 'Row {at} of this file cannot be read safely. Nothing from this file was counted. The file is kept. Please download it again. If a fresh download gives the same message, you can report it.',
+  unknown_word: 'Row {at} uses a word HARVEST does not know, so it cannot tell whether the money moved. The file is kept. Please download it again. If a fresh download gives the same message, you can report it.',
+  table_sum: 'The amounts in this file do not add up at row {at}. The file is kept. Please download it again. If a fresh download gives the same message, you can report it.',
+  no_rows: 'This file has no payments in it.',
+  table_too_large: 'This file is too large for HARVEST to read, so nothing from it is counted. Download a shorter time, for example one year, and add that file.',
+  not_proven: 'This file prints no total, so HARVEST cannot check it.',
+  same_account: 'Are these the same account?',
+  not_joined: 'HARVEST could not join them, because of a fault of its own. Nothing was changed, and some payments may be counted twice. Please tell the person who looks after HARVEST.',
+  same_days: '{file} and {other} are two statements for the same days, so HARVEST cannot count them as one account. Nothing was changed, and some payments may be counted twice. Open the one that should not count under Documents and choose Stop counting.',
+  reads_anew: 'HARVEST does not read {file} the way it did when it counted it, so it was not moved. Nothing was changed, and some payments may be counted twice. To count them once, open {file} under Documents and choose Stop counting.',
+  read_newer: '{file} was last read by a newer HARVEST than this one. Nothing was changed. Update HARVEST, then answer again.',
   not_readable: 'Stored safely. HARVEST does not know this kind of file.',
   does_not_add_up: 'Not counted. What was read does not match the totals printed on it. Download a fresh copy and add it.',
   rule: 'Not counted. HARVEST made a mistake with this file. Please tell the person who looks after HARVEST.',
@@ -89,24 +102,112 @@ export const CODES: Record<Code, string> = {
   backup_no_sheet: 'No backup can be made, because your recovery sheet no longer opens these records. Please tell the person who looks after HARVEST.',
   backup_failed: 'The last backup did not work. HARVEST will try again. Earlier backups are still there.',
   documents_missing: '{n} stored documents are missing. They are marked in Documents. Everything else is backed up.',
+
+  whose_account: 'What is this account used for?',
+  whose_card: 'Another card, ending {ending}, is also used on this account. What is that card used for?',
+  own_return: 'Is the rental run in your own name, or does it have its own company and its own tax return?',
+  pay_or_moved: 'Did the business pay you this as wages or rent, or was the money only moved from one account to another?',
+  which_source: '{app} took this money from an account or card ending {ending}. Which of yours is that?',
+  route: 'On {account}, some payments are named “{text}”. Do they pay {other}?',
+  which_payment: '{other} shows a payment of {amount}. Which of these is it?',
+  filed_twice: '{app} and {other} both show this payment, and you filed it differently on each. Which is right?',
+  filed_but_moved: 'You filed this {amount} under {place}. But it was not spent: it was put into {app}. What {app} paid for is on {app}’s own list and is counted there, so counting this too would count it twice.',
+  not_mine: 'You filed this payment, and later said this account belongs to another company or person. Which is right?',
+  not_shown: '{app} says this was paid from {account}, but the statement of {account} for those days does not show it.',
+  waiting_paper: 'This went to {account}. HARVEST has no statement of {account} for that day yet.',
+  no_paper: 'This went to an account HARVEST will get no statement for. What was it?',
+  rules_differ: 'Two of your rules fit this shop. Which one should be used?',
+  same_shop: 'Are these the same shop?',
+  payee: 'Who was this check written to?',
+  split_zero: '{charge} is too small to split like this.',
+  list_ends: 'This list ends on {day}. Was the account used after that day?',
+  no_more_papers: 'There is no statement for these days.',
+  closed: 'This account is closed.',
+  also_changes: 'This also changes {year}: {place} was {before}, will be {after}.',
+  also_changed: 'This also changed {year}: {place} was {before}, became {after}.',
+  held: 'HARVEST cannot count this payment yet.',
+  not_there: 'That is no longer there. Please look again.',
+  counted_elsewhere: 'This payment is counted at another row, in another of your files, which shows the same money. Please change the amount there.',
+  zero_amount: 'An amount of zero cannot be saved. To leave a payment out, use “Do not count”.',
+  turned: 'This would turn money paid out into money received, or the other way round. Please confirm that this is what you mean.',
+  day_not_possible: 'That day cannot be right: it is after today, or before 2000.',
+  name_taken: 'There is already one with that name.',
+  not_equal: 'These amounts differ, so this cannot be one payment.',
+  same_one: 'Please choose two different ones.',
+  two_payments: 'The statements show these as two separate payments, so they cannot be one.',
+  days_reversed: 'The first day is after the last.',
+  reason_needed: 'Please say why, in a few words.',
+  split_sum: 'The parts do not add up to the whole.',
+  out_of_range: 'That amount, share or day is not possible.',
+  not_offered: 'HARVEST cannot do this for every payment of this shop. Please file them one by one.',
+  rule_there: 'There is already a rule for this shop from that day. Nothing was changed.',
+  empty_year: 'Nothing is recorded for {year} yet.',
+  not_stored: 'It was not saved. Please try again.',
+  name_blank: 'Please give it a name.',
+  name_long: 'That name is too long. Please use 80 characters or fewer.',
+  payee_long: 'That name is too long. Please use 120 characters or fewer.',
+  reason_long: 'That reason is too long. Please use 500 characters or fewer.',
+  not_one_payment: 'These two rows cannot be the same payment. Please look at their accounts and files.',
+  suggestion_changed: 'The suggestion has changed. Nothing was changed. Please look again.',
+  not_possible: 'HARVEST cannot do that. Nothing was changed. Please look again.',
+  fault: 'HARVEST could not do this, because of a fault of its own. Please close it and open it again, then look whether it was done.',
+  app_name: '{account} lists some payments under the name “{carrier}”. Are these payments you made with {app}? Here is one that fits:',
+  no_name: 'The statement gives no name for this payment. What was it?',
+  other_party_perhaps: 'This was perhaps paid to {other}. HARVEST is not sure.',
+  file_question: 'A question about this file is open under Documents. HARVEST counts the payment once you have answered it.',
+  waiting_answer: 'This waits for a question of {year}. HARVEST asks it there.',
+  updating: 'HARVEST is being updated. Nothing was changed. It opens again by itself in a moment.',
+};
+
+/** What stands in a filing question where the answer brought no name. */
+const UNNAMED = {
+  app: 'The app', account: 'This account', other: 'another account', amount: 'that amount', place: 'another heading',
+  charge: 'This payment', day: 'that day', year: 'another year', before: 'another figure', after: 'another figure',
+  text: 'this name', ending: '', carrier: 'another name',
+};
+const NAMED = new Set<Code>([
+  'other_party_perhaps', 'waiting_answer',
+  'whose_card', 'which_source', 'route', 'which_payment', 'filed_twice', 'filed_but_moved', 'not_shown', 'waiting_paper', 'split_zero',
+  'app_name', 'list_ends', 'also_changes', 'also_changed', 'empty_year',
+]);
+/** The two questions that read otherwise without a number. */
+const NO_ENDING: Partial<Record<Code, string>> = {
+  whose_card: 'Another card is also used on this account. What is that card used for?',
+  which_source: '{app} took this money from an account or card of yours. Which one is it?',
 };
 
 export function say(text: string, system: System): string {
   return system === 'macos' ? text.replaceAll('Windows', 'macOS').replaceAll('this PC', 'this Mac').replaceAll('Recycle Bin', 'Trash') : text;
 }
 
-export type Values = { at?: number; sheet?: string; n?: number; ending?: string | null; other?: string | null; name?: string; when?: string; days?: number };
+export type Values = {
+  at?: number | null; file?: string; sheet?: string; n?: number; ending?: string | null; other?: string | null; name?: string; when?: string; days?: number;
+  app?: string; account?: string; amount?: string; place?: string; charge?: string; day?: string; year?: number; before?: string; after?: string; text?: string; carrier?: string;
+};
+
+/** Why a click of his did nothing. */
+export const refusalText = (code: Code, system: System, values: Values = {}): string =>
+  code === 'disk_full' ? say(TEXT.refusedFull, system) : codeText(code, system, values);
 
 export function codeText(code: Code, system: System, values: Values = {}): string {
   let text = CODES[code];
+  if (NAMED.has(code)) {
+    // The words are made the Mac's before the names go in, so that a name stays as he gave it.
+    const words = say((!values.ending && NO_ENDING[code]) || text, system);
+    return words.replace(/\{(\w+)\}/g, (_, key: keyof typeof UNNAMED) => String(values[key] || UNNAMED[key]));
+  }
   if (values.n === 1) {
     text = text.replace('{n} documents were', '{n} document was').replace('{n} stored documents are', '{n} stored document is')
       .replace('They are marked', 'It is marked').replace('{n} files', '{n} file');
   }
   if (values.n === undefined) text = text.replace('{n} documents', 'Some documents').replace('{n} ', 'some ');
+  if (values.at === undefined || values.at === null) {
+    text = text.replace('Row {at} of this file', 'A row of this file').replace('Row {at} uses', 'A row of this file uses')
+      .replace('at row {at}', 'to the balance it prints');
+  }
   if (!values.ending && code === 'which_account') text = 'HARVEST cannot tell which account this statement is for. Is it one of these?';
   return say(text, system)
-    .replace('{at}', String(values.at ?? '')).replace('{sheet}', values.sheet ?? '').replace('{n}', String(values.n ?? ''))
+    .replace('{at}', String(values.at ?? '')).replace('{sheet}', values.sheet ?? '').replaceAll('{file}', values.file ?? 'the file that should not count').replace('{n}', String(values.n ?? ''))
     .replace('{ending}', values.ending ?? '').replace('{name}', values.name ?? 'This file').replace('{other}', values.other ?? 'another file')
     .replace('{when}', values.when ?? '').replace('{days}', String(values.days ?? ''));
 }
@@ -117,16 +218,377 @@ export const longDate = (d: Day) => `${MONTHS[d.month - 1]} ${d.day}, ${d.year}`
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 const SEASON_NAMES: Record<Season, string> = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
 
+export const listed = (names: string[]) => (names.length <= 2 ? names.join(' and ') : `${names[0]} and ${names.length - 1} more files`);
+
+/** `2024`, `2024 and 2026`, `2023, 2024 and 2026`. */
+const joined = (all: (string | number)[]) => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : `${all[0]}`);
+const many = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : more}`;
+const payments = (n: number) => many(n, 'payment');
+
+/** What a click says (W3 sections 4.1 and 5). */
+const CLICK = {
+  saving: 'Saving',
+  undo: 'Undo',
+  dismiss: 'Dismiss',
+  undone: 'Undone.',
+  alreadyUndone: 'This was already undone.',
+  saved: 'It was saved.',
+  notSaved: 'It was not saved. Please try again.',
+  settled: (n: number) => `${payments(n)} ${n === 1 ? 'is' : 'are'} settled by this.`,
+  nothingSettled: 'Saved. No payment could be settled by it yet. HARVEST looks again with each new statement.',
+  alsoChanges: (years: number[]) => `This also changes ${joined(years)}, which you have worked on`,
+  moved: 'The figures have changed since you looked. Please look again.',
+  figures: (year: number, n: number) => `${year}: ${n} figures change`,
+  will: (year: number, place: string, before: string, after: string) => `${year}: ${place} was ${before}, will be ${after}.`,
+  became: (year: number, place: string, before: string, after: string) => `${year}: ${place} was ${before}, became ${after}.`,
+  /** With one year it is named; with several, the words of `filing.answers.also_changes`. */
+  yes: (years: number[]) => `Yes, change ${years[0]} too`,
+  nothing: 'Nothing was changed.',
+  nothingOf: (what: string, year: number) => `${what}, tax year ${year}. Nothing was changed.`,
+  what: (what: string, year: number) => `${what}, tax year ${year}`,
+  tooLong: 'This takes longer than it should. If nothing happens, close HARVEST and open it again; nothing you typed is lost.',
+  undoOf: (what: string) => (what ? `Undo: ${what}` : 'Undo your answer'),
+  undoFile: (file: string) => `Undo what ${file} changed`,
+  stopCounting: (file: string) => `Stop counting ${file}`,
+  countAgain: (file: string) => `Count ${file} again`,
+  answerAbout: (file: string) => `Your answer about ${file}`,
+  onePayment: (amount: string) => `Count as one payment of ${amount}`,
+  arrived: (years: number[]) => `New: papers of ${joined(years)}. Choose the year at the top to see them.`,
+  lines: 'Changed without a click of yours',
+  fileChanged: (file: string, year: number, place: string, before: string, after: string) =>
+    `${file} also changed ${year}: ${place} was ${before}, became ${after}.`,
+  aFile: 'A file',
+  sameAccount: (account: string, other: string, count: number) =>
+    `HARVEST asks whether ${account} and ${other} are the same. Until you answer, ${payments(count)} ${count === 1 ? 'waits' : 'wait'}.`,
+  accountEnding: (ending: string) => `account ending ${ending}`,
+  anAccount: 'one account',
+  openDocuments: 'Open it in Documents',
+  remove: 'Do not count this statement',
+  removeSure: 'This takes the whole statement out, not only this change.',
+  cancel: 'Cancel',
+  removed: (file: string) => `${file} is no longer counted. HARVEST keeps the stored copy.`,
+  lookFailed: 'HARVEST cannot show this right now.',
+};
+
+/** Needs review (W3 sections 3, 4 and 5.4). Money and days come already printed. */
+const REVIEW = {
+  sorted: (share: number) => `Money sorted: ${share}%`,
+  enough: 'enough',
+  bar: (share: number) => `${share}% sorted, 90% is enough`,
+  questions: (n: number) => many(n, 'question'),
+  left: (left: number, off: number) => `${many(left, 'question')} left${off ? `, ${off} of them put off` : ''}`,
+  start: 'Start sorting',
+  goOn: 'Go on where you stopped',
+  first:
+    'Start with the first line and go down. The biggest come first. You can stop at any time: every answer is saved at once and can be undone.',
+  newFiles: 'New files came in, so there is more to sort than before.',
+  moreSinceLast: 'There is more to sort than when you last looked: new files were read, or an answer was undone.',
+  stopHere: (count: number, out: string, into: string) =>
+    `90% of this year’s money is sorted. You can stop here. Still open: ${payments(count)}, ${out} paid out and ${into} received. They stay in this list, and your accountant will see them as not sorted.`,
+  missing: 'Some statements are still missing. Overview lists them.',
+  allSorted: (year: number) => `Everything of ${year} is sorted.`,
+  onlyLater: (n: number) => `Nothing is left but the ${many(n, 'question')} you put off.`,
+  showThem: 'Show them',
+  noQuestion: (year: number) => `No question is left. Overview shows what ${year} still waits for.`,
+  openOverview: 'Open Overview',
+  sections: ['Your accounts', 'Payments that belong together', 'Shops you have filed before', 'Other shops, the most money first', 'Single payments'],
+  columns: { shop: 'Shop', payments: 'Payments', amount: 'Amount', suggested: 'Suggested', category: 'Category' },
+  filters: { all: 'All', suggested: 'Suggested', answer: 'Needs your answer', later: 'Decide later' },
+  decideLater: 'Decide later',
+  newSince: (n: number) => `${many(n, 'new payment')} since`,
+  lastAnswers: 'Your last answers',
+  noAnswers: 'No answer yet',
+  backToList: 'Back to the list',
+  nextQuestion: 'Next question',
+  settled: 'This question is already settled.',
+  seeStatement: 'See it on the statement',
+  change: 'Change',
+  noPayments: (year: number) => `The statements of ${year} show no payments.`,
+  nothingYet: 'Nothing to sort yet. Add your statements first.',
+  empty: (year: number) => `Nothing is recorded for ${year} yet.`,
+  openYear: (year: number) => `Open ${year}`,
+  addDocuments: 'Add documents',
+  reading: (n: number) => `HARVEST is still reading ${many(n, 'file')}. You can start already. New questions are added below.`,
+  newQuestions: 'There are new questions.',
+
+  // 4.2, what stands around a question's own words.
+  notSure: 'If you are not sure, choose Decide later. Until you answer, HARVEST lists money between you and the business apart and counts it nowhere.',
+  goesFor: (n: number, app: string) => `This goes for ${payments(n)} of ${app}.`,
+  matches: (upTo: string) => `If you say yes, HARVEST also matches ${upTo.toLowerCase()} like it.`,
+  allPairs: (n: number) => `See all ${n} pairs`,
+  whichOfThese: 'Which of these do they pay?',
+  anotherAccount: 'Another account',
+  thisOne: 'This one',
+  newerMaySettle: 'If you are not sure, a newer statement may settle it by itself.',
+  keep: (filing: string, account: string) => `Keep ${filing} (as on ${account})`,
+  howFiled: (account: string, filing: string) => `On ${account}: ${filing}`,
+  sameAmount: 'The same amount',
+  partOfIt: 'A part of it',
+  byRule: (account: string) => `Your rule says this went to ${account}, but the statement of ${account} for those days does not show it. What was it?`,
+  fileIt: 'File it',
+  payeeField: 'Name of person or company',
+  fileCheck: 'File this check',
+  ruleFrom: (filing: string, from: string) => `Always ${filing}, from ${from}`,
+  otherRuleGoes: 'The other rule is removed.',
+  useThisOne: 'Use this one',
+  twoAmounts: 'Two of your files show different amounts for this payment. Which is right?',
+  fromFile: (amount: string, file: string) => `${amount}, from ${file}`,
+  anotherAmount: 'Another amount',
+  takenFrom: (file: string) => `Taken from ${file}.`,
+  splitAgain: 'The amount of this payment changed after you split it. Please split it again.',
+  openInDocuments: 'Open it in Documents',
+  oneShop: (a: string, b: string) => `Is ${a} the same shop as ${b}?`,
+  isSameShop: (shop: string) => `Is ${shop} the same shop?`,
+  asFiledOn: (account: string) => `As filed on ${account}.`,
+
+  // 4.3, a shop.
+  summary: (n: number, days: string, amount: string, net: boolean) => `${payments(n)}, ${days}, ${amount}${net ? ' net' : ''}`,
+  usual: (category: string, times: number) => `You filed this shop under ${category} ${times} times, never otherwise.`,
+  once: (category: string) => `Last time you filed this shop under ${category}.`,
+  mixed: (...ways: string[]) => `You filed this shop ${joined(ways)}. Please look at what was bought.`,
+  way: (filing: string, times: number) => `as ${filing} ${many(times, 'time')}`,
+  differs: 'HARVEST suggests different things for these payments. Please look at them one by one.',
+  newShop: 'This shop is new.',
+  received: 'received',
+  fileUnder: 'File under',
+  fileN: (n: number) => `File ${payments(n)}`,
+  personal: 'Personal',
+  split: 'Split',
+  moved: 'Moved between my accounts',
+  whichAccount: 'Which account?',
+  unknownAccount: 'I do not know',
+  notAgain: 'Not counted again',
+  notAgainNote: 'For a payment that is already counted somewhere else.',
+  addCategory: 'Add a category',
+  name: 'Name',
+  whatIsIt: 'What is it?',
+  kinds: { expense: 'A cost', income: 'Income', not_counted: 'Neither, only for my own overview' },
+  add: 'Add',
+  noCategories:
+    'You have no categories yet. Use the names your accountant knows, for example those in last year’s workbook. You can add them one at a time, as you need them.',
+  newCategory: (name: string, kind: 'expense' | 'income' | 'not_counted') =>
+    `New category: ${name}, ${kind === 'expense' ? 'a cost' : kind === 'income' ? 'income' : 'only for your own overview'}.`,
+  filedUnder: (n: number, amount: string, filing: string) => `Filed ${payments(n)}, ${amount}, as ${filing}.`,
+  always: 'Always file this shop this way',
+  yearFiled: (count: number, year: number, amount: string) => `${payments(count)} in ${year} (${amount})`,
+  moreFiled: (count: number, year: number, amount: string) => `${count} in ${year} (${amount})`,
+  /** `parts`: `yearFiled` of the year at the top, then a `moreFiled` for each other year. */
+  wouldFile: (...parts: string[]) =>
+    `This files ${parts.join(' and ')}, and later ones by itself. A payment more than twice the largest of these is still asked about.`,
+  rulesWait: 'Rules start to work once you have said what this account is used for.',
+  replacesRule: (filing: string) => `This replaces your rule: always ${filing}.`,
+  lockedForRule: 'A rule is for every payment of this shop.',
+  makeRule: 'Make this rule',
+  newRule: (filing: string, n: number, amount: string) => `New rule: always ${filing}. It filed ${payments(n)}, ${amount}.`,
+  sameShopYes: 'Yes, treat them as one',
+  sameShopNo: 'No',
+
+  // The split form.
+  splitTitle: 'Split between business and personal',
+  inPercent: 'Percent',
+  inDollars: 'In dollars',
+  businessShare: 'Business share, in percent',
+  category: 'Category',
+  splitSum: (business: string, personal: string, whole: string) => `Business ${business} + personal ${personal} = ${whole}`,
+  eachThisWay: 'Each payment is split this way',
+  addPart: 'Add a part',
+  part: (n: number) => `Part ${n}`,
+  use: 'Filed as',
+  account: 'Account',
+  amount: 'Amount',
+  leftToGive: (amount: string) => `Left to give out: ${amount}`,
+  saveSplit: 'Save split',
+  why: 'Why this share? Your accountant will see it.',
+  shareRange: 'To file all of it one way, close this and choose there.',
+  cancel: 'Cancel',
+
+  // 4.4, the accounts.
+  accountsAbove: 'Say once what each account is used for. The answer holds for all years.',
+  accountsBelow: 'If you use an account for both, choose Both. HARVEST then asks you about each shop.',
+  accountColumns: ['Account', 'What is it used for?'],
+  card: (ending: string) => `Card ${ending}`,
+  whose: 'Whose is it?',
+  whoseEmpty: 'Please say whose it is.',
+  accountName: 'Name of this account',
+  save: 'Save',
+  accountsLeft: (n: number) => `${many(n, 'account')} left`,
+  savedAccounts: (...each: string[]) => `Saved: ${each.join('; ')}.`,
+  usedFor: { business: 'only for the business', personal: 'only personal', both: 'both', other: 'someone else’s' },
+  whatWasWrong: 'What was wrong?',
+  wrongFromStart: 'It was wrong from the start',
+  changedIn: (year: number) => `It changed in ${year}`,
+  allYears: 'This holds for all years.',
+  fromYear: (year: number) => `This holds from Jan 1, ${year}. Earlier years stay as they are. For another year, choose that year at the top first.`,
+  twoSteps: 'This is saved as two steps.',
+  noAnswerNow: 'Your old answer is taken back. This account has no answer now.',
+
+  // 4.5, the suggested shops together.
+  suggestedSum: (shops: number, n: number, amount: string, net: boolean) => `${many(shops, 'shop')}, ${payments(n)}, ${amount}${net ? ' net' : ''}`,
+  fileAll: (shops: number) => `File all ${shops} as suggested`,
+  filedTimes: (times: number, category: string) => `Filed ${many(times, 'time')} under ${category}`,
+  tick: (shop: string, n: number, amount: string) => `${shop}, ${payments(n)}, ${amount}`,
+  partly: (some: number, all: number) => `${some} of ${all}`,
+  suggestionsChanged: 'The suggestions have changed. Nothing was filed. Please look again.',
+  filedSuggested: (n: number, shops: number, amount: string, left: number) =>
+    `Filed ${payments(n)} of ${many(shops, 'shop')} as suggested, ${amount}.${left ? ` ${payments(left)} you left out ${left === 1 ? 'is' : 'are'} still in the list.` : ''}`,
+};
+
+/** Transactions (W3 section 6). */
+const TRANSACTIONS = {
+  about: (year: number) => `Every payment on your statements for ${year}, and where it stands.`,
+  count: (n: number) => payments(n),
+  columns: { date: 'Date', shop: 'Shop or person', account: 'Account', category: 'Category', filedBy: 'Filed by', amount: 'Amount', counted: 'Counted' },
+  tags: { split: 'Split', refund: 'Refund', card: (ending: string) => `Card ${ending}`, notFinal: 'Not final' },
+  categories: {
+    personal: 'Personal', set_aside: 'Not counted again', moved: 'Moved between accounts', twin: 'Counted on another list',
+    other_books: 'Another company’s', not_final: 'Not final yet', waiting: 'Waiting for a statement', held: 'Needs review',
+    not_filed: 'Needs review', split: 'Split',
+  },
+  notYet: 'Not yet',
+  why: {
+    business: (category: string) => `Filed under ${category}.`,
+    personal: 'Personal, so it is in no business total.',
+    set_aside: 'You said it is counted elsewhere.',
+    movedTo: (account: string) => `Money moved to ${account}. It was not spent.`,
+    moved: 'The statement says this was moved, not spent.',
+    twin: (what: string, account: string) => `This is the same payment as ${what} on ${account}. It is counted there, once.`,
+    other_books: (name: string) => `You said this account belongs to ${name}.`,
+    not_final: 'The bank had not finished this payment. It counts when a statement shows it.',
+    sentBack: 'You sent it back',
+  },
+  filedBy: {
+    filed: 'You', always: 'Your rule', route: 'Your rule', account: 'Your answer about the account',
+    pair: (account: string) => `Matched with ${account}`, paper: 'The statement', learned: 'HARVEST, from history', nothing: 'Not filed',
+  },
+  notes: {
+    above_limit: 'Your rule does not cover this one: it is larger than usual for this shop.',
+    rule_on_twin: (app: string) => `Your rule for the bank’s text filed this until the list of ${app} came. File it once here.`,
+    card_is_personal: (category: string) => `You usually file this shop under ${category}, but this card is only personal.`,
+    other_party: (name: string) => `This was paid to an account of ${name}.`,
+  },
+  search: 'Search',
+  filters: { type: 'Type', category: 'Category', account: 'Account', filedBy: 'Filed by', needsReview: 'Needs review' },
+  types: { all: 'All', out: 'Money out', in: 'Money in', moved: 'Moved or counted elsewhere' },
+  clear: 'Clear filters',
+  sortBy: (column: string) => `Sort by ${column}`,
+  shown: (n: number) => `${payments(n)} shown`,
+  foot: (out: string, into: string, countedOut: string, countedIn: string) =>
+    `Of the payments shown: ${out} out, ${into} in. Counted: ${countedOut} out, ${countedIn} in.`,
+  none: 'No payment matches. Shorten the search or clear the filters.',
+  whereItStands: 'Where it stands',
+  openDetail: 'Open transaction detail',
+  openReview: 'Open in Needs review',
+  close: 'Close',
+};
+
+/** Transaction detail (W3 section 7). */
+const DETAIL = {
+  back: (screen: string) => `Back to ${screen}`,
+  addsUp: 'Read, adds up',
+  previous: 'Previous page',
+  next: 'Next page',
+  page: (n: number, of: number) => `Page ${n} of ${of}`,
+  larger: 'Larger',
+  smaller: 'Smaller',
+  thisLine: 'This line',
+  lineText: (page: number, day: string, shop: string, amount: string) => `Page ${page}: ${day}, ${shop}, ${amount}`,
+  pictureName: (page: number, file: string) => `Page ${page} of ${file}`,
+  alsoOn: 'Also on',
+  row: (n: number, file: string) => `Row ${n} of ${file}`,
+  noDay: 'The statement prints no day for this. HARVEST uses the last day of the statement.',
+  comes: 'The page comes in a moment.',
+  date: 'Date',
+  shop: 'Shop or person',
+  account: 'Account',
+  onStatement: 'Amount on the statement',
+  recorded: 'Amount recorded',
+  category: 'Category',
+  counted: 'Counted',
+  filedBy: 'Filed by',
+  fromPage: (page: number) => `Page ${page}, line marked`,
+  changedBy: (day: string, reason: string) => `Changed by you on ${day}: ${reason}`,
+  change: 'Change',
+  split: 'Split',
+  sendBack: 'Send to Needs review',
+  sentBack: 'It is back in Needs review. Your rules leave it alone until you file it.',
+  keptBeside: 'The value on the statement is kept beside it.',
+  day: 'Day',
+  amount: 'Amount',
+  reason: 'Why? Your accountant will see it.',
+  differs: (printed: string, typed: string) => `The statement says ${printed}. You are recording ${typed}.`,
+  twoSteps: 'This is saved as two steps',
+  save: 'Save',
+  cancel: 'Cancel',
+  history: 'History',
+  answers: {
+    filed: 'Filed', sentBack: 'Sent back', split: 'Split', amount: 'Amount changed', date: 'Day changed',
+    same_money: 'The same payment as', same_file_payment: 'The same payment as', not_same: 'Not the same as', paid_from: 'Paid another way',
+  },
+  takenBack: (day: string) => `Taken back on ${day}`,
+  undoneHere: 'Undone for this payment only.',
+  earlierCounts: (filing: string) => `Your earlier answer counts again: ${filing}.`,
+  openSettings: 'Open in Settings',
+  readFrom: (file: string, page: number, day: string) => `Read from ${file}, page ${page}, on ${day}`,
+  /** Under "Filed by": what decided it, and the way there. */
+  decided: {
+    filed: 'You filed it.', always: 'A rule of yours filed it.', route: 'A rule of yours filed it.',
+    account: 'Your answer about the account filed it.', pair: (account: string) => `It is matched with a payment on ${account}.`,
+    paper: 'The statement says so.', learned: 'HARVEST filed it from your history.', nothing: 'Nothing has filed it yet.',
+  },
+  seeRule: 'See the rule in Settings',
+  seePartner: 'See the other payment',
+  seeAccount: 'See the account',
+  accountAnswer: (account: string, used: string) => `${account} is used ${used}.`,
+};
+
 export const TEXT = {
+  click: CLICK,
+  review: REVIEW,
+  transactions: TRANSACTIONS,
+  detail: DETAIL,
   product: 'HARVEST',
+  /** The buttons of the filing questions (W2 section 11). The accounts and rows to pick from are named by the screen. */
+  filing: {
+    answers: {
+      whose_account: { business: 'Only for the business', personal: 'Only personal', both: 'Both', other: 'Belongs to someone else or another company' },
+      whose_card: { business: 'Only for the business', personal: 'Only personal', both: 'Both', other: 'Belongs to someone else or another company' },
+      own_return: { no: 'In my own name', yes: 'It has its own company' },
+      pay_or_moved: { pay: 'It paid me: wages or rent', moved: 'Only moved between accounts' },
+      which_source: { none: 'None of these' },
+      route: { yes: 'Yes, always', none: 'No' },
+      which_payment: { none: 'None of them' },
+      filed_twice: { first: 'Keep the first filing', second: 'Keep the second filing' },
+      filed_but_moved: { moved: 'Right, do not count it here', another: 'No, this is a separate payment' },
+      not_mine: { account: 'The account is not mine: take my filing back', filing: 'The account is mine: keep my filing' },
+      not_shown: { row: 'It is this row', balance: 'Part was paid from the app’s balance', another_way: 'It was paid another way', later: 'Decide later' },
+      waiting_paper: { add: 'Add the statement', none: 'There is none' },
+      no_paper: { moved: 'Money moved between my accounts', split: 'Part cost, part moved', later: 'Decide later' },
+      same_shop: { yes: 'Yes, treat them as one', no: 'No' },
+      list_ends: { nothing: 'No, nothing more', add: 'Yes: add a newer list' },
+      also_changes: { go: 'Yes, change those years too', stop: 'No, change nothing' },
+      also_changed: { undo: 'Undo', remove: 'Do not count this statement' },
+      app_name: { yes: 'Yes, the same payment', no: 'No, two different payments', none: 'None of these' },
+    },
+  },
+  /** The note of a click that changed years he has not begun: they are told, not asked. */
+  alsoSet: (years: number[]) => `This also set ${joined(years)}.`,
+  seeChanged: 'See what changed',
+  /** How many a question may free: never a promise of so many. */
+  upTo: (n: number) => (n === 1 ? 'Up to 1 payment' : `Up to ${n} payments`),
+  /** A click of his that a full disk refused: it is not taken up again by itself. */
+  refusedFull: 'The disk is full, so nothing was changed. Free some space, then try again.',
+  /** What an answer does, where its button does not say it. */
+  filingHints: {
+    not_shown: 'Pick the smaller payment your bank shows. The rest counts as paid from the app’s balance, and the whole payment counts once.',
+  },
   notReady: 'This screen is not ready yet.',
   tryAgain: 'Try again',
   art: (season: Season) => `${SEASON_NAMES[season]}, from The Seasons by Alphonse Mucha, 1896`,
   caption: (season: Season) => `${SEASON_NAMES[season]}. Alphonse Mucha, 1896`,
   bar: {
     year: 'Tax year',
-    search: 'Search all records',
-    placeholder: 'Search comes with a later update',
+    search: 'Search this year’s payments',
+    placeholder: 'Shop, amount or day',
     add: 'Add documents',
   },
   rail: { label: 'Main', records: 'RECORDS', yearEnd: 'YEAR END', application: 'APPLICATION' },
@@ -168,7 +630,6 @@ export const TEXT = {
     diskFull: 'Stopped: the disk is full',
     stuck: 'Stuck on one file',
     version: (v: string) => `Version ${v}`,
-    updates: 'Updates: off',
   },
   needsYou: (name: string, n: number) => `${name}, ${n} ${n === 1 ? 'needs' : 'need'} you`,
   documents: {
@@ -212,6 +673,32 @@ export const TEXT = {
     added: 'Added',
     period: 'Period',
     lines: 'Charges read',
+    rows: (all: number, known: number, aside: number) => {
+      const counted = all - aside;
+      const were = (n: number) => (n === 1 ? '1 was' : `${n} were`);
+      const skipped = aside === 0 ? '' : aside === 1 ? ' 1 row is not counted.' : ` ${aside} rows are not counted.`;
+      return `${all === 1 ? '1 row' : `${all} rows`}: ${were(known)} already here, ${counted - known} ${counted - known === 1 ? 'is' : 'are'} new.${skipped}`;
+    },
+    notFinal: (n: number) => `Not final yet: ${n}. Download a newer file to count ${n === 1 ? 'it' : 'them'}.`,
+    onlyHere: (n: number, others: string, several: boolean) =>
+      `${n === 1 ? '1 payment is' : `${n} payments are`} only on this list, although ${others} ${several ? 'cover' : 'covers'} the same days.`,
+    samePayment: (what: string, counts: string) => `Same payment as ${what}. Count ${counts}`,
+    countedOnce: (amount: string) => `Counted once, as ${amount}.`,
+    changed: (year: number, place: string, before: string, after: string) => `This changed ${year}: ${place} was ${before}, now ${after}.`,
+    places: {
+      business: 'The business', personal: 'Personal', set_aside: 'Set aside', moved: 'Moved between accounts', twin: 'Counted once elsewhere',
+      other_books: 'Another company’s', not_final: 'Not final yet', waiting: 'Waiting for a statement', held: 'Not counted yet',
+      not_filed: 'Not filed', you_and_business: 'Between you and the business', on_the_way: 'On the way',
+      income: 'Income', expenses: 'Business expenses', own_only: 'In your own categories, not counted',
+    },
+    checkedTitle: 'What was checked',
+    checked: {
+      balanced: () => 'The amounts add up to the balance this file prints.',
+      running: (from: string, to: string) =>
+        `Every row continues the balance. HARVEST cannot tell whether rows are missing before ${from} or after ${to}.`,
+      total: () => 'The amounts add up to the total this file prints.',
+      listed: () => 'This file prints no total, so HARVEST could not check it. You said the list is complete.',
+    },
     type: 'Type',
     remove: 'Stop counting',
     countAgain: 'Count again',
@@ -232,7 +719,6 @@ export const TEXT = {
     dismiss: 'Dismiss',
     dismissOf: (name: string) => `Dismiss ${name}`,
     comes: {
-      export: 'Nothing for now. A later update will add the charges in this export.',
       photo: 'Nothing for now. A later update will read photos and receipts.',
       sheet: 'Nothing for now. A later update will read workbooks.',
       other: 'Nothing for now. HARVEST keeps it safely and cannot read this kind yet.',
@@ -245,7 +731,7 @@ export const TEXT = {
     accountSame: (ending: string) => `Yes. It is the account ending ${ending}.`,
     accountPlain: 'Yes. It is the account with no printed number.',
     accountNew: 'No. It is a different account. HARVEST starts a new one for it.',
-    accountPapers: (from: string) => `Papers from ${from}`,
+    accountPapers: (from: string) => `Files from ${from}`,
     accountEnds: (ending: string) => `number ending ${ending}`,
     save: 'Save answer',
     chooseFirst: 'Choose one first.',
@@ -257,19 +743,63 @@ export const TEXT = {
     held: (charge: string) => `${charge} is also on a statement that already counts. HARVEST counts it separately.`,
     own: 'Yes, count it separately',
     which: 'Which one counts?',
+    aloneTitle: 'Please confirm a payment.',
+    alone: (charge: string) => `${charge}: no other row matches it. HARVEST counts it as a payment of its own once you confirm.`,
+    whichFile: 'Which account is this file from?',
+    whichFiles: (n: number) => `Which account are these ${n} files from?`,
+    newAccount: 'A new one. It is a different account.',
+    complete: (rows: number, out: string, into: string, first: string, last: string) =>
+      `This file lists ${rows === 1 ? '1 payment' : `${rows} payments`}: paid ${out}, received ${into}. Its first is ${first} and its last is ${last}. Look at the same list on the website: are these the first and the last, with none missing?`,
+    countIt: 'Yes, it is complete: count it',
+    leaveIt: 'No, something is missing: do not count it',
+    askLater: 'Ask me later',
+    twin: (same: number, rows: number, files: string[], from: string, to: string, others: string[], moved: number) => {
+      // Two accounts that read alike are named by their files.
+      const alike = from === to;
+      const what = files.length === 1 ? files[0] : alike ? listed(files) : `${files.length} files`;
+      const is = files.length === 1 ? 'is' : 'are';
+      const found = `${same} of ${rows} rows in ${what}`;
+      const all = moved > files.length ? ` All ${moved} files of that account will be counted with ${alike ? listed(others) : to}.` : '';
+      if (alike) return `${found} ${is} also in ${listed(others)}, with the same day and amount. Do both come from the same account?${all}`;
+      const last = files.length === 1 ? `Is this file from ${to}?` : 'Are these the same account?';
+      return `${found}, which ${is} on your account ${from}, are also on ${to}, with the same day and amount. ${last}${all}`;
+    },
+    joined: (n: number) =>
+      n === 1
+        ? 'Joined. 1 payment is only on one of the two lists. If it is the same payment as another, with another amount, it is counted twice for now. You will find it again in the details of the file.'
+        : `Joined. ${n} payments are only on one of the two lists. If one of them is the same payment with another amount, it is counted twice for now. You will find it again in the details of the file.`,
+    onlyOne: (day: string, what: string, file: string) => `${day}, ${what}, in ${file}`,
+    andMore: (n: number) => `And ${n} more. Each file's details under Documents list them.`,
+    /** Money that came in is named so, without the minus of the records. */
+    moved: (amount: string) => (amount.startsWith('-') ? `${amount.slice(1)} received` : amount),
+    twinSides: (from: string, to: string, files: string[], others: string[]) =>
+      from === to ? [`In ${listed(files)}`, `In ${listed(others)}`] : [`On ${from}`, `On ${to}`],
+    twinYes: 'Yes, it is one account. I downloaded it two ways.',
+    twinNo: (from: string, to: string, files: number, others: string[]) =>
+      `No. ${files === 1 ? 'This file is' : 'These files are'} not from ${from === to ? `the account of ${listed(others)}` : to}.`,
     countFile: (name: string) => `Count ${name}`,
     countNew: (name: string) => `Count ${name} (the new one)`,
     countEarlier: (name: string) => `Count ${name} (the earlier one)`,
     theOther: 'the other file',
     another: 'HARVEST now needs another answer for this file.',
-    kinds: { pdf: 'PDF', csv: 'CSV', photo: 'Photo', sheet: 'Workbook', text: 'Text', other: 'File' },
+    kinds: { pdf: 'PDF', csv: 'Table', photo: 'Photo', sheet: 'Workbook', text: 'Text', other: 'File' },
     status: {
       filed: 'Read', to_read: 'Waiting to be read', later: 'Stored', export: 'Stored', not_readable: 'Stored', does_not_add_up: 'Not counted',
       rule: 'Not counted', locked: 'Needs password', damaged_file: 'Damaged', reader_stopped: 'Could not open',
       document_missing: 'Copy missing', which_account: 'Needs an answer', may_repeat: 'Needs an answer',
       report_disagrees: 'Needs an answer', replaces: 'Needs an answer', overlaps: 'Needs an answer', out: 'Left out',
+      resaved: 'Not counted', cut_short: 'Not counted', bad_row: 'Not counted', unknown_word: 'Not counted', table_sum: 'Not counted',
+      no_rows: 'Stored', table_too_large: 'Not counted', not_proven: 'Needs an answer',
     } as Record<string, string>,
     todo: {
+      export: 'Nothing. The file is kept.',
+      resaved: 'Download it again and add it without opening it.',
+      cut_short: 'Download it again and add the new copy.',
+      bad_row: 'Download it again and add the new copy.',
+      unknown_word: 'Download it again and add the new copy.',
+      table_sum: 'Download it again and add the new copy.',
+      no_rows: 'Nothing. It is kept.',
+      table_too_large: 'Download a shorter time and add that file.',
       filed: 'Nothing. If this file should not be in your records, choose Stop counting. HARVEST keeps the stored copy.',
       to_read: 'Nothing. HARVEST reads it by itself.',
       not_readable: 'Nothing. If it should have been a statement, download it again from your bank and add that.',

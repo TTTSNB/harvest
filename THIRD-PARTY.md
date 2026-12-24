@@ -52,6 +52,24 @@ Rust crates the records engine is built from, unchanged, from crates.io:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+## Workbook reader crates
+
+Added by `crates/core` to read `.xlsx` files, unchanged from crates.io. Licences as each crate
+states them; their texts are in the crate sources.
+
+| Crate | Licence |
+|---|---|
+| `calamine`, by Johann Tuffe, <https://github.com/tafia/calamine> | MIT |
+| `atoi_simd`, `debug_unsafe`, `rustversion`, `fast-float2`, `flate2`, `crc32fast`, `bumpalo`, `hashbrown`, `simdutf8`, `typed-path`, `web-time`, `windows-sys`, `windows-link` | MIT or Apache-2.0 |
+| `codepage`, `indexmap`, `equivalent`, `uuid`, `multiversion_no_op` | Apache-2.0 or MIT |
+| `core_detect` | MIT or Apache-2.0 |
+| `encoding_rs` | (Apache-2.0 or MIT) and BSD-3-Clause |
+| `zip`, `cfb`, `simd-adler32` | MIT |
+| `fnv` | Apache-2.0 or MIT |
+| `constant_time_eq` | CC0-1.0, MIT-0 or Apache-2.0 |
+| `zlib-rs` | Zlib |
+| `zopfli` | Apache-2.0 |
+
 ## Updater crates
 
 Added by `crates/update` to the Windows build, unchanged from crates.io. Licences as each crate

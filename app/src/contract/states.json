@@ -3,7 +3,6 @@
     "notices": [],
     "screen": "first_run",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -12,7 +11,6 @@
     "screen": "needs_code",
     "sheet": "1111-1111",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -21,7 +19,6 @@
     "screen": "needs_code",
     "sheet": "1111-1111",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -30,14 +27,12 @@
     "screen": "needs_code",
     "sheet": "1111-1111",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
     "notices": [],
     "screen": "open",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -47,7 +42,6 @@
     ],
     "screen": "open",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -55,7 +49,6 @@
     "notices": [],
     "screen": "problem",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -63,7 +56,6 @@
     "notices": [],
     "screen": "problem",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -71,7 +63,6 @@
     "notices": [],
     "screen": "problem",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -79,7 +70,6 @@
     "notices": [],
     "screen": "problem",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -87,7 +77,6 @@
     "notices": [],
     "screen": "problem",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -95,7 +84,6 @@
     "notices": [],
     "screen": "problem",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -104,7 +92,6 @@
     ],
     "screen": "open",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
@@ -115,14 +102,12 @@
     ],
     "screen": "open",
     "system": "windows",
-    "updates": "off",
     "version": "0.0.0"
   },
   {
     "notices": [],
     "screen": "first_run",
     "system": "macos",
-    "updates": "off",
     "version": "0.0.0"
   }
 ]

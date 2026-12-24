@@ -64,6 +64,8 @@ pub struct DocRow {
     pub pending: Option<u32>,
     pub method: Option<Method>,
     pub proof: Option<Proof>,
+    /// The row or line at which a file was last refused.
+    pub at: Option<u32>,
 }
 
 impl ids::DocumentId {
@@ -131,6 +133,7 @@ impl Model {
             pending,
             method: paper.as_ref().map(|p| if p.export { Method::Table } else { Method::Text }),
             proof: paper.as_ref().map(|p| p.proof),
+            at: refused_at(v, &readings),
             id,
         }
     }
@@ -158,7 +161,18 @@ fn newest_ending(papers: &[facts::Paper]) -> Option<String> {
 /// # Errors
 /// The document is unknown, in force or out already.
 pub fn leave_out_change(m: &Model, d: &ids::DocumentId, cx: &mut Context) -> Result<Built, BuildError> {
+    leave_out_change_in(m, d, None, cx)
+}
+
+/// The same as part of `click`, which one undo takes back whole.
+///
+/// # Errors
+/// As `leave_out_change`.
+pub fn leave_out_change_in(m: &Model, d: &ids::DocumentId, click: Option<&ids::ClickId>, cx: &mut Context) -> Result<Built, BuildError> {
     let mut work = Work::new(m)?;
+    if let Some(click) = click {
+        work.use_click(click.node());
+    }
     let document = d.node();
     if !work.view().is_a(&document, vocab::class::DOCUMENT)? {
         return Err(BuildError::Unknown);
@@ -221,18 +235,34 @@ impl Model {
         out
     }
 
+    /// The account of every document in force, from one look at the papers.
+    pub fn paper_accounts(&self) -> std::collections::HashMap<ids::DocumentId, ids::AccountId> {
+        let papers = facts::papers(view::View(self.records.store(), None)).unwrap_or_default();
+        papers.iter().filter_map(|p| Some((ids::DocumentId::parse(p.document.as_str())?, ids::AccountId::parse(p.account.as_str())?))).collect()
+    }
+
     /// What the papers in force say of an account.
     pub fn account_papers(&self, account: &ids::AccountId) -> Option<AccountPapers> {
-        let node = account.node();
-        let papers = facts::papers(view::View(self.records.store(), None)).ok()?;
-        let own: Vec<_> = papers.into_iter().filter(|p| p.account == node).collect();
-        let newest = own.iter().max_by_key(|p| p.to)?;
-        Some(AccountPapers {
-            kind: newest.layout.clone(),
-            ending: newest_ending(&own),
-            from: own.iter().map(|p| p.from).min()?,
-            to: newest.to,
-        })
+        self.accounts_papers(std::slice::from_ref(account)).pop().flatten()
+    }
+
+    /// [`Model::account_papers`] of each of these accounts. The papers are read once for all: the
+    /// year's figures are looked at after each click, and one reading for each account was most of
+    /// their time.
+    pub fn accounts_papers(&self, accounts: &[ids::AccountId]) -> Vec<Option<AccountPapers>> {
+        let Ok(papers) = facts::papers(view::View(self.records.store(), None)) else { return accounts.iter().map(|_| None).collect() };
+        let of = |account: &ids::AccountId| {
+            let node = account.node();
+            let own: Vec<_> = papers.iter().filter(|p| p.account == node).cloned().collect();
+            let newest = own.iter().max_by_key(|p| p.to)?;
+            Some(AccountPapers {
+                kind: newest.layout.clone(),
+                ending: newest_ending(&own),
+                from: own.iter().map(|p| p.from).min()?,
+                to: newest.to,
+            })
+        };
+        accounts.iter().map(of).collect()
     }
 
     /// The description a paper prints for a charge, row by row; `None` if no paper prints one.
@@ -259,6 +289,14 @@ impl Model {
         let papers = facts::papers(view::View(self.records.store(), None)).ok()?;
         newest_ending(&papers.into_iter().filter(|p| p.account == node).collect::<Vec<_>>())
     }
+}
+
+/// Where the newest refusal of a file points.
+pub(super) fn refused_at(v: view::View<'_>, readings: &[oxigraph::model::NamedNode]) -> Option<u32> {
+    let refused = readings.iter().filter(|r| v.text(r, vocab::REFUSAL).ok().flatten().is_some());
+    let newest = refused.max_by_key(|r| v.int(r, vocab::NUMBER).ok().flatten())?;
+    let region = lit::read_region(&v.object(newest, vocab::REFUSED_AT).ok()??)?;
+    u32::try_from(region.top).ok()
 }
 
 fn count(n: usize) -> u32 {

@@ -333,9 +333,9 @@ fn asked(home: &Home, intake: &Intake) -> [u8; 32] {
     home.docs.put(&sha256, bytes, "june.pdf", 5).expect("puts");
     home.look(|m| {
         let file = model::File { sha256, name: "june.pdf", bytes: 14, media_type: "application/pdf", pages: None };
-        super::write(m, 0, model::Model::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
+        super::write(m, 0, super::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
     });
-    super::locked(&intake.questions.chosen).insert(sha256, model::Account::Existing(account));
+    super::locked(&intake.shared.seen).note_choice(&sha256, &(super::settings::Noted::Account(model::Account::Existing(account)), None));
     sha256
 }
 fn statement_of(cents: i64) -> harvest_core::read::Reading {

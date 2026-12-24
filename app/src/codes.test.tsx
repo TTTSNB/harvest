@@ -17,7 +17,7 @@ const strings = (value: unknown): string[] =>
   : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
 
 describe('the wording', () => {
-  const real = new Set([...variants('worker.rs'), ...variants('intake/mod.rs')]);
+  const real = new Set([...variants('worker.rs'), ...variants('intake/mod.rs'), ...variants('filing/mod.rs')]);
 
   it('has one text for every code of the app and no other', () => {
     expect(real.size).toBeGreaterThan(70);
@@ -29,7 +29,7 @@ describe('the wording', () => {
   });
 
   it('says what the specification says', () => {
-    expect(CODES.export).toBe('Stored safely. HARVEST will add it after an update.');
+    expect(CODES.export).toBe('Stored safely. HARVEST does not know this kind of table yet. You can report it, so that it can be added.');
     expect(CODES.bin_refused).toBe('This file is stored in HARVEST, but the copy in your inbox folder could not be moved to the Recycle Bin. You can delete that copy yourself.');
   });
 

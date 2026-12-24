@@ -68,7 +68,7 @@ impl<'a> Work<'a> {
     pub fn finish(self) -> Built {
         let change = Change { remove: self.removed.into_values().collect(), add: self.added.into_values().collect() };
         let click = self.click.as_ref().and_then(|c| ClickId::parse(c.as_str()));
-        Built { change, built_on: self.built_on, click, answers: self.answers }
+        Built { change, built_on: self.built_on, click, answers: self.answers, lone: vec![] }
     }
 
     pub fn add(&mut self, quad: Quad) -> Read<()> {
@@ -137,6 +137,11 @@ impl<'a> Work<'a> {
     /// One click over several files: this change's answers share the one given.
     pub fn use_click(&mut self, click: NamedNode) {
         self.click = Some(click);
+    }
+
+    /// The answers of this change.
+    pub fn answered(&self) -> Vec<NamedNode> {
+        self.answers.iter().map(AnswerId::node).collect()
     }
 
     /// Who answered: him, unless a rule did.
@@ -250,7 +255,17 @@ impl<'a> Work<'a> {
         }
         let mut answers = vec![];
         for node in &group {
-            answers.extend(v.pointing(vocab::ABOUT, node)?);
+            for answer in v.pointing(vocab::ABOUT, node)? {
+                // A rule or a join is about the merchant, and a word that his workbooks ask again is
+                // about the charge only to name it: they stay in the shared graph.
+                let mut stays = false;
+                for kind in [class::ALWAYS, class::JOIN, class::NOT_JOINED, class::ASK_AGAIN] {
+                    stays |= v.is_a(&answer, kind)?;
+                }
+                if !stays {
+                    answers.push(answer);
+                }
+            }
         }
         let mut at = 0;
         while let Some(answer) = answers.get(at).cloned() {

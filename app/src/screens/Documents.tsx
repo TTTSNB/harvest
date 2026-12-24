@@ -1,19 +1,20 @@
 // Every file he added, what became of it, and what he is asked to do.
 import { useEffect, useRef, useState } from 'react';
-import { dateOf, daysSince, periodText } from '../format';
+import { dateOf, daysSince, isoDate, money, periodText } from '../format';
+import { Outcome, useClick, type Answered, type Line } from '../Click';
 import * as ipc from '../ipc';
-import type { Code, DocumentRow, Done, Question, Status, System, Which } from '../ipc';
-import { TEXT, codeText } from '../messages';
+import type { Code, DocumentRow, Question, Status, System, Which } from '../ipc';
+import { TEXT, codeText, listed, refusalText } from '../messages';
 import { Icon } from '../shell/Emblem';
 import { Heading } from '../shell/Frame';
 import { QuestionForm } from './Questions';
 
 const T = TEXT.documents;
 /** Files that wait for a step from him. */
-const STEP: Code[] = ['does_not_add_up', 'rule', 'locked', 'damaged_file', 'reader_stopped', 'document_missing'];
-const ASKED: Code[] = ['which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'];
+const STEP: Code[] = ['resaved', 'cut_short', 'bad_row', 'unknown_word', 'table_sum', 'does_not_add_up', 'rule', 'locked', 'damaged_file', 'reader_stopped', 'document_missing'];
+const ASKED: Code[] = ['not_proven', 'which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'];
 /** Statuses that are in order, waiting, or want him. */
-const TONE: Partial<Record<Code, string>> = { filed: 'good', to_read: 'plain', later: 'plain', export: 'plain', not_readable: 'plain', out: 'plain' };
+const TONE: Partial<Record<Code, string>> = { filed: 'good', to_read: 'plain', later: 'plain', export: 'plain', no_rows: 'plain', table_too_large: 'plain', not_readable: 'plain', out: 'plain' };
 
 function kind(media: string): string {
   if (media === 'application/pdf') return T.kinds.pdf;
@@ -65,7 +66,6 @@ export function needs(system: System, status: Status | null, rows: DocumentRow[]
 
 /** What is to be done about a file; for a kind not read yet, what comes later. */
 function todo(row: DocumentRow): string {
-  if (row.code === 'export') return T.comes.export;
   if (row.code !== 'later') return T.todo[row.code];
   const what = kind(row.kind);
   return what === T.kinds.photo ? T.comes.photo : what === T.kinds.sheet ? T.comes.sheet : T.comes.other;
@@ -75,7 +75,6 @@ function Badge({ code }: { code: Code }) {
   return <span className={`badge ${TONE[code] ?? 'wants'}`}>{T.status[code] ?? T.kinds.other}</span>;
 }
 
-type Note = { text: string; click: string | null };
 type Props = {
   system: System;
   status: Status | null;
@@ -84,9 +83,11 @@ type Props = {
   asked: Question[] | null;
   reload: () => void;
   openSettings: () => void;
+  /** The file whose question is to be open. */
+  wanted?: string;
 };
 
-export function Documents({ system, status, refresh, rows, asked, reload, openSettings }: Props) {
+export function Documents({ system, status, refresh, rows, asked, reload, openSettings, wanted }: Props) {
   // What he is asked before "Count again" takes another file out.
   const [rival, setRival] = useState<Question | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -94,10 +95,13 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
   const answered = useRef<string | null>(null);
   const [failed, setFailed] = useState<{ text: string; code: Code } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
-  const [note, setNote] = useState<Note | null>(null);
+  const [open, setOpen] = useState<string | null>(wanted ?? null);
   const [refused, setRefused] = useState<Code | null>(null);
-  const [busy, setBusy] = useState(false);
+  // The files a refusal is about.
+  const [named, setNamed] = useState<{ file?: string; other?: string }>({});
+  // Every change of his goes through `Click`: one at a time, and a year he has begun is asked about.
+  const click = useClick();
+  const busy = click.busy;
   const opener = useRef<string | null>(null);
   const names = useRef(new Map<string, HTMLButtonElement>());
 
@@ -135,39 +139,38 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
   }, [asked]);
 
   /** A change of his: what was refused stays on the screen, what was done can be undone. */
-  const act = (call: () => Promise<Done>, done: string, question?: string) => {
+  const act = (what: string, saved: () => Promise<boolean>, call: (on: ipc.Sorting) => Promise<object>, done: string, question?: string) => {
     if (busy) return;
-    setBusy(true);
     setRefused(null);
-    call().then(
-      (answer) => {
-        setBusy(false);
-        if ('code' in answer) {
-          // From "Count again": the question itself, to be shown beside the file.
-          if (answer.question && !question) setRival(answer.question);
-          setRefused(answer.code === 'replaces' && !question ? null : answer.code);
-        } else {
-          setRival(null);
-          setOpen(null);
-          if (question) answered.current = question;
-          setNote({ text: done, click: answer.click });
-        }
-        reload();
-        refresh();
-      },
-      () => {
-        setBusy(false);
-        setRefused('io');
-      },
-    );
-  };
-  const undo = (click: string) =>
-    ipc.undo(click).then((answer) => {
-      answered.current = '';
-      setNote({ text: 'code' in answer ? codeText(answer.code, system) : T.undone, click: null });
+    const read = () => {
       reload();
       refresh();
-    }, () => setNote({ text: codeText('io', system), click: null }));
+    };
+    void click.send({
+      form: 'documents',
+      what,
+      saved,
+      send: call,
+      effect: false,
+      // Some of it may be done and the rest not: both are said, and Undo takes back what was.
+      line: (_, answer) => (answer.only ? TEXT.documents.joined(answer.count as number) : done),
+      rows: joinedRows,
+      after: (undone) => {
+        // After an answer the focus goes past its question, after its Undo to any.
+        answered.current = question && !undone ? question : '';
+        setRival(null);
+        setOpen(null);
+      },
+      refused: (answer) => {
+        const said = answer as unknown as { code: Code; question?: Question; file?: string; other?: string };
+        // From "Count again": the question itself, to be shown beside the file.
+        if (said.question && !question) setRival(said.question);
+        setNamed({ file: said.file, other: said.other });
+        setRefused(said.code === 'replaces' && !question ? null : said.code);
+        read();
+      },
+    });
+  };
   /** The one button of a problem. */
   const solve = ({ text, button: b }: Problem) => {
     const todo = b!.act;
@@ -223,13 +226,17 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
         select={select}
         busy={busy}
         refused={open ? refused : null}
-        reply={(question, reply) => act(() => ipc.answer(question.id, question.ask, reply), T.answered, question.id)}
+        named={named}
+        reply={(question, reply) =>
+          act(TEXT.click.answerAbout(question.name), async () => !(await ipc.questions()).some((q) => q.id === question.id), () => ipc.answer(question.id, question.ask, reply), T.answered, question.id)
+        }
         solve={solve}
         failed={failed}
         dismiss={(token) => {
           ipc.dismissDropped(token).then(refresh, () => {});
         }}
       />
+      <Outcome form="documents" refusals={false} />
       <div className="docs">
         <section className="panel list" aria-label={T.table}>
           <table className="files" aria-label={T.table}>
@@ -282,19 +289,27 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
             key={row.id}
             system={system}
             row={row}
-            question={questions.find((q) => q.id === row.id) ?? null}
+            question={questions.find((q) => q.id === row.id || q.batch?.some((f) => f.id === row.id)) ?? null}
             answer={(id) => {
               setRefused(null);
               setOpen(id);
               setSelected(null);
             }}
-            remove={() => act(() => ipc.removeDocument(row.id), T.removed(row.name))}
-            countAgain={() => act(() => ipc.countAgain(row.id), T.countsAgain(row.name))}
+            remove={() => act(TEXT.click.stopCounting(row.name), () => counts(row.id, false), (on) => ipc.removeDocument(row.id, on), T.removed(row.name))}
+            countAgain={() => act(TEXT.click.countAgain(row.name), () => counts(row.id, true), (on) => ipc.countAgain(row.id, undefined, on), T.countsAgain(row.name))}
+            onePayment={(charge, other) =>
+              act(
+                TEXT.click.onePayment(money(other.amount)),
+                async () => !(await ipc.onlyHere(row.id))?.only.some((o) => o.charge === charge),
+                (on) => ipc.thatPayment(charge, other.id, on),
+                T.countedOnce(money(other.amount)),
+              )
+            }
             rival={rival?.id === row.id ? rival : null}
             choose={(one) => {
-              if (one) return act(() => ipc.countAgain(row.id, rival!.ask), T.countsAgain(row.name));
+              if (one) return act(TEXT.click.countAgain(row.name), () => counts(row.id, true), (on) => ipc.countAgain(row.id, rival!.ask, on), T.countsAgain(row.name));
               setRival(null);
-              setNote({ text: T.unchanged, click: null });
+              click.say(T.unchanged);
             }}
             refused={open ? null : refused}
             busy={busy}
@@ -302,23 +317,6 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
           />
         )}
       </div>
-      {note && <Toast key={note.text + note.click} note={note} undo={undo} dismiss={() => setNote(null)} />}
-    </div>
-  );
-}
-
-function Toast({ note, undo, dismiss }: { note: Note; undo: (click: string) => void; dismiss: () => void }) {
-  return (
-    <div className="toast" role="status">
-      <span>{note.text}</span>
-      {note.click && (
-        <button type="button" className="button small" onClick={() => undo(note.click!)}>
-          {T.undo}
-        </button>
-      )}
-      <button type="button" className="button small" onClick={dismiss}>
-        {T.dismiss}
-      </button>
     </div>
   );
 }
@@ -366,16 +364,41 @@ type NeedsProps = {
   select: (id: string) => void;
   busy: boolean;
   refused: Code | null;
+  named: { file?: string; other?: string };
   reply: (question: Question, reply: ipc.Reply) => void;
   dismiss: (token: string) => void;
   solve: (problem: Problem) => void;
   failed: { text: string; code: Code } | null;
 };
 
+/** The line that says what is asked, before its form is opened. */
+function title(system: System, q: Question): string {
+  if (q.batch && q.code === 'which_account') return q.files > 1 ? T.whichFiles(q.files) : T.whichFile;
+  // Only charges with nothing to compare: nothing is said to look like anything.
+  if (q.lines?.length && q.lines.every((l) => l.line === null)) return T.aloneTitle;
+  return codeText(q.code, system, { ending: q.ending, other: q.other, name: q.name });
+}
+
 /** More than this and the rest waits behind a button. */
 const SHOWN = 8;
 
-function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy, refused, reply, dismiss, solve, failed }: NeedsProps) {
+/** Whether a file counts, or is left out, as the click was to have it. */
+const counts = async (id: string, wanted: boolean) => (await ipc.documents()).some((row) => row.id === id && (row.code !== 'out') === wanted);
+
+/** A payment's name and amount. */
+const said = (o: Pick<ipc.OnlyOne, 'text' | 'amount'>) => [o.text, TEXT.documents.moved(money(o.amount))].filter(Boolean).join(', ');
+
+/** The payments only one of two joined lists shows, else what changed, a line for each figure. */
+function joinedRows(answer: Answered, line: Line): string[] | undefined {
+  const only = answer.only as ipc.OnlyOne[] | undefined;
+  if (!only) return answer.changed?.map(line);
+  const rows = only.map((o) => TEXT.documents.onlyOne(isoDate(o.date), said(o), o.file));
+  const count = answer.count as number;
+  if (count > rows.length) rows.push(TEXT.documents.andMore(count - rows.length));
+  return rows;
+}
+
+function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy, refused, named, reply, dismiss, solve, failed }: NeedsProps) {
   const [all, setAll] = useState(false);
   const { wrong, steps, left, total } = needs(system, status, rows, questions);
   // The changed question may now be asked of another file: say so all the same.
@@ -406,10 +429,10 @@ function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy
       <li key={q.id} className="need">
         <div className="need-row">
           <div>
-            <p className="need-what">{codeText(q.code, system, { ending: q.ending, other: q.other, name: q.name })}</p>
+            <p className="need-what">{title(system, q)}</p>
             <p className="note">
-              <span className="file">{q.name}</span>
-              {q.files > 1 && ` · ${T.asksFiles(q.files)}`}
+              {!(q.batch && q.files > 1) && <span className="file">{q.name}</span>}
+              {q.files > 1 && !q.batch && !q.twin && ` · ${T.asksFiles(q.files)}`}
             </p>
           </div>
           {q.code !== 'still_reading' && <button type="button" className={open === q.id ? 'button' : 'button primary'} data-answer={q.id} aria-expanded={open === q.id} onClick={() => setOpen(open === q.id ? null : q.id)}>
@@ -417,7 +440,7 @@ function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy
           </button>}
         </div>
         {/* A question that has changed starts with nothing chosen. */}
-        {open === q.id && <QuestionForm key={q.ask ?? q.code} question={q} system={system} busy={busy} refused={refused} reply={(r) => reply(q, r)} />}
+        {open === q.id && <QuestionForm key={q.ask ?? q.code} question={q} system={system} busy={busy} refused={refused} named={named} reply={(r) => reply(q, r)} later={() => setOpen(null)} />}
       </li>
     )),
     ...steps.map((r) => (
@@ -425,7 +448,7 @@ function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy
         <div className="need-row">
           <div>
             <p className="need-what file">{r.name}</p>
-            <p className="note">{codeText(r.code, system)}</p>
+            <p className="note">{codeText(r.code, system, { at: r.row })}</p>
           </div>
           <button type="button" className="button" onClick={() => select(r.id)}>
             {T.details}
@@ -478,6 +501,8 @@ type DetailsProps = {
   question: Question | null;
   answer: (id: string) => void;
   remove: () => void;
+  /** A row only this file shows is the payment `other`. */
+  onePayment: (charge: string, other: ipc.Charge) => void;
   countAgain: () => void;
   rival: Question | null;
   choose: (this_one: boolean) => void;
@@ -486,7 +511,7 @@ type DetailsProps = {
   close: () => void;
 };
 
-function Details({ system, row, question, answer, remove, countAgain, rival, choose, refused, busy, close }: DetailsProps) {
+function Details({ system, row, question, answer, remove, countAgain, onePayment, rival, choose, refused, busy, close }: DetailsProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   // The button he pressed has gone with the status it changed.
@@ -494,6 +519,19 @@ function Details({ system, row, question, answer, remove, countAgain, rival, cho
     if (document.activeElement === document.body) heading.current?.focus();
   }, [row.code]);
   const asks = ASKED.includes(row.code);
+  // Payments of this file that another file of its account should show and does not.
+  const [only, setOnly] = useState<ipc.OnlyHere | null>(null);
+  // The file whose whole list he asked to see.
+  const [whole, setWhole] = useState<string | null>(null);
+  useEffect(() => {
+    let gone = false;
+    const show = (found: ipc.OnlyHere | null) => !gone && setOnly(found);
+    if (row.code !== 'filed') show(null);
+    else ipc.onlyHere(row.id).then(show, () => show(null));
+    return () => {
+      gone = true;
+    };
+  }, [row]);
   // In force: its figures are counted.
   const inForce = row.code === 'filed' || (row.code === 'document_missing' && row.lines > 0);
   return (
@@ -512,16 +550,46 @@ function Details({ system, row, question, answer, remove, countAgain, rival, cho
       <div className="details-body">
         <div>
           <h3>{T.means}</h3>
-          <p>{asks ? T.asks : codeText(row.code, system)}</p>
+          <p>{asks ? T.asks : codeText(row.code, system, { at: row.row })}</p>
         </div>
         <div>
           <h3>{T.toDo}</h3>
           {!(asks && question) && <p>{asks ? T.askedAbove : todo(row)}</p>}
         </div>
+        {only && (
+          <div className="note">
+            <p>{T.onlyHere(only.only.length, listed(only.others), only.others.length > 1)}</p>
+            <ul>
+              {(whole === row.id ? only.only : only.only.slice(0, SHOWN)).map((o, i) => (
+                <li key={i}>
+                  {`${isoDate(o.date)}, ${said(o)}`}
+                  {o.may_be?.map((c) => (
+                    <button key={c.id} type="button" className="link" disabled={busy} onClick={() => onePayment(o.charge, c)}>
+                      {T.samePayment(`${isoDate(c.date)}, ${said(c)}`, money(c.amount))}
+                    </button>
+                  ))}
+                </li>
+              ))}
+            </ul>
+            {whole !== row.id && only.only.length > SHOWN && (
+              <button type="button" className="link more" onClick={() => setWhole(row.id)}>
+                {T.showAll(only.only.length)}
+              </button>
+            )}
+          </div>
+        )}
+        {row.checked && (
+          <div>
+            <h3>{T.checkedTitle}</h3>
+            {row.known !== undefined && <p>{T.rows(row.lines + (row.aside ?? 0), row.known, row.aside ?? 0)}</p>}
+            {row.pending !== undefined && <p>{T.notFinal(row.pending)}</p>}
+            <p>{T.checked[row.checked](row.period ? isoDate(row.period[0]) : '', row.period ? isoDate(row.period[1]) : '')}</p>
+          </div>
+        )}
         {row.put_back && <p className="note">{T.putBack}</p>}
         {row.copy && <p className="note">{T.copyThere}</p>}
         <p className="error" role="alert">
-          {refused && codeText(refused, system)}
+          {refused && refusalText(refused, system)}
         </p>
         {rival && (
           <div className="rival">
