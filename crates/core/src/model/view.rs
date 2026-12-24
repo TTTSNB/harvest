@@ -198,3 +198,61 @@ pub(crate) fn named(term: Term) -> Option<NamedNode> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxigraph::model::{BlankNode, GraphName, Literal};
+
+    /// The three places a view can read from give the same answer to every kind of question.
+    #[test]
+    fn a_list_of_quads_answers_like_the_store_and_a_change() {
+        let node = |n: &str| iri(&format!("urn:x:{n}"));
+        let quad = |s: NamedOrBlankNode, p: &str, o: Term, g: &str| Quad::new(s, node(p), o, GraphName::from(node(g)));
+        let word = Term::from(Literal::new_simple_literal("a word"));
+        let quads = vec![
+            quad(node("b").into(), "of", node("paper").into(), "one"),
+            quad(node("a").into(), "of", node("paper").into(), "one"),
+            quad(node("c").into(), "of", node("paper").into(), "two"),
+            quad(BlankNode::new_unchecked("nobody").into(), "of", node("paper").into(), "one"),
+            quad(node("a").into(), "says", word.clone(), "one"),
+            quad(node("a").into(), "of", node("other").into(), "one"),
+        ];
+        let store = Store::new().expect("a store");
+        for q in &quads {
+            store.insert(q).expect("inserts");
+        }
+        let change = store.start_transaction().expect("begins");
+        let sorted = |found: Read<Vec<Quad>>| {
+            let mut out: Vec<String> = found.expect("reads").iter().map(ToString::to_string).collect();
+            out.sort();
+            out
+        };
+
+        // How many quads each question finds, counted by hand.
+        let (a, of, paper) = (node("a"), node("of"), Term::from(node("paper")));
+        for (s, p, o, count) in [
+            (None, None, None, 6),
+            (Some(&a), None, None, 3),
+            (None, Some(&of), None, 5),
+            (None, None, Some(&word), 1),
+            (Some(&a), Some(&of), Some(&paper), 1),
+            (Some(&paper_node()), None, None, 0),
+        ] {
+            let ask = |g: &dyn Graphs| sorted(g.find(s.map(NamedNode::as_ref), p.map(NamedNode::as_ref), o.map(Term::as_ref)));
+            assert_eq!(ask(&quads).len(), count);
+            assert_eq!(ask(&quads), ask(&store));
+            assert_eq!(ask(&quads), ask(&change));
+        }
+
+        // By name, without what has none, and from one graph only.
+        for g in [&quads as &dyn Graphs, &store, &change] {
+            let found = |graph: &str| g.find_in(Some(of.as_ref()), paper.as_ref(), node(graph).as_ref()).expect("reads");
+            assert_eq!(found("one"), [node("a"), node("b")]);
+            assert_eq!(found("two"), [node("c")]);
+            assert!(found("three").is_empty());
+        }
+    }
+
+    fn paper_node() -> NamedNode { iri("urn:x:paper") }
+}

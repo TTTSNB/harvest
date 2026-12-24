@@ -356,7 +356,7 @@ impl Ledger {
 }
 
 // model/said.rs; ids.rs gains PartyId, `id:e/`. Owner, Always, PaidFrom carry the properties of section 3
-// Model::answers() -> Answers: the caller asks after each commit, so it is one full read (limit 20 ms for 3,000 answers) that
+// Model::answers() -> Answers: the caller asks after each commit, so it is one full read (limit 20 ms for 3,000 answers on this Mac; 43 ms measured on the hosted Windows runner, 2026-12-23; he will have hundreds, not thousands) that
 // reads no line of any paper. Rules, joins and pairs name charges by id; what a charge shows is in the rows of its year, and for
 // one that is in no row, Model::on_charge(id) -> Option<OnCharge> { id, texts, card, printed }. Model::endings() is kept until
 // the papers change.
