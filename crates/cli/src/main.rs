@@ -248,7 +248,7 @@ fn set_up(books: &mut Books, year: i32, now: Time) -> Result<(), String> {
 
 fn effort_run(args: &[OsString]) -> Result<String, String> {
     let usage = || USAGE.to_owned();
-    if !args.chunks_exact(2).remainder().is_empty() {
+    if !args.len().is_multiple_of(2) {
         return Err(usage());
     }
     let year: i32 = flag(args, "--year").and_then(|y| y.to_str()?.parse().ok()).ok_or_else(usage)?;

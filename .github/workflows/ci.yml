@@ -34,8 +34,10 @@ jobs:
           key: ${{ matrix.os }}-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/core/pdfium.lock') }}
       - run: ${{ matrix.python }} tools/fetch_pdfium.py
       # harvest-update's tests talk to a server of their own on 127.0.0.1, behind the feature `loopback`.
-      - run: cargo clippy --locked -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback --all-targets -- -D warnings
-      - run: cargo test --locked --no-fail-fast -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback
+      - run: cargo clippy --keep-going --locked -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback --all-targets -- -D warnings
+      # The tests run whatever the style check says: one run then shows both.
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback
       # Without it: a release build has no such server's address (one of these must not compile).
       - run: cargo test --locked -p harvest-update --doc
       - run: ${{ matrix.python }} tools/test_release.py
@@ -76,9 +78,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       # Release only: how long he waits for the checks, on 12,000 charges.
-      - run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture
+      - run: cargo test --locked --release -p harvest-core --test model_speed -- --ignored --nocapture --test-threads=1
       # Money between accounts: 12,000 charges, and 3,000 equal amounts on each side.
-      - run: cargo test --locked --release -p harvest-core --test ledger_speed -- --ignored --nocapture
+      - run: cargo test --locked --release -p harvest-core --test ledger_speed -- --ignored --nocapture --test-threads=1
       # The same for an export of one year.
       - run: cargo test --locked --release -p harvest-core --test model_exports check_a_year_list -- --ignored --nocapture
   restore:
