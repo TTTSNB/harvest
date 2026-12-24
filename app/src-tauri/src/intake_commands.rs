@@ -4,7 +4,7 @@ use crate::{
     intake::{
         engine::{self, Intake, SettingsView, Status, Which},
         listing::DocumentRow,
-        questions::{Done, Question, Reply},
+        questions::{Done, OnlyHere, Question, Reply},
         read::Pdfium,
         Code, Desk, Shared,
     },
@@ -116,6 +116,10 @@ pub async fn answer(open: State<'_, Open>, id: String, ask: String, answer: Repl
 #[tauri::command]
 pub async fn remove_document(open: State<'_, Open>, id: String) -> Result<Done, ()> {
     with(&open, move |intake| intake.remove_document(&id)).await
+}
+#[tauri::command]
+pub async fn only_here(open: State<'_, Open>, id: String) -> Result<Option<OnlyHere>, ()> {
+    with(&open, move |intake| intake.only_here(&id)).await
 }
 #[tauri::command]
 pub async fn count_again(open: State<'_, Open>, id: String, ask: Option<String>) -> Result<Done, ()> {

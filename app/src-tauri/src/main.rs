@@ -117,6 +117,7 @@ fn main() {
             intake_commands::questions,
             intake_commands::answer,
             intake_commands::remove_document,
+            intake_commands::only_here,
             intake_commands::count_again,
             intake_commands::undo,
             intake_commands::backup_now,

@@ -939,7 +939,7 @@ fn every_document_is_listed_with_what_it_is() {
     put(&home.inbox(), "list.csv", include_bytes!("../../../../fixtures/synthetic/card-list-ordinary.csv"));
     work(&home, &intake);
     let rows = intake.documents();
-    assert_eq!(codes_sorted(&rows), ["broken.pdf DamagedFile", "card.pdf Filed", "list.csv Export", "note.txt Later"]);
+    assert_eq!(codes_sorted(&rows), ["broken.pdf DamagedFile", "card.pdf Filed", "list.csv WhichAccount", "note.txt Later"]);
     let card = rows.iter().find(|r| r.name == "card.pdf").expect("listed");
     assert_eq!((card.lines, card.kind.as_str()), (5, "application/pdf"));
     assert!(card.period.is_some() && card.account.is_some(), "{card:?}");

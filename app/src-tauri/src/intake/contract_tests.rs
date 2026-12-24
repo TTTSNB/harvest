@@ -3,7 +3,7 @@
 use super::{
     engine::{label, BackupState, NotTaken, Place, SettingsView, Status},
     listing::DocumentRow,
-    questions::{AccountChoice, Asked, Charge, Done, Question, Reply, LineReply},
+    questions::{AccountChoice, Alike, Asked, Charge, Complete, Done, End, FileReply, ListFile, Question, Reply, LineReply, OnlyHere, OnlyOne},
     Code,
 };
 use serde::Serialize;
@@ -60,7 +60,8 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
 
     let row = |n: u8, code, kind: &str| DocumentRow {
         id: format!("urn:harvest:document/{n:02}"), name: format!("invented {n}.pdf"), added: 1_900_000_000,
-        kind: kind.to_owned(), code, period: None, lines: 0, account: None, put_back: false, copy: false,
+        kind: kind.to_owned(), code, period: None, lines: 0, account: None, put_back: false, copy: false, row: None,
+        known: None, aside: None, pending: None, checked: None,
     };
     let stored = [
         Code::ToRead, Code::Later, Code::Export, Code::NotReadable, Code::DoesNotAddUp, Code::Rule, Code::Locked, Code::DamagedFile,
@@ -69,10 +70,19 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     ];
     let filed = DocumentRow {
         period: Some(["2025-02-21".to_owned(), "2025-03-20".to_owned()]), lines: 12, account: Some("urn:harvest:account/1".to_owned()), put_back: true, copy: true,
+        known: Some(3), aside: Some(2), pending: Some(1), checked: Some("running"),
         ..row(0, Code::Filed, "application/pdf")
     };
     let mut rows = vec![filed];
     rows.extend(stored.iter().enumerate().map(|(n, c)| row(n as u8 + 1, *c, if *c == Code::Export { "text/csv" } else { "application/pdf" })));
+    let tables = [
+        Code::Export, Code::Resaved, Code::CutShort, Code::BadRow, Code::UnknownWord, Code::TableSum, Code::NoRows,
+        Code::TableTooLarge, Code::NotProven,
+    ];
+    rows.extend(tables.iter().enumerate().map(|(n, c)| DocumentRow {
+        name: format!("invented {n}.csv"), row: matches!(c, Code::BadRow | Code::UnknownWord | Code::TableSum).then_some(14),
+        ..row(n as u8 + 20, *c, "text/csv")
+    }));
     contract("documents.json", rows);
 
     let settings = SettingsView { inbox: "Documents \u{203a} HARVEST Inbox".to_owned(), watched: None, paused: false, backup: None, empty_inbox: true, code: None };
@@ -88,7 +98,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     let asked = |line, held: Option<&str>| Asked { line, charge: held.map(str::to_owned), date: "2025-03-04".to_owned(), amount: "12.50".to_owned(), text: printed(), may_be: vec![charge(1)] };
     let question = |code, other: Option<&str>| Question {
         id: "urn:harvest:document/01".to_owned(), code, name: "invented.pdf".to_owned(), other: other.map(str::to_owned),
-        ending: None, files: 1, accounts: None, lines: None, ask: "0123456789abcdef".to_owned(), other_id: None,
+        ending: None, files: 1, accounts: None, lines: None, ask: "0123456789abcdef".to_owned(), other_id: None, batch: None, twin: None,
     };
     let questions = [
         Question {
@@ -104,15 +114,48 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         question(Code::Replaces, Some("earlier.pdf")),
         question(Code::Overlaps, Some("earlier.pdf")),
     ];
+    let end = |date: &str, text: &str, amount: &str| End { date: date.to_owned(), text: text.to_owned(), amount: amount.to_owned() };
+    let listed = |n: u8| ListFile {
+        id: format!("urn:harvest:document/{n:02}"), name: format!("invented {n}.csv"), ask: format!("00000000000000{n:02}"),
+        complete: Some(Complete {
+            rows: 139, out: "8410.20".to_owned(), into: "9000.00".to_owned(),
+            first: end("2025-01-03", "RIVER HARDWARE", "12.00"), last: end("2025-12-20", "PRAIRIE GAS", "40.50"),
+        }),
+    };
+    let account = |n: u8, kind: &str, ending: Option<&str>| AccountChoice {
+        id: format!("urn:harvest:account/{n}"), ending: ending.map(str::to_owned), kind: Some(kind.to_owned()),
+        name: None, from: Some("2025-01-03".to_owned()), to: Some("2025-12-20".to_owned()),
+    };
+    let mut questions = questions.to_vec();
+    questions.push(Question {
+        files: 2, accounts: Some(vec![account(1, "card-list", None)]),
+        batch: Some(vec![listed(1), listed(2)]), ..question(Code::WhichAccount, None)
+    });
+    questions.push(Question { batch: Some(vec![listed(1)]), ..question(Code::NotProven, None) });
+    questions.push(Question {
+        id: "same:urn:harvest:account/1 urn:harvest:account/2".to_owned(),
+        twin: Some(Box::new(Alike {
+            files: vec!["invented.pdf".to_owned()], from: account(1, "card-list", Some("4417")), to: account(2, "two-date-card", Some("8820")),
+            same: 18, rows: 19, examples: vec![[charge(1), charge(2)]],
+            others: vec!["invented statement.pdf".to_owned()], moved: 2,
+        })),
+        ..question(Code::SameAccount, None)
+    });
     let done = [
         Done::Click { click: Some("urn:harvest:click/1".to_owned()) },
         Done::Click { click: None },
         Done::Refused { code: Code::WrongState },
         Done::Refused { code: Code::ReaderStuck },
         Done::Refused { code: Code::StillReading },
+        Done::Partly { click: "urn:harvest:click/2".to_owned(), code: Code::DiskFull },
+        Done::Joined {
+            click: "urn:harvest:click/3".to_owned(), count: 6,
+            only: vec![OnlyOne { date: "2025-03-04".to_owned(), amount: "12.50".to_owned(), text: printed(), file: "invented.csv".to_owned() }],
+        },
         Done::Changed { code: Code::QuestionChanged, question: Box::new(question(Code::Replaces, Some("earlier.pdf"))) },
     ];
-    contract("questions.json", serde_json::json!({ "questions": questions, "done": done }));
+    let only = OnlyHere { count: 2, others: vec!["invented statement.pdf".to_owned()] };
+    contract("questions.json", serde_json::json!({ "questions": questions, "done": done, "only": only }));
 
     // What the page sends.
     assert_eq!(serde_json::from_str::<Code>(r#""google_link""#).expect("reads"), Code::GoogleLink);
@@ -120,5 +163,11 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     assert_eq!(sent(r#"{"account":"new"}"#), Reply::Account("new".to_owned()));
     assert_eq!(sent(r#"{"replace":false}"#), Reply::Replace(false));
     assert_eq!(sent(r#"{"one":null}"#), Reply::One(None));
+    assert_eq!(sent(r#"{"same":true}"#), Reply::Same(true));
+    let file = FileReply { id: "urn:harvest:document/01".to_owned(), ask: "0123".to_owned(), count: None };
+    assert_eq!(
+        sent(r#"{"files":{"account":null,"files":[{"id":"urn:harvest:document/01","ask":"0123","count":null}]}}"#),
+        Reply::Files { account: None, files: vec![file] },
+    );
     assert_eq!(sent(r#"{"lines":[{"line":1,"charge":null,"one":null}]}"#), Reply::Lines(vec![LineReply { line: Some(1), charge: None, one: None }]));
 }

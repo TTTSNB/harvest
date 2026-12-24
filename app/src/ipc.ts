@@ -1,6 +1,9 @@
 // The typed calls into the app. No answer holds the key, a path or a raw error.
 import { invoke } from '@tauri-apps/api/core';
 export type Code =
+  // Tables that were not read, and what is asked about exports.
+  | 'resaved' | 'cut_short' | 'bad_row' | 'unknown_word' | 'table_sum' | 'no_rows' | 'table_too_large'
+  | 'not_proven' | 'same_account' | 'not_joined'
   // Opening the records, and restore.
   | 'missing' | 'mismatch' | 'unavailable'
   | 'busy' | 'newer' | 'damaged' | 'no_key_possible' | 'io'
@@ -80,6 +83,15 @@ export type DocumentRow = {
   /** He put its file back into the inbox; the inbox held it under more than one name. */
   put_back: boolean;
   copy: boolean;
+  /** The row of a table that keeps it out. */
+  row?: number;
+  /** Rows of a counted table that another file shows too, and rows not counted. */
+  known?: number;
+  aside?: number;
+  /** Payments that were not final when the file was made. */
+  pending?: number;
+  /** What was checked, for a file that is counted. */
+  checked?: 'balanced' | 'running' | 'total' | 'listed';
 };
 export type Charge = { id: string; date: string; amount: string; text?: string };
 /** `text`: the words the paper has for the charge. */
@@ -93,15 +105,38 @@ export type Question = {
   files: number;
   accounts: AccountChoice[] | null;
   lines: Asked[] | null;
+  /** The exports it is about. */
+  batch?: ListFile[];
+  /** Two accounts that look like one. */
+  twin?: Alike;
   /** The question as shown, which goes back with the answer. */
   ask: string;
 };
+type End = { date: string; text: string; amount: string };
+/** The figures and both ends of a list that prints no total. No amount has a sign. */
+export type Complete = { rows: number; out: string; into: string; first: End; last: End };
+export type ListFile = { id: string; name: string; ask: string; complete?: Complete };
+export type Alike = { files: string[]; from: AccountChoice; to: AccountChoice; same: number; rows: number; examples: [Charge, Charge][]; others: string[]; moved: number };
+export type FileReply = { id: string; ask: string; count: boolean | null };
 /** `kind`: a layout's id, to be worded. `from`, `to`: the days of its papers. */
 export type AccountChoice = { id: string; ending: string | null; kind?: string; name?: string; from?: string; to?: string };
 export type LineReply = { line: number | null; charge: string | null; one: string | null };
-export type Reply = { account: string } | { replace: boolean } | { lines: LineReply[] } | { one: string | null };
+export type Reply =
+  | { account: string }
+  | { replace: boolean }
+  | { lines: LineReply[] }
+  | { one: string | null }
+  | { files: { account: string | null; files: FileReply[] } }
+  | { same: boolean };
 /** With `question`: nothing was written, and this is what is asked now. */
-export type Done = { click: string | null } | { code: Code; question?: Question };
+export type Done = { click: string | null } | { code: Code; question?: Question }
+  /** Some of it was done, as one click, and then `code` stood in the way. */
+  | { click: string; code: Code }
+  /** "Yes" was carried out, and these payments stand on one of the two lists only. */
+  | { click: string; count: number; only: OnlyOne[] };
+export type OnlyOne = { date: string; amount: string; text?: string; file: string };
+/** Payments that only this file shows, and the files that cover the same days without them. */
+export type OnlyHere = { count: number; others: string[] };
 export type Settings = {
   inbox: string;
   watched: string | null;
@@ -134,6 +169,7 @@ export const questions = () => invoke<Question[]>('questions');
 export const answer = (id: string, ask: string, reply: Reply) => invoke<Done>('answer', { id, ask, answer: reply });
 /** `ask`: of the question he was shown, when counting it takes another file out. */
 export const countAgain = (id: string, ask?: string) => invoke<Done>('count_again', { id, ask });
+export const onlyHere = (id: string) => invoke<OnlyHere | null>('only_here', { id });
 export const removeDocument = (id: string) => invoke<Done>('remove_document', { id });
 export const undo = (click: string) => invoke<Done>('undo', { click });
 export const backupNow = () => invoke<Status>('backup_now');

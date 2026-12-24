@@ -1,7 +1,7 @@
 //! The documents as the page lists them. This reads every file's record, so it is asked for only
 //! when the list is shown, and made a part at a time: the queue never needs it.
 use super::{engine::Intake, locked, read, settings::{Folder, Outcome}, Code};
-use harvest_core::model::{DocRow, State};
+use harvest_core::{model::{DocRow, State}, read::{Method, Proof}};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -25,6 +25,21 @@ pub struct DocumentRow {
     pub put_back: bool,
     /// The inbox held it under more than one name, as far as that is known.
     pub copy: bool,
+    /// The row of a table that keeps it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<u32>,
+    /// Rows of a counted table that another paper shows too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub known: Option<u32>,
+    /// Rows of it that are not counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aside: Option<u32>,
+    /// Payments that were not final when the file was made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<u32>,
+    /// What was checked, for a file that is counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<&'static str>,
 }
 
 fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
@@ -33,9 +48,12 @@ fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
         State::In(_) => Code::Filed,
         State::Out(_) => Code::Out,
         State::Waiting if read::reader_for(&row.media_type).is_some() => Code::ToRead,
-        State::Waiting if row.media_type == "text/csv" => Code::Export,
         State::Waiting => Code::Later,
+        State::Refused { name, .. } if row.media_type == "text/csv" && of_a_table(name).is_some() => {
+            of_a_table(name).unwrap_or(Code::NotReadable)
+        }
         State::Refused { name, .. } => match name.as_str() {
+            "not-proven" => Code::NotProven,
             "which-account" => Code::WhichAccount,
             "may-repeat" => Code::MayRepeat,
             "report-disagrees" => Code::ReportDisagrees,
@@ -49,6 +67,21 @@ fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
             _ => Code::NotReadable,
         },
     }
+}
+
+/// The words for why a table was not read; `None`: the words of any file.
+fn of_a_table(name: &str) -> Option<Code> {
+    Some(match name {
+        "unknown-layout" | "ambiguous-layout" => Code::Export,
+        "resaved" | "bad-date" => Code::Resaved,
+        "cut-short" => Code::CutShort,
+        "bad-table" | "bad-amount" | "unread-row" | "missing-label" => Code::BadRow,
+        "unknown-word" => Code::UnknownWord,
+        "row-sum" | "broken-chain" | "balance" => Code::TableSum,
+        "no-rows" => Code::NoRows,
+        "too-large" => Code::TableTooLarge,
+        _ => return None,
+    })
 }
 
 impl Intake {
@@ -81,6 +114,16 @@ impl Intake {
             period: row.period.map(|[from, to]| [day(from), day(to)]),
             lines: row.lines,
             account: row.account.map(|a| a.as_str().to_owned()),
+            row: row.at,
+            known: row.known.filter(|_| row.method == Some(Method::Table)),
+            aside: Some(row.aside).filter(|n| *n > 0),
+            pending: row.pending.filter(|n| *n > 0),
+            checked: row.proof.map(|p| match p {
+                Proof::Balanced => "balanced",
+                Proof::Running => "running",
+                Proof::TotalOnly => "total",
+                Proof::Listed => "listed",
+            }),
         }).collect()
     }
 }
@@ -96,7 +139,7 @@ mod tests {
             id: DocumentId::of(&[1; 32]), name: String::new(), added: harvest_core::model::lit::Time(0), bytes: 1,
             media_type: "application/pdf".to_owned(), state: State::Refused { name: name.to_owned(), against: None },
             period: None, lines: 0, account: None, read_by: None,
-            known: None, aside: 0, pending: None, method: None, proof: None,
+            known: None, aside: 0, pending: None, method: None, proof: None, at: None,
         };
         for (name, code) in [
             ("which-account", Code::WhichAccount), ("may-repeat", Code::MayRepeat), ("report-disagrees", Code::ReportDisagrees),

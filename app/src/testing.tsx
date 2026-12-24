@@ -50,5 +50,6 @@ export const opened = (more: Handlers = {}): Handlers => ({
   intake_status: () => quiet(),
   documents: () => [],
   questions: () => [],
+  only_here: () => null,
   ...more,
 });

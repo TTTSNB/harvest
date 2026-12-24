@@ -1,6 +1,7 @@
 //! What is checked before a change is written, and on the whole store before a backup.
 use super::{
     facts::{self, Line, Paper},
+    ids::DocumentId,
     pair::{class as class_of, relation, Relation},
     lit, place, shapes,
     query::QueryError,
@@ -11,7 +12,7 @@ use super::{
 use crate::{money::Money, read::{printed, Cell, Date, Kind, Proof}};
 use oxigraph::model::{NamedNode, NamedOrBlankNode};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     rc::Rc,
 };
 
@@ -143,6 +144,9 @@ struct Unpaired {
 /// The sides already worked out, by reading. One report meets every statement of its year.
 #[derive(Default)]
 pub(crate) struct Sides {
+    /// What he said of a line before its file came to the account it is in now was said of other
+    /// charges, and does not count.
+    pub anew: bool,
     /// What a statement or a report holds that no paper of the other kind shows.
     alone: HashMap<NamedNode, Rc<Sided>>,
     /// For pairs with an export: each line of a reading and the readings that show its charge.
@@ -154,7 +158,17 @@ struct Whole {
     made_only: bool,
 }
 
-fn sided(v: View<'_>, in_force: &InForce<'_>, paper: &Paper) -> Read<Sided> {
+/// Whether he has said something of a line of `document` that still holds.
+fn spoken(v: View<'_>, line: &NamedNode, document: &NamedNode, anew: bool) -> Read<bool> {
+    let Some(answer) = facts::answered(v, line)? else { return Ok(false) };
+    if !anew {
+        return Ok(true);
+    }
+    let Some(choice) = v.winner(document, class::ACCOUNT_CHOICE)? else { return Ok(true) };
+    Ok(v.int(&answer, vocab::NUMBER)? >= v.int(&choice, vocab::NUMBER)?)
+}
+
+fn sided(v: View<'_>, in_force: &InForce<'_>, paper: &Paper, anew: bool) -> Read<Sided> {
     let mut alone = vec![];
     let mut made_only = None;
     for id in facts::lines_of_reading(v, &paper.reading)? {
@@ -167,9 +181,9 @@ fn sided(v: View<'_>, in_force: &InForce<'_>, paper: &Paper) -> Read<Sided> {
             continue;
         }
         let mut answered = false;
-        for (other, _) in others {
+        for (other, held) in others {
             // Said of one line of the charge, it is said of the charge.
-            answered |= facts::answered(v, &other)?.is_some();
+            answered |= spoken(v, &other, &held.document, anew)?;
         }
         alone.push(Unpaired { line: facts::line(v, &id)?, answered });
     }
@@ -182,7 +196,7 @@ impl Sides {
         if let Some(known) = self.alone.get(&paper.reading) {
             return Ok(Rc::clone(known));
         }
-        let side = Rc::new(sided(v, in_force, paper)?);
+        let side = Rc::new(sided(v, in_force, paper, self.anew)?);
         self.alone.insert(paper.reading.clone(), Rc::clone(&side));
         Ok(side)
     }
@@ -243,7 +257,7 @@ struct Lone {
     answered: bool,
 }
 
-fn lone(v: View<'_>, whole: &Whole, paper: &Paper, other: &Paper) -> Read<Vec<Lone>> {
+fn lone(v: View<'_>, whole: &Whole, paper: &Paper, other: &Paper, anew: bool) -> Read<Vec<Lone>> {
     let mut out = vec![];
     for (line, tx, on) in &whole.lines {
         if on.contains(&other.reading) {
@@ -252,7 +266,8 @@ fn lone(v: View<'_>, whole: &Whole, paper: &Paper, other: &Paper) -> Read<Vec<Lo
         let mut answered = false;
         for id in facts::lines_of(v, tx)? {
             // Said of one line of the charge, it is said of the charge.
-            answered |= facts::answered(v, &id)?.is_some() && facts::line(v, &id)?.current;
+            let line = facts::line(v, &id)?;
+            answered |= line.current && spoken(v, &id, &line.document, anew)?;
         }
         out.push(Lone { line: line.clone(), day: line.posted.or(line.made).unwrap_or(paper.to), answered });
     }
@@ -262,7 +277,7 @@ fn lone(v: View<'_>, whole: &Whole, paper: &Paper, other: &Paper) -> Read<Vec<Lo
 /// The rule for two papers of one account of which one is an export.
 fn between_exports(v: View<'_>, in_force: &InForce<'_>, sides: &mut Sides, a: &Paper, b: &Paper) -> Read<Vec<Asked>> {
     let (left, right) = (sides.whole(v, in_force, a)?, sides.whole(v, in_force, b)?);
-    let (on_a, on_b) = (lone(v, &left, a, b)?, lone(v, &right, b, a)?);
+    let (on_a, on_b) = (lone(v, &left, a, b, sides.anew)?, lone(v, &right, b, a, sides.anew)?);
     let comes_and_goes = |kind: Kind| matches!(kind, Kind::Hold | Kind::Pending);
     let one_charge = |x: &Line, y: &Line| {
         class_of(x.kind) == class_of(y.kind) && x.reference.as_ref().zip(y.reference.as_ref()).is_none_or(|(x, y)| x == y) && same_day(x, y)
@@ -320,6 +335,45 @@ pub(crate) fn disagreements(v: View<'_>, papers: &[Paper], sides: &mut Sides, st
         }
     }
     Ok(out)
+}
+
+/// The words a file prints for a line, row by row.
+fn words(v: View<'_>, line: &NamedNode) -> Read<Option<String>> {
+    let mut rows = vec![];
+    for node in v.pointing(vocab::OF, line)? {
+        let row = node.as_str().rsplit('/').next().and_then(|n| n.parse::<u32>().ok());
+        if let (Some(row), Some(text)) = (row, v.text(&node, vocab::DESCRIPTION)?) {
+            rows.push((row, text));
+        }
+    }
+    rows.sort();
+    Ok((!rows.is_empty()).then(|| rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(" ")))
+}
+
+/// What `report-disagrees` would name between these documents and the papers that meet them, each
+/// line once, by day. `both`: also the lines of the other paper.
+pub(super) fn lone_rows(v: View<'_>, papers: &[Paper], documents: &[NamedNode], both: bool) -> Read<Vec<super::Lone>> {
+    let mut sides = Sides { anew: true, ..Sides::default() };
+    let mut found = BTreeMap::new();
+    for mine in papers.iter().filter(|p| documents.contains(&p.document)) {
+        for (first, second) in papers.iter().filter_map(|other| meet(mine, other)) {
+            for asked in disagreements(v, papers, &mut sides, first, second)? {
+                let line = asked.line;
+                if !both && line.document != mine.document {
+                    continue;
+                }
+                let other = if line.document == first.document { second } else { first };
+                let date = line.posted.or(line.made).unwrap_or(line.paper.to);
+                let (Some(file), Some(other)) = (DocumentId::parse(line.document.as_str()), DocumentId::parse(other.document.as_str()))
+                else {
+                    continue;
+                };
+                let key = (date.number(), line.amount.cents(), line.id.as_str().to_owned());
+                found.insert(key, super::Lone { date, amount: line.amount, text: words(v, &line.id)?, file, other });
+            }
+        }
+    }
+    Ok(found.into_values().collect())
 }
 
 /// Whether two papers of one account whose days meet are one statement and one report, given in

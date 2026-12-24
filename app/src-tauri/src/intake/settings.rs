@@ -2,7 +2,12 @@
 //! Both are kept sealed in the records folder. `seen` only saves reading: without it every file
 //! is read again and nothing doubles, because a document is known by its hash.
 use super::Code;
-use harvest_core::{docs::{DocError, Docs, Small}, sweep::Stamp};
+use harvest_core::{
+    docs::{DocError, Docs, Small},
+    model::{self, ids::{AccountId, DocumentId}},
+    money::Money,
+    sweep::Stamp,
+};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
@@ -65,6 +70,30 @@ pub struct Seen {
     pub binned: BTreeMap<String, [u8; 32]>,
     /// Documents whose file he has put back.
     pub put_back: BTreeSet<[u8; 32]>,
+    /// What he said of a document that is not filed yet, by document.
+    pub said: BTreeMap<String, Said>,
+}
+
+/// The account he chose for a document, or the document whose account it is to share.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Noted {
+    Account(model::Account),
+    /// "A new one" for several files is one account: the one the first of them makes.
+    As(DocumentId),
+}
+
+/// What he said of a document, as it is used.
+pub type Chosen = (Noted, Option<model::Listing>);
+
+/// Before the name of the document whose account is shared.
+const AS: &str = "of:";
+
+/// What he said of a document that is not filed yet, as it is kept., and his word that a list is complete: its rows and
+/// what left him and came in, in cents. Kept so that a restart does not lose his answer.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Said {
+    pub account: Option<String>,
+    pub word: Option<(u32, i64, i64)>,
 }
 impl Seen {
     pub fn folder(&self, which: Folder) -> &BTreeMap<String, SeenFile> {
@@ -85,6 +114,42 @@ impl Seen {
         }
         for (path, hash) in kept.binned { self.binned.entry(path).or_insert(hash); }
         self.put_back.extend(kept.put_back);
+        for (document, said) in kept.said { self.said.entry(document).or_insert(said); }
+    }
+    pub fn choice(&self, sha256: &[u8; 32]) -> Chosen {
+        let Some(said) = self.said.get(DocumentId::of(sha256).as_str()) else { return (Noted::Account(model::Account::ByRule), None) };
+        let account = match said.account.as_deref() {
+            None => Noted::Account(model::Account::ByRule),
+            Some("new") => Noted::Account(model::Account::New),
+            Some(a) => match a.strip_prefix(AS) {
+                Some(first) => DocumentId::parse(first).map_or(Noted::Account(model::Account::ByRule), Noted::As),
+                None => Noted::Account(AccountId::parse(a).map_or(model::Account::ByRule, model::Account::Existing)),
+            },
+        };
+        // The ends are not compared: his word is the figures.
+        let word = said.word.map(|(rows, out, into)| model::Listing { rows, out: Money::from_cents(out), into: Money::from_cents(into), ends: [1, rows] });
+        (account, word)
+    }
+    /// Whether a new account is still to be made for this document.
+    pub fn new_for(&self, sha256: &[u8; 32]) -> bool {
+        self.choice(sha256).0 == Noted::Account(model::Account::New)
+    }
+    /// Notes what he said; `false`: that was already noted, or there is nothing to note.
+    pub fn note_choice(&mut self, sha256: &[u8; 32], (account, word): &Chosen) -> bool {
+        let account = match account {
+            Noted::Account(model::Account::ByRule) => None,
+            Noted::Account(model::Account::New) => Some("new".to_owned()),
+            Noted::Account(model::Account::Existing(a)) => Some(a.as_str().to_owned()),
+            Noted::As(first) => Some(format!("{AS}{}", first.as_str())),
+        };
+        let said = Said { account, word: word.map(|l| (l.rows, l.out.cents(), l.into.cents())) };
+        if said == Said::default() { return false; }
+        let key = DocumentId::of(sha256).as_str().to_owned();
+        self.said.insert(key, said.clone()) != Some(said)
+    }
+    /// The document is done with. `false`: nothing was noted of it.
+    pub fn forget_choice(&mut self, sha256: &[u8; 32]) -> bool {
+        self.said.remove(DocumentId::of(sha256).as_str()).is_some()
     }
 }
 

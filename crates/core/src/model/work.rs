@@ -68,7 +68,7 @@ impl<'a> Work<'a> {
     pub fn finish(self) -> Built {
         let change = Change { remove: self.removed.into_values().collect(), add: self.added.into_values().collect() };
         let click = self.click.as_ref().and_then(|c| ClickId::parse(c.as_str()));
-        Built { change, built_on: self.built_on, click, answers: self.answers }
+        Built { change, built_on: self.built_on, click, answers: self.answers, lone: vec![] }
     }
 
     pub fn add(&mut self, quad: Quad) -> Read<()> {
