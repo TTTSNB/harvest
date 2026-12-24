@@ -43,54 +43,85 @@ const LATER: Date = Date { year: 2025, month: 4, day: 1 };
 
 // ---- suggestions
 
+/// A charge of 10.00 that goes out, after every filing here.
+fn out() -> Seen {
+    seen(LATER, 1_000)
+}
+
+#[test]
+fn a_suggestion_goes_the_way_his_filings_went() {
+    let usual = Suggestion::Usual { side: Side::Business(category(1)), times: 3 };
+    let none = Suggestion::NoSuggestion(vec![(Way::Business(category(1)), 3)]);
+    let at = |day, cents| suggested(&seen(day, cents), &three(), &[]);
+    // A deposit from a shop where he has only filed costs: the refund it cannot be.
+    assert_eq!(at(date(2025, 2, 1), -1_000), none, "before every charge");
+    assert_eq!(at(LATER, -4_000), usual, "a refund within a charge");
+    assert_eq!(at(LATER, -4_001), none, "larger than any charge");
+    assert_eq!(at(date(2025, 3, 2), -4_000), none, "the charge as large came later");
+    assert_eq!(at(LATER, 90_000), usual, "money that goes out, of any size");
+    let once = [filed(date(2025, 3, 1), 2_000, supplies())];
+    assert_eq!(suggested(&seen(LATER, -2_001), &once, &[]).offer(), None, "no Once either");
+    // Income, the other way round.
+    let rent: Vec<Filed> = (1..=3).map(|m| filed(date(2025, m, 1), -90_000, supplies())).collect();
+    assert_eq!(suggested(&seen(LATER, -90_000), &rent, &[]), usual);
+    assert_eq!(suggested(&seen(LATER, 90_000), &rent, &[]), none);
+    // Money that only moved says nothing about the way either.
+    let mut moved = three();
+    moved.push(filed(date(2025, 3, 4), -1_000, Filing::Whole(Use::Transfer)));
+    assert_eq!(suggested(&seen(LATER, -9_000), &moved, &[]), none);
+    // Past rows bring no amount: they suggest for money that goes out only.
+    let past = [Past { year: 2023, text: "RIVER HARDWARE".to_owned(), side: Side::Personal }];
+    assert_eq!(suggested(&seen(LATER, -1_000), &[], &past).offer(), None);
+}
+
 #[test]
 fn the_suggestion_table() {
     let at = date(2025, 1, 5);
     let side = Side::Business(category(1));
     let once = vec![filed(at, 1_000, supplies())];
-    assert_eq!(suggested(&once, &[]), Suggestion::Once { side: side.clone() });
-    assert_eq!(suggested(&once, &[]).offer(), Some(Offer::Once));
-    let usual = suggested(&three(), &[]);
+    assert_eq!(suggested(&out(), &once, &[]), Suggestion::Once { side: side.clone() });
+    assert_eq!(suggested(&out(), &once, &[]).offer(), Some(Offer::Once));
+    let usual = suggested(&out(), &three(), &[]);
     assert_eq!(usual, Suggestion::Usual { side: side.clone(), times: 3 });
     assert_eq!(usual.offer(), Some(Offer::Usual));
-    assert_eq!(suggested(&[], &[]), Suggestion::New);
-    assert_eq!(suggested(&[], &[]).offer(), None);
+    assert_eq!(suggested(&out(), &[], &[]), Suggestion::New);
+    assert_eq!(suggested(&out(), &[], &[]).offer(), None);
 
     let mut both = three();
     both.extend((0..5).map(|_| filed(at, 1_000, personal())));
     let ways = vec![(Way::Personal, 5), (Way::Business(category(1)), 3)];
-    assert_eq!(suggested(&both, &[]), Suggestion::NoSuggestion(ways));
+    assert_eq!(suggested(&out(), &both, &[]), Suggestion::NoSuggestion(ways));
     let mut categories = three();
     categories.push(filed(at, 1_000, repairs()));
-    assert_eq!(suggested(&categories, &[]).offer(), None, "another category is another way");
+    assert_eq!(suggested(&out(), &categories, &[]).offer(), None, "another category is another way");
 
     let split = Filing::Split(vec![(Use::Business(category(1)), Money::from_cents(500)), (Use::Personal, Money::from_cents(500))]);
     let mut splits = three();
     splits.push(filed(at, 1_000, split.clone()));
-    assert_eq!(suggested(&splits, &[]).offer(), None, "a split is a way of its own");
+    assert_eq!(suggested(&out(), &splits, &[]).offer(), None, "a split is a way of its own");
     let only = [filed(at, 1_000, split.clone()), filed(at, 2_000, split)];
-    assert_eq!(suggested(&only, &[]), Suggestion::NoSuggestion(vec![(Way::Split, 2)]), "a split is never accepted");
+    assert_eq!(suggested(&out(), &only, &[]), Suggestion::NoSuggestion(vec![(Way::Split, 2)]), "a split is never accepted");
     let aside = [filed(at, 1_000, Filing::Whole(Use::SetAside))];
-    assert_eq!(suggested(&aside, &[]), Suggestion::NoSuggestion(vec![(Way::SetAside, 1)]));
+    assert_eq!(suggested(&out(), &aside, &[]), Suggestion::NoSuggestion(vec![(Way::SetAside, 1)]));
 }
 
 #[test]
 fn moved_money_and_a_charge_sent_back_say_nothing() {
     let at = date(2025, 1, 5);
     let quiet = [filed(at, 1_000, Filing::Whole(Use::Transfer)), filed(at, 1_000, Filing::Review)];
-    assert_eq!(suggested(&quiet, &[]), Suggestion::New);
+    assert_eq!(suggested(&out(), &quiet, &[]), Suggestion::New);
     let mut some = three();
     some.extend(quiet);
-    assert_eq!(suggested(&some, &[]), Suggestion::Usual { side: Side::Business(category(1)), times: 3 });
+    assert_eq!(suggested(&out(), &some, &[]), Suggestion::Usual { side: Side::Business(category(1)), times: 3 });
 }
 
 #[test]
 fn past_workbook_rows_suggest_and_nothing_else() {
     let past = |side: Side| Past { year: 2023, text: "RIVER HARDWARE".to_owned(), side };
-    assert_eq!(suggested(&[], &[past(Side::Personal)]), Suggestion::Once { side: Side::Personal });
+    assert_eq!(suggested(&out(), &[], &[past(Side::Personal)]), Suggestion::Once { side: Side::Personal });
     let one = [filed(date(2025, 1, 5), 1_000, personal())];
-    assert_eq!(suggested(&one, &[past(Side::Personal)]), Suggestion::Usual { side: Side::Personal, times: 2 });
-    assert_eq!(suggested(&one, &[past(Side::Business(category(1)))]).offer(), None);
+    assert_eq!(suggested(&out(), &one, &[past(Side::Personal)]), Suggestion::Usual { side: Side::Personal, times: 2 });
+    assert_eq!(suggested(&out(), &one, &[past(Side::Business(category(1)))]).offer(), None);
 }
 
 // ---- the learned rule: one case for each condition

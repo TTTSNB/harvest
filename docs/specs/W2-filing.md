@@ -221,7 +221,7 @@ A silent charge with a route that is held in step 4 leaves that place when he fi
 |---|---|---|
 | `Usual` | at least 2 charges of this merchant filed, all alike | "Filed 3 times under Supplies, never otherwise." Ticked in the list "Suggested" |
 | `Once` | exactly 1 | "Last time: Supplies." Not ticked |
-| none | filed in different ways (a split counts as one), or nothing known | "You filed this shop as Supplies 3 times and as Personal 5 times", or "New" |
+| none | filed in different ways (a split counts as one), nothing known, or money going the other way than his filings (but a refund no larger than an earlier or same-day charge; past rows alone: only money going out) | "You filed this shop as Supplies 3 times and as Personal 5 times", or "New" |
 
 - **As built.** `history::suggested` is that fallback. Money that only moved and a charge sent back are no way of filing a shop; a shop only ever set aside or split gets no suggestion.
 

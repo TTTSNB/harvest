@@ -59,18 +59,62 @@ fn side(filing: &Filing) -> Option<Side> {
     }
 }
 
+// ---- which way the money goes
+
+/// Which way the money of a merchant's filings went: the learned rule and a suggestion cover no
+/// other, but for a refund.
+struct Direction {
+    /// Money that goes out, and refunds of it; else money that comes in. Without any amount (past
+    /// workbook rows alone): money that goes out.
+    cost: bool,
+    /// By day, each with the largest amount that went out up to then.
+    out: Vec<(Date, u64)>,
+}
+
+impl Direction {
+    fn of<'a>(filed: impl Iterator<Item = &'a Filed>) -> Self {
+        let (mut out, mut came_in) = (Vec::new(), false);
+        for f in filed {
+            came_in |= f.amount < Money::ZERO;
+            if f.amount > Money::ZERO {
+                out.push((f.day, f.amount.cents().unsigned_abs()));
+            }
+        }
+        out.sort_unstable();
+        let mut most = 0;
+        for o in &mut out {
+            most = most.max(o.1);
+            o.1 = most;
+        }
+        Direction { cost: !out.is_empty() || !came_in, out }
+    }
+
+    fn covers(&self, c: &Seen) -> bool {
+        let size = c.amount.cents().unsigned_abs();
+        if size == 0 {
+            return false;
+        }
+        if c.amount > Money::ZERO {
+            return self.cost;
+        }
+        if !self.cost {
+            return true;
+        }
+        // A refund needs a charge at least as large, on an earlier day or the same.
+        let before = self.out.partition_point(|o| o.0 <= c.day);
+        before.checked_sub(1).is_some_and(|last| self.out[last].1 >= size)
+    }
+}
+
 // ---- the learned rule
 
 /// What the learned rule of a merchant rests on.
 struct Basis<'a> {
     side: Side,
-    /// It files money that goes out, and refunds of it; else money that comes in.
-    cost: bool,
+    direction: Direction,
     smallest: u64,
     largest: u64,
     cards: BTreeMap<&'a str, u32>,
-    /// By day, each with the largest amount that went out up to then.
-    out: Vec<(Date, u64)>,
 }
 
 impl<'a> Basis<'a> {
@@ -82,39 +126,22 @@ impl<'a> Basis<'a> {
         if !filed.iter().all(|f| side(&f.filing).as_ref() == Some(&first)) {
             return None;
         }
-        let cost = filed.iter().any(|f| f.amount > Money::ZERO);
-        let same = filed.iter().filter(|f| f.amount != Money::ZERO && (f.amount > Money::ZERO) == cost);
+        let direction = Direction::of(filed.iter().copied());
+        let same = filed.iter().filter(|f| f.amount != Money::ZERO && (f.amount > Money::ZERO) == direction.cost);
         let sizes = same.map(|f| f.amount.cents().unsigned_abs());
         let (smallest, largest) = (sizes.clone().min()?, sizes.max()?);
         let mut cards: BTreeMap<&str, u32> = BTreeMap::new();
         for card in filed.iter().filter_map(|f| f.card.as_deref()) {
             *cards.entry(card).or_default() += 1;
         }
-        let mut out: Vec<(Date, u64)> =
-            filed.iter().filter(|f| f.amount > Money::ZERO).map(|f| (f.day, f.amount.cents().unsigned_abs())).collect();
-        out.sort_unstable();
-        let mut most = 0;
-        for o in &mut out {
-            most = most.max(o.1);
-            o.1 = most;
-        }
-        Some(Basis { side: first, cost, smallest, largest, cards, out })
+        Some(Basis { side: first, direction, smallest, largest, cards })
     }
 
     fn takes(&self, c: &Seen) -> bool {
         let size = c.amount.cents().unsigned_abs();
-        let incoming = c.amount < Money::ZERO;
-        if size == 0 || (!self.cost && !incoming) {
-            return false;
-        }
         let in_range = size.saturating_mul(2) >= self.smallest && size <= self.largest.saturating_mul(2);
-        // A refund needs a charge at least as large, on an earlier day or the same.
-        let refunded = || {
-            let before = self.out.partition_point(|o| o.0 <= c.day);
-            before.checked_sub(1).is_some_and(|last| self.out[last].1 >= size)
-        };
         let known_card = c.card.as_deref().is_none_or(|card| self.cards.get(card).is_some_and(|n| *n >= TIMES));
-        in_range && known_card && (!(self.cost && incoming) || refunded())
+        in_range && known_card && self.direction.covers(c)
     }
 }
 
@@ -265,9 +292,10 @@ fn way(filing: &Filing) -> Option<Way> {
     }
 }
 
-/// What his filings and past workbooks suggest for a charge of this merchant, all years. A
+/// What his filings and past workbooks suggest for a charge of this merchant, all years: nothing
+/// for money that goes the other way than his filings. A
 /// percentage from elsewhere is asked first (D23); this is what is left where it says nothing.
-pub fn suggested(of_merchant: &[Filed], past: &[Past]) -> Suggestion {
+pub fn suggested(c: &Seen, of_merchant: &[Filed], past: &[Past]) -> Suggestion {
     let mut ways: BTreeMap<Way, u32> = BTreeMap::new();
     let filed = of_merchant.iter().filter_map(|f| way(&f.filing));
     let rows = past.iter().map(|p| match &p.side {
@@ -285,7 +313,8 @@ pub fn suggested(of_merchant: &[Filed], past: &[Past]) -> Suggestion {
         [(Way::Personal, times)] => Some((Side::Personal, *times)),
         _ => None,
     };
-    match alike {
+    let direction = Direction::of(of_merchant.iter().filter(|f| way(&f.filing).is_some()));
+    match alike.filter(|_| direction.covers(c)) {
         Some((side, 1)) => Suggestion::Once { side },
         Some((side, times)) => Suggestion::Usual { side, times },
         None => Suggestion::NoSuggestion(ways),
