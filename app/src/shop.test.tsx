@@ -416,35 +416,37 @@ describe('filing the suggested shops together', () => {
     expect(within(queue()).getAllByRole('checkbox')).toHaveLength(2);
   });
 
-  it('leaves out a shop he has started, keeps what he did, and says the figures', async () => {
+  it('leaves out what he unticks, one shop or single payments, and says the figures', async () => {
     const data = books({ todo: suggested() });
-    const { calls, kept } = await filing(data, {
+    const { calls } = await filing(data, {
       accept: () => {
-        data.todo = todo({ suggested: [shop(five, { kind: 'usual', used: 'personal', times: 4 })], groups: [shop(market)] });
-        return stored([moved(place('business', SUPPLIES), 2, '30.00'), moved(place('not_filed'), 0, '0.00')]);
+        data.todo = todo({ suggested: [shop([five[0]], { kind: 'usual', used: 'personal', times: 4 })], groups: [shop(market)] });
+        return stored([moved(place('business', SUPPLIES), 2, '30.00'), moved(place('personal'), 4, '8.00'), moved(place('not_filed'), 0, '0.00')]);
       },
     });
     await userEvent.click(row('TOOLS'));
     await userEvent.click(tick(/^Feb 1, 2031/));
     expect(box(/^TOOLS/).indeterminate).toBe(true);
     expect(row(/^TOOLS/)).toHaveTextContent('4 of 5');
-    expect(row(/^TOOLS/)).toHaveTextContent('You have started this one');
-    expect(all()).toHaveTextContent('File 1 shop as suggested');
-    expect(screen.getByText('1 shop, 2 payments, $30.00')).toBeInTheDocument();
+    expect(row(/^TOOLS/)).not.toHaveTextContent('You have started this one');
+    expect(screen.getByText('2 shops, 6 payments, $38.00')).toBeInTheDocument();
     await userEvent.click(all());
     await flush();
     expect(sent(calls, 'accept')).toEqual([
-      { groups: [{ charges: ['h1', 'h2'], used: { used: 'business', category: SUPPLIES } }], on: { year: 2031 } },
+      {
+        groups: [
+          { charges: ['h1', 'h2'], used: { used: 'business', category: SUPPLIES } },
+          { charges: ['t1', 't2', 't3', 't4'], used: { used: 'personal' } },
+        ],
+        on: { year: 2031 },
+      },
     ]);
-    expect(note()).toHaveTextContent('Filed 2 payments of 1 shop as suggested, $30.00. 5 payments you left out are still in the list.');
+    expect(note()).toHaveTextContent('Filed 6 payments of 2 shops as suggested, $38.00. 1 payment you left out is still in the list.');
     expect(within(note()).getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
-    expect(row(/^TOOLS/)).toHaveTextContent('4 of 5');
-    expect(kept().drafts.map((d) => d.unticked)).toEqual([['t0']]);
-    expect(paneHeading()).toHaveTextContent('TOOLS');
+    expect(box(/^TOOLS/)).not.toBeChecked();
+    expect(paneHeading()).toHaveTextContent('MARKET');
     expect(paneHeading()).toHaveFocus();
-    await userEvent.click(box(/^TOOLS/));
-    expect(row(/^TOOLS/)).not.toHaveTextContent('You have started this one');
-    expect(all()).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /as suggested$/ })).toBeDisabled();
   });
 
   it('opens the next one when the open shop is among those filed', async () => {

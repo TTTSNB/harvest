@@ -348,7 +348,6 @@ function Desk({ rows, questions, shown, offs, show, find, year, open, go }: Desk
   const count = (f: Show) => (f === 'all' ? questions : rowsOf(f));
   const chose = (row: Row) =>
     drafts.some((d) => d.code === row.code && d.first === row.first && (Object.keys(d.chose).length > 0 || Object.values(d.typed).some(Boolean)));
-  const started = (row: Row) => chose(row) || row.charges.some((c) => ticks.off.has(c));
 
   return (
     <div className={picked ? 'desk picked' : 'desk'} data-testid="review">
@@ -377,7 +376,7 @@ function Desk({ rows, questions, shown, offs, show, find, year, open, go }: Desk
             </button>
           </p>
         )}
-        <Together rows={shown.filter((r) => r.section === 3 && !offs.get(idOf(r)))} started={started} tools={tools} />
+        <Together rows={shown.filter((r) => r.section === 3 && !offs.get(idOf(r)))} off={ticks.off} chose={chose} tools={tools} />
         {shown.length ? (
           <Queue
             rows={shown}

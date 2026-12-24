@@ -109,7 +109,7 @@ export function Queue({ rows, current, later, year, open, off, tick, chose }: Pr
                   <th scope="row">
                     {nameOf(row)}
                     {since > 0 && <span className="since">{TEXT.review.newSince(since)}</span>}
-                    {row.section === 3 && (chose(row) || charges.some((c) => off.has(c.id))) && <span className="since">{SHOP.started}</span>}
+                    {row.section === 3 && chose(row) && <span className="since">{SHOP.started}</span>}
                   </th>
                   <td className="number">{row.code === 'whose_account' ? row.items!.length : charges.length || ''}</td>
                   <td className="number">{charges.length ? moneyOf(charges).text : ''}</td>

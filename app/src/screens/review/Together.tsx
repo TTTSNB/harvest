@@ -15,10 +15,12 @@ import { SHOP } from './words';
 const T = TEXT.review;
 const FORM = 'accept';
 
-type Props = { rows: Row[]; started: (row: Row) => boolean; tools: Tools };
+/** `off`: the payments he unticked. `chose`: he chose or typed something for this shop. */
+type Props = { rows: Row[]; off: Set<string>; chose: (row: Row) => boolean; tools: Tools };
 
-/** A shop he has started is his to finish in its pane: it is not filed as suggested behind him. */
-export function Together({ rows, started, tools }: Props) {
+/** A shop he chose something for is his to finish in its pane: it is not filed as suggested behind
+    him. Of one where he only unticked payments, the others are filed (W3 section 4.5). */
+export function Together({ rows, off, chose, tools }: Props) {
   const { year } = useBooks();
   const { busy, send } = useClick();
   const { asking, refused } = useForm(FORM);
@@ -27,9 +29,9 @@ export function Together({ rows, started, tools }: Props) {
   const groups = rows.map((row) => {
     const { suggestion: s, charges } = row.group!;
     const used: Used = s.used === 'business' ? { used: 'business', category: s.category } : { used: 'personal' };
-    return { row, used, charges };
+    return { row, used, charges: chose(row) ? [] : charges.filter((c) => !off.has(c.id)) };
   });
-  const ticked = groups.filter((g) => !started(g.row));
+  const ticked = groups.filter((g) => g.charges.length);
   const charges = ticked.flatMap((g) => g.charges);
   const ids = charges.map((c) => c.id);
   const left = rows.flatMap((r) => r.charges).length - ids.length;
@@ -45,7 +47,8 @@ export function Together({ rows, started, tools }: Props) {
     void send({
       form: FORM,
       what: label,
-      keys: ticked.map((g) => ({ code: g.row.code, first: g.row.first })),
+      // Of a shop filed in part the question stays, and with it what he left out.
+      keys: ticked.filter((g) => g.charges.length === g.row.charges.length).map((g) => ({ code: g.row.code, first: g.row.first })),
       stands: asked(ids),
       line: (changed) => {
         const done = figures(changed, year, ticked.map((g) => g.used), charges);
