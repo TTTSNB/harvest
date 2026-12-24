@@ -443,6 +443,24 @@ fn a_row_under_the_known_carrier_is_the_apps_and_a_nearer_one_is_asked() {
     }
 }
 
+#[test]
+fn a_full_pair_is_asked_when_a_smaller_row_stands_as_near() {
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    let app = app_paid(1, 3, 2_500, "x-1010");
+    let full = bank(2, 5, 2_500);
+    // The part left after the app's balance, on the day itself.
+    let got = run_taught(&[app.clone(), full.clone(), bank(3, 3, 1_250)], &said, 9, &[0]);
+    assert!(open(&got, 1) && open(&got, 2));
+    // A smaller row farther off than the partner is another payment's.
+    let got = run_taught(&[app.clone(), full.clone(), bank(3, 9, 1_250)], &said, 9, &[0]);
+    assert_eq!(of(&got, 1), pair(2, Relation::Behind, true));
+    // His word on the pair stands.
+    let mut told = said.clone();
+    told.same.push([charge_id(1), charge_id(2)]);
+    let got = run_taught(&[app, full, bank(3, 3, 1_250)], &told, 9, &[0]);
+    assert_eq!(of(&got, 1), pair(2, Relation::Behind, true));
+}
+
 // ---- F3: sources and routes
 
 #[test]

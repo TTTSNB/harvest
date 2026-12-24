@@ -446,9 +446,16 @@ fn the_first_hour_walks_the_list_of_work() {
                 }
             } else if let Some(group) = todo.suggested.first().or(todo.groups.first()) {
                 merchants += 1;
-                for (t, _) in &group.charges {
-                    let real = h.events[h.rows[of(t)].event].meaning == Meaning::Real;
-                    file(&mut input, t, if real { cost() } else { filed(Use::Transfer) });
+                for (t, money) in &group.charges {
+                    let row = &h.rows[of(t)];
+                    let real = h.events[row.event].meaning == Meaning::Real;
+                    if money.cents().abs() < row.cents.abs() {
+                        // A fee inside a transfer is filed as a part of its own.
+                        let rest = Money::from_cents(input.rows[t].amount.cents() - money.cents());
+                        file(&mut input, t, Some(Filing::Split(vec![(Use::Transfer, rest), (Use::Personal, *money)])));
+                    } else {
+                        file(&mut input, t, if real { cost() } else { filed(Use::Transfer) });
+                    }
                 }
             } else if let Some(t) = todo.held.first() {
                 singles += 1;

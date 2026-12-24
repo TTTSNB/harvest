@@ -364,9 +364,20 @@ pub fn settle(all: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transaction
     let paired: BTreeSet<TransactionId> =
         out.iter().filter(|x| matches!(x.1, Link::Pair { .. })).map(|x| x.0.clone()).collect();
     for s in &speakers {
-        if s.speaks != Some(Relation::Behind) || out.contains_key(&s.id) || unknown.contains(&s.id) || !usable(s) {
+        let with = match out.get(&s.id) {
+            Some(Link::Pair { with, .. }) => Some(with.clone()),
+            Some(_) => continue,
+            None => None,
+        };
+        let his = with.as_ref().is_some_and(|w| {
+            let same = |x: &TransactionId| group(all, s).iter().any(|c| c.id == *x);
+            said.same.iter().any(|[a, b]| (same(a) && b == w) || (same(b) && a == w))
+        });
+        if s.speaks != Some(Relation::Behind) || his || unknown.contains(&s.id) || !usable(s) {
             continue;
         }
+        let partner = with.as_ref().and_then(|w| all.iter().find(|c| c.id == *w));
+        let limit = partner.and_then(|t| apart(s, t)).unwrap_or(15);
         let Some((x, total)) = source(said, s).zip(amount(all, s)) else { continue };
         let mut near: Vec<&Charge> = all
             .iter()
@@ -378,7 +389,7 @@ pub fn settle(all: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transaction
                     && t.account != s.account
                     && bank.signum() == total.signum()
                     && bank.unsigned_abs() < total.unsigned_abs()
-                    && apart(s, t).is_some_and(|d| d <= 15)
+                    && apart(s, t).is_some_and(|d| d <= limit)
                     && !paired.contains(&t.id)
                     && (is_taught(&taught, s, t) || !knows(&taught, s, t))
                     && !group(all, s).iter().any(|c| is_not_same(said, c, t))
@@ -390,6 +401,10 @@ pub fn settle(all: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transaction
         near.sort_by_key(|t| (apart(s, t), std::cmp::Reverse(t.printed.cents().unsigned_abs()), t.id.clone()));
         near.truncate(12);
         let mut others: Vec<TransactionId> = near.iter().map(|t| t.id.clone()).collect();
+        if let Some(with) = with {
+            others.push(with.clone());
+            out.insert(with, Link::Open(vec![s.id.clone()].into()));
+        }
         others.sort();
         for row in group(all, s) {
             out.insert(row.id.clone(), Link::Open(others.clone().into()));
