@@ -1974,8 +1974,8 @@ fn his_word_is_not_for_another_number_of_rows() {
 fn one_hold_explains_one_payment_only() {
     // Fault M7 (a hold is not used up): a second payment of 40.00 that the first export lacks would be counted without asking him.
     let mut w = World::new();
-    filed(&mut w, 1, &running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_000, "H1").hold(), paid((3, 9), 800, "A3")]));
-    let two = running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_000, "C1"), paid((3, 5), 4_000, "C2"), paid((3, 9), 800, "A3")]);
+    filed(&mut w, 1, &running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_000, "H1").hold(), paid((3, 25), 800, "A3")]));
+    let two = running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_000, "C1"), paid((3, 5), 4_000, "C2"), paid((3, 25), 800, "A3")]);
     let account = Account::Existing(accounts(&w, 1));
     let done = try_file(&mut w, 2, &two, account, true, &[]);
     let Err(BuildError::ReportDisagrees(asked)) = done else { panic!("asked: {done:?}") };
