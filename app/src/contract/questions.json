@@ -16,6 +16,32 @@
       "code": "still_reading"
     },
     {
+      "click": "urn:harvest:click/2",
+      "code": "disk_full"
+    },
+    {
+      "click": "urn:harvest:click/3",
+      "count": 6,
+      "only": [
+        {
+          "amount": "12.50",
+          "charge": "urn:harvest:txn/1",
+          "date": "2025-03-04",
+          "file": "invented.csv",
+          "text": "INVENTED SHOP"
+        }
+      ]
+    },
+    {
+      "code": "same_days",
+      "file": "invented.pdf",
+      "other": "invented statement.pdf"
+    },
+    {
+      "code": "reads_anew",
+      "file": "invented.csv"
+    },
+    {
       "code": "question_changed",
       "question": {
         "accounts": null,
@@ -30,6 +56,27 @@
       }
     }
   ],
+  "only": {
+    "only": [
+      {
+        "amount": "-12.50",
+        "charge": "urn:harvest:txn/1",
+        "date": "2025-03-04",
+        "file": "invented.csv",
+        "may_be": [
+          {
+            "amount": "-13.00",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/2",
+            "text": "INVENTED SHOP"
+          }
+        ]
+      }
+    ],
+    "others": [
+      "invented statement.pdf"
+    ]
+  },
   "questions": [
     {
       "accounts": [
@@ -140,6 +187,152 @@
       "lines": null,
       "name": "invented.pdf",
       "other": "earlier.pdf"
+    },
+    {
+      "accounts": [
+        {
+          "ending": null,
+          "from": "2025-01-03",
+          "id": "urn:harvest:account/1",
+          "kind": "card-list",
+          "to": "2025-12-20"
+        }
+      ],
+      "ask": "0123456789abcdef",
+      "batch": [
+        {
+          "ask": "0000000000000001",
+          "complete": {
+            "first": {
+              "amount": "12.00",
+              "date": "2025-01-03",
+              "text": "RIVER HARDWARE"
+            },
+            "into": "9000.00",
+            "last": {
+              "amount": "40.50",
+              "date": "2025-12-20",
+              "text": "PRAIRIE GAS"
+            },
+            "out": "8410.20",
+            "rows": 139
+          },
+          "id": "urn:harvest:document/01",
+          "name": "invented 1.csv"
+        },
+        {
+          "ask": "0000000000000002",
+          "complete": {
+            "first": {
+              "amount": "12.00",
+              "date": "2025-01-03",
+              "text": "RIVER HARDWARE"
+            },
+            "into": "9000.00",
+            "last": {
+              "amount": "40.50",
+              "date": "2025-12-20",
+              "text": "PRAIRIE GAS"
+            },
+            "out": "8410.20",
+            "rows": 139
+          },
+          "id": "urn:harvest:document/02",
+          "name": "invented 2.csv"
+        }
+      ],
+      "code": "which_account",
+      "ending": null,
+      "files": 2,
+      "id": "urn:harvest:document/01",
+      "lines": null,
+      "name": "invented.pdf",
+      "other": null
+    },
+    {
+      "accounts": null,
+      "ask": "0123456789abcdef",
+      "batch": [
+        {
+          "ask": "0000000000000001",
+          "complete": {
+            "first": {
+              "amount": "12.00",
+              "date": "2025-01-03",
+              "text": "RIVER HARDWARE"
+            },
+            "into": "9000.00",
+            "last": {
+              "amount": "40.50",
+              "date": "2025-12-20",
+              "text": "PRAIRIE GAS"
+            },
+            "out": "8410.20",
+            "rows": 139
+          },
+          "id": "urn:harvest:document/01",
+          "name": "invented 1.csv"
+        }
+      ],
+      "code": "not_proven",
+      "ending": null,
+      "files": 1,
+      "id": "urn:harvest:document/01",
+      "lines": null,
+      "name": "invented.pdf",
+      "other": null
+    },
+    {
+      "accounts": null,
+      "ask": "0123456789abcdef",
+      "code": "same_account",
+      "ending": null,
+      "files": 1,
+      "id": "same:urn:harvest:account/1 urn:harvest:account/2",
+      "lines": null,
+      "name": "invented.pdf",
+      "other": null,
+      "twin": {
+        "examples": [
+          [
+            {
+              "amount": "12.50",
+              "date": "2025-03-04",
+              "id": "urn:harvest:txn/1",
+              "text": "INVENTED SHOP"
+            },
+            {
+              "amount": "12.50",
+              "date": "2025-03-04",
+              "id": "urn:harvest:txn/2",
+              "text": "INVENTED SHOP"
+            }
+          ]
+        ],
+        "files": [
+          "invented.pdf"
+        ],
+        "from": {
+          "ending": "4417",
+          "from": "2025-01-03",
+          "id": "urn:harvest:account/1",
+          "kind": "card-list",
+          "to": "2025-12-20"
+        },
+        "moved": 2,
+        "others": [
+          "invented statement.pdf"
+        ],
+        "rows": 19,
+        "same": 18,
+        "to": {
+          "ending": "8820",
+          "from": "2025-01-03",
+          "id": "urn:harvest:account/2",
+          "kind": "two-date-card",
+          "to": "2025-12-20"
+        }
+      }
     }
   ]
 }

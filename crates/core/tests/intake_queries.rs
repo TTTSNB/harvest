@@ -263,3 +263,21 @@ fn a_source_of_any_kind_is_printed_as_its_kind_only() {
     assert_eq!([format!("{cell:?}"), format!("{undated:?}"), format!("{his:?}"), format!("{gone:?}")], ["Cell", "PeriodEnd", "Owner", "NoSource"]);
     assert_eq!(w.model.trace(&charge, Fact::Amount), Err(QueryError::Unknown), "nothing prints it now");
 }
+
+/// Would fail if the papers read once for several accounts told one of them otherwise than a
+/// reading of its own, or in another order.
+#[test]
+fn several_accounts_are_read_as_each_is_alone() {
+    let mut w = World::new();
+    w.add(1, &june(&two()));
+    let first = w.rows(2025)[0].account.clone();
+    w.add_as(2, &card("2222", Some((2025, 6, 21)), (2025, 7, 20), &[on(300, (2025, 7, 2))]), Account::New, &[]);
+    let second = w.rows(2025).into_iter().map(|r| r.account).find(|a| *a != first).expect("another");
+    let none = AccountId::parse(&format!("{}a/{}", harvest_core::model::vocab::ID, "0".repeat(32))).unwrap();
+    let asked = [second, none, first];
+    let together = w.model.accounts_papers(&asked);
+    let alone: Vec<_> = asked.iter().map(|a| w.model.account_papers(a)).collect();
+    assert!(together == alone);
+    let endings: Vec<_> = together.into_iter().map(|p| p.and_then(|p| p.ending)).collect();
+    assert_eq!(endings, [Some("2222".to_owned()), None, Some("1111".to_owned())]);
+}

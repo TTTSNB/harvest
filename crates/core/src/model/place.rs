@@ -62,7 +62,7 @@ pub(crate) fn anchor(v: View<'_>, start: &NamedNode) -> Read<Option<Anchor>> {
             v.node(&node, vocab::PART_OF)?
         } else if is(class::UNDO) {
             v.node(&node, vocab::UNDOES)?
-        } else if is(class::FILING) || is(class::OVERRIDE) || is(class::PAIRING) {
+        } else if [class::FILING, class::OVERRIDE, class::PAIRING, class::PAID_FROM, class::SAME_MONEY, class::NOT_SAME].into_iter().any(is) {
             v.node(&node, vocab::ABOUT)?
         } else {
             return Ok((!types.is_empty()).then_some(Anchor::Shared));

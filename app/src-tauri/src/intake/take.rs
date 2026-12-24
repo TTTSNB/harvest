@@ -112,12 +112,13 @@ fn refused(why: NotTaken) -> Code {
     }
 }
 
-/// The type a stored file is recorded with. An export of a bank or an app is told from other text,
-/// so that it can say that it waits and be found when its reader comes.
-fn media_type(bytes: &[u8]) -> &'static str {
+/// The type a stored file is recorded with. A table is told from other text, by the headings of
+/// an export or by its name, so that it is read and its refusal is worded for a table.
+pub(super) fn media_type(name: &str, bytes: &[u8]) -> &'static str {
+    let named = name.to_lowercase().ends_with(".csv");
     match kind::of(bytes).media_type {
         // A layout check that panics on a text says nothing about it: it is stored as text.
-        "text/plain" if catch_unwind(|| read::layout_of(bytes).is_some()).unwrap_or(false) => "text/csv",
+        "text/plain" if named || catch_unwind(|| read::layout_of(bytes).is_some()).unwrap_or(false) => "text/csv",
         other => other,
     }
 }
@@ -128,7 +129,7 @@ fn store(shared: &Shared, name: &str, bytes: Vec<u8>) -> Taken {
         return Taken::Not(refused(why));
     }
     let sha256: [u8; 32] = Sha256::digest(&bytes).into();
-    let (length, now, media_type) = (bytes.len() as u64, shared.now(), media_type(&bytes));
+    let (length, now, media_type) = (bytes.len() as u64, shared.now(), media_type(name, &bytes));
     match shared.docs.put(&sha256, bytes, name, now) {
         Ok(()) => {}
         Err(DocError::Full) => return halt(shared, Code::DiskFull),
@@ -268,7 +269,7 @@ pub fn start(shared: &Shared) {
         let adopted = catch_unwind(AssertUnwindSafe(|| {
             // One that does not open may belong to other records; it stays.
             let Ok((sha256, sealed)) = shared.docs.adopt(&orphan) else { return Ok(()) };
-            let media_type = media_type(&sealed.bytes);
+            let media_type = media_type(&sealed.name, &sealed.bytes);
             record(shared, sha256, sealed.name, sealed.bytes.len() as u64, media_type, sealed.added).map(drop)
         }));
         match adopted {

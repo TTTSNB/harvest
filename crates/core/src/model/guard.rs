@@ -150,7 +150,7 @@ mod tests {
     #[track_caller]
     fn refused(model: &mut Model, remove: Vec<Quad>, add: Vec<Quad>) -> Vec<Rule> {
         let before = (model.records.len(), model.records.export().expect("exports"));
-        let built = Built { change: Change { remove, add }, built_on: model.records.len(), click: None, answers: vec![] };
+        let built = Built { change: Change { remove, add }, built_on: model.records.len(), click: None, answers: vec![], lone: vec![] };
         let found = match model.commit(built) {
             Err(WriteError::Rejected(found)) => found,
             other => panic!("not rejected: {:?}", other.err()),
@@ -165,7 +165,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a folder");
         let journal = Journal::open(&dir.path().join("j"), &DataKey::from_bytes([1; 32])).expect("opens");
         let mut model = Model::open(Records::load(journal).expect("loads")).expect("a model");
-        let good = Built { change: Change { remove: vec![], add: category("Fuel") }, built_on: 0, click: None, answers: vec![] };
+        let good = Built { change: Change { remove: vec![], add: category("Fuel") }, built_on: 0, click: None, answers: vec![], lone: vec![] };
         model.commit(good).expect("commits");
 
         let c = node("c/1");

@@ -1,5 +1,6 @@
 //! The records model: facts, answers, sources and their rules.
 mod answer;
+mod books;
 mod build;
 pub mod check;
 mod facts;
@@ -14,6 +15,8 @@ pub mod lit;
 mod oracle;
 pub mod probe;
 mod query;
+mod said;
+mod same;
 mod shapes;
 mod state;
 mod view;
@@ -22,7 +25,11 @@ mod work;
 
 pub use build::*;
 pub use files::*;
-pub use query::{Current, Fact, Held, QueryError, Row, Slot, Source, State};
+pub use said::{
+    account_change, always_change, categories_change, party_change, history_change, history_stop, kind_change, past_due_change, rename_change, Always, AlwaysUse, Answers, AskAgain, HeadingSaid, PastBook, Party, FilesFromHistory, OnCharge, Owned, Owner, PaidFrom, Role, Rule as AlwaysRule, Standing, UsedFor, Whose,
+};
+pub use query::{Current, Did, Fact, Held, OnPaper, Other, Past, QueryError, Row, Slot, Source, Spot, State};
+pub use same::{LookAlike, Scan, Twin};
 
 use crate::{graph::{Change, CommitError, Records}, journal, read};
 use oxigraph::model::{GraphName, NamedNode, Quad, Term};
@@ -152,6 +159,19 @@ impl Model {
         self.records.try_with(&change, &mut guard).map_err(written)
     }
 
+    /// What a commit would leave, read and then rolled back.
+    ///
+    /// # Errors
+    /// What a commit would be refused with.
+    pub(crate) fn try_read<T>(&self, built: &Built, read: impl FnOnce(view::View<'_>) -> Result<T, QueryError>) -> Result<T, WriteError> {
+        let change = self.prepared(built)?;
+        let mut guard = guard::Guard::new(&change).map_err(WriteError::Graph)?;
+        // A copy of what is known: what a change that is rolled back shows must not be kept.
+        let papers = self.known();
+        let found = self.records.try_read(&change, &mut guard, |t| read(view::View(t, Some(&papers)))).map_err(written)?;
+        found.map_err(|e| WriteError::Graph(e.to_string()))
+    }
+
     /// Returns the row number.
     ///
     /// # Errors
@@ -180,6 +200,11 @@ impl Model {
     }
     pub(crate) fn by_amount(&self) -> bool {
         self.by_amount
+    }
+    /// For tests only: terms came in as `since` says, as in a later version of the model.
+    #[doc(hidden)]
+    pub fn pretend_since(&mut self, since: fn(&str) -> u32) {
+        self.since = since;
     }
     /// For tests only: read the files as a later version of the reader would.
     #[doc(hidden)]
@@ -217,7 +242,7 @@ mod tests {
                 add.push(quad(vocab::LABEL, lit::text("Fuel").into()));
                 add.push(quad(vocab::KIND, lit::text("expense").into()));
             }
-            let built = Built { change: Change { remove: vec![], add }, built_on: model.records.len(), click: None, answers: vec![] };
+            let built = Built { change: Change { remove: vec![], add }, built_on: model.records.len(), click: None, answers: vec![], lone: vec![] };
             model.commit(built).expect("commits");
             (model.records.len(), model.version().expect("reads"))
         };

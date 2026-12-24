@@ -621,8 +621,12 @@ impl Intake {
             counts.to_read = pending;
             if read { counts.read += 1; }
         }
-        if read { self.recount(); }
-        read
+        if read {
+            self.questions.compare.store(true, Ordering::SeqCst);
+            self.recount();
+        }
+        // The accounts are compared when the queue is empty.
+        read || (pending == 0 && self.may_work() && self.compare_step())
     }
 
     /// What passes with time: a read that lasts too long is marked.
@@ -828,7 +832,6 @@ impl Intake {
 
     /// For the updater: nothing new is taken, and what is in hand is finished. `false`: not quiet
     /// within `longest`.
-    #[allow(dead_code)] // Only an updater calls this, and there is none yet.
     pub fn rest(&self, longest: Duration) -> bool {
         self.resting.store(true, Ordering::SeqCst);
         let began = Instant::now();
@@ -840,13 +843,16 @@ impl Intake {
         true
     }
     /// The update did not happen: work goes on.
-    #[allow(dead_code)] // As `rest`.
     pub fn resume(&self) {
+        self.shared.page.resume();
         self.resting.store(false, Ordering::SeqCst);
         self.nudge();
     }
     /// An ordinary close: the read in hand does not count against its file.
     pub fn close(&self) {
+        // The page's text is written out; after an update gave the folder up, nothing is.
+        self.write_out();
+        let _ = self.shared.page.hold(Duration::ZERO);
         self.closed.store(true, Ordering::SeqCst);
         self.resting.store(true, Ordering::SeqCst);
         read::close(&self.shared);

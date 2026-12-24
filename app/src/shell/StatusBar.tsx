@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { daysSince, moment } from '../format';
 import type { AppState, BackupState, Place, Status } from '../ipc';
 import { TEXT, say } from '../messages';
+import { barText, useUpdates } from '../screens/Updates';
 import { Icon } from './Emblem';
 
 const T = TEXT.status;
@@ -47,14 +48,16 @@ export function progress(s: Status): string | null {
 }
 
 /** One line: what does not fit is given up in this order, and is all there on focus and as a title. */
-export function StatusBar({ state, status }: { state: AppState; status: Status | null }) {
+export function StatusBar({ state, status, openUpdates }: { state: AppState; status: Status | null; openUpdates: () => void }) {
+  const { updates } = useUpdates();
+  const update = barText(updates);
   const busy = status && progress(status);
   const encrypted = say(T.encrypted, state.system);
   const inbox = status && `${T.inboxPart}${status.inbox.label}, ${place(status.inbox)}`;
   const drive = status?.watched && T.drive(place(status.watched));
   const saved = status && backup(status.backup);
   const version = T.version(state.version);
-  const full = [encrypted, inbox, drive, saved, busy, version, T.updates].filter(Boolean).join('\n');
+  const full = [encrypted, inbox, drive, saved, busy, version, update].filter(Boolean).join('\n');
 
   const bar = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(window.innerWidth);
@@ -117,7 +120,15 @@ export function StatusBar({ state, status }: { state: AppState; status: Status |
         </>
       )}
       <span className={level > 1 ? 'end away' : 'end'}>{version}</span>
-      <span className={level > 0 ? 'away' : undefined}>{T.updates}</span>
+      <span className={level > 0 ? 'away' : undefined}>
+        {updates?.state === 'ready' || updates?.code === 'by_hand' || updates?.code === 'gave_up' ? (
+          <button type="button" className="link" onClick={openUpdates}>
+            {update}
+          </button>
+        ) : (
+          update
+        )}
+      </span>
     </footer>
   );
 }

@@ -110,7 +110,12 @@ impl Drive {
                                 let cents = reading.lines()[*l as usize - 1].amount.value.cents();
                                 let tip = self.tips.iter().find(|t| t.pending && t.after == cents);
                                 let same = tip.and_then(|t| there.iter().find(|tx| of(tx) == Some(t.before)));
-                                same.map(|tx| Pair::With(tx.clone()))
+                                // The pending row is in the file and the final charge is there: the
+                                // row is offered beside that charge's own question. Saying "its own"
+                                // of both leaves them to be joined afterwards.
+                                let late = self.tips.iter().find(|t| t.pending && t.before == cents);
+                                let offered = late.is_some_and(|t| there.iter().any(|tx| of(tx) == Some(t.after)));
+                                same.map(|tx| Pair::With(tx.clone())).or_else(|| offered.then_some(Pair::Own))
                             }
                             // The pending row is in the file: of the final charge only "its own" can be said.
                             Which::Held(tx) => {
