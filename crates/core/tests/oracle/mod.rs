@@ -160,11 +160,18 @@ fn candidate(all: &[Charge], said: &Said, s: &Charge, t: &Charge) -> bool {
         && !group(all, s).iter().any(|c| is_not_same(said, c, t))
 }
 
+/// What the rules of its merchant say on the charge's day.
+fn route<'a>(said: &'a Said, c: &Charge) -> Option<&'a Vec<AccountId>> {
+    let day = number(c.day?);
+    let timeline = said.routes.get(&c.merchant?)?;
+    timeline.iter().filter(|r| number(r.0) <= day).max_by_key(|r| number(r.0)).map(|r| &r.1)
+}
+
 fn named(said: &Said, s: &Charge, t: &Charge) -> bool {
     if s.speaks == Some(Relation::Behind) {
         return source(said, s).is_some_and(|x| !x.known.is_empty());
     }
-    let routed = t.merchant.and_then(|m| said.routes.get(&m)).is_some_and(|to| to.contains(&s.account));
+    let routed = route(said, t).is_some_and(|to| to.contains(&s.account));
     let written = t.digits.iter().any(|w| {
         let w = w.trim_start_matches(['X', 'x']);
         let fit: BTreeSet<&AccountId> = said.endings.iter().filter(|(e, _)| ending(e) && e == w).map(|(_, a)| a).collect();
@@ -336,9 +343,7 @@ pub fn settle(all: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transaction
                 }),
             Some(Relation::Load) => Some(Link::Alone(Alone::Moved)),
             Some(Relation::Card) => (c.kind == Kind::Payment).then_some(Link::Alone(Alone::Moved)),
-            None => c
-                .merchant
-                .and_then(|m| said.routes.get(&m))
+            None => route(said, c)
                 .filter(|to| !to.is_empty() && c.through.is_none() && matches!(c.kind, Kind::Paid | Kind::Received | Kind::Purchase | Kind::BalanceTransfer))
                 .map(|to| {
                     let mut to = to.clone();

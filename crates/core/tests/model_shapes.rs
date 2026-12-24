@@ -149,6 +149,26 @@ id:ac# a h:Answer, h:AccountChoice ; h:about id:d# ; h:to id:a# ; h:number 3 ; p
 id:rp# a h:Answer, h:Replacement ; h:about id:d# ; h:to id:d# ; h:number 3 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
 id:rm# a h:Answer, h:Removal ; h:about id:d# ; h:number 3 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
 id:un# a h:Answer, h:Undo ; h:undoes id:rm# ; h:number 4 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:a2# a h:Account ; h:label "Loan" .
+id:t2# a h:Transaction ; h:account id:a2# ; h:held "no-source" .
+id:en# a h:Party ; h:label "The business" ; h:role "business" .
+id:ot# a h:Party ; h:label "Invented Co" ; h:role "other" .
+id:own# a h:Answer, h:Ownership ; h:about id:a# ; h:entity id:en# ; h:usedFor "both" ; h:card "8820" ; h:since "2025-01-01"^^xsd:date ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:oth# a h:Answer, h:Ownership ; h:about id:a2# ; h:entity id:ot# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:ret# a h:Answer, h:OwnTaxReturn ; h:about id:en# ; h:says "no" ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:pf# a h:Answer, h:PaidFrom ; h:about id:a# ; h:through "card 5678" ; h:paidBy id:a2# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:pn# a h:Answer, h:PaidFrom ; h:about id:t# ; h:notFrom id:a2# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:al# a h:Answer, h:Always ; h:about id:t# ; h:use "business" ; h:category id:c# ; h:since "2025-01-01"^^xsd:date ; h:upTo 25.0 ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:at# a h:Answer, h:Always ; h:about id:t# ; h:use "transfer" ; h:to id:a2# ; h:since "2025-01-01"^^xsd:date ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:jn# a h:Answer, h:Join ; h:about id:t# ; h:with id:t2# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:nj# a h:Answer, h:NotJoined ; h:about id:t# ; h:with id:t2# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:sm# a h:Answer, h:SameMoney ; h:about id:t# ; h:with id:t2# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:ns# a h:Answer, h:NotSame ; h:about id:t# ; h:with id:t2# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:nst# a h:Answer, h:NoStatement ; h:about id:a# ; h:from "2025-02-01"^^xsd:date ; h:to "2025-02-28"^^xsd:date ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:lm# a h:Answer, h:Certainty ; h:atLeast 95 ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:le# a h:Answer, h:FilesFromHistory ; h:side "personal" ; h:since "2025-01-01"^^xsd:date ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "history" ; h:click id:k# .
+id:lu# a h:Answer, h:Undo ; h:undoes id:le# ; h:number 6 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "history" ; h:click id:k# .
+id:mv# a h:Answer, h:Filing ; h:about id:t2# ; h:use "transfer" ; h:to id:a# ; h:payee "A. Plumber" ; h:offered "usual" ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
 "#;
 
 /// (node, shape, statements removed, statements added)
@@ -249,6 +269,91 @@ const MORE: [Case; 58] = [
     ("un", "UndoAbout", r#""#, r#"id:un# h:about id:d# ."#),
 ];
 
+/// The smallest wrong change each shape of his answers about accounts, shops, payments and
+/// missing papers must stop.
+const SAID: [Case; 51] = [
+    ("a2", "AccountLabel", r#"id:a2# h:label "Loan" ."#, r#"id:a2# h:label " " ."#),
+    ("en", "PartyLabel", r#"id:en# h:label "The business" ."#, r#""#),
+    ("en", "PartyRole", r#"id:en# h:role "business" ."#, r#"id:en# h:role "boss" ."#),
+    ("ret", "OwnTaxReturnAbout", r#"id:ret# h:about id:en# ."#, r#"id:ret# h:about id:ot# ."#),
+    ("ret", "OwnTaxReturnSays", r#"id:ret# h:says "no" ."#, r#"id:ret# h:says "maybe" ."#),
+    ("own", "OwnershipAbout", r#"id:own# h:about id:a# ."#, r#"id:own# h:about id:c# ."#),
+    ("own", "OwnershipEntity", r#"id:own# h:entity id:en# ."#, r#"id:own# h:entity id:a# ."#),
+    ("own", "OwnershipUsedFor", r#"id:own# h:usedFor "both" ."#, r#"id:own# h:usedFor "fun" ."#),
+    ("own", "OwnershipForm", r#"id:own# h:usedFor "both" ."#, r#""#),
+    ("oth", "OwnershipForm", r#""#, r#"id:oth# h:usedFor "personal" ."#),
+    ("own", "OwnershipCard", r#"id:own# h:card "8820" ."#, r#"id:own# h:card " " ."#),
+    ("own", "OwnershipSince", r#"id:own# h:since "2025-01-01"^^xsd:date ."#, r#"id:own# h:since "soon" ."#),
+    ("pf", "PaidFromAbout", r#"id:pf# h:about id:a# ."#, r#"id:pf# h:about id:c# ."#),
+    ("pf", "PaidFromThrough", r#"id:pf# h:through "card 5678" ."#, r#"id:pf# h:through " " ."#),
+    ("pf", "PaidFromBy", r#"id:pf# h:paidBy id:a2# ."#, r#"id:pf# h:paidBy id:c# ."#),
+    ("pn", "PaidFromNotFrom", r#"id:pn# h:notFrom id:a2# ."#, r#"id:pn# h:notFrom id:c# ."#),
+    ("pf", "PaidFromNamed", r#"id:pf# h:paidBy id:a2# ."#, r#""#),
+    ("pf", "PaidFromApart", r#""#, r#"id:pf# h:notFrom id:a2# ."#),
+    ("al", "AlwaysAbout", r#"id:al# h:about id:t# ."#, r#"id:al# h:about id:a# ."#),
+    ("al", "AlwaysUse", r#"id:al# h:use "business" ."#, r#"id:al# h:use "split" ."#),
+    ("al", "AlwaysSince", r#"id:al# h:since "2025-01-01"^^xsd:date ."#, r#""#),
+    ("al", "AlwaysUpTo", r#"id:al# h:upTo 25.0 ."#, r#"id:al# h:upTo 0.0 ."#),
+    ("al", "AlwaysForm", r#"id:al# h:category id:c# ."#, r#""#),
+    ("at", "AlwaysForm", r#"id:at# h:to id:a2# ."#, r#""#),
+    ("at", "AlwaysForm", r#""#, r#"id:at# h:upTo 5.0 ."#),
+    ("jn", "JoinAbout", r#"id:jn# h:about id:t# ."#, r#"id:jn# h:about id:a# ."#),
+    ("jn", "JoinWith", r#"id:jn# h:with id:t2# ."#, r#"id:jn# h:with id:a# ."#),
+    ("nj", "JoinWith", r#"id:nj# h:with id:t2# ."#, r#""#),
+    ("jn", "PairTwo", r#"id:jn# h:with id:t2# ."#, r#"id:jn# h:with id:t# ."#),
+    ("nj", "PairTwo", r#"id:nj# h:with id:t2# ."#, r#"id:nj# h:with id:t# ."#),
+    ("sm", "PairAbout", r#"id:sm# h:about id:t# ."#, r#"id:sm# h:about id:a# ."#),
+    ("ns", "PairWith", r#"id:ns# h:with id:t2# ."#, r#"id:ns# h:with id:a# ."#),
+    ("sm", "PairTwo", r#"id:sm# h:with id:t2# ."#, r#"id:sm# h:with id:t# ."#),
+    ("ns", "PairTwo", r#"id:ns# h:with id:t2# ."#, r#"id:ns# h:with id:t# ."#),
+    ("nst", "NoStatementAbout", r#"id:nst# h:about id:a# ."#, r#"id:nst# h:about id:c# ."#),
+    ("nst", "NoStatementFrom", r#"id:nst# h:from "2025-02-01"^^xsd:date ."#, r#""#),
+    ("nst", "NoStatementTo", r#"id:nst# h:to "2025-02-28"^^xsd:date ."#, r#"id:nst# h:to "soon" ."#),
+    ("nst", "NoStatementOrder", r#"id:nst# h:to "2025-02-28"^^xsd:date ."#, r#"id:nst# h:to "2025-01-31"^^xsd:date ."#),
+    ("le", "FilesFromHistorySide", r#"id:le# h:side "personal" ."#, r#"id:le# h:side "both" ."#),
+    ("le", "FilesFromHistorySince", r#"id:le# h:since "2025-01-01"^^xsd:date ."#, r#""#),
+    ("le", "FilesFromHistoryBy", r#"id:le# h:by "history" ."#, r#"id:le# h:by "owner" ."#),
+    ("le", "FilesFromHistoryAbout", r#""#, r#"id:le# h:about id:a# ."#),
+    ("lm", "CertaintyAtLeast", r#"id:lm# h:atLeast 95 ."#, r#"id:lm# h:atLeast 80 ."#),
+    ("lm", "CertaintyAbout", r#""#, r#"id:lm# h:about id:a# ."#),
+    ("mv", "FilingPayee", r#"id:mv# h:payee "A. Plumber" ."#, r#"id:mv# h:payee " " ."#),
+    ("mv", "FilingOffered", r#"id:mv# h:offered "usual" ."#, r#"id:mv# h:offered "likely" ."#),
+    ("mv", "FilingTo", r#"id:mv# h:to id:a# ."#, r#"id:mv# h:to id:c# ."#),
+    ("mv", "FilingTo", r#"id:mv# h:use "transfer" ."#, r#"id:mv# h:use "personal" ."#),
+    ("q", "FilingTo", r#""#, r#"id:q# h:to id:a# ."#),
+    ("o", "ByAPerson", r#"id:o# h:by "owner" ."#, r#"id:o# h:by "history" ."#),
+    ("un", "UndoBy", r#"id:un# h:by "owner" ."#, r#"id:un# h:by "history" ."#),
+];
+
+/// Changes to those answers that stay within the rules.
+const SAID_PASSES: [(&str, &str); 10] = [
+    (r#"id:own# h:usedFor "both" . id:own# h:card "8820" ."#, r#"id:own# h:usedFor "business" ."#),
+    (r#""#, r#"id:oth# h:card "1002" ."#),
+    (r#"id:pf# h:paidBy id:a2# ."#, r#"id:pf# h:notFrom id:a2# ."#),
+    (r#"id:at# h:use "transfer" . id:at# h:to id:a2# ."#, r#"id:at# h:use "review" ."#),
+    (r#"id:al# h:use "business" . id:al# h:category id:c# ."#, r#"id:al# h:use "set-aside" ."#),
+    (r#"id:nst# h:to "2025-02-28"^^xsd:date ."#, r#""#),
+    (r#"id:lm# h:atLeast 95 ."#, r#"id:lm# h:atLeast 100 ."#),
+    (r#"id:ret# h:says "no" ."#, r#"id:ret# h:says "yes" ."#),
+    (r#"id:mv# h:offered "usual" ."#, r#"id:mv# h:offered "once" ."#),
+    (r#"id:al# h:upTo 25.0 ."#, r#"id:al# h:upTo 0.01 ."#),
+];
+
+#[test]
+fn his_answers_have_a_breaking_and_a_passing_case() {
+    let store = stored(1);
+    assert_eq!(probe::whole(&store), Ok(vec![]), "the world passes");
+    for (node, shape, remove, add) in SAID {
+        let change = Change { remove: turtle(remove, 0), add: turtle(add, 0) };
+        let found = probe::touched(&store, &change).expect("validates");
+        assert!(found.contains(&verdict(node, 0, shape)), "{shape}: {found:?}");
+    }
+    for (remove, add) in SAID_PASSES {
+        let change = Change { remove: turtle(remove, 0), add: turtle(add, 0) };
+        assert_eq!(probe::touched(&store, &change), Ok(vec![]), "{remove} {add}");
+    }
+}
+
 /// Changes that stay within the rules, and breaks that reach a rule from its far end.
 const OTHERS: [(&str, &str); 6] = [
     (r#"id:c# h:label "Fuel" ."#, r#"id:c# h:label "Diesel" ."#),
@@ -301,7 +406,7 @@ fn reportable() -> BTreeSet<String> {
 /// Every shape is broken at least once, so that none can stop working unnoticed.
 #[test]
 fn every_shape_has_a_breaking_case() {
-    let broken: BTreeSet<String> = BREAKS.iter().chain(&MORE).map(|c| c.1.to_owned()).collect();
+    let broken: BTreeSet<String> = BREAKS.iter().chain(&MORE).chain(&SAID).map(|c| c.1.to_owned()).collect();
     let never: Vec<String> = reportable().difference(&broken).cloned().collect();
     assert_eq!(never, Vec::<String>::new());
     let store = stored(1);

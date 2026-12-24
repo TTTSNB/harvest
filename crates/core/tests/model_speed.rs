@@ -191,6 +191,39 @@ fn check_within_budget() {
 
     let whole = timed("check::all", 0, 3, |_| assert_eq!(harvest_core::model::check::all(&w.model).expect("checks"), vec![]));
 
+    // A group of the nine-in-ten's rest, filed in one click.
+    let group: Vec<Answer> = charges
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % 10 == 9)
+        .take(300)
+        .map(|(_, t)| Answer { decision: Decision::File(t.clone(), Filing::Whole(Use::Personal)), reason: None })
+        .collect();
+    assert_eq!(group.len(), 300);
+    let grouped = timed("build+check, a click filing 300 charges", 1, 5, |_| {
+        let built = w.try_answers(&group).expect("answers");
+        w.model.check(&built).expect("passes");
+    });
+
+    // 3,000 answers that `answers()` reads: rules, pairs and accounts that did not pay.
+    let since = harvest_core::read::Date { year: 2015, month: 1, day: 1 };
+    let mut many = vec![];
+    for i in 0..1_000 {
+        let [a, b, c, d] = [0, 1, 2, 3].map(|k| charges[i * 4 + k].clone());
+        let not_from = vec![accounts[0].clone()];
+        many.push(Decision::Always(a, Always { used: AlwaysUse::Personal(None), since }));
+        many.push(Decision::NotJoined(b, c));
+        many.push(Decision::PaidFrom(PaidFrom { about: Err(d), through: None, to: vec![], not_from }));
+    }
+    let many: Vec<Answer> = many.into_iter().map(|decision| Answer { decision, reason: None }).collect();
+    for click in many.chunks(LINES) {
+        w.answers(click);
+    }
+    let said = timed("answers(), 3,000 of them", 2, 20, |_| {
+        let found = w.model.answers().expect("reads");
+        assert_eq!(found.rules.len() + found.not_joined.len() + found.paid_from.len(), 3_000);
+    });
+
     let within = |f: &Figures, ms: u64| f.p95.as_secs_f64() * 1_000.0 <= ms as f64 * factor();
     let over: Vec<&str> = [
         (within(&answer, 14), "one answer, 14 ms"),
@@ -200,6 +233,8 @@ fn check_within_budget() {
         (within(&report, 600), "a report, 600 ms"),
         (within(&removal, 60), "taking one out, 60 ms"),
         (within(&whole, 4_000), "check::all, 4 s"),
+        (within(&grouped, 1_500), "a click filing 300, 1.5 s"),
+        (within(&said, 20), "answers(), 20 ms"),
     ]
     .into_iter()
     .filter(|c| !c.0)
