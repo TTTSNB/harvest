@@ -121,7 +121,7 @@ export function StatusBar({ state, status, openUpdates }: { state: AppState; sta
       )}
       <span className={level > 1 ? 'end away' : 'end'}>{version}</span>
       <span className={level > 0 ? 'away' : undefined}>
-        {updates?.state === 'ready' ? (
+        {updates?.state === 'ready' || updates?.code === 'by_hand' || updates?.code === 'gave_up' ? (
           <button type="button" className="link" onClick={openUpdates}>
             {update}
           </button>

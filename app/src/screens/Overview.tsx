@@ -5,7 +5,6 @@ import { TEXT } from '../messages';
 import { Icon } from '../shell/Emblem';
 import { Heading } from '../shell/Frame';
 import type { ScreenId } from '../shell/Rail';
-import { UPDATE_TEXT } from '../updateMessages';
 
 const T = TEXT.overview;
 
@@ -138,7 +137,7 @@ export function Overview({ go, update }: { go: (to: ScreenId) => void; update?: 
           <Panel title={T.attention}>
             {update ? (
               <button type="button" className="link update-line" onClick={() => go('settings')}>
-                {UPDATE_TEXT.ready(update)}
+                {update}
               </button>
             ) : (
               <p className="empty">{T.noAttention}</p>

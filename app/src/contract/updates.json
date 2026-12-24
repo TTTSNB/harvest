@@ -9,7 +9,8 @@
     "code": null,
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -28,7 +29,8 @@
     "code": null,
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "downloading",
@@ -47,7 +49,8 @@
     "code": null,
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "off",
@@ -59,7 +62,8 @@
     "code": null,
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "checking",
@@ -71,7 +75,8 @@
     "code": null,
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "backing_up",
@@ -83,7 +88,8 @@
     "code": null,
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "installing",
@@ -95,7 +101,8 @@
     "code": null,
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -114,7 +121,8 @@
     "code": "offline",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -133,7 +141,8 @@
     "code": "not_genuine",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -152,7 +161,8 @@
     "code": "by_hand",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -171,7 +181,8 @@
     "code": "gave_up",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -190,7 +201,8 @@
     "code": "disk_full",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -209,7 +221,8 @@
     "code": "no_way_back",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -228,7 +241,8 @@
     "code": "still_busy",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -247,7 +261,8 @@
     "code": "backup_needed",
     "reason": "backup_full",
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -266,7 +281,8 @@
     "code": "installer_blocked",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -285,7 +301,8 @@
     "code": "not_installed",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -304,7 +321,8 @@
     "code": "went_back",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
   },
   {
     "state": "ready",
@@ -323,7 +341,48 @@
     "code": "back_missing",
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "could_not_prepare",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "copy_failed",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
   },
   {
     "state": "idle",
@@ -335,7 +394,21 @@
     "code": null,
     "reason": null,
     "note": null,
-    "back": null
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "installing",
+    "running": "0.0.1",
+    "last_check": null,
+    "late": false,
+    "offer": null,
+    "percent": null,
+    "code": null,
+    "reason": null,
+    "note": null,
+    "back": "0.0.0",
+    "going_back": true
   },
   {
     "state": "idle",
@@ -352,6 +425,7 @@
         "Invented note with <b> in it."
       ]
     },
-    "back": "0.0.0"
+    "back": "0.0.0",
+    "going_back": false
   }
 ]

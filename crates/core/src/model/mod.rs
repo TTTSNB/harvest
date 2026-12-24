@@ -187,6 +187,11 @@ impl Model {
     pub(crate) fn by_amount(&self) -> bool {
         self.by_amount
     }
+    /// For tests only: terms came in as `since` says, as in a later version of the model.
+    #[doc(hidden)]
+    pub fn pretend_since(&mut self, since: fn(&str) -> u32) {
+        self.since = since;
+    }
     /// For tests only: read the files as a later version of the reader would.
     #[doc(hidden)]
     pub fn pretend_reader_version(&mut self, version: u32) {

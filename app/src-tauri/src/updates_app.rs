@@ -3,7 +3,7 @@
 use crate::{
     intake,
     intake_commands::{Open, Or},
-    updates::{self, Around, Machine, Parts, Updater, Updates},
+    updates::{self, Around, Machine, Parts, Proc, Updater, Updates},
     worker::{self, Worker},
 };
 use harvest_update::{fetch::Web, shelf::Shelf};
@@ -13,7 +13,7 @@ use std::{
     sync::{atomic::AtomicBool, Arc},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{App, AppHandle, Manager, State};
+use tauri::{App, Manager, State};
 
 /// How long intake may take to finish the file in hand.
 const QUIET: Duration = Duration::from_secs(60);
@@ -68,7 +68,8 @@ pub fn make(app: &App, worker: &Worker, open: &Open, installing: Arc<AtomicBool>
     let running = app.package_info().version.clone();
     let (on, keys, base, shelf, web) = releases(&folder, &running);
     let parts = Parts { on, running, keys, base, folder, shelf, source: Box::new(web) };
-    let around = InApp { worker: worker.clone(), open: Arc::clone(open), app: app.handle().clone() };
+    let handle = app.handle().clone();
+    let around = InApp { worker: worker.clone(), open: Arc::clone(open), exit: Box::new(move || handle.exit(0)) };
     Ok(Arc::new(Updater::new(parts, Box::new(around), Box::new(ThisPc), Box::new(now), installing)))
 }
 
@@ -80,10 +81,11 @@ pub fn spawn(updater: &Arc<Updater>) {
     }
 }
 
-struct InApp {
-    worker: Worker,
-    open: Open,
-    app: AppHandle,
+/// The worker and intake, as an update asks them.
+pub struct InApp {
+    pub worker: Worker,
+    pub open: Open,
+    pub exit: Box<dyn Fn() + Send + Sync>,
 }
 
 impl InApp {
@@ -108,14 +110,17 @@ impl Around for InApp {
     }
     fn copy_records(&self, to: &Path) -> io::Result<()> {
         let to = to.to_path_buf();
+        self.worker.set_shut(true);
         self.ask(move |s| updates::plain_copy(&s.close_for_update(), &to))
             .unwrap_or_else(|| Err(io::Error::other("the worker has stopped")))
     }
     fn close(&self) {
+        self.worker.set_shut(true);
         let _ = self.ask(worker::Session::let_go_for_update);
     }
     fn reopen(&self) {
         let _ = self.ask(worker::Session::reopen_after_update);
+        self.worker.set_shut(false);
         if let Some(intake) = self.open.get() {
             intake.resume();
         }
@@ -124,7 +129,7 @@ impl Around for InApp {
         self.worker.release();
     }
     fn exit(&self) {
-        self.app.exit(0);
+        (self.exit)();
     }
 }
 
@@ -136,9 +141,19 @@ impl Machine for ThisPc {
     #[cfg(not(windows))]
     fn free(&self, _: &Path) -> Option<u64> { None }
 
-    fn start(&self, installer: &Path) -> bool {
+    fn start(&self, installer: &Path) -> Option<Proc> {
+        if !cfg!(windows) {
+            return None;
+        }
         // Passive, keeping the shortcuts, and opening HARVEST again.
-        cfg!(windows) && std::process::Command::new(installer).args(["/P", "/UPDATE", "/R"]).spawn().is_ok()
+        let child = std::process::Command::new(installer).args(["/P", "/UPDATE", "/R"]).spawn().ok()?;
+        let pid = child.id();
+        Some(Proc { pid, started: started(pid).ok().flatten() })
+    }
+
+    fn at_work(&self, process: Proc) -> Option<bool> {
+        let then = process.started?;
+        started(process.pid).ok().map(|now| now == Some(then))
     }
 
     #[cfg(windows)]
@@ -151,6 +166,12 @@ impl Machine for ThisPc {
     #[cfg(not(windows))]
     fn tell(&self, _: &str) {}
 }
+
+/// When the process `pid` started, if it still runs. An error: it cannot be told.
+#[cfg(windows)]
+fn started(pid: u32) -> Result<Option<u64>, ()> { crate::webview::process_started(pid) }
+#[cfg(not(windows))]
+fn started(_: u32) -> Result<Option<u64>, ()> { Err(()) }
 
 /// The commands that change something: refused from step 3 of an update until the app has gone.
 const CHANGING: [&str; 17] = [

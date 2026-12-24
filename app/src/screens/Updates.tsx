@@ -2,17 +2,19 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { dateOf, isoDate, moment } from '../format';
 import { unsavedScreen, type System } from '../ipc';
-import { codeText, say } from '../messages';
+import { say } from '../messages';
 import { usePoll } from '../poll';
 import { Frame, Heading } from '../shell/Frame';
 import * as ipc from '../updateIpc';
 import type { Updates } from '../updateIpc';
-import { UPDATE_CODES, UPDATE_TEXT as T } from '../updateMessages';
+import { NO_BACKUP, UPDATE_CODES, UPDATE_TEXT as T } from '../updateMessages';
 
-type Value = { updates: Updates | null; system: System; send: (call: () => Promise<object>) => void };
-const Context = createContext<Value>({ updates: null, system: 'windows', send: () => {} });
+type Value = { updates: Updates | null; system: System; send: (call: () => Promise<object>) => void; tried: () => void; failed: boolean };
+const Context = createContext<Value>({ updates: null, system: 'windows', send: () => {}, tried: () => {}, failed: false });
 export const useUpdates = () => useContext(Context);
 
+/** What the start check found, which he closes with OK. */
+const FROM_START = ['not_installed', 'went_back'];
 const installing = (u: Updates | null) => u?.state === 'backing_up' || u?.state === 'installing';
 
 /** Asks once a second how an update stands, and says when a new screen has been drawn. */
@@ -23,6 +25,9 @@ export function UpdatesProvider({ screen, system, children }: { screen: string |
   useEffect(() => setAnswered(null), [polled]);
   const updates = answered ?? polled;
   const flight = useRef(false);
+  // He has clicked "Update now" since the page loaded: what stands in the way is then said on Overview too.
+  const [clicked, setClicked] = useState(false);
+  const tried = useCallback(() => setClicked(true), []);
   const send = useCallback(
     (call: () => Promise<object>) => {
       // Two clicks start one thing.
@@ -47,14 +52,15 @@ export function UpdatesProvider({ screen, system, children }: { screen: string |
   }, [screen, ask]);
 
   const away = installing(updates);
+  const failed = clicked && !!updates?.code && !FROM_START.includes(updates.code);
   return (
-    <Context.Provider value={{ updates, system, send }}>
+    <Context.Provider value={{ updates, system, send, tried, failed }}>
       {away && (
         <Frame season="winter">
           <div>
-            <Heading>{T.installingTitle}</Heading>
+            <Heading>{updates!.going_back ? T.goingBackTitle : T.installingTitle}</Heading>
             <p className="lead" role="status">
-              {T.installing}
+              {updates!.going_back ? T.goingBack(updates!.back ?? '') : updates!.state === 'backing_up' ? T.saving : T.installing}
             </p>
           </div>
         </Frame>
@@ -71,27 +77,61 @@ function text(u: Updates, system: System): string {
   if (!u.code) return '';
   // Of an offer it is the offered version; otherwise the one that runs.
   const version = u.code === 'gave_up' ? (u.offer?.version ?? '') : u.running;
-  return say(UPDATE_CODES[u.code], system)
-    .replace('{version}', version)
-    .replace('{reason}', u.reason ? codeText(u.reason, system) : '');
+  const words = (u.code === 'backup_needed' && u.reason && NO_BACKUP[u.reason]) || UPDATE_CODES[u.code];
+  return say(words, system)
+    .replace('{version}', version);
 }
 
-function WayBack() {
+/** The way back while this version is unproved. It asks once more. */
+function WayBack({ first }: { first?: boolean }) {
   const { updates, send } = useUpdates();
+  const [asked, setAsked] = useState(false);
   if (!updates?.back) return null;
+  const back = updates.back;
+  if (asked) {
+    return (
+      <>
+        <p className="note warn">{T.sure(back)}</p>
+        <div className="buttons">
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => {
+              setAsked(false);
+              send(ipc.updateGoBack);
+            }}
+          >
+            {T.yesBack(back)}
+          </button>
+          <button type="button" className="button" onClick={() => setAsked(false)}>
+            {T.stay(updates.running)}
+          </button>
+        </div>
+      </>
+    );
+  }
   return (
-    <div className="buttons">
-      <button type="button" className="button" onClick={() => send(ipc.updateGoBack)}>
-        {T.goBack(updates.back)}
-      </button>
-    </div>
+    <>
+      <p>
+        {T.isNew(updates.running, back)}
+        {first && ` ${T.tryFirst}`}
+      </p>
+      <div className="buttons">
+        <button type="button" className="button" onClick={() => setAsked(true)}>
+          {T.goBack(back)}
+        </button>
+      </div>
+    </>
   );
 }
 
 function Offer({ updates, offer }: { updates: Updates; offer: NonNullable<Updates['offer']> }) {
-  const { system, send } = useUpdates();
+  const { system, send, tried } = useUpdates();
   const [asked, setAsked] = useState<{ screen: string; copyOnly: boolean } | null>(null);
-  const install = (copyOnly: boolean) => send(() => ipc.updateInstall(offer.version, copyOnly));
+  const install = (copyOnly: boolean) => {
+    tried();
+    send(() => ipc.updateInstall(offer.version, copyOnly));
+  };
   const click = (copyOnly: boolean) => {
     const screen = unsavedScreen();
     if (screen) setAsked({ screen, copyOnly });
@@ -146,8 +186,11 @@ function Offer({ updates, offer }: { updates: Updates; offer: NonNullable<Update
   );
 }
 
+/** Said without alarm: what the start found, and a backup place he never chose. */
+const calm = (u: Updates) => !!u.code && (FROM_START.includes(u.code) || (u.code === 'backup_needed' && u.reason === 'backup_none'));
+
 /** "Updates", on Settings and below the text of the problem and recovery screens. */
-export function UpdateBlock() {
+export function UpdateBlock({ first }: { first?: boolean }) {
   const { updates, system, send } = useUpdates();
   const id = useId();
   if (!updates || updates.state === 'off') return null;
@@ -158,12 +201,25 @@ export function UpdateBlock() {
         <h2 id={id}>{T.title}</h2>
       </div>
       <div className="panel-body">
+        <WayBack first={first} />
         <p>
           {T.running(updates.running)} {updates.last_check === null ? T.never : T.checked(moment(updates.last_check))}
         </p>
         <p className="error" role="alert">
-          {text(updates, system)}
+          {!calm(updates) && text(updates, system)}
         </p>
+        {calm(updates) && (
+          <p className="note" role="status">
+            {text(updates, system)}
+          </p>
+        )}
+        {updates.code && FROM_START.includes(updates.code) && (
+          <div className="buttons">
+            <button type="button" className="button" onClick={() => send(ipc.updateNoteRead)}>
+              {T.ok}
+            </button>
+          </div>
+        )}
         {updates.state === 'checking' && <p role="status">{T.checking}</p>}
         {updates.state === 'downloading' && <p role="status">{T.downloading(updates.percent ?? 0)}</p>}
         {updates.offer && <Offer updates={updates} offer={updates.offer} />}
@@ -172,7 +228,7 @@ export function UpdateBlock() {
             {T.checkNow}
           </button>
         </div>
-        <WayBack />
+        <p className="note">{T.github}</p>
       </div>
     </section>
   );
@@ -183,7 +239,7 @@ export function UpdateNote() {
   const { updates, system, send } = useUpdates();
   if (!updates) return null;
   const { note, code } = updates;
-  const said = code === 'not_installed' || code === 'went_back';
+  const said = !!code && FROM_START.includes(code);
   return (
     <>
       {(note || said) && (
@@ -207,9 +263,22 @@ export function UpdateNote() {
   );
 }
 
+const needsHelper = (u: Updates) => u.code === 'by_hand' || u.code === 'gave_up';
+
+/** The line under "Needs your attention". */
+export function useAttention(): string | undefined {
+  const { updates, failed } = useUpdates();
+  if (!updates || updates.state === 'off') return undefined;
+  if (needsHelper(updates)) return T.needsHelper;
+  if (failed) return T.notDone;
+  return updates.state === 'ready' && updates.offer ? T.ready(updates.offer.version) : undefined;
+}
+
 /** The part of the status bar, and what it says for those who cannot see it all. */
 export function barText(u: Updates | null): string {
   if (!u || u.state === 'off') return T.barOff;
+  if (needsHelper(u)) return T.barHelper;
+  if (u.state === 'downloading' || installing(u)) return T.barBusy;
   if (u.state === 'ready') return T.barReady;
   if (u.late) return u.last_check === null ? T.barNever : T.barLate(dateOf(u.last_check));
   return T.barNone;

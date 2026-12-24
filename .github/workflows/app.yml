@@ -18,8 +18,7 @@ jobs:
       - run: npm --prefix app run test
   windows:
     runs-on: windows-latest
-    # Three test builds and the update smoke test come after the smoke test.
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -32,6 +31,8 @@ jobs:
             target
           key: app-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: app-windows-
+      # What an earlier run left in the cache must not stand beside what this one builds.
+      - run: if (Test-Path target/release/bundle) { Remove-Item -Recurse -Force target/release/bundle }
       - run: npm --prefix app ci
       - run: npm --prefix app run build
       # Intake's tests read invented statements.
@@ -43,14 +44,19 @@ jobs:
       - run: npm --prefix app run tauri -- build --bundles nsis
       - name: Smoke test the installed app
         timeout-minutes: 15
-        run: ./app/smoke/windows.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
+        run: |
+          $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
+          if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
+          ./app/smoke/windows.ps1 -Installer $built[0].FullName
       # Only for code from this repository: no installer of a stranger's code is offered here.
       - name: Gather the installer and its checksum
         if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
           New-Item -ItemType Directory upload | Out-Null
-          Copy-Item target/release/bundle/nsis/*-setup.exe upload
-          $file = Get-Item upload/*-setup.exe
+          $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
+          if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
+          Copy-Item $built[0] upload
+          $file = Get-Item (Join-Path upload $built[0].Name)
           $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
           "$hash  $($file.Name)`n" | Set-Content -NoNewline upload/SHA256SUMS.txt
       - if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
@@ -60,17 +66,66 @@ jobs:
           path: upload
           if-no-files-found: error
           retention-days: 14
-      # From here on: the update itself (docs/specs/W1-updater.md sections 12 and 13). After the
-      # upload, so that no test build is ever offered. The key is made here and dies with the runner.
       - name: The release build holds no test text
-        run: ./app/smoke/proof.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName -AllowNoKeys
+        run: |
+          $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
+          if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
+          ./app/smoke/proof.ps1 -Installer $built[0].FullName -AllowNoKeys
+  # Whether the update itself can have changed.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      update: ${{ steps.look.outputs.update }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { fetch-depth: 0 }
+      - id: look
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [ -n "$BASE" ]; then
+            changed=$(git diff --name-only "$BASE...HEAD")
+            grep -qE '^(app/|crates/update/|tools/|\.github/workflows/)' <<<"$changed" || run=false
+          fi
+          echo "update=$run" >> "$GITHUB_OUTPUT"
+  # The update itself (docs/specs/W1-updater.md sections 12 and 13), side by side with `windows`.
+  # It reads the cache and never saves it, so no test build reaches another run, and it uploads
+  # nothing. The key is made here and dies with the runner.
+  windows-update:
+    needs: changes
+    if: needs.changes.outputs.update == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target-update
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: rustup toolchain install
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: app-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: app-windows-
+      - name: A target folder of its own
+        run: |
+          if (Test-Path target) { Rename-Item target target-update }
+          if (Test-Path target-update/release/bundle) { Remove-Item -Recurse -Force target-update/release/bundle }
+      - run: npm --prefix app ci
+      - run: npm --prefix app run build
+      - run: python tools/fetch_pdfium.py
       - name: A throwaway key for the test build
         run: |
           npm --prefix app run tauri signer generate -- --ci -w "$env:RUNNER_TEMP\test.key"
           "HARVEST_TEST_KEY=$((Get-Content -Raw "$env:RUNNER_TEMP\test.key.pub").Trim())" >> $env:GITHUB_ENV
       - run: cargo clippy --locked -p harvest-app --all-targets --features test-updates -- -D warnings
-      - run: cargo test --locked -p harvest-app --features test-updates
-        env: { HARVEST_I3_SEEDS: "1" }
+      # The feature changes only what the updater is made of and the folders' names.
+      - run: cargo test --locked -p harvest-app --features test-updates -- update records_have
       - name: Build the test installers
         run: |
           $ErrorActionPreference = 'Stop'
@@ -79,18 +134,22 @@ jobs:
           foreach ($version in '0.0.1', '0.0.2', '0.0.3') {
             if ($version -eq '0.0.3') { $env:HARVEST_TEST_BROKEN = '1' }
             "{`"version`":`"$version`"}" | Set-Content "$env:RUNNER_TEMP\version.json"
-            Remove-Item -Recurse -Force target/release/bundle/nsis
+            if (Test-Path target-update/release/bundle) { Remove-Item -Recurse -Force target-update/release/bundle }
             npm --prefix app run tauri -- build --bundles nsis --features test-updates --config "$env:RUNNER_TEMP\version.json"
-            Copy-Item (Get-Item target/release/bundle/nsis/*-setup.exe) "$env:RUNNER_TEMP\builds\$version.exe"
+            $built = @(Get-Item target-update/release/bundle/nsis/*-setup.exe)
+            if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
+            Copy-Item $built[0] "$env:RUNNER_TEMP\builds\$version.exe"
           }
-      - name: The test build does not pass the proof
+      - name: The test build does not pass the proof, and for that reason
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          pwsh -NoProfile -File app/smoke/proof.ps1 -Installer "$env:RUNNER_TEMP\builds\0.0.1.exe" -AllowNoKeys
+          $said = pwsh -NoProfile -File app/smoke/proof.ps1 -Installer "$env:RUNNER_TEMP\builds\0.0.1.exe" -AllowNoKeys | Out-String
+          Write-Host $said
           if ($LASTEXITCODE -eq 0) { throw 'the proof accepted a test build' }
+          if (-not $said.Contains('proof: this is a test build')) { throw 'the proof failed for another reason' }
           exit 0
       - name: Update the installed test build
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: ./app/smoke/update.ps1 -Installers "$env:RUNNER_TEMP\builds" -Key "$env:RUNNER_TEMP\test.key"
   macos:
     runs-on: macos-latest

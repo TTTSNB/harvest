@@ -14,6 +14,7 @@ const ALL = updates as Updates[];
 const IDLE = ALL[0];
 const READY = ALL[1];
 const NOTE = ALL[ALL.length - 1];
+const GOING = ALL[ALL.length - 2];
 const with_ = (more: Partial<Updates>): Updates => ({ ...IDLE, ...more });
 const sent = (calls: Call[], command: string) => calls.filter(([c]) => c === command).map(([, args]) => args);
 
@@ -41,7 +42,9 @@ describe('the wording', () => {
   it.each(ALL.filter((u) => u.code))('words $code in Settings', async (shown) => {
     app(() => shown);
     await toSettings();
-    const text = within(await block()).getByRole('alert').textContent!;
+    const calm = shown.code === 'not_installed' || shown.code === 'went_back';
+    const panel = await block();
+    const text = calm ? panel.querySelector('[role=status]')!.textContent! : within(panel).getByRole('alert').textContent!;
     expect(text).not.toBe('');
     expect(text).not.toMatch(/[{}]/);
   });
@@ -50,10 +53,10 @@ describe('the wording', () => {
     let shown = with_({ ...READY, code: 'gave_up', state: 'idle' });
     app(() => shown);
     await toSettings();
-    expect(within(await block()).getByRole('alert')).toHaveTextContent('HARVEST 0.0.2 could not be installed twice');
+    expect(within(await block()).getByRole('alert')).toHaveTextContent('HARVEST 0.0.2 could not be installed, twice.');
     shown = with_({ ...READY, code: 'backup_needed', reason: 'backup_full' });
     const panel = await block();
-    await waitFor(() => expect(within(panel).getByRole('alert')).toHaveTextContent('The backup did not work: The backup drive is full.'), { timeout: 3000 });
+    await waitFor(() => expect(within(panel).getByRole('alert')).toHaveTextContent('HARVEST could not make a backup just now.'), { timeout: 3000 });
   });
 });
 
@@ -118,7 +121,7 @@ describe('when one is ready', () => {
       done = unsaved('Settings');
     });
     await userEvent.click(within(await block()).getByRole('button', { name: 'Update now' }));
-    expect(await block()).toHaveTextContent('You have not finished Settings. Finish it first, or update and type it again.');
+    expect(await block()).toHaveTextContent('You have not finished Settings. Finish it first, or update now: you can type it again after the update.');
     expect(sent(calls, 'update_install')).toEqual([]);
     await userEvent.click(within(await block()).getByRole('button', { name: 'Update and type it again' }));
     expect(sent(calls, 'update_install')).toHaveLength(1);
@@ -139,9 +142,12 @@ describe('when one is ready', () => {
     expect(within(await block()).queryByRole('button', { name: 'Update now' })).not.toBeInTheDocument();
   });
 
-  it.each(['backing_up', 'installing'] as const)('shows only that it is installing while %s', async (at) => {
+  it.each([
+    ['backing_up', 'Saving your records first.'],
+    ['installing', 'Installing. HARVEST will close and open again by itself. Please wait; do not open it yourself.'],
+  ] as const)('shows only that it is installing while %s', async (at, words) => {
     app(() => with_({ state: at }));
-    expect(await screen.findByText('Installing. HARVEST will close and open again by itself.')).toBeInTheDocument();
+    expect(await screen.findByText(words)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
   });
 });
@@ -168,7 +174,13 @@ describe('after an update and while it is unproved', () => {
     const calls = backend(opened({ app_state: () => at, update_state: () => NOTE, app_drawn: () => NOTE, intake_status: () => quiet(), update_go_back: () => NOTE }));
     start();
     await userEvent.click(within(await block()).getByRole('button', { name: 'Go back to HARVEST 0.0.0' }));
+    expect(await block()).toHaveTextContent('Go back to HARVEST 0.0.0? Your records stay as they are.');
+    expect(sent(calls, 'update_go_back')).toEqual([]);
+    await userEvent.click(within(await block()).getByRole('button', { name: 'No, stay on HARVEST 0.0.1' }));
+    await userEvent.click(within(await block()).getByRole('button', { name: 'Go back to HARVEST 0.0.0' }));
+    await userEvent.click(within(await block()).getByRole('button', { name: 'Yes, go back to HARVEST 0.0.0' }));
     expect(sent(calls, 'update_go_back')).toHaveLength(1);
+    expect((await block()).textContent!.includes('Try this first.')).toBe(at.screen === 'problem');
   });
 
   it('names the recovery form as unfinished once something is typed', async () => {
@@ -177,5 +189,52 @@ describe('after an update and while it is unproved', () => {
     await userEvent.type(await screen.findByRole('textbox'), 'abandon');
     await userEvent.click(within(await block()).getByRole('button', { name: 'Update now' }));
     expect(await block()).toHaveTextContent('You have not finished Open your records.');
+  });
+});
+
+describe('the words of the review', () => {
+  it.each([
+    ['backup_none', 'You have not chosen a place for backups yet.', 'status'],
+    ['backup_place_missing', 'Your backup drive is not connected.', 'alert'],
+  ] as const)('words a backup that %s', async (reason, words, role) => {
+    app(() => with_({ ...READY, code: 'backup_needed', reason }));
+    await toSettings();
+    const panel = await block();
+    expect([...panel.querySelectorAll(`[role=${role}]`)].map((e) => e.textContent).join()).toContain(words);
+    expect(within(panel).getByRole('button', { name: 'Use a copy on this PC instead' })).toBeInTheDocument();
+  });
+
+  it('offers no copy after the copy has failed', async () => {
+    app(() => with_({ ...READY, code: 'copy_failed' }));
+    await toSettings();
+    expect(within(await block()).queryByRole('button', { name: 'Use a copy on this PC instead' })).not.toBeInTheDocument();
+  });
+
+  it('says where the check is made and who sees what', async () => {
+    app(() => IDLE);
+    await toSettings();
+    expect(await block()).toHaveTextContent('HARVEST asks GitHub when it starts, and once a day');
+  });
+
+  it('says that it is going back, not updating', async () => {
+    app(() => GOING);
+    expect(await screen.findByText('Going back to HARVEST 0.0.0. HARVEST will close and open again by itself. Your records stay as they are.')).toBeInTheDocument();
+    expect(screen.queryByText('Updating HARVEST')).not.toBeInTheDocument();
+  });
+
+  it.each(['by_hand', 'gave_up'] as const)('says %s on Overview and in the status bar', async (code) => {
+    app(() => with_({ ...READY, state: 'idle', code }));
+    expect(await screen.findByRole('button', { name: 'Update: ask your helper' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'An update needs the person who looks after HARVEST. See what it says.' }));
+    expect(await block()).toBeInTheDocument();
+  });
+
+  it('says on Overview that the update he asked for did not happen', async () => {
+    let shown = READY;
+    app(() => shown, { update_install: () => (shown = { ...READY, code: 'could_not_prepare' }) });
+    await toSettings();
+    await userEvent.click(within(await block()).getByRole('button', { name: 'Update now' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Overview' }));
+    expect(await screen.findByRole('button', { name: 'HARVEST was not updated. See why.' })).toBeInTheDocument();
   });
 });

@@ -3,13 +3,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { serve } from './serve.mjs';
 
 const [installers, key, work] = process.argv.slice(2).map((p) => resolve(p));
+// A key the test build does not carry.
+const otherKey = join(work, 'other.key');
 const exe = join(process.env.LOCALAPPDATA, 'HARVEST', 'harvest.exe');
 const updates = join(process.env.LOCALAPPDATA, 'HARVEST Updates (test)');
 const records = join(process.env.LOCALAPPDATA, 'HARVEST Records (test)');
@@ -37,7 +39,7 @@ async function until(what, check, seconds = 180) {
 }
 
 // The signed list of `version` over `program`, and the installer as the server gives it.
-function publish(version, program = readFileSync(installer(version)), served = program) {
+function publish(version, program = readFileSync(installer(version)), served = program, signedWith = key) {
   const folder = join(releases, 'download', `v${version}`);
   mkdirSync(folder, { recursive: true });
   const release = join(folder, 'release.json');
@@ -46,7 +48,7 @@ function publish(version, program = readFileSync(installer(version)), served = p
     size: program.length, sha256: createHash('sha256').update(program).digest('hex'), notes: ['An invented change.'],
   }));
   rmSync(`${release}.sig`, { force: true });
-  execFileSync(process.execPath, [signer, 'signer', 'sign', '-f', key, '--app-version', version, '--password', '', release], { stdio: 'ignore' });
+  execFileSync(process.execPath, [signer, 'signer', 'sign', '-f', signedWith, '--app-version', version, '--password', '', release], { stdio: 'ignore' });
   const list = JSON.stringify({ release: readFileSync(release).toString('base64'), signature: readFileSync(`${release}.sig`, 'utf8').trim() });
   writeFileSync(join(folder, 'update.json'), list);
   writeFileSync(join(folder, 'HARVEST-setup.exe'), served);
@@ -91,11 +93,18 @@ async function setUp(page) {
   await overview(page);
 }
 
-async function check(page) {
+// "Check now", and the answer of that very check: the time of the last good one has moved.
+async function checked(page) {
   await settings(page);
+  const before = state().checked ?? 0;
+  // The time is kept in whole seconds.
+  await sleep(1100);
   await button(block(page), 'Check now').click();
-  // What was said before goes with the answer of the check.
-  await sleep(2000);
+  await until('the check to have answered', () => (state().checked ?? 0) > before);
+  await until('the page to say so', () => button(block(page), 'Check now').isEnabled());
+}
+async function check(page) {
+  await checked(page);
   await button(block(page), 'Update now').waitFor();
 }
 
@@ -112,6 +121,20 @@ async function negative() {
   await setUp(app.page);
   publish('0.0.1');
   const b = readFileSync(installer('0.0.2'));
+  const unchanged = async (what) => {
+    assert.ok(running('harvest'), `E2: the app has gone after ${what}`);
+    await block(app.page).getByText('You have HARVEST 0.0.1.').waitFor();
+  };
+
+  execFileSync(process.execPath, [signer, 'signer', 'generate', '--ci', '-w', otherKey], { stdio: 'ignore' });
+  publish('0.0.2', b, b, otherKey);
+  await settings(app.page);
+  await button(block(app.page), 'Check now').click();
+  await refused(app.page, 'does not carry the right signature');
+  assert.equal(await button(block(app.page), 'Update now').count(), 0, 'E2: a list signed with another key is offered');
+  await unchanged('a list signed with another key');
+  step('E2 a list signed with another key is refused and nothing is offered');
+
   const tampered = Buffer.from(b);
   tampered[tampered.length >> 1] ^= 1;
   for (const [what, served] of [['tampered', tampered], ['cut', b.subarray(0, b.length - 1000)], ['older', readFileSync(installer('0.0.1'))]]) {
@@ -119,7 +142,7 @@ async function negative() {
     await check(app.page);
     await button(block(app.page), 'Update now').click();
     await refused(app.page, 'does not carry the right signature');
-    assert.ok(running('harvest'), `E2: the app has gone after a ${what} file`);
+    await unchanged(`a ${what} file`);
     step(`E2 a ${what} file is refused and 0.0.1 stays`);
   }
   await close(app);
@@ -144,12 +167,24 @@ async function stopped() {
     if (time === 2) {
       await settings(app.page);
       await button(block(app.page), 'Check now').click();
-      await refused(app.page, 'could not be installed twice');
+      await refused(app.page, 'could not be installed, twice');
     }
     await close(app);
   }
   step('E4 an installer stopped at once leaves 0.0.1, and after the second time it is given up');
   rmSync(updates, { recursive: true, force: true });
+}
+
+const inbox = () => join(powershell("[Environment]::GetFolderPath('MyDocuments')"), 'HARVEST Inbox');
+function drop(name) {
+  mkdirSync(inbox(), { recursive: true });
+  writeFileSync(join(inbox(), name), `an invented note: ${name}`);
+}
+// The version that runs has taken the file in: it is a row of Documents.
+async function read(page, name) {
+  await page.getByRole('navigation').getByRole('button', { name: /^Documents/ }).click();
+  await until(`${name} to be taken in`, async () => (await page.getByRole('table', { name: 'Your documents' }).getByText(name).count()) > 0);
+  await page.getByRole('navigation').getByRole('button', { name: /^Overview/ }).click();
 }
 
 async function updated() {
@@ -161,6 +196,8 @@ async function updated() {
   await block(app.page).getByText('An invented change.').waitFor();
   await update(app.page);
   await until('0.0.1 to have gone', () => !app.browser.isConnected());
+  // 0.0.1 has ended: only 0.0.2 can take this in.
+  drop('invented after update.txt');
   await until('the installer to end', () => !running('HARVEST 0.0.2'));
   app = await attach();
   await overview(app.page);
@@ -169,7 +206,8 @@ async function updated() {
   assert.deepEqual(programs(), ['HARVEST 0.0.2.exe'], 'E1: one program is left');
   assert.ok(existsSync(join(updates, 'internal', 'before 0.0.1', 'records.harvest')), 'E1: the copy is not there');
   await button(app.page, 'OK').click();
-  step('E1 0.0.2 runs, shows its note, opens the same records without a question, and the copy is there');
+  await read(app.page, 'invented after update.txt');
+  step('E1 0.0.2 runs, shows its note, opens the same records without a question, reads the inbox, and the copy is there');
   await close(app);
 }
 
@@ -185,7 +223,6 @@ if ($box -eq [System.IntPtr]::Zero) { throw 'no message box' }
 [void][W.U]::PostMessage($box, 0x111, [System.IntPtr]6, [System.IntPtr]::Zero)`);
 
 async function broken() {
-  const inbox = join(powershell("[Environment]::GetFolderPath('MyDocuments')"), 'HARVEST Inbox');
   let app = await launch();
   await overview(app.page);
   publish('0.0.3');
@@ -193,20 +230,18 @@ async function broken() {
   await update(app.page);
   await app.browser.close().catch(() => {});
   await until('0.0.3 to have started once', () => !running('harvest') && !running('HARVEST 0.0.3') && state().pending?.starts === 1);
-  mkdirSync(inbox, { recursive: true });
-  const waiting = join(inbox, 'invented waiting.txt');
-  copyFileSync(join(releases, 'download', 'v0.0.3', 'release.json'), waiting);
+  drop('invented waiting.txt');
   spawn(exe, [], { env, stdio: 'ignore', detached: true }).unref();
   pressYes();
   app = await attach();
   await overview(app.page);
   await app.page.getByText('You are back on HARVEST 0.0.2').waitFor();
   assert.equal(state().taken_back, '0.0.3');
-  await settings(app.page);
-  await button(block(app.page), 'Check now').click();
-  await until('the check', async () => (await button(block(app.page), 'Check now').isEnabled()));
+  await read(app.page, 'invented waiting.txt');
+  // 0.0.3 is still the newest on the server: a check that has answered must not offer it.
+  await checked(app.page);
   assert.equal(await button(block(app.page), 'Update now').count(), 0, 'E3: 0.0.3 is offered again');
-  step('E3 the second start of 0.0.3 offers the way back, 0.0.2 opens the records and 0.0.3 is not offered again');
+  step('E3 the second start of 0.0.3 offers the way back, 0.0.2 opens the records and reads the inbox, and 0.0.3 is not offered again');
   await close(app);
 }
 

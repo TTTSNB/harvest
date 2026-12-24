@@ -42,7 +42,7 @@ export function Problem({ state, apply, lost }: { state: AppState; apply: Apply;
         </p>
       </div>
       {/* Another copy is using the records: no update. */}
-      {state.code !== 'busy' && <UpdateBlock />}
+      {state.code !== 'busy' && <UpdateBlock first />}
       <div className="actions">
         {restorable && (
           <button type="button" className="button" onClick={() => setRestoring(true)}>

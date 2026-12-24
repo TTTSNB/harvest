@@ -20,7 +20,7 @@ pub fn remove_dumps(data: &Path) {
 }
 
 #[cfg(windows)]
-pub use windows_only::{ask_yes_no, environment, exclude_from_crash_reports, free_space, show_could_not_start, tell};
+pub use windows_only::{ask_yes_no, environment, exclude_from_crash_reports, free_space, process_started, show_could_not_start, tell};
 
 #[cfg(windows)]
 mod windows_only {
@@ -30,13 +30,14 @@ mod windows_only {
     use windows::{
         core::{w, HSTRING, PCWSTR},
         Win32::{
-            Foundation::{E_POINTER, E_UNEXPECTED},
+            Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, E_POINTER, E_UNEXPECTED, FILETIME},
             Storage::FileSystem::GetDiskFreeSpaceExW,
             Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES, MAX_LOCALE_NAME},
             System::{
                 Com::{CoInitializeEx, COINIT_APARTMENTTHREADED},
                 Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX},
                 ErrorReporting::WerAddExcludedApplication,
+                Threading::{GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
             },
             UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_YESNO},
         },
@@ -78,6 +79,30 @@ mod windows_only {
         let asked = unsafe { GetDiskFreeSpaceExW(&HSTRING::from(folder), Some(&mut free), None, None) };
         asked.ok()?;
         Some(free)
+    }
+
+    /// What `GetExitCodeProcess` says of a process that has not ended.
+    const STILL_ACTIVE: u32 = 259;
+
+    /// When the process `pid` started, if it still runs. An error: it cannot be told.
+    pub fn process_started(pid: u32) -> Result<Option<u64>, ()> {
+        // SAFETY: no pointer is passed; the handle is closed below.
+        let process = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+            Ok(process) => process,
+            // No process has that id.
+            Err(e) if e.code() == ERROR_INVALID_PARAMETER.to_hresult() => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        let mut code = 0;
+        let mut times = [FILETIME::default(); 4];
+        let [created, exited, kernel, user] = &mut times;
+        // SAFETY: the handle is open, and every pointer is to a value that outlives the call.
+        let read = unsafe { GetExitCodeProcess(process, &mut code).and_then(|()| GetProcessTimes(process, created, exited, kernel, user)) };
+        // SAFETY: the handle was opened above and is not used again.
+        let _ = unsafe { CloseHandle(process) };
+        read.map_err(|_| ())?;
+        let started = u64::from(times[0].dwHighDateTime) << 32 | u64::from(times[0].dwLowDateTime);
+        Ok((code == STILL_ACTIVE).then_some(started))
     }
 
     /// The web view's environment as `wry` 0.58.2 builds it, plus custom crash reporting, without

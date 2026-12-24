@@ -49,6 +49,7 @@ struct Seen {
     backup: Result<(), intake::Code>,
     copy: Option<io::ErrorKind>,
     starts: bool,
+    at_work: Option<bool>,
     yes: bool,
     free: Option<u64>,
     log: Vec<String>,
@@ -61,7 +62,7 @@ struct Pc(Arc<Mutex<Seen>>);
 impl Pc {
     fn new() -> Pc {
         Pc(Arc::new(Mutex::new(Seen {
-            screen: Some((Screen::Open, None)), rest: true, backup: Ok(()), copy: None, starts: true, yes: false,
+            screen: Some((Screen::Open, None)), rest: true, backup: Ok(()), copy: None, starts: true, at_work: Some(false), yes: false,
             free: None, log: Vec::new(),
         })))
     }
@@ -96,9 +97,13 @@ impl Around for Pc {
 
 impl Machine for Pc {
     fn free(&self, _: &Path) -> Option<u64> { locked(&self.0).free }
-    fn start(&self, installer: &Path) -> bool {
+    fn start(&self, installer: &Path) -> Option<Proc> {
         self.note(format!("start {}", file_name(installer)));
-        locked(&self.0).starts
+        locked(&self.0).starts.then_some(Proc { pid: 4321, started: Some(77) })
+    }
+    fn at_work(&self, process: Proc) -> Option<bool> {
+        assert_eq!(process, Proc { pid: 4321, started: Some(77) });
+        locked(&self.0).at_work
     }
     fn ask(&self, text: &str) -> bool {
         self.note(format!("ask {text}"));
@@ -276,13 +281,13 @@ fn a_failure_at_any_step_leaves_everything_as_it_was() {
         (|r| r.page(release_installer(REPOSITORY, &v("0.1.2")), Err(FetchError::Offline)), Code::Offline, &[]),
         (|r| r.pc.set(|s| s.rest = false), Code::StillBusy, &["rest", "reopen"]),
         (|r| r.pc.set(|s| s.backup = Err(intake::Code::BackupFull)), Code::BackupNeeded, &["rest", "backup", "reopen"]),
-        (|r| r.pc.set(|s| s.screen = None), Code::BackupNeeded, &[]),
+        (|r| r.pc.set(|s| s.screen = None), Code::CouldNotPrepare, &[]),
     ];
     for (broken, code, log) in cases {
         let rig = Rig::new();
         rig.ready();
         // The last one: the worker goes after the click.
-        if code == Code::BackupNeeded && log.is_empty() {
+        if code == Code::CouldNotPrepare {
             rig.up.install("0.1.2", false).expect("offered");
             broken(&rig);
             rig.turn();
@@ -313,7 +318,7 @@ fn a_name_that_cannot_be_given_undoes_the_mark() {
     let rig = Rig::new();
     rig.ready();
     fs::create_dir_all(rig.home.path().join("Go back to HARVEST 0.1.1.exe").join("in the way")).expect("makes");
-    assert_eq!(rig.update(false).code, Some(Code::DiskFull));
+    assert_eq!(rig.update(false).code, Some(Code::CouldNotPrepare));
     assert_eq!(rig.state().pending, None);
     assert!(!rig.pc.log().iter().any(|d| d.starts_with("start")));
 }
@@ -328,7 +333,7 @@ fn a_mark_that_cannot_be_written_stops_the_update() {
     rig.update(false);
     rig.pc.set(|s| s.rest = true);
     fs::create_dir_all(rig.home.path().join("internal").join("state.json.new")).expect("makes");
-    assert_eq!(rig.update(false).code, Some(Code::DiskFull));
+    assert_eq!(rig.update(false).code, Some(Code::CouldNotPrepare));
     assert_eq!(rig.up.view().back, None);
     assert!(rig.programs().iter().all(|p| !p.starts_with("Go back")));
 }
@@ -366,7 +371,7 @@ fn what_is_saved_before_the_update_goes_by_the_screen() {
         assert_eq!(log.iter().find(|d| d.starts_with("copy") || *d == "backup").map(String::as_str), saved);
         assert!(log.contains(&"exit".to_owned()));
     }
-    for (kind, code) in [(io::ErrorKind::StorageFull, Code::DiskFull), (io::ErrorKind::Other, Code::BackupNeeded)] {
+    for (kind, code) in [(io::ErrorKind::StorageFull, Code::DiskFull), (io::ErrorKind::Other, Code::CopyFailed)] {
         let rig = Rig::new();
         rig.ready();
         rig.pc.set(|s| s.copy = Some(kind));
@@ -380,7 +385,8 @@ fn what_is_saved_before_the_update_goes_by_the_screen() {
 fn only_the_version_shown_is_installed_and_only_once() {
     let rig = Rig::new();
     rig.ready();
-    assert!(rig.up.install("0.1.3", false).is_none());
+    let other = rig.up.install("0.1.3", false).expect("answered with what is offered");
+    assert_eq!((other.state, other.offer.expect("offered").version), (UpState::Ready, "0.1.2".to_owned()));
     rig.pc.set(|s| s.screen = Some((Screen::Problem, Some(worker::Code::Busy))));
     assert!(rig.up.install("0.1.2", false).is_none());
     rig.pc.set(|s| s.screen = Some((Screen::Open, None)));
@@ -494,14 +500,25 @@ fn a_way_back_that_is_missing_or_blocked_leaves_the_program_running_and_held() {
     let rig = second_start(true);
     fs::remove_file(rig.home.path().join("Go back to HARVEST 0.1.1.exe")).expect("removes");
     assert!(rig.up.at_start());
-    let told = format!("tell {}", missing(&v("0.1.1")));
+    let told = format!("tell {}", missing(&v("0.1.2"), &v("0.1.1")));
     assert_eq!(rig.pc.log(), [box_text(), "close".to_owned(), told, "reopen".to_owned()]);
     assert!(!rig.state().pending.expect("marked").going_back);
-    let rig = second_start(true);
+}
+
+/// Would fail if a blocked "Yes" said nothing, or took the choice away.
+#[test]
+fn a_way_back_that_windows_will_not_start_is_said_and_asked_again() {
+    let mut rig = second_start(true);
     rig.pc.set(|s| s.starts = false);
+    assert!(!rig.up.at_start());
+    let told = format!("tell {}", blocked(&v("0.1.1")));
+    let start = "start Go back to HARVEST 0.1.1.exe".to_owned();
+    assert_eq!(rig.pc.log(), [box_text(), "close".to_owned(), start, told]);
+    assert!(!rig.state().pending.expect("marked").going_back);
+    rig.restart("0.1.2");
+    rig.pc.set(|s| s.yes = false);
     assert!(rig.up.at_start());
-    assert_eq!(rig.up.view().code, Some(Code::InstallerBlocked));
-    assert!(!rig.pc.log().contains(&"release".to_owned()));
+    assert_eq!(rig.pc.log(), [box_text()]);
 }
 
 #[test]
@@ -729,7 +746,7 @@ fn the_worker_closes_for_the_copy_keeps_the_lock_and_opens_again() {
 fn a1_every_answer_is_what_the_contract_file_says_and_holds_no_path() {
     let idle = Updates {
         state: UpState::Idle, running: "0.0.1".to_owned(), last_check: None, late: false, offer: None, percent: None,
-        code: None, reason: None, note: None, back: None,
+        code: None, reason: None, note: None, back: None, going_back: false,
     };
     let offer = Offer { version: "0.0.2".to_owned(), made: "2031-03-09".to_owned(), megabytes: 6, notes: vec!["Invented note with <b> in it.".to_owned()] };
     let ready = Updates { state: UpState::Ready, last_check: Some(START), offer: Some(offer.clone()), ..idle.clone() };
@@ -737,6 +754,7 @@ fn a1_every_answer_is_what_the_contract_file_says_and_holds_no_path() {
     let codes = [
         Code::Offline, Code::NotGenuine, Code::ByHand, Code::GaveUp, Code::DiskFull, Code::NoWayBack, Code::StillBusy,
         Code::BackupNeeded, Code::InstallerBlocked, Code::NotInstalled, Code::WentBack, Code::BackMissing,
+        Code::CouldNotPrepare, Code::CopyFailed,
     ];
     let mut all = vec![idle.clone(), ready.clone()];
     all.push(Updates { state: UpState::Downloading, percent: Some(40), ..ready.clone() });
@@ -747,6 +765,7 @@ fn a1_every_answer_is_what_the_contract_file_says_and_holds_no_path() {
         ..ready.clone()
     }));
     all.push(Updates { late: true, last_check: Some(START), ..idle.clone() });
+    all.push(Updates { state: UpState::Installing, back: Some("0.0.0".to_owned()), going_back: true, ..idle.clone() });
     let note = Note { version: "0.0.1".to_owned(), notes: offer.notes.clone() };
     all.push(Updates { note: Some(note), back: Some("0.0.0".to_owned()), ..idle });
     let text = serde_json::to_string_pretty(&all).expect("serialises") + "\n";
@@ -758,4 +777,95 @@ fn a1_every_answer_is_what_the_contract_file_says_and_holds_no_path() {
     for part in ["http", "/", "\\", "C:", "Error"] {
         assert!(!text.contains(part), "{part}");
     }
+}
+
+// ---- While an installer is at work ----
+
+/// Would fail if a start by hand were read as "not installed".
+#[test]
+fn a_start_while_the_installer_runs_says_so_and_touches_nothing() {
+    let mut rig = Rig::new();
+    rig.ready();
+    rig.update(false);
+    let marked = rig.state();
+    rig.restart("0.1.1");
+    rig.pc.set(|s| s.at_work = Some(true));
+    assert!(!rig.up.at_start());
+    assert_eq!(rig.pc.log(), [format!("tell {BEING_UPDATED}")]);
+    assert_eq!(rig.state(), marked);
+    // Where it cannot be told: two minutes from the hand-over.
+    rig.restart("0.1.1");
+    rig.pc.set(|s| s.at_work = None);
+    rig.now.store(START + WAIT_FOR_INSTALLER - 1, Ordering::SeqCst);
+    assert!(!rig.up.at_start());
+    rig.now.store(START + WAIT_FOR_INSTALLER, Ordering::SeqCst);
+    rig.restart("0.1.1");
+    assert!(rig.up.at_start());
+    assert_eq!(rig.up.view().code, Some(Code::NotInstalled));
+}
+
+#[test]
+fn the_new_version_started_by_the_installer_is_not_kept_waiting_and_going_back_is() {
+    let mut rig = Rig::new();
+    rig.ready();
+    rig.update(false);
+    rig.restart("0.1.2");
+    rig.pc.set(|s| s.at_work = Some(true));
+    assert!(rig.up.at_start(), "the installer has written what runs");
+    rig.up.go_back().expect("unproved");
+    rig.turn();
+    rig.restart("0.1.2");
+    assert!(!rig.up.at_start());
+    assert_eq!(rig.pc.log(), [format!("tell {BEING_UPDATED}")]);
+}
+
+/// Would fail if a version with a way back but no record ran without the hold.
+#[test]
+fn a_new_version_without_a_record_takes_the_hold_when_an_older_one_lies_ready() {
+    let mut rig = Rig::new();
+    rig.publish("0.1.2");
+    rig.check();
+    rig.update(false);
+    let mut state = rig.state();
+    state.pending = None;
+    Shelf::new(rig.home.path()).save(&state).expect("saves");
+    rig.restart("0.1.2");
+    assert!(rig.up.at_start());
+    assert_eq!(rig.pc.log(), Vec::<String>::new(), "held");
+    assert_eq!(rig.up.view().back.as_deref(), Some("0.1.1"));
+    rig.up.drawn();
+    assert_eq!(rig.pc.log(), ["release"]);
+}
+
+/// The names with a version that was never recorded as proved: "By hand" opens the file that
+/// begins with "HARVEST", and that has to be the one he has.
+#[test]
+fn a_failed_update_of_an_unproved_version_leaves_true_names() {
+    let mut rig = Rig::new();
+    rig.publish("0.1.2");
+    rig.check();
+    rig.pc.set(|s| s.starts = false);
+    assert_eq!(rig.update(false).code, Some(Code::InstallerBlocked));
+    assert_eq!(rig.programs(), ["HARVEST 0.1.1.exe"]);
+    rig.pc.set(|s| s.starts = true);
+    rig.update(false);
+    rig.restart("0.1.1");
+    assert!(rig.up.at_start());
+    assert_eq!(rig.programs(), ["HARVEST 0.1.1.exe"]);
+}
+
+/// Would fail if a version he has not read were installed.
+#[test]
+fn a_newer_list_that_arrives_with_the_click_is_shown_and_not_installed() {
+    let rig = Rig::new();
+    rig.ready();
+    rig.up.install("0.1.2", false).expect("offered");
+    rig.publish("0.1.3");
+    rig.up.check(true);
+    rig.turn();
+    assert_eq!(rig.pc.log(), Vec::<String>::new());
+    let shown = rig.up.view();
+    assert_eq!((shown.state, shown.offer.expect("offered").version), (UpState::Ready, "0.1.3".to_owned()));
+    let again = rig.up.install("0.1.2", false).expect("answered");
+    assert_eq!(again.state, UpState::Ready);
 }

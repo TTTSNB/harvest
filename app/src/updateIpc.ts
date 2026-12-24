@@ -4,7 +4,7 @@ import type { Code, Refusal } from './ipc';
 
 export type UpdateCode =
   | 'offline' | 'not_genuine' | 'by_hand' | 'gave_up' | 'disk_full' | 'no_way_back' | 'still_busy' | 'backup_needed'
-  | 'installer_blocked' | 'not_installed' | 'went_back' | 'back_missing';
+  | 'installer_blocked' | 'not_installed' | 'went_back' | 'back_missing' | 'could_not_prepare' | 'copy_failed';
 export type Updates = {
   state: 'off' | 'idle' | 'checking' | 'ready' | 'downloading' | 'backing_up' | 'installing';
   running: string;
@@ -18,6 +18,8 @@ export type Updates = {
   note: { version: string; notes: string[] } | null;
   /** The version there is a way back to, while this one is unproved. */
   back: string | null;
+  /** What is being installed is the version before. */
+  going_back: boolean;
 };
 
 export const updateState = () => invoke<Updates>('update_state');

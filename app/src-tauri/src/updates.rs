@@ -8,7 +8,7 @@ use harvest_update::{
     shelf::{Held, Shelf},
     signed::{self, ListError, Release, LIST_LIMIT},
     start::{self, Started},
-    state::{Kept, State},
+    state::{Kept, Pending, State},
 };
 use semver::Version;
 use serde::Serialize;
@@ -26,6 +26,11 @@ const ROOM: u64 = 1 << 30;
 const FIRST_CHECK: i64 = 30;
 const LOOK_EVERY: i64 = 3600;
 const LATE: i64 = 14 * 86_400;
+/// After a hand-over, how long the installer is taken to be at work where that cannot be told.
+const WAIT_FOR_INSTALLER: i64 = 120;
+/// What was handed over, kept beside what every version knows: `at`, `pid`, `started`.
+const INSTALLER: &str = "installer";
+pub const BEING_UPDATED: &str = "HARVEST is being updated. It opens by itself in a moment.";
 /// When updates were first looked after, kept in the state beside what every version knows.
 const SINCE: &str = "since";
 
@@ -38,7 +43,7 @@ pub enum UpState { Off, Idle, Checking, Ready, Downloading, BackingUp, Installin
 #[serde(rename_all = "snake_case")]
 pub enum Code {
     Offline, NotGenuine, ByHand, GaveUp, DiskFull, NoWayBack, StillBusy, BackupNeeded, InstallerBlocked,
-    NotInstalled, WentBack, BackMissing,
+    NotInstalled, WentBack, BackMissing, CouldNotPrepare, CopyFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -62,6 +67,15 @@ pub struct Updates {
     pub note: Option<Note>,
     /// The version there is a way back to, while this one is unproved.
     pub back: Option<String>,
+    /// What is being installed is the version before.
+    pub going_back: bool,
+}
+
+/// A process that was started: its id, and when it started, where that is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Proc {
+    pub pid: u32,
+    pub started: Option<u64>,
 }
 
 /// The rest of the app, as an update asks it. Every call waits until it is done.
@@ -87,8 +101,10 @@ pub trait Around: Send + Sync {
 pub trait Machine: Send + Sync {
     /// Free bytes where `folder` is. `None`: not known.
     fn free(&self, folder: &Path) -> Option<u64>;
-    /// Starts the installer. `false`: it did not start.
-    fn start(&self, installer: &Path) -> bool;
+    /// Starts the installer. `None`: it did not start.
+    fn start(&self, installer: &Path) -> Option<Proc>;
+    /// Whether that very process still runs. `None`: it cannot be told.
+    fn at_work(&self, process: Proc) -> Option<bool>;
     /// A yes or no box with "No" already marked. `true`: yes.
     fn ask(&self, text: &str) -> bool;
     fn tell(&self, text: &str);
@@ -108,7 +124,7 @@ pub struct Parts {
 }
 
 /// What the page asks of the update thread.
-enum Ask { Check, Install { copy_only: bool }, GoBack }
+enum Ask { Check, Install { version: String, copy_only: bool }, GoBack }
 
 struct Inner {
     state: State,
@@ -121,6 +137,8 @@ struct Inner {
     reason: Option<intake::Code>,
     drawn: Option<i64>,
     looked: Option<i64>,
+    /// "Go back" is being carried out.
+    going: bool,
     /// The installer handed over: nobody may change it until the app has gone.
     held: Option<Held>,
 }
@@ -161,11 +179,20 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The words of the box at a start that did not come to a screen.
 pub fn did_not_open(running: &Version, back: &Version) -> String {
-    format!("HARVEST {running} did not open properly last time. Nothing has been deleted. Go back to HARVEST {back}?")
+    format!("HARVEST {running} did not open properly last time. Your records are safe. Go back to HARVEST {back}, the version you had before? \"No\" tries HARVEST {running} once more.")
 }
 
-pub fn missing(back: &Version) -> String {
-    format!("The installer of HARVEST {back} is missing. Please call the person who looks after HARVEST.")
+pub fn missing(running: &Version, back: &Version) -> String {
+    format!("The installer of HARVEST {back} is missing. Please call the person who looks after HARVEST. You can go on using HARVEST {running} meanwhile.")
+}
+
+pub fn blocked(back: &Version) -> String {
+    format!("Windows or your virus scanner did not let the installer of HARVEST {back} start. Nothing was changed, and your records are safe. HARVEST will close now. Restart the computer and open HARVEST again: it will ask you once more. If this happens again, please call the person who looks after HARVEST.")
+}
+
+/// Disk full only when it is.
+fn disk(kind: io::ErrorKind) -> Code {
+    if kind == io::ErrorKind::StorageFull { Code::DiskFull } else { Code::CouldNotPrepare }
 }
 
 fn name(screen: worker::Screen) -> &'static str {
@@ -192,7 +219,7 @@ impl Updater {
         let (asks, asked) = mpsc::channel();
         let inner = Inner {
             state, up: UpState::Idle, offer: None, blocked: false, percent: None, code: None, reason: None,
-            drawn: None, looked: None, held: None,
+            drawn: None, looked: None, going: false, held: None,
         };
         Updater { parts, around, machine, clock, inner: Mutex::new(inner), installing, asks, asked: Mutex::new(asked) }
     }
@@ -204,6 +231,61 @@ impl Updater {
     /// The names in the folder, put right. What cannot be renamed now is tried at the next start.
     fn tidy(&self, state: &State) {
         let _ = self.parts.shelf.tidy(&self.parts.running, state);
+        let _ = self.parts.shelf.true_names(&self.parts.running, state);
+    }
+
+    /// Notes that an installer is about to be started.
+    fn mark_installer(&self, state: &mut State) {
+        let at = (self.clock)();
+        state.other.insert(INSTALLER.to_owned(), serde_json::json!({ "at": at }));
+    }
+
+    /// Keeps the installer that was started, and which process it is.
+    fn started(&self, held: Held, process: Proc) {
+        let mut inner = locked(&self.inner);
+        if let Some(mark) = inner.state.other.get_mut(INSTALLER).and_then(serde_json::Value::as_object_mut) {
+            mark.insert("pid".to_owned(), process.pid.into());
+            if let Some(started) = process.started {
+                mark.insert("started".to_owned(), started.into());
+            }
+        }
+        let _ = self.save(&inner.state);
+        inner.held = Some(held);
+    }
+
+    /// Whether the installer of the hand-over can still be writing the program. Not asked of the
+    /// version it installs: that one runs, so it has been written.
+    fn being_updated(&self) -> bool {
+        let inner = locked(&self.inner);
+        let (Some(pending), Some(mark)) = (&inner.state.pending, inner.state.other.get(INSTALLER)) else {
+            return false;
+        };
+        let installs = if pending.going_back { &pending.back.version } else { &pending.to };
+        if *installs == self.parts.running {
+            return false;
+        }
+        let pid = mark["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok());
+        let process = pid.map(|pid| Proc { pid, started: mark["started"].as_u64() });
+        process.and_then(|p| self.machine.at_work(p)).unwrap_or_else(|| {
+            let now = (self.clock)();
+            mark["at"].as_i64().is_some_and(|at| now >= at && now - at < WAIT_FOR_INSTALLER)
+        })
+    }
+
+    /// A version that runs unproved with no `Pending`, while an older installer lies ready to go
+    /// back to, is held and proved as after an update.
+    fn adopt(&self, state: &mut State) {
+        let running = &self.parts.running;
+        if state.pending.is_some() || state.proved.as_ref() == Some(running) {
+            return;
+        }
+        let way_back = self.parts.shelf.way_back(running, state)
+            .filter(|k| k.version < *running && self.parts.shelf.hold(k).is_some());
+        if let Some(back) = way_back {
+            state.pending = Some(Pending {
+                from: back.version.clone(), to: running.clone(), back, screen: "open".to_owned(), starts: 1, going_back: false,
+            });
+        }
     }
 
     /// What the page is told. Never waits for the worker or the network.
@@ -230,25 +312,33 @@ impl Updater {
             note: state.note.as_ref().filter(|n| n.version == *running)
                 .map(|n| Note { version: n.version.to_string(), notes: n.notes.clone() }),
             back: state.pending.as_ref().filter(|p| p.to == *running).map(|p| p.back.version.to_string()),
+            going_back: inner.going,
         }
     }
 
-    /// The start check, first thing in `setup`, before there is a web view. `false`: the installer
-    /// of the version before has been started, and this program must end.
+    /// The start check, first thing in `setup`, before there is a web view. `false`: this program
+    /// must end: an installer is at work, or the way back could not be taken yet.
     pub fn at_start(&self) -> bool {
         if !self.parts.on {
             self.around.release();
             return true;
         }
         let running = self.parts.running.clone();
+        // Nothing is read into this start, and nothing written: the installer is not done.
+        if self.being_updated() {
+            self.machine.tell(BEING_UPDATED);
+            return false;
+        }
         let (started, unproved) = {
             let mut inner = locked(&self.inner);
+            inner.state.other.remove(INSTALLER);
             let started = start::on_start(&running, &mut inner.state);
             inner.code = match started {
                 Started::NotInstalled { .. } => Some(Code::NotInstalled),
                 Started::WentBack => Some(Code::WentBack),
                 _ => None,
             };
+            self.adopt(&mut inner.state);
             let now = (self.clock)();
             inner.state.other.entry(SINCE).or_insert_with(|| now.into());
             // A start that cannot be written is still a start.
@@ -260,8 +350,12 @@ impl Updater {
             if self.machine.ask(&did_not_open(&running, &back.version)) {
                 match self.hand_back(&back) {
                     Ok(()) => return false,
-                    Err(Code::BackMissing) => self.machine.tell(&missing(&back.version)),
-                    Err(code) => locked(&self.inner).code = Some(code),
+                    Err(Code::BackMissing) => self.machine.tell(&missing(&running, &back.version)),
+                    // His choice stays open: the next start asks again.
+                    Err(_) => {
+                        self.machine.tell(&blocked(&back.version));
+                        return false;
+                    }
                 }
                 self.around.reopen();
             } else {
@@ -283,19 +377,23 @@ impl Updater {
             if let Some(pending) = &mut inner.state.pending {
                 pending.going_back = true;
             }
+            self.mark_installer(&mut inner.state);
             let _ = self.save(&inner.state);
         }
         self.around.close();
         let failed = match self.parts.shelf.hold(back) {
             None => Code::BackMissing,
-            Some(held) if self.machine.start(held.path()) => {
-                locked(&self.inner).held = Some(held);
-                return Ok(());
-            }
-            Some(_) => Code::InstallerBlocked,
+            Some(held) => match self.machine.start(held.path()) {
+                Some(process) => {
+                    self.started(held, process);
+                    return Ok(());
+                }
+                None => Code::InstallerBlocked,
+            },
         };
         let mut inner = locked(&self.inner);
         start::try_again(&mut inner.state);
+        inner.state.other.remove(INSTALLER);
         let _ = self.save(&inner.state);
         Err(failed)
     }
@@ -343,18 +441,24 @@ impl Updater {
         Some(self.view())
     }
 
-    /// "Update now" for the version shown. `None`: it is not the one offered.
+    /// "Update now" for the version he saw. If another is offered by now, that one is answered and
+    /// nothing is installed. `None`: not now.
     pub fn install(&self, version: &str, copy_only: bool) -> Option<Updates> {
         let busy_elsewhere = matches!(self.around.screen(), Some((_, Some(worker::Code::Busy))) | None);
         {
             let mut inner = locked(&self.inner);
-            let offered = inner.offer.as_ref().is_some_and(|r| r.version.to_string() == version);
-            if !self.parts.on || busy_elsewhere || inner.up != UpState::Ready || !offered {
+            let offered = inner.offer.as_ref().map(|r| r.version.to_string());
+            if !self.parts.on || busy_elsewhere || offered.is_none() {
                 return None;
             }
-            (inner.up, inner.percent, inner.code, inner.reason) = (UpState::Downloading, Some(0), None, None);
+            if offered.as_deref() == Some(version) {
+                if inner.up != UpState::Ready {
+                    return None;
+                }
+                (inner.up, inner.percent, inner.code, inner.reason) = (UpState::Downloading, Some(0), None, None);
+                let _ = self.asks.send(Ask::Install { version: version.to_owned(), copy_only });
+            }
         }
-        let _ = self.asks.send(Ask::Install { copy_only });
         Some(self.view())
     }
 
@@ -366,7 +470,7 @@ impl Updater {
             if !self.parts.on || !unproved || inner.busy() {
                 return None;
             }
-            (inner.up, inner.code) = (UpState::Installing, None);
+            (inner.up, inner.code, inner.going) = (UpState::Installing, None, true);
             self.installing.store(true, Ordering::SeqCst);
         }
         let _ = self.asks.send(Ask::GoBack);
@@ -395,10 +499,21 @@ impl Updater {
         }
         let looked = inner.looked;
         match looked {
-            None => now.saturating_sub(drawn) >= FIRST_CHECK,
+            None => {
+                let due = now.saturating_sub(drawn) >= FIRST_CHECK;
+                if due {
+                    // Under the same lock, so that no click slips in between.
+                    inner.up = UpState::Checking;
+                }
+                due
+            }
             Some(at) if now < at || now - at >= LOOK_EVERY => {
                 inner.looked = Some(now);
-                check_due(&inner.state, now)
+                let due = check_due(&inner.state, now);
+                if due {
+                    inner.up = UpState::Checking;
+                }
+                due
             }
             Some(_) => false,
         }
@@ -409,7 +524,7 @@ impl Updater {
         let asked = locked(&self.asked).recv_timeout(wait);
         match asked {
             Ok(Ask::Check) => self.check(true),
-            Ok(Ask::Install { copy_only }) => self.update(copy_only),
+            Ok(Ask::Install { version, copy_only }) => self.update(&version, copy_only),
             Ok(Ask::GoBack) => self.back(),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if self.due((self.clock)()) {
@@ -430,7 +545,6 @@ impl Updater {
 
     /// `asked`: he pressed the button, so a failure is said.
     fn check(&self, asked: bool) {
-        locked(&self.inner).up = UpState::Checking;
         let records_newer = matches!(self.around.screen(), Some((_, Some(worker::Code::Newer))));
         let found = self.list(&latest_list(&self.parts.base));
         let now = (self.clock)();
@@ -469,8 +583,16 @@ impl Updater {
         let _ = self.save(&inner.state);
     }
 
-    fn update(&self, copy_only: bool) {
-        let Some(release) = locked(&self.inner).offer.clone() else { return };
+    fn update(&self, version: &str, copy_only: bool) {
+        let release = {
+            let mut inner = locked(&self.inner);
+            let release = inner.offer.clone().filter(|r| !inner.blocked && r.version.to_string() == version);
+            if release.is_none() {
+                inner.settle();
+            }
+            release
+        };
+        let Some(release) = release else { return };
         match self.steps(&release, copy_only) {
             Ok(()) => self.around.exit(),
             Err(Failed(code, reason)) => {
@@ -521,7 +643,7 @@ impl Updater {
         }
         let kept = self.fetch(&release).map_err(|e| match e {
             FetchError::Offline => Code::Offline,
-            FetchError::Disk(_) => Code::DiskFull,
+            FetchError::Disk(kind) => disk(kind),
             _ => Code::NoWayBack,
         })?;
         // Remembered, so that it is not asked for again.
@@ -536,13 +658,13 @@ impl Updater {
     /// Steps 1 to 7 of section 10.
     fn steps(&self, release: &Release, copy_only: bool) -> Result<(), Failed> {
         let folder = &self.parts.folder;
-        fs::create_dir_all(folder).map_err(|_| Code::DiskFull)?;
+        fs::create_dir_all(folder).map_err(|e| disk(e.kind()))?;
         if self.machine.free(folder).is_some_and(|free| free < ROOM) {
             return Err(Code::DiskFull.into());
         }
         let new = self.fetch(release).map_err(|e| match e {
             FetchError::Offline | FetchError::Refused(_) | FetchError::Stopped => Code::Offline,
-            FetchError::Disk(_) => Code::DiskFull,
+            FetchError::Disk(kind) => disk(kind),
             FetchError::WrongAddress | FetchError::TooBig | FetchError::Differs => Code::NotGenuine,
         })?;
         let back = self.way_back()?;
@@ -552,7 +674,7 @@ impl Updater {
         if !self.around.rest() {
             return Err(Code::StillBusy.into());
         }
-        let screen = self.around.screen().map(|(screen, _)| screen).ok_or(Code::BackupNeeded)?;
+        let screen = self.around.screen().map(|(screen, _)| screen).ok_or(Code::CouldNotPrepare)?;
         match screen {
             worker::Screen::FirstRun => {}
             worker::Screen::Open if !copy_only => {
@@ -562,7 +684,7 @@ impl Updater {
                 let to = folder.join("internal").join(format!("before {}", self.parts.running));
                 self.around.copy_records(&to).map_err(|e| match e.kind() {
                     io::ErrorKind::StorageFull => Code::DiskFull,
-                    _ => Code::BackupNeeded,
+                    _ => Code::CopyFailed,
                 })?;
             }
         }
@@ -580,24 +702,24 @@ impl Updater {
                 before.own = Some(back.clone());
             }
             let back = start::hand_over(&mut inner.state, running, new.clone(), back, screen, &release.notes);
-            if self.save(&inner.state).is_err() {
+            self.mark_installer(&mut inner.state);
+            if let Err(e) = self.save(&inner.state) {
                 inner.state = before;
-                return Err(Code::DiskFull.into());
+                return Err(disk(e.kind()).into());
             }
             (before, back)
         };
-        if self.parts.shelf.move_up(&new, &back).is_err() {
+        if let Err(e) = self.parts.shelf.move_up(&new, &back) {
             self.undo(before);
-            return Err(Code::DiskFull.into());
+            return Err(disk(e.kind()).into());
         }
         self.around.close();
         // Held only now, under its final name: a held file cannot be renamed.
-        match self.parts.shelf.hold(&new) {
-            Some(held) if self.machine.start(held.path()) => {
-                locked(&self.inner).held = Some(held);
+        if let Some(held) = self.parts.shelf.hold(&new) {
+            if let Some(process) = self.machine.start(held.path()) {
+                self.started(held, process);
                 return Ok(());
             }
-            _ => {}
         }
         self.undo(before);
         let mut inner = locked(&self.inner);
@@ -630,7 +752,7 @@ impl Updater {
                 self.around.reopen();
                 self.installing.store(false, Ordering::SeqCst);
                 let mut inner = locked(&self.inner);
-                inner.code = Some(code);
+                (inner.code, inner.going) = (Some(code), false);
                 inner.settle();
             }
         }
@@ -701,3 +823,6 @@ fn keep_two(newest: &Path) {
 #[cfg(test)]
 #[path = "updates_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "updates_hold_tests.rs"]
+mod hold_tests;

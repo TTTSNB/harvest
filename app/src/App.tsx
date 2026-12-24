@@ -10,7 +10,7 @@ import { NotReady } from './screens/NotReady';
 import { Problem } from './screens/Problem';
 import { Recover } from './screens/Recover';
 import { Setup } from './screens/Setup';
-import { UpdateNote, UpdatesProvider, useUpdates } from './screens/Updates';
+import { UpdateNote, UpdatesProvider, useAttention } from './screens/Updates';
 import { AppBar } from './shell/AppBar';
 import { Rail, type ScreenId } from './shell/Rail';
 import { StatusBar } from './shell/StatusBar';
@@ -87,8 +87,7 @@ export default function App() {
 function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
   const [screen, setScreen] = useState<ScreenId>('overview');
   const [status, refresh] = usePoll(ipc.intakeStatus);
-  const { updates } = useUpdates();
-  const offered = updates?.state === 'ready' ? updates.offer?.version : undefined;
+  const attention = useAttention();
   // The records can no longer be written: the app has the problem screen ready.
   const broken = status?.pause === 'io';
   useEffect(() => {
@@ -123,7 +122,7 @@ function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
         {state.restored && <Restored report={state.restored} system={state.system} />}
         {screen === 'overview' && <UpdateNote />}
         {screen === 'overview' ? (
-          <Overview go={setScreen} update={offered} />
+          <Overview go={setScreen} update={attention} />
         ) : screen === 'documents' ? (
           <Documents system={state.system} status={status} refresh={refresh} rows={rows} asked={asked} reload={reload} openSettings={() => setScreen('settings')} />
         ) : screen === 'settings' ? (
