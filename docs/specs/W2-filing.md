@@ -178,7 +178,7 @@ This replaces the table and points 1 to 4 of `W1-exports` section 7: nothing is 
 
 Tried 2026-12-23 with a draft: 320 invented households, a debit card number no statement shows, bank rows up to 8 days late, many equal round amounts, and each paper left out in turn. When every row that was not held was filed as a cost, no payment counted twice and no real cost was hidden. After one source and two route answers, 72 of 6,711 rows were held; before them, 3,843 of 6,670. The draft gave routes and sources by hand, as his answers would.
 
-With these two rules, on 200 households of three months (the ledger's F9, 19,624 rows): FIGURES_HERE
+With these two rules, on 200 households of three months (the ledger's F9, 19,624 rows): with nothing answered 9,738 rows are held, after the source and route answers 8,864, and once he has also said of one payment for each bank text which row it is (597 answers, three a household) 2,175. Answering one row at a time clears all of them in 3,273, 1,548 and 909 questions. So the first weeks ask much: until an app's payments have been met once at a bank, each is held. The same 2,000 households pass as 200 do.
 
 ## 6. Where a charge stands
 The ledger cuts a charge into *pieces* that sum to its amount in force: one, or the parts of his split, or transfer and fee. Each piece gets the first place that applies:

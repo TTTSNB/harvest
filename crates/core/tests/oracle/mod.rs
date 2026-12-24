@@ -167,21 +167,23 @@ fn route<'a>(said: &'a Said, c: &Charge) -> Option<&'a Vec<AccountId>> {
     timeline.iter().filter(|r| number(r.0) <= day).max_by_key(|r| number(r.0)).map(|r| &r.1)
 }
 
-/// What his pairs have said app payments are called: app, bank account, merchant.
+/// Who his pairs have said carries app payments: app, bank account, carrier.
 type Taught = BTreeSet<(AccountId, AccountId, u32)>;
 
 fn is_taught(taught: &Taught, s: &Charge, t: &Charge) -> bool {
-    t.merchant.is_some_and(|m| taught.contains(&(s.account.clone(), t.account.clone(), m)))
+    t.carrier.is_some_and(|m| taught.contains(&(s.account.clone(), t.account.clone(), m)))
 }
 
 fn knows(taught: &Taught, s: &Charge, t: &Charge) -> bool {
     taught.iter().any(|x| x.0 == s.account && x.1 == t.account)
 }
 
-fn named(said: &Said, taught: &Taught, s: &Charge, t: &Charge) -> bool {
+/// `reach`: the days to the farthest candidate of `s` that has proof.
+fn named(said: &Said, taught: &Taught, s: &Charge, t: &Charge, reach: Option<i64>) -> bool {
     if s.speaks == Some(Relation::Behind) {
         let source = source(said, s).is_some_and(|x| !x.known.is_empty());
-        return source && (is_taught(taught, s, t) || !knows(taught, s, t));
+        let rival = apart(s, t).zip(reach).is_some_and(|(d, r)| d <= r);
+        return source && (is_taught(taught, s, t) || !knows(taught, s, t) || rival);
     }
     let routed = route(said, t).is_some_and(|to| to.contains(&s.account));
     let written = t.digits.iter().any(|w| {
@@ -227,7 +229,7 @@ pub fn settle(all: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transaction
         .filter_map(|(id, link)| match link {
             Link::Pair { with, relation: Relation::Behind, speaker: true } => {
                 let (s, t) = (by(id)?, by(with)?);
-                Some((s.account.clone(), t.account.clone(), t.merchant?))
+                Some((s.account.clone(), t.account.clone(), t.carrier?))
             }
             _ => None,
         })
@@ -265,8 +267,15 @@ pub fn settle(all: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transaction
     // 2. Without evidence, a candidate goes if both its charges have better, or one has and no
     // paper and no word names this account.
     let tied = |s: &Charge, t: &Charge| s.speaks != Some(Relation::Behind) || is_taught(&taught, s, t);
-    let named = |s: &Charge, t: &Charge| named(said, &taught, s, t);
-    let evidence = |s: &Charge, t: &Charge| tied(s, t) && apart(s, t).is_some_and(|d| d <= 5) && named(s, t);
+    let evidence = |s: &Charge, t: &Charge| {
+        tied(s, t) && apart(s, t).is_some_and(|d| d <= 5) && named(said, &taught, s, t, None)
+    };
+    let mut reach: HashMap<TransactionId, i64> = HashMap::new();
+    for (s, t) in edges.iter().filter(|(s, t)| evidence(s, t)) {
+        let far = reach.entry(s.id.clone()).or_default();
+        *far = (*far).max(apart(s, t).unwrap_or_default());
+    }
+    let named = |s: &Charge, t: &Charge| named(said, &taught, s, t, reach.get(&s.id).copied());
     let has: BTreeSet<TransactionId> =
         edges.iter().filter(|(s, t)| evidence(s, t)).flat_map(|(s, t)| [s.id.clone(), t.id.clone()]).collect();
     let both = |s: &Charge, t: &Charge| has.contains(&s.id) && has.contains(&t.id);

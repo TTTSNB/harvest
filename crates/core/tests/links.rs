@@ -3,7 +3,7 @@ use harvest_core::{
     file::{
         days::{cover, Cover, Missing, Month, NoPaper, PaperDays},
         links::{settle, Alone, Charge, Link, PaidFrom, Relation, Said},
-        merchant::{alike, common, is_check, key, Key},
+        merchant::{alike, carrier, common, is_check, key, Key},
     },
     model::{
         ids::{AccountId, TransactionId},
@@ -100,6 +100,21 @@ fn keys_by_hand() {
 }
 
 #[test]
+fn a_carrier_is_who_the_text_begins_with() {
+    for (text, wanted) in [
+        ("PAYPAL *SHOP CEDAR", Some("PAYPAL")),
+        ("ACH DEBIT 99812 VENMO 6035550100", Some("VENMO")),
+        ("ZELLE TO JOHN SMITH", Some("ZELLE")),
+        ("QX *CORNER CAFE", Some("QX")),
+        ("PAYAPP PURCHASE 12/23", Some("PAYAPP PURCHASE")),
+        ("SHOP CEDAR #12", Some("SHOP CEDAR")),
+        ("12345", None),
+    ] {
+        assert_eq!(carrier(text).as_ref().map(Key::as_str), wanted, "{text}");
+    }
+}
+
+#[test]
 fn same_shop_is_offered_only_for_likely_pairs() {
     let k = |t: &str| key(t).unwrap();
     assert!(!alike(&k("ALDER BAKERY DOVER NH"), &k("BIRCH BOOKS DOVER NH"), &[]));
@@ -143,6 +158,7 @@ fn charge(n: usize, on: usize, day: u8, amount: i64, kind: Kind) -> Charge {
         speaks: None,
         through: None,
         merchant: None,
+        carrier: None,
         digits: vec![],
         filed: None,
         held: false,
@@ -161,7 +177,8 @@ fn app_paid(n: usize, day: u8, amount: i64, through: &str) -> Charge {
 
 /// A bank row of account 0 that pays merchant 1.
 fn bank(n: usize, day: u8, amount: i64) -> Charge {
-    Charge { merchant: Some(1), ..charge(n, 0, day, amount, if amount < 0 { Kind::Received } else { Kind::Paid }) }
+    let kind = if amount < 0 { Kind::Received } else { Kind::Paid };
+    Charge { merchant: Some(1), carrier: Some(1), ..charge(n, 0, day, amount, kind) }
 }
 
 /// Every account 0 to 9 has a statement from January to June.
@@ -386,7 +403,7 @@ fn a_payment_behind_the_app_is_asked_until_its_bank_text_is_known() {
     assert!(open(&run(&rows, &said), 1));
     assert_eq!(of(&run_taught(&rows, &said, 9, &[0]), 1), pair(2, Relation::Behind, true));
     // Once known, an equal amount under another text is still asked.
-    let other = Charge { merchant: Some(2), ..bank(2, 11, 5_000) };
+    let other = Charge { merchant: Some(2), carrier: Some(2), ..bank(2, 11, 5_000) };
     assert!(open(&run_taught(&[rows[0].clone(), other], &said, 9, &[0]), 1));
 }
 
@@ -399,9 +416,31 @@ fn a_smaller_row_that_may_be_a_part_holds_the_app_row() {
     assert_eq!(of(&run(&[app.clone(), half.clone()], &said), 1), Some(Link::Open(vec![charge_id(2)].into())));
     assert_eq!(of(&run_taught(&[app.clone(), half], &said, 9, &[0]), 1), Some(Link::Open(vec![charge_id(2)].into())));
     // The text known, a row with another is no part of it.
-    let shop = Charge { merchant: Some(2), ..bank(3, 10, 1_250) };
+    let shop = Charge { merchant: Some(2), carrier: Some(2), ..bank(3, 10, 1_250) };
     let got = run_taught(&[app, shop], &said, 9, &[0]);
     assert_eq!(of(&got, 1), Some(Link::Alone(Alone::NotShown(vec![account(0)]))));
+}
+
+/// The bank names who carried the money, then the shop: what he says of one shop holds for all.
+#[test]
+fn a_row_under_the_known_carrier_is_the_apps_and_a_nearer_one_is_asked() {
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    let app = app_paid(1, 3, 2_500, "x-1010");
+    // Cedar under the carrier on the 4th; Birch, bought at the counter, on the 5th.
+    let cedar = Charge { merchant: Some(2), ..bank(2, 4, 2_500) };
+    let birch = Charge { merchant: Some(3), carrier: Some(3), ..bank(3, 5, 2_500) };
+    let got = run_taught(&[app.clone(), cedar.clone(), birch.clone()], &said, 9, &[0]);
+    assert_eq!((of(&got, 1), of(&got, 3)), (pair(2, Relation::Behind, true), None));
+    // A bank that prints no carrier: neither is the app's by its text, and both are asked.
+    let plain = Charge { carrier: Some(2), ..cedar.clone() };
+    let got = run_taught(&[app.clone(), plain, birch.clone()], &said, 9, &[0]);
+    assert!(open(&got, 1) && open(&got, 2) && open(&got, 3));
+    // A row under another text that fits the day as well or better is asked too.
+    for day in [3, 4] {
+        let other = Charge { day: Some(date(3, day)), ..birch.clone() };
+        let got = run_taught(&[app.clone(), cedar.clone(), other], &said, 9, &[0]);
+        assert!(open(&got, 1) && open(&got, 2) && open(&got, 3), "the {day}th");
+    }
 }
 
 // ---- F3: sources and routes
@@ -859,6 +898,11 @@ const TEXTS: [&str; 9] = [
     "SHOP CEDAR", "SHOP MAPLE",
 ];
 
+/// A number for a carrier, the same for the same words.
+fn number_of(words: &str) -> u32 {
+    words.bytes().fold(2_166_136_261, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619))
+}
+
 fn charge_of(n: usize, r: &Row) -> Charge {
     Charge {
         id: charge_id(n),
@@ -874,6 +918,7 @@ fn charge_of(n: usize, r: &Row) -> Charge {
         }),
         through: r.through.clone(),
         merchant: TEXTS.iter().position(|t| *t == r.text).map(|i| i as u32),
+        carrier: carrier(&r.text).map(|c| number_of(c.as_str())),
         digits: vec![],
         filed: None,
         held: false,

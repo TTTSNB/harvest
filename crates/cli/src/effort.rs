@@ -174,7 +174,8 @@ pub fn list(ledger: &Ledger, lines: &[Line], year: i32, category: &dyn Fn(&Categ
         })
         .collect();
     // Held charges are to be sorted too, those behind a question included.
-    let asked = todo.sources.iter().map(|s| &s.charges).chain(todo.routes.iter().map(|r| &r.charges));
+    let apps = todo.apps.iter().map(|a| &a.frees);
+    let asked = todo.sources.iter().map(|s| &s.charges).chain(apps).chain(todo.routes.iter().map(|r| &r.charges));
     all.extend(asked.clone().flatten().map(|t| (vec![t.clone()], None)));
     all.extend(todo.held.iter().chain(&todo.checks).map(|t| (vec![t.clone()], None)));
     let every: Vec<TransactionId> = all.iter().flat_map(|g| g.0.iter().cloned()).collect();
