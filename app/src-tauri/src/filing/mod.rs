@@ -20,6 +20,8 @@ mod sorting_tests;
 mod speed_tests;
 #[cfg(test)]
 mod detail_tests;
+#[cfg(test)]
+mod certainty_tests;
 
 pub use call::*;
 pub use change::*;

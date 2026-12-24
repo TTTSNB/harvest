@@ -122,6 +122,7 @@ fn other(books: &Books, other: Other) -> Option<Shown> {
             account: account.as_str().to_owned(),
             text,
             filed: None,
+            notes: Vec::new(),
         }),
     }
 }

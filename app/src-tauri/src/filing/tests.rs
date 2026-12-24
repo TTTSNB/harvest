@@ -174,6 +174,34 @@ fn always_takes_back_the_rule_it_replaces() {
     });
 }
 
+/// Would fail if the rule an "always" replaces were found by the printed words of the shop, or told
+/// where there is none, or told as another use.
+#[test]
+fn would_names_the_rule_it_replaces_by_the_shop_the_core_knows() {
+    let home = june(&[shop(1_250, (2025, 6, 2), "RIVER HARDWARE DOVER"), shop(700, (2025, 6, 3), "HARBOR MARKET"), shop(900, (2025, 6, 4), "TOWN PUMP 7")]);
+    home.look(|books| {
+        let supplies = category(books, "Supplies");
+        let (hardware, market, pump) = (charge(books, 1_250), charge(books, 700), charge(books, 900));
+        let replaces = |books: &Books, on: &str| {
+            let found = would(books, on, &used("personal", None), 2025).expect("would");
+            serde_json::to_value(found.replaces).expect("json")
+        };
+        assert_eq!(replaces(books, &hardware), serde_json::Value::Null, "no rule yet");
+        let ask = Ask::Always { charge: hardware.clone(), used: used("business", Some(&supplies)) };
+        assert_eq!(code(&change(books, &ask, Some(2025), None, NOW)), None);
+        assert_eq!(replaces(books, &hardware), serde_json::json!({ "used": "business", "category": supplies }));
+        assert_eq!(replaces(books, &market), serde_json::Value::Null, "another shop");
+        // Two names, one shop, because he said so: the printed words differ.
+        let join = Ask::Join { a: hardware.clone(), b: pump.clone(), same: true };
+        assert_eq!(code(&change(books, &join, Some(2025), None, NOW)), None);
+        assert_eq!(replaces(books, &pump), serde_json::json!({ "used": "business", "category": supplies }));
+        // A rule is told as the use it is, and the newest of the shop's is the one told.
+        let personal = Ask::Always { charge: hardware, used: used("personal", None) };
+        assert_eq!(code(&change(books, &personal, Some(2025), None, NOW)), None);
+        assert_eq!(replaces(books, &pump), serde_json::json!({ "used": "personal" }));
+    });
+}
+
 /// Would fail if `alike_shops` offered the shop itself, or one he said is another.
 #[test]
 fn same_shop_is_asked_beside_an_always_and_not_again_after_no() {
