@@ -3,7 +3,7 @@
 //! description, id, path, amount or category reaches the output or the log.
 //!
 //! The file has no header and tab-separated columns: id, date (`2025-03-04`), amount, `business` or
-//! `personal`, description, and the tax category of a business charge. The last may be empty or left out;
+//! `personal`, description, and the tax category of a business charge. The last may be blank or left out;
 //! further columns are ignored.
 use harvest_core::{
     money::Money,
@@ -282,7 +282,7 @@ fn charge<'a>(line: &'a [u8], seen: &mut HashSet<&'a [u8]>) -> Result<Charge<'a>
         "personal" => false,
         _ => return Err("label"),
     };
-    let category = columns.get(5).copied().filter(|category| business && !category.is_empty());
+    let category = columns.get(5).copied().filter(|category| business && !category.trim().is_empty());
     Ok(Charge { id, day, business, text, category })
 }
 

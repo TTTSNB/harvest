@@ -636,6 +636,76 @@ fn a_charge_without_a_name_has_no_category_to_suggest() {
     assert!(got.categories().contains("categories already-seen rows 20 likeliest-right 20 "), "{}", got.out);
 }
 
+/// A charge without a readable name is one of his answers like any other: it is learned from, and counts for the most common category.
+#[test]
+fn a_charge_without_a_name_is_learned_from() {
+    const UNNAMED: &str = "POS PURCHASE 0000";
+    let first = year_with(2023, &[(MARLOW, BUSINESS, REPAIRS, 17), (UNNAMED, BUSINESS, REPAIRS, 3)]);
+    let got = check(&[first, year_with(2024, &[(MARLOW, BUSINESS, REPAIRS, 1)])].concat());
+    assert!(got.categories().starts_with("categories learned from 20 charges\ncategories all rows 1 likeliest-right 1 "), "{}", got.out);
+    // 10 Repairs, and 12 Supplies with those three, 9 without.
+    let first = year_with(2023, &[(MARLOW, BUSINESS, REPAIRS, 10), (TIDEWELL, BUSINESS, SUPPLIES, 9), (UNNAMED, BUSINESS, SUPPLIES, 3)]);
+    let got = check(&[first, year_with(2024, &[(TIDEWELL, BUSINESS, SUPPLIES, 1)])].concat());
+    assert!(got.categories().contains("categories all rows 1 likeliest-right 1 share 1.000000 most-common-right 1 "), "{}", got.out);
+}
+
+/// A column of white space holds no category. Within a name every space counts.
+#[test]
+fn a_blank_category_is_none() {
+    let with = |main: &str, rest: &str| {
+        let of = |y| year_with(y, &[(MARLOW, BUSINESS, main, 20), (CORNER, PERSONAL, rest, 20), (PIXEL, BUSINESS, rest, 3)]);
+        check(&[of(2023), of(2024)].concat())
+    };
+    for blank in [" ", "   ", "\u{a0}"] {
+        assert_eq!(with(REPAIRS, blank).figures(), with(REPAIRS, NONE).figures(), "{blank:?}");
+        let got = with(blank, blank);
+        assert_eq!(got.figures(), with(NONE, NONE).figures(), "{blank:?}");
+        assert!(!got.log.contains("categor"), "{}", got.log);
+    }
+    let got = check(&[year_with(2023, &[(MARLOW, BUSINESS, REPAIRS, 20)]), year_with(2024, &[(MARLOW, BUSINESS, "Repairs ", 1)])].concat());
+    assert!(got.categories().contains("categories all rows 1 likeliest-right 0 "), "{}", got.out);
+}
+
+/// By hand. The second year has 15 personal charges to learn from, so nothing is asked about the sides, and only the
+/// categories are scored. In the third year he therefore answers twice at MARLOW, and the third charge is filed.
+#[test]
+fn an_answered_category_is_no_answer_for_the_replay() {
+    let of = |y, business, personal| year_with(y, &[(MARLOW, BUSINESS, REPAIRS, business), (CORNER, PERSONAL, NONE, personal)]);
+    let lines = [of(2023, 20, 15), of(2024, 3, 5), of(2025, 3, 0)].concat();
+    let five: Vec<String> = lines.iter().map(|line| line.rsplit_once('\t').unwrap().0.to_owned()).collect();
+    let (named, plain) = (check(&lines), check(&five));
+    assert_eq!(named.categories().matches("categories all rows 3 likeliest-right 3 ").count(), 2, "{}", named.out);
+    assert_eq!(plain.categories(), "");
+    for got in [&named, &plain] {
+        assert!(got.out.contains("year 2024 skipped too-little-history business 20 personal 15 "), "{}", got.out);
+        for version in ["mistakes-left", "mistakes-corrected"] { assert_eq!(got.replay(2025, version), [(1, 0), (0, 0)], "{version}"); }
+    }
+}
+
+/// A merchant is known by its name, however the line spells it.
+#[test]
+fn seen_goes_by_the_merchant() {
+    let got = check(&[year_with(2023, &[(MARLOW, BUSINESS, REPAIRS, 20)]), year_with(2024, &[("POS PURCHASE MARLOW HARDWARE 0042", BUSINESS, REPAIRS, 1)])].concat());
+    assert!(got.categories().contains("categories already-seen rows 1 likeliest-right 1 "), "{}", got.out);
+}
+
+/// Eight shops with 9 Travel and 1 Repairs each make the shares weigh much, so that NOODLE, with one Repairs, is
+/// taken for Travel three times in the second year. Twenty shops with one category each then make them weigh little:
+/// in the third year NOODLE stands at 97% with 4 of 4 answers. It passes, as those three are his own answers.
+#[test]
+fn a_wrong_suggestion_is_his_own_answer_later_too() {
+    let names: Vec<String> = (0..28).map(|i| format!("{}", 88_000 + i)).collect();
+    let mut first: Vec<_> = names[..8].iter().flat_map(|name| [(name.as_str(), BUSINESS, TRAVEL, 9), (name, BUSINESS, REPAIRS, 1)]).collect();
+    first.push((NOODLE, BUSINESS, REPAIRS, 1));
+    let mut second = vec![(NOODLE, BUSINESS, REPAIRS, 3)];
+    // On their own: suggested, and wrong.
+    let got = check(&[year_with(2023, &first), year_with(2024, &second)].concat());
+    assert!(got.categories().contains("categories band 50-70 rows 3 average-chance 0.621371 share-right 0.000000\n"), "{}", got.out);
+    second.extend(names[8..].iter().enumerate().map(|(i, name)| (name.as_str(), BUSINESS, if i % 2 == 0 { REPAIRS } else { TRAVEL }, 10)));
+    let got = check(&[year_with(2023, &first), year_with(2024, &second), year_with(2025, &[(NOODLE, BUSINESS, REPAIRS, 1)])].concat());
+    assert!(got.categories().ends_with("categories enough passed 1 wrong 0\n"), "{}", got.out);
+}
+
 /// PIXEL has three categories, so none reaches 50%: it was seen, but nothing is suggested and no band has it.
 /// `Repairs` and `REPAIRS` are two categories. The shares are over the four of the first year, not over all in the file:
 /// that gives MARLOW a chance of 0.976375, worked out with SciPy.
