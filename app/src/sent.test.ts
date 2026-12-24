@@ -2,7 +2,9 @@
 // (`filing/contract.rs`), so a name spelled otherwise on either side fails one of the two.
 import { describe, expect, it, vi } from 'vitest';
 import sent from './contract/filing_sent.json';
+import { correct, detail } from './detailIpc';
 import * as ipc from './ipc';
+import { certainty, setCertainty } from './settingsIpc';
 
 const calls: { cmd: string; args: unknown }[] = [];
 vi.mock('@tauri-apps/api/core', () => ({
@@ -45,6 +47,13 @@ describe('the filing commands', () => {
     void ipc.thatPayment(a, b);
     void ipc.accept([{ charges: [a], used: { used: 'business', category } }, { charges: [b], used: { used: 'personal' } }], on);
     void ipc.categoryKind(category, 'income', on);
+    void detail(a);
+    void correct(a, { amount: '13.00', date: '2025-06-04' }, 'misread', on);
+    void correct(a, { amount: '13.00' }, 'misread', on);
+    void correct(a, { amount: '-13.00' }, 'a refund', on, true);
+    void certainty();
+    void setCertainty(95, on);
+    void setCertainty(100, { year: 2025, seen: '0123456789abcdef' });
     expect(calls).toEqual(sent);
   });
 });

@@ -181,3 +181,21 @@ fn a_click_within_budget() {
         assert!(over.is_empty(), "over budget: {over:?}");
     });
 }
+
+/// One payment's page: 100 ms (W3 "Speed"). Every tenth payment of the year, each filed once.
+#[test]
+#[ignore = "a timing: run in release"]
+fn a_detail_within_budget() {
+    let home = records();
+    home.look(|books| {
+        let ids: Vec<String> = books.ledger().rows(2025).iter().step_by(10).map(|r| r.id.as_str().to_owned()).collect();
+        let used = Used { used: "personal".to_owned(), category: None, to: Vec::new() };
+        sorted(books, 2025, &Ask::File { charges: ids.clone(), used, payee: None, offered: false });
+        let missing = std::collections::HashSet::new();
+        let took = p95("detail", ids.len().min(200), |i| {
+            let found = detail(books, &ids[i], &missing).expect("the detail");
+            assert_eq!((found.files.len(), found.history.len()), (1, 1));
+        });
+        assert_eq!(over(&[("detail", took, 100)]), Vec::<String>::new());
+    });
+}

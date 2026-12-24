@@ -27,6 +27,7 @@ pub struct AccountChoice {
     pub kind: Option<String>,
     /// The name the papers print for the account. No layout read so far keeps one.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub name: Option<String>,
     /// The first and last day of its papers.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -40,6 +41,7 @@ pub struct Charge {
     pub date: String,
     pub amount: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub text: Option<String>,
 }
 /// A charge the question is about: a line of the file, or one already held.
@@ -51,6 +53,7 @@ pub struct Asked {
     pub amount: String,
     /// The description printed on the paper, to tell two charges of one amount apart.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub text: Option<String>,
     /// What it may be one with; "its own" is always an answer.
     pub may_be: Vec<Charge>,
@@ -60,7 +63,9 @@ pub struct Question {
     /// The document, or for a held charge the charge.
     pub id: String,
     pub code: Code,
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub name: String,
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub other: Option<String>,
     pub ending: Option<String>,
     pub files: u32,
@@ -83,6 +88,7 @@ pub struct Question {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Alike {
     /// The files asked about, which are on the account `from`.
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub files: Vec<String>,
     pub from: AccountChoice,
     pub to: AccountChoice,
@@ -91,6 +97,7 @@ pub struct Alike {
     pub rows: u32,
     pub examples: Vec<[Charge; 2]>,
     /// The files of `to` on the same days, which name it where the two accounts read alike.
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub others: Vec<String>,
     /// How many files "yes" files again.
     pub moved: u32,
@@ -101,7 +108,9 @@ pub struct OnlyOne {
     pub date: String,
     pub amount: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub text: Option<String>,
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub file: String,
     pub charge: String,
     /// The rows of the other list that this one may be: "this is that payment".
@@ -114,11 +123,13 @@ pub struct OnlyHere {
     /// In the order of the paper.
     pub only: Vec<OnlyOne>,
     /// The files that cover the same days without them.
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub others: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ListFile {
     pub id: String,
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub name: String,
     pub ask: String,
     /// Set for a list that prints no total: he says whether it is complete.
@@ -137,6 +148,7 @@ pub struct Complete {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct End {
     pub date: String,
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub text: String,
     pub amount: String,
 }
@@ -195,8 +207,10 @@ pub enum Done {
     /// "Yes" could not be carried out because of `file`, and `other` where two are the cause.
     NotJoined {
         code: Code,
+        #[serde(serialize_with = "crate::filing::cut_paper")]
         file: String,
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(serialize_with = "crate::filing::cut_paper")]
         other: Option<String>,
     },
     /// The question is no longer the one he answered; nothing was written.

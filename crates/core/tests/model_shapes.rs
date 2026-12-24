@@ -168,6 +168,9 @@ id:nst# a h:Answer, h:NoStatement ; h:about id:a# ; h:from "2025-02-01"^^xsd:dat
 id:lm# a h:Answer, h:Certainty ; h:atLeast 95 ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
 id:le# a h:Answer, h:FilesFromHistory ; h:side "personal" ; h:since "2025-01-01"^^xsd:date ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "history" ; h:click id:k# .
 id:lu# a h:Answer, h:Undo ; h:undoes id:le# ; h:number 6 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "history" ; h:click id:k# .
+id:pb# a h:Answer, h:PastBook ; h:about id:d# ; h:year 2021 ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:hd# a h:Answer, h:Heading ; h:text "pottery" ; h:category id:c# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:ag# a h:Answer, h:AskAgain ; h:about id:t# ; h:category id:c# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "workbook" ; h:click id:k# .
 id:mv# a h:Answer, h:Filing ; h:about id:t2# ; h:use "transfer" ; h:to id:a# ; h:payee "A. Plumber" ; h:offered "usual" ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
 "#;
 
@@ -271,7 +274,18 @@ const MORE: [Case; 58] = [
 
 /// The smallest wrong change each shape of his answers about accounts, shops, payments and
 /// missing papers must stop.
-const SAID: [Case; 51] = [
+const SAID: [Case; 62] = [
+    ("pb", "PastBookAbout", r#"id:pb# h:about id:d# ."#, r#"id:pb# h:about id:a# ."#),
+    ("pb", "PastBookYear", r#"id:pb# h:year 2021 ."#, r#"id:pb# h:year 1989 ."#),
+    ("pb", "PastBookYear", r#"id:pb# h:year 2021 ."#, r#"id:pb# h:year "2021" ."#),
+    ("pb", "ByAPerson", r#"id:pb# h:by "owner" ."#, r#"id:pb# h:by "history" ."#),
+    ("hd", "HeadingText", r#"id:hd# h:text "pottery" ."#, r#"id:hd# h:text " " ."#),
+    ("hd", "HeadingCategory", r#"id:hd# h:category id:c# ."#, r#"id:hd# h:category id:a# ."#),
+    ("hd", "HeadingAbout", r#""#, r#"id:hd# h:about id:t# ."#),
+    ("hd", "ByAPerson", r#"id:hd# h:by "owner" ."#, r#"id:hd# h:by "history" ."#),
+    ("ag", "AskAgainAbout", r#"id:ag# h:about id:t# ."#, r#"id:ag# h:about id:a# ."#),
+    ("ag", "AskAgainCategory", r#"id:ag# h:category id:c# ."#, r#"id:ag# h:category id:a# ."#),
+    ("ag", "AskAgainBy", r#"id:ag# h:by "workbook" ."#, r#"id:ag# h:by "history" ."#),
     ("a2", "AccountLabel", r#"id:a2# h:label "Loan" ."#, r#"id:a2# h:label " " ."#),
     ("en", "PartyLabel", r#"id:en# h:label "The business" ."#, r#""#),
     ("en", "PartyRole", r#"id:en# h:role "business" ."#, r#"id:en# h:role "boss" ."#),
@@ -326,7 +340,12 @@ const SAID: [Case; 51] = [
 ];
 
 /// Changes to those answers that stay within the rules.
-const SAID_PASSES: [(&str, &str); 10] = [
+const SAID_PASSES: [(&str, &str); 14] = [
+    // Not a workbook of his; no cost of the business; he asked again himself; he said personal.
+    (r#"id:pb# h:year 2021 ."#, r#""#),
+    (r#"id:hd# h:category id:c# ."#, r#""#),
+    (r#"id:ag# h:by "workbook" ."#, r#"id:ag# h:by "owner" ."#),
+    (r#"id:ag# h:category id:c# ."#, r#""#),
     (r#"id:own# h:usedFor "both" . id:own# h:card "8820" ."#, r#"id:own# h:usedFor "business" ."#),
     (r#""#, r#"id:oth# h:card "1002" ."#),
     (r#"id:pf# h:paidBy id:a2# ."#, r#"id:pf# h:notFrom id:a2# ."#),

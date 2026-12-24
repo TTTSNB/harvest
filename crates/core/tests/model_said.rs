@@ -851,3 +851,145 @@ fn undo_restores_exactly_with_his_answers_in_the_chains() {
     }
     assert_eq!(kinds, SORTS.into_iter().collect(), "{refused} undos refused");
 }
+
+// ---- his answers about a workbook (W2-workbooks section 7, K14) ----
+
+/// Every figure and place of a year, as the records show it.
+fn figures(w: &World, year: i32) -> (Vec<String>, (usize, i64)) {
+    (w.rows(year).iter().map(|r| format!("{:?} {:?}", r.id, r)).collect(), w.total(year))
+}
+
+fn books_in_use(w: &World) -> Vec<(i32, DocumentId)> {
+    said(w).books_in_use().into_iter().map(|b| (b.year.expect("a year"), b.document.clone())).collect()
+}
+
+#[test]
+fn an_answer_about_a_workbook_changes_no_figure_and_stays_shared() {
+    let mut t = two();
+    let pottery = t.w.category("Pottery", CategoryKind::Expense);
+    let before = figures(&t.w, 2025);
+    let book = t.w.answer(Decision::PastBook(doc(1), Some(2021)));
+    let heading = t.w.answer(Decision::Heading("pottery".into(), Some(pottery.clone())));
+    let again = t.w.answer(Decision::AskAgain(t.shop.clone(), Some(pottery.clone())));
+    assert_eq!(figures(&t.w, 2025), before, "no place and no total moves");
+    for click in [&book, &heading, &again] {
+        assert_eq!(graph_of(&t.w, click), ["shared"], "even the one about a charge of 2025");
+    }
+    let found = said(&t.w);
+    assert_eq!((found.past_books.len(), found.headings.len(), found.ask_again.len()), (1, 1, 1));
+    assert_eq!((found.past_books[0].document.clone(), found.past_books[0].year), (doc(1), Some(2021)));
+    assert_eq!((found.headings[0].text.as_str(), found.headings[0].category.clone()), ("pottery", Some(pottery.clone())));
+    let ask = &found.ask_again[0];
+    assert_eq!((ask.charge.clone(), ask.category.clone(), ask.by_workbook), (t.shop.clone(), Some(pottery), false));
+    t.w.undo(&again);
+    assert!(said(&t.w).ask_again.is_empty());
+    assert_eq!(figures(&t.w, 2025), before);
+    // The records of before this version have none of the three, and the version is still 1.
+    assert!(t.w.export().contains("#modelVersion> \"1\""), "{}", t.w.export().lines().filter(|l| l.contains("modelVersion")).collect::<String>());
+    t.w.settle();
+}
+
+#[test]
+fn what_a_workbook_answer_may_not_say() {
+    let mut t = two();
+    let pottery = t.w.category("Pottery", CategoryKind::Expense);
+    for year in [1989, 3000, -5] {
+        assert_eq!(refused(&mut t.w, Decision::PastBook(doc(1), Some(year))), BuildError::YearOutOfRange, "{year}");
+    }
+    for year in [1990, 2999] {
+        t.w.answer(Decision::PastBook(doc(1), Some(year)));
+    }
+    assert_eq!(refused(&mut t.w, Decision::PastBook(doc(9), Some(2021))), BuildError::Unknown, "no such file");
+    assert_eq!(refused(&mut t.w, Decision::Heading("  ".into(), None)), BuildError::Empty);
+    let foreign = CategoryId::parse(&format!("{}c/{}", harvest_core::model::vocab::ID, "0".repeat(32))).expect("a name");
+    assert_eq!(refused(&mut t.w, Decision::Heading("pottery".into(), Some(foreign.clone()))), BuildError::Unknown);
+    assert_eq!(refused(&mut t.w, Decision::AskAgain(t.shop.clone(), Some(foreign))), BuildError::Unknown);
+    let nowhere = TransactionId::parse(&format!("{}t/{}", harvest_core::model::vocab::ID, "0".repeat(32))).expect("a name");
+    assert_eq!(refused(&mut t.w, Decision::AskAgain(nowhere, Some(pottery.clone()))), BuildError::Unknown);
+    let twice = [
+        Answer { decision: Decision::Heading("pottery".into(), Some(pottery.clone())), reason: None },
+        Answer { decision: Decision::Heading("pottery".into(), None), reason: None },
+    ];
+    assert_eq!(t.w.try_answers(&twice).err(), Some(BuildError::SameFactTwice));
+    t.w.settle();
+}
+
+/// K14: two documents given one year, the later answer counts, and an undo goes back to the other.
+#[test]
+fn the_later_workbook_of_a_year_counts_and_undo_goes_back() {
+    let mut t = two();
+    let first = t.w.answer(Decision::PastBook(doc(1), Some(2021)));
+    assert_eq!(books_in_use(&t.w), [(2021, doc(1))]);
+    let second = t.w.answer(Decision::PastBook(doc(2), Some(2021)));
+    assert_eq!(books_in_use(&t.w), [(2021, doc(2))], "the later answer");
+    assert_eq!(said(&t.w).past_books.len(), 2, "both are his workbooks");
+    let undone = t.w.undo(&second);
+    assert_eq!(books_in_use(&t.w), [(2021, doc(1))], "back to the other");
+    t.w.undo(&undone);
+    assert_eq!(books_in_use(&t.w), [(2021, doc(2))], "and forth");
+    // A later word about the first file takes it out of the year, or moves it to another.
+    t.w.answer(Decision::PastBook(doc(2), Some(2020)));
+    assert_eq!(books_in_use(&t.w), [(2020, doc(2)), (2021, doc(1))]);
+    t.w.answer(Decision::PastBook(doc(1), None));
+    assert_eq!(books_in_use(&t.w), [(2020, doc(2))], "no year: not his workbook");
+    t.w.undo(&first);
+    assert_eq!(said(&t.w).past_books.iter().filter(|b| b.document == doc(1)).count(), 1);
+    t.w.settle();
+}
+
+#[test]
+fn an_answer_about_what_is_gone_is_none_until_it_is_back() {
+    let mut t = two();
+    let pottery = t.w.category("Pottery", CategoryKind::Expense);
+    t.w.answer(Decision::PastBook(doc(2), Some(2021)));
+    t.w.answer(Decision::AskAgain(t.other.clone(), Some(pottery)));
+    assert_eq!((said(&t.w).past_books.len(), said(&t.w).ask_again.len()), (1, 1));
+    let out = t.w.remove(2);
+    let found = said(&t.w);
+    assert_eq!((found.past_books.len(), found.ask_again.len()), (0, 0), "a file taken out, and a charge with no paper");
+    t.w.undo(&out);
+    let found = said(&t.w);
+    assert_eq!((found.past_books.len(), found.ask_again.len()), (1, 1), "they are back with the paper");
+    t.w.settle();
+}
+
+#[test]
+fn the_latest_word_about_a_heading_and_a_charge_holds() {
+    let mut t = two();
+    let (pottery, candles) = (t.w.category("Pottery", CategoryKind::Expense), t.w.category("Candles", CategoryKind::Expense));
+    t.w.answer(Decision::Heading("pottery".into(), Some(pottery.clone())));
+    t.w.answer(Decision::Heading("other".into(), None));
+    let later = t.w.answer(Decision::Heading("pottery".into(), Some(candles.clone())));
+    let heading = |w: &World, text: &str| said(w).headings.into_iter().find(|h| h.text == text).map(|h| h.category);
+    assert_eq!(heading(&t.w, "pottery"), Some(Some(candles)));
+    assert_eq!(heading(&t.w, "other"), Some(None), "no cost of the business");
+    t.w.undo(&later);
+    assert_eq!(heading(&t.w, "pottery"), Some(Some(pottery.clone())));
+    t.w.answer(Decision::AskAgain(t.shop.clone(), Some(pottery)));
+    t.w.answer(Decision::AskAgain(t.shop.clone(), None));
+    let found = said(&t.w).ask_again;
+    assert_eq!((found.len(), found[0].category.clone()), (1, None), "he said it is personal");
+    t.w.settle();
+}
+
+#[test]
+fn the_workbooks_ask_again_in_one_click_that_one_undo_takes_back() {
+    let mut t = two();
+    let pottery = t.w.category("Pottery", CategoryKind::Expense);
+    let before = figures(&t.w, 2025);
+    let list = [(t.shop.clone(), pottery.clone()), (t.check.clone(), pottery.clone())];
+    assert_eq!(past_due_change(&t.w.model, &[], &mut Context { now: NOW, mint: &mut t.w.mint }).err(), Some(BuildError::Empty));
+    let built = past_due_change(&t.w.model, &list, &mut Context { now: NOW, mint: &mut t.w.mint }).expect("builds");
+    let click = Built0 { click: built.click().cloned(), answers: built.answers().to_vec() };
+    t.w.commit(built);
+    let found = said(&t.w).ask_again;
+    assert!(found.len() == 2 && found.iter().all(|a| a.by_workbook && a.category == Some(pottery.clone())));
+    assert_eq!(graph_of(&t.w, &click), ["shared"]);
+    assert_eq!(figures(&t.w, 2025), before);
+    t.w.undo(&click);
+    assert!(said(&t.w).ask_again.is_empty());
+    let nowhere = TransactionId::parse(&format!("{}t/{}", harvest_core::model::vocab::ID, "0".repeat(32))).expect("a name");
+    let bad = [(nowhere, pottery)];
+    assert_eq!(past_due_change(&t.w.model, &bad, &mut Context { now: NOW, mint: &mut t.w.mint }).err(), Some(BuildError::Unknown));
+    t.w.settle();
+}

@@ -13,6 +13,7 @@ fn shown(n: u8) -> Shown {
         account: text("urn:harvest:account/1"),
         text: Some(text("INVENTED SHOP")),
         filed: None,
+        notes: Vec::new(),
     }
 }
 
@@ -92,7 +93,12 @@ fn samples() -> serde_json::Value {
             Item { accounts: vec![text("urn:harvest:account/2")], pairs: vec![vec![shown(1), shown(2)]], ..item(Code::Route) },
         ],
         suggested: vec![GroupView { charges: vec![shown(1)], card: None, suggestion: suggestion.clone() }],
-        groups: vec![GroupView { charges: vec![shown(2)], card: Some(text("8820")), suggestion: mixed }],
+        groups: vec![GroupView {
+            // The other party is named by the payment's own words: no `code`, no account.
+            charges: vec![Shown { notes: vec![NoteRef { kind: "other_party", rules: vec![], category: None, code: None, account: None }], ..shown(2) }],
+            card: Some(text("8820")),
+            suggestion: mixed,
+        }],
         then: vec![
             item(Code::PayOrMoved),
             Item { others: vec![shown(2)], ..item(Code::WhichPayment) },
@@ -157,6 +163,75 @@ fn samples() -> serde_json::Value {
         suggestion,
         offers_always: true,
     }];
+    let on_page = |page, r#box| Some(At::Page { page, r#box });
+    let detail = DetailView {
+        tx: TxView { notes: vec![], ..transactions[0].clone() },
+        printed: Printed { amount: text("12.50"), date: Some(text("2025-03-04")) },
+        files: vec![
+            OnFile {
+                document: text("urn:harvest:document/01"),
+                name: text("march.pdf"),
+                there: true,
+                pages: Some(3),
+                whole: on_page(2, [3600, 20_000, 57_000, 21_000]),
+                amount: text("12.50"),
+                amount_at: on_page(2, [52_000, 20_000, 57_000, 21_000]),
+                date: Some(text("2025-03-04")),
+                date_at: on_page(2, [3600, 20_000, 7200, 21_000]),
+                read: Some(86_400),
+            },
+            OnFile {
+                document: text("urn:harvest:document/02"),
+                name: text("list.csv"),
+                there: false,
+                pages: None,
+                whole: Some(At::Cell { row: 88, column: 1 }),
+                amount: text("12.50"),
+                amount_at: Some(At::Cell { row: 88, column: 3 }),
+                date: None,
+                date_at: None,
+                read: Some(172_800),
+            },
+        ],
+        history: vec![
+            Answered {
+                answer: text("urn:harvest:answer/2"),
+                kind: "amount",
+                at: Some(259_200),
+                reason: Some(text("misread")),
+                filed: None,
+                amount: Some(text("12.50")),
+                date: None,
+                other: None,
+                gone: None,
+                holds: true,
+            },
+            Answered {
+                answer: text("urn:harvest:answer/1"),
+                kind: "filed",
+                at: Some(216_000),
+                reason: None,
+                filed: Some(FiledAs { used: "personal", category: None, parts: vec![] }),
+                amount: None,
+                date: None,
+                other: None,
+                gone: Some(Some(230_400)),
+                holds: false,
+            },
+            Answered {
+                answer: text("urn:harvest:answer/3"),
+                kind: "same_money",
+                at: Some(172_800),
+                reason: None,
+                filed: None,
+                amount: None,
+                date: Some(text("2025-03-05")),
+                other: Some(shown(2)),
+                gone: None,
+                holds: true,
+            },
+        ],
+    };
     let coverage = Coverage {
         year: 2025,
         accounts: vec![Months { account: text("urn:harvest:account/1"), months: vec!["covered", "part", "gap", "not_expected", "later"] }],
@@ -189,6 +264,7 @@ fn samples() -> serde_json::Value {
         years: vec![YearSum { year: 2025, count: 14, amount: text("612.40") }],
         offered: true,
         same_shop: vec![Item { account: None, others: vec![shown(2)], ..item(Code::SameShop) }],
+        replaces: Some(Replaced { used: "business", category: Some(text("urn:harvest:category/1")) }),
     };
     let done = vec![
         Done::Stored { click: Some(text("urn:harvest:click/1")), changed: vec![change(2025)], id: None },
@@ -213,7 +289,7 @@ fn samples() -> serde_json::Value {
         Code::NotThere, Code::NameTaken, Code::NotEqual, Code::SameOne, Code::TwoPayments, Code::DaysReversed, Code::ReasonNeeded, Code::SplitSum,
         Code::OutOfRange, Code::NotOffered, Code::RuleThere, Code::NotStored, Code::WrongState, Code::DiskFull, Code::Io,
         Code::NameBlank, Code::NameLong, Code::PayeeLong, Code::ReasonLong, Code::NotOnePayment, Code::SuggestionChanged,
-        Code::NotPossible, Code::Fault, Code::Updating,
+        Code::NotPossible, Code::Fault, Code::Updating, Code::CountedElsewhere, Code::ZeroAmount, Code::Turned, Code::DayNotPossible,
     ];
     let said = vec![
         SaidView {
@@ -240,7 +316,8 @@ fn samples() -> serde_json::Value {
     let empty: Read<YearView> = Read::Code { code: Code::EmptyYear };
     serde_json::json!({
         "year": year, "todo": todo, "transactions": transactions, "coverage": coverage, "rules": rules, "would": would,
-        "done": done, "refused": why.map(refused), "empty": empty, "answers": said, "years": [2024, 2025],
+        "done": done, "refused": why.map(refused), "empty": empty, "answers": said, "years": [2024, 2025], "detail": detail,
+        "certainty": Certainty { at_least: 90, may_start: false },
     })
 }
 
@@ -297,7 +374,7 @@ fn c1_what_the_page_sends_is_what_the_commands_read() {
         assert_eq!(&back.expect("writes"), sample);
         names.insert(sample["cmd"].as_str().expect("a name").to_owned());
     }
-    let all = "accept always answers category category_kind coverage file join no_statement not_same own own_return paid_from rename rules \
-        same_money split take_back that_payment todo transactions would year years";
+    let all = "accept always answers category category_kind certainty correct coverage detail file join no_statement not_same own own_return paid_from rename rules \
+        same_money set_certainty split take_back that_payment todo transactions would year years";
     assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), all.split_whitespace().collect::<Vec<_>>());
 }

@@ -1,7 +1,7 @@
 // The one way a click of his reaches the records (W3 sections 4.1, 5 and 9). One at a time. A refusal
 // touches nothing he typed. A year he has begun is asked about before it moves. What was done is
 // said, with Undo. Every command that changes a record is sent from here.
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { questionsOf, useBook, useBooks } from './books';
 import { cents, dollars, money } from './format';
 import * as ipc from './ipc';
@@ -513,6 +513,40 @@ function Ask({ form, asking, focus, onStop }: { form: string; asking: Asking; fo
         </button>
       </div>
     </div>
+  );
+}
+
+/** How long a storing button of a pane that has just opened does nothing. */
+export const StoreWait = createContext(600);
+
+/** Every button of a pane that stores. After an answer the next question opens with its button where
+    the last one was, so a second click must not reach it: for a moment after the button appears, or
+    after `of` (what it would do) changes, it does nothing, and it never does on the second click of
+    a double click or a held key. It looks and reads as always: a grey flash would look broken.
+    `held`: what it would do is not yet known. */
+export function StoreButton({ of, held, type = 'button', onClick, onKeyDown, ...rest }: ComponentProps<'button'> & { of: string; held?: boolean }) {
+  const wait = useContext(StoreWait);
+  const open = useRef(false);
+  useLayoutEffect(() => {
+    open.current = wait === 0;
+    if (!wait) return;
+    const timer = setTimeout(() => (open.current = true), wait);
+    return () => clearTimeout(timer);
+  }, [of, wait]);
+  return (
+    <button
+      {...rest}
+      type={type}
+      onKeyDown={(event) => {
+        if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+        onKeyDown?.(event);
+      }}
+      onClick={(event) => {
+        // Prevented too, so that a submit button does not send its form.
+        if (!open.current || held || event.detail > 1) event.preventDefault();
+        else onClick?.(event);
+      }}
+    />
   );
 }
 
