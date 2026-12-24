@@ -75,7 +75,7 @@ pub enum Note {
     CardIsPersonal(CategoryId),
     /// His rule for the bank text filed this until the paper of the app came.
     RuleOnTwin(AnswerId),
-    /// The account that was paid is another company's or person's.
+    /// The account that was paid is, or is perhaps, another company's or person's.
     OtherParty,
 }
 
@@ -101,6 +101,8 @@ pub struct Input {
     /// The merchant key of each text read so far, kept between changes. A text that is not here
     /// is read when the ledger is made.
     pub keys: Arc<HashMap<String, Option<Key>>>,
+    /// The carrier of each text read so far, kept as the keys are.
+    pub carriers: Arc<HashMap<String, Option<Key>>>,
     /// For tests: step 10 files although [`LEARNED_MAY_START`] is false.
     #[doc(hidden)]
     pub learned_may_file: bool,
@@ -188,6 +190,8 @@ pub struct Ledger {
     pub(super) stands: BTreeMap<TransactionId, Stand>,
     years: BTreeMap<i32, Year>,
     pub(super) merchants: HashMap<TransactionId, u32>,
+    /// Who carried each charge, by its text.
+    pub(super) carriers: HashMap<TransactionId, u32>,
     /// His own filings of each merchant.
     filed: HashMap<u32, Vec<Filed>>,
     /// Personal, then business.
@@ -260,6 +264,28 @@ fn merchants(input: &Input) -> HashMap<TransactionId, u32> {
     }
     let number = |n: usize, parent: &mut [usize]| u32::try_from(root(parent, n)).unwrap_or(u32::MAX);
     of_charge.into_iter().map(|(id, n)| (id.clone(), number(n, &mut keys.parent))).collect()
+}
+
+/// Who carried each charge: the app or processor its text begins with, else whom it names.
+fn carriers(input: &Input) -> HashMap<TransactionId, u32> {
+    let mut numbers: HashMap<Key, u32> = HashMap::new();
+    let read = |t: &String| {
+        let of = |cache: &HashMap<String, Option<Key>>, make: fn(&str) -> Option<Key>| {
+            cache.get(t).cloned().unwrap_or_else(|| make(t))
+        };
+        let carrier = of(&input.carriers, merchant::carrier)?;
+        let named = of(&input.keys, merchant::key).as_ref() != Some(&carrier);
+        Some((named, carrier))
+    };
+    let mut out = HashMap::new();
+    for r in input.rows.values() {
+        let found: Vec<(bool, Key)> = r.texts.iter().filter_map(read).collect();
+        // A text that names an app or a processor says more than one that does not.
+        let Some((_, carrier)) = found.iter().find(|f| f.0).or_else(|| found.first()) else { continue };
+        let next = u32::try_from(numbers.len()).unwrap_or(u32::MAX);
+        out.insert(r.id.clone(), *numbers.entry(carrier.clone()).or_insert(next));
+    }
+    out
 }
 
 // ---- what a row is ----
@@ -403,6 +429,7 @@ fn suggest(seen: &Seen, of_merchant: Option<&Vec<Filed>>) -> Suggestion {
 struct Index<'a> {
     input: &'a Input,
     merchants: HashMap<TransactionId, u32>,
+    carriers: HashMap<TransactionId, u32>,
     /// The second cards on each account.
     cards: HashMap<&'a AccountId, BTreeSet<&'a str>>,
     /// The rules of each merchant.
@@ -427,6 +454,7 @@ impl<'a> Index<'a> {
         let mut index = Index {
             input,
             merchants: merchants(input),
+            carriers: carriers(input),
             cards: HashMap::new(),
             rules: HashMap::new(),
             seen: HashMap::new(),
@@ -520,6 +548,7 @@ impl<'a> Index<'a> {
             speaks: speaks(r),
             through: r.through.clone(),
             merchant: self.merchants.get(&r.id).copied(),
+            carrier: self.carriers.get(&r.id).copied(),
             digits: digits(&r.texts),
             filed: r.filing.clone(),
             held: r.held.is_some(),
@@ -596,9 +625,18 @@ impl<'a> Index<'a> {
         pool.extend(others.iter().map(|r| self.charge(r)));
         let found = links::settle(&pool, said, covered);
         for r in lonely {
+            // With nothing printed or said, only an equal amount at most 5 days off may be it.
+            let near = |t: &TransactionId| {
+                let Some(other) = self.input.rows.get(t).filter(|_| theirs.contains(t)) else { return false };
+                let size = other.amount.cents().unsigned_abs();
+                let whole = r.amount.cents().unsigned_abs();
+                let less_fee = whole.saturating_sub(r.fee.map_or(0, |f| f.cents().unsigned_abs()));
+                let apart = day(r).zip(day(other)).map(|(a, b)| (a.number() - b.number()).abs());
+                (size == whole || size == less_fee) && apart.is_some_and(|d| d <= 5)
+            };
             let met = match found.get(&r.id) {
                 Some(Link::Pair { with, .. }) => theirs.contains(with),
-                Some(Link::Open(list)) => list.iter().any(|t| theirs.contains(t)),
+                Some(Link::Open(list)) => list.iter().any(near),
                 _ => false,
             };
             if met || self.names_other(r) {
@@ -1058,8 +1096,8 @@ fn work_out(input: Input, today: Date) -> Result<Ledger, QueryError> {
         stands.insert(r.id.clone(), stand);
     }
     let years = sums.into_iter().map(|(y, s)| (y, s.finish())).collect();
-    let (merchants, filed, records) = (index.merchants, index.filed, index.records);
-    Ok(Ledger { input, today, cover: covered, stands, years, merchants, filed, records })
+    let (merchants, carriers, filed, records) = (index.merchants, index.carriers, index.filed, index.records);
+    Ok(Ledger { input, today, cover: covered, stands, years, merchants, carriers, filed, records })
 }
 
 /// The notes of the charges of a year.
@@ -1333,12 +1371,11 @@ impl Books {
         if !failing.is_empty() {
             return history_stop(&self.model, &failing, cx).map(Some);
         }
-        if LEARNED_MAY_START {
-            for business in [false, true] {
-                if passes(business) && !self.model.ever_filed_from_history(business)? {
-                    let since = Date { year, month: 1, day: 1 };
-                    return history_change(&self.model, business, since, cx).map(Some);
-                }
+        for business in [false, true] {
+            // Asked even while nothing may start, so that the records are read as they will be.
+            if !self.model.ever_filed_from_history(business)? && LEARNED_MAY_START && passes(business) {
+                let since = Date { year, month: 1, day: 1 };
+                return history_change(&self.model, business, since, cx).map(Some);
             }
         }
         Ok(None)

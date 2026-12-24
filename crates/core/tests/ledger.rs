@@ -8,6 +8,7 @@ use harvest_core::{
     file::{
         days::{NoPaper, PaperDays},
         history::{Record, Side, Suggestion},
+        merchant,
         ledger::{Changed, Input, Ledger, Note, Open, Place, Step, What, Why, Year},
         links,
         todo::Group,
@@ -141,6 +142,48 @@ fn nothing_twice_nothing_lost_with_every_answer() {
     }
 }
 
+/// Payments alike: the cents counted, how many they are, and those with a row held.
+#[derive(Default)]
+struct Alike {
+    counted: i64,
+    payments: i64,
+    shown: i64,
+}
+
+/// (a) with his first answers only: every row filed from the truth, the pairs left to the matcher.
+/// Payments alike in who, from where, year and amount may change places.
+#[test]
+fn every_filing_and_first_answers_count_each_payment_once_or_show_it() {
+    let mut failures = vec![];
+    for seed in 0..households() {
+        let h = home(seed);
+        let mut input = taught(&h);
+        for (n, r) in h.rows.iter().enumerate() {
+            let real = h.events[r.event].meaning == Meaning::Real;
+            file(&mut input, &id_of(n, 0), if real { cost() } else { filed(Use::Transfer) });
+        }
+        let l = ledger(&input);
+        // Cents counted, payments, and those with a row held.
+        let mut classes: BTreeMap<(&str, usize, i32, i64), Alike> = BTreeMap::new();
+        for (event, e) in h.events.iter().enumerate().filter(|e| e.1.meaning == Meaning::Real) {
+            let rows: Vec<usize> = (0..h.rows.len()).filter(|&n| h.rows[n].event == event).collect();
+            let Some(&first) = rows.first() else { continue };
+            let c = classes.entry((e.payee, e.from, h.rows[first].day.0, e.cents)).or_default();
+            let pieces = rows.iter().flat_map(|&n| l.why(&id_of(n, 0)));
+            c.counted += pieces.filter(|p| p.0 == business()).map(|p| p.1.cents()).sum::<i64>();
+            c.payments += 1;
+            c.shown += i64::from(rows.iter().any(|&n| held(&l, n).is_some()));
+        }
+        for (key, Alike { counted, payments, shown }) in classes {
+            let (sign, amount) = (key.3.signum(), key.3.abs());
+            if counted * sign > payments * amount || counted * sign < (payments - shown) * amount {
+                failures.push(format!("seed {seed}: {key:?}: {counted} for {payments} payments, {shown} shown"));
+            }
+        }
+    }
+    none_of(&failures);
+}
+
 /// The rows of one event and those of the same amount near it, each with where it stands: what a
 /// failure of a generated household needs to say.
 fn told(h: &Household, l: &Ledger, event: usize) -> String {
@@ -151,6 +194,36 @@ fn told(h: &Household, l: &Ledger, event: usize) -> String {
         out.push_str(&format!("{mark} {n}: {r:?}\n     {:?}\n", l.why(&id_of(n, 0))));
     }
     out
+}
+
+/// A little above what was measured, in 100: nothing answered; sources and routes; and first answers.
+const CEILINGS: [usize; 3] = [51, 47, 14];
+
+/// What he has answered when the rows are looked at.
+#[derive(Clone, Copy, Debug)]
+enum State {
+    Nothing,
+    /// The sources and the routes.
+    Answered,
+    /// And one true "same money" for each app, bank account and carrier.
+    Taught,
+}
+
+const STATES: [State; 3] = [State::Nothing, State::Answered, State::Taught];
+
+fn start(h: &Household, state: State) -> Input {
+    let mut input = input(h, 0);
+    if !matches!(state, State::Nothing) {
+        routes_and_sources(&mut input);
+    }
+    if matches!(state, State::Taught) {
+        first_answers(h, &mut input);
+    }
+    input
+}
+
+fn taught(h: &Household) -> Input {
+    start(h, State::Taught)
 }
 
 /// Files every row that is wholly not filed as a cost, until none is left.
@@ -178,11 +251,8 @@ fn a_careless_owner_counts_nothing_twice() {
     let mut failures = vec![];
     for seed in 0..households() {
         let h = home(seed);
-        for answered in [true, false] {
-            let mut input = input(&h, 0);
-            if answered {
-                routes_and_sources(&mut input);
-            }
+        for state in STATES {
+            let mut input = start(&h, state);
             let l = careless(&mut input);
             let counts = |n: usize| places(&l, &id_of(n, 0)).contains(&business());
             for (event, e) in h.events.iter().enumerate() {
@@ -195,7 +265,7 @@ fn a_careless_owner_counts_nothing_twice() {
                     Meaning::Moved | Meaning::Own => None,
                 };
                 if let Some(wrong) = wrong {
-                    failures.push(format!("seed {seed}, answered {answered}: {wrong}\n{}", told(&h, &l, event)));
+                    failures.push(format!("seed {seed}, {state:?}: {wrong}\n{}", told(&h, &l, event)));
                 }
             }
         }
@@ -208,18 +278,16 @@ fn a_paper_left_out_hides_no_cost() {
     let mut failures = vec![];
     for seed in 0..households() {
         let whole = home(seed);
-        for paper in 0..whole.papers.len() {
+        for (paper, state) in (0..whole.papers.len()).flat_map(|p| [(p, State::Answered), (p, State::Taught)]) {
             let h = whole.without(paper);
-            let mut input = input(&h, 0);
-            routes_and_sources(&mut input);
-            let l = ledger(&input);
+            let l = ledger(&start(&h, state));
             for (event, e) in h.events.iter().enumerate().filter(|e| e.1.meaning == Meaning::Real) {
                 let rows: Vec<usize> = (0..h.rows.len()).filter(|&n| h.rows[n].event == event).collect();
                 let hidden = |n: &usize| {
                     places(&l, &id_of(*n, 0)).iter().all(|p| matches!(p, Place::Moved | Place::Twin | Place::Waiting(_)))
                 };
                 if !rows.is_empty() && rows.iter().all(hidden) {
-                    failures.push(format!("seed {seed}, paper {paper}: {} is hidden\n{}", e.payee, told(&h, &l, event)));
+                    failures.push(format!("seed {seed}, paper {paper}, {state:?}: {} is hidden\n{}", e.payee, told(&h, &l, event)));
                 }
             }
         }
@@ -251,34 +319,42 @@ fn answers_until_nothing_is_held(h: &Household, input: &mut Input) -> (usize, us
             return (asked.len(), order.iter().filter(|&&n| held(&l, n).is_some()).count());
         };
         asked.insert((n, source(n)));
-        let r = &h.rows[n];
-        let partner = pairs.iter().find(|p| p.0 == n || p.1 == n);
-        match (held(&l, n), partner) {
-            (Some(Why::WhichSource), _) => input.answers.paid_from.push(links::PaidFrom {
-                number: 500,
-                about: Ok(account(r.account)),
-                through: r.through.clone(),
-                to: vec![account(CHECKING)],
-                not_from: vec![],
-            }),
-            (_, Some(&(a, b))) => input.answers.same.push([id_of(a, 0), id_of(b, 0)]),
-            // A bank row that is no payment of an app: "it is another payment".
-            _ if r.speaks.is_none() => {
-                for (m, other) in h.rows.iter().enumerate() {
-                    if other.speaks.is_some() && other.cents.abs() == r.cents.abs() {
-                        input.answers.not_same.push([id_of(n, 0), id_of(m, 0)]);
-                    }
+        answer(h, &l, &pairs, n, input);
+    }
+}
+
+/// The answer from the truth about a held row.
+fn answer(h: &Household, l: &Ledger, pairs: &[(usize, usize)], n: usize, input: &mut Input) {
+    let r = &h.rows[n];
+    let partner = pairs.iter().find(|p| p.0 == n || p.1 == n);
+    match (held(l, n), partner) {
+        (Some(Why::WhichSource), _) => input.answers.paid_from.push(links::PaidFrom {
+            number: 500,
+            about: Ok(account(r.account)),
+            through: r.through.clone(),
+            to: vec![account(CHECKING)],
+            not_from: vec![],
+        }),
+        // Said once: a charge named in two answers gets neither.
+        (_, Some(&(a, b))) if !input.answers.same.contains(&[id_of(a, 0), id_of(b, 0)]) => {
+            input.answers.same.push([id_of(a, 0), id_of(b, 0)]);
+        }
+        // A bank row that is no payment of an app: "it is another payment".
+        _ if r.speaks.is_none() => {
+            for (m, other) in h.rows.iter().enumerate() {
+                if other.speaks.is_some() && other.cents.abs() == r.cents.abs() {
+                    input.answers.not_same.push([id_of(n, 0), id_of(m, 0)]);
                 }
             }
-            // No paper shows its other side: it was paid another way.
-            _ => input.answers.paid_from.push(links::PaidFrom {
-                number: 501,
-                about: Err(id_of(n, 0)),
-                through: None,
-                to: vec![],
-                not_from: (0..7).map(account).collect(),
-            }),
         }
+        // No paper shows its other side: it was paid another way.
+        _ => input.answers.paid_from.push(links::PaidFrom {
+            number: 501,
+            about: Err(id_of(n, 0)),
+            through: None,
+            to: vec![],
+            not_from: (0..7).map(account).collect(),
+        }),
     }
 }
 
@@ -287,42 +363,163 @@ fn first_answers(h: &Household, input: &mut Input) -> usize {
     let mut texts = std::collections::BTreeSet::new();
     for (a, b) in true_pairs(h) {
         let (app, bank) = (&h.rows[a], &h.rows[b]);
-        if app.speaks == Some(Speaks::Behind) && texts.insert((app.account, bank.account, bank.text.clone())) {
+        let by = merchant::carrier(&bank.text).map(|c| c.as_str().to_owned());
+        if app.speaks == Some(Speaks::Behind) && texts.insert((app.account, bank.account, by)) {
             input.answers.same.push([id_of(a, 0), id_of(b, 0)]);
         }
     }
     texts.len()
 }
 
+/// Holding everything would pass the tests above: what is held has a ceiling in each state.
 #[test]
-#[ignore = "prints figures"]
-fn how_much_is_held() {
-    for (answered, taught) in [(false, false), (true, false), (true, true)] {
-        let (mut rows, mut before, mut questions, mut left, mut given) = (0, 0, 0, 0, 0);
-        let mut stuck = String::new();
-        for seed in 0..200 {
+fn what_is_held_stays_under_its_ceiling() {
+    for (state, ceiling) in STATES.into_iter().zip(CEILINGS) {
+        let (mut rows, mut held_rows, mut questions, mut left) = (0, 0, 0, 0);
+        for seed in 0..households() {
             let h = home(seed);
-            let mut input = input(&h, 0);
-            if answered {
-                routes_and_sources(&mut input);
-            }
-            if taught {
-                given += first_answers(&h, &mut input);
-            }
+            let mut input = start(&h, state);
             let l = ledger(&input);
             rows += h.rows.len();
-            before += (0..h.rows.len()).filter(|&n| held(&l, n).is_some()).count();
+            held_rows += (0..h.rows.len()).filter(|&n| held(&l, n).is_some()).count();
             let (q, still) = answers_until_nothing_is_held(&h, &mut input);
             (questions, left) = (questions + q, left + still);
-            if still > 0 && stuck.is_empty() {
-                let l = ledger(&input);
-                let n = (0..h.rows.len()).find(|&n| held(&l, n).is_some()).expect("a held row");
-                stuck = format!("seed {seed}\n{}", told(&h, &l, h.rows[n].event));
+        }
+        println!("FIGURES {state:?}: {rows} rows, {held_rows} held, {questions} questions, {left} left held");
+        assert_eq!(left, 0, "{state:?}: a held row no answer frees");
+        assert!(held_rows * 100 <= rows * ceiling, "{state:?}: {held_rows} of {rows} held, over {ceiling} in 100");
+    }
+}
+
+/// The first hour of an owner with one bank account, two cards and one app, from the top of the
+/// list of work, each answer from the truth.
+#[test]
+fn the_first_hour_walks_the_list_of_work() {
+    let (mut sources, mut apps, mut routes, mut merchants, mut singles) = (0, 0, 0, 0, 0);
+    let households = 50;
+    for seed in 0..households {
+        let mut h = home(seed);
+        let own = [CHECKING, CARD_A, CARD_B, APP];
+        h.rows.retain(|r| own.contains(&r.account));
+        h.papers.retain(|p| own.contains(&p.account));
+        for r in &mut h.rows {
+            r.paper = h.papers.iter().position(|p| p.account == r.account && (p.first..=p.last).contains(&r.day)).expect("its paper");
+        }
+        let mut input = input(&h, 0);
+        input.answers.own_tax_return = Some(false);
+        let pairs = true_pairs(&h);
+        let of = |t: &TransactionId| (0..h.rows.len()).find(|&n| id_of(n, 0) == *t).expect("a row");
+        let (mut done, mut last) = (false, String::new());
+        let mut asked = std::collections::BTreeSet::new();
+        for _ in 0..1_000 {
+            let l = ledger(&input);
+            let todo = l.todo(2025);
+            last = format!("{todo:?}");
+            if let Some(source) = todo.sources.first() {
+                sources += 1;
+                let on = if source.through.as_deref() == Some(CARD_WORD) { CARD_A } else { CHECKING };
+                let about = Ok(source.account.clone());
+                let through = source.through.clone();
+                input.answers.paid_from.push(links::PaidFrom { number: 500 + sources, about, through, to: vec![account(on)], not_from: vec![] });
+            } else if let Some(asked) = todo.apps.first() {
+                apps += 1;
+                let [a, b] = asked.example.clone();
+                let again = input.answers.same.contains(&[a.clone(), b.clone()]) || input.answers.not_same.contains(&[a.clone(), b.clone()]);
+                let (first, second) = (h.rows[of(&a)].event, h.rows[of(&b)].event);
+                assert!(!again, "seed {seed}: asked again: {}{}", told(&h, &l, first), told(&h, &l, second));
+                if pairs.contains(&(of(&a), of(&b))) {
+                    input.answers.same.push([a, b]);
+                } else {
+                    input.answers.not_same.push([a, b]);
+                }
+            } else if let Some(route) = todo.routes.first() {
+                routes += 1;
+                let n = of(&route.charges[0]);
+                let to = match h.rows[n].text.as_str() {
+                    CARD_TEXT => vec![account(CARD_A), account(CARD_B)],
+                    APP_TEXT => vec![account(APP)],
+                    _ => vec![],
+                };
+                if input.answers.rules.iter().any(|r| r.on == route.charges[0]) || to.is_empty() {
+                    // It is no payment there: the pair he knows of, else none of these.
+                    for t in &route.charges {
+                        let n = of(t);
+                        let known = pairs.iter().find(|p| p.0 == n || p.1 == n).map(|&(a, b)| [id_of(a, 0), id_of(b, 0)]);
+                        match known.filter(|k| !input.answers.same.contains(k)) {
+                            Some(pair) => input.answers.same.push(pair),
+                            None => {
+                                let others = (0..h.rows.len()).filter(|&m| h.rows[m].speaks.is_some());
+                                input.answers.not_same.extend(others.map(|m| [t.clone(), id_of(m, 0)]));
+                            }
+                        }
+                    }
+                } else {
+                    let number = 600 + routes;
+                    let always = Always { used: AlwaysUse::Transfer(to), since: date((2025, 1, 1)) };
+                    input.answers.rules.push(AlwaysRule { id: answer_id(number), number, on: route.charges[0].clone(), always });
+                }
+            } else if let Some(group) = todo.suggested.first().or(todo.groups.first()) {
+                merchants += 1;
+                for (t, money) in &group.charges {
+                    let row = &h.rows[of(t)];
+                    let real = h.events[row.event].meaning == Meaning::Real;
+                    if money.cents().abs() < row.cents.abs() {
+                        // A fee inside a transfer is filed as a part of its own.
+                        let rest = Money::from_cents(input.rows[t].amount.cents() - money.cents());
+                        file(&mut input, t, Some(Filing::Split(vec![(Use::Transfer, rest), (Use::Personal, *money)])));
+                    } else {
+                        file(&mut input, t, if real { cost() } else { filed(Use::Transfer) });
+                    }
+                }
+            } else if let Some(t) = todo.held.iter().find(|t| !asked.contains(&(of(t), held(&l, of(t)) == Some(Why::WhichSource)))) {
+                singles += 1;
+                asked.insert((of(t), held(&l, of(t)) == Some(Why::WhichSource)));
+                answer(&h, &l, &pairs, of(t), &mut input);
+            } else {
+                for t in &todo.held {
+                    last = format!("held for good: {}", told(&h, &l, h.rows[of(t)].event));
+                }
+                done = todo.held.is_empty();
+                break;
             }
         }
-        println!("FIGURES answered {answered}, first answers {given}: {rows} rows, {before} held, {questions} questions, {left} left held");
-        println!("STUCK {stuck}");
+        assert!(done, "seed {seed}: the list does not come to an end: {last:.2500}");
     }
+    let per = |n: u32| f64::from(n) / households as f64;
+    println!(
+        "FIRSTHOUR a household: {:.1} sources, {:.1} app questions, {:.1} routes, {:.1} merchants, {:.1} single",
+        per(sources), per(apps), per(routes), per(merchants), per(singles)
+    );
+    assert!(apps <= 8 * households as u32 && singles <= 20 * households as u32, "asking too often is a fault");
+}
+
+#[test]
+fn an_unknown_carrier_is_one_question_for_all_its_rows() {
+    let mut c = Case::new();
+    let mut rows = vec![];
+    for (day, cents, text) in [(2, 5_000, "PAYPAL *SHOP ALDER"), (9, 6_000, "PAYPAL *SHOP BIRCH")] {
+        let app = c.app_paid((2025, 6, day), cents);
+        let bank = c.row(CHECK, (2025, 6, day + 1), cents, Kind::Paid, text);
+        rows.push([app, bank]);
+    }
+    let todo = ledger(&c.input).todo(2025);
+    assert_eq!((todo.apps.len(), todo.held.len(), todo.routes.len()), (1, 0, 0));
+    assert_eq!((todo.apps[0].example.clone(), todo.apps[0].frees.len()), (rows[0].clone(), 4));
+    // "Not the same": the next pair is the example.
+    let mut no = c.input.clone();
+    no.answers.not_same.push(rows[0].clone());
+    assert_eq!(ledger(&no).todo(2025).apps[0].example, rows[1]);
+    // Two rows of one cluster: the one he rules out is not put to him again.
+    let near = c.row(CHECK, (2025, 6, 2), 5_000, Kind::Paid, "TRANSFER TO SAVINGS");
+    let mut ruled = c.input.clone();
+    ruled.answers.not_same.push([rows[0][0].clone(), near.clone()]);
+    let asked = ledger(&ruled).todo(2025).apps;
+    assert!(asked.iter().all(|a| a.example != [rows[0][0].clone(), near.clone()]));
+    c.input.rows.remove(&near);
+    c.input.answers.same.push(rows[0].clone());
+    let l = ledger(&c.input);
+    assert!(l.todo(2025).apps.is_empty());
+    assert_eq!(places(&l, &rows[1][1]), vec![Place::Twin]);
 }
 
 // ---- by hand ----
@@ -703,8 +900,10 @@ fn a_new_year_is_empty_and_money_is_on_the_way() {
     let bank = c.row(CHECK, (2025, 12, 30), 50_000, Kind::Paid, "PAYAPP TRANSFER");
     c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
     assert_eq!(ledger(&c.input).year(2026).expect("a year"), Year::default());
+    let before = ledger(&c.input);
     c.row(PAYAPP, (2026, 1, 2), -50_000, Kind::Transfer, "Moved");
     let l = ledger(&c.input);
+    assert!(before.differs(&l).iter().any(|x| x.year == 2025 && matches!(x.what, What::OnTheWay(..))));
     assert_eq!(l.year(2025).expect("a year").on_the_way, money(50_000));
     assert_eq!(total(&l, 2025, &business()), (0, 0));
     assert_eq!(total(&l, 2026, &business()), (0, 0));
@@ -858,6 +1057,18 @@ fn asked(c: &Case, t: &TransactionId) {
     assert!(listed && !l.complete(2025).sorted);
 }
 
+/// An equal amount on another's account, with nothing printed or said, is "perhaps" only near.
+#[test]
+fn a_lone_transfer_is_doubted_only_by_an_equal_amount_a_few_days_off() {
+    for (day, place, notes) in [(5, Place::NotFiled, vec![Note::OtherParty]), (12, Place::Moved, vec![])] {
+        let mut c = with_other();
+        let load = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Moved");
+        c.row(OTHER, (2025, 6, day), 8_000, Kind::Paid, "SHOP ALDER");
+        let l = ledger(&c.input);
+        assert_eq!((places(&l, &load), l.notes(&load)), (vec![place], notes), "the {day}th");
+    }
+}
+
 #[test]
 fn a_load_from_anothers_account_is_asked_for() {
     let load = |c: &mut Case, text: &str| c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, text);
@@ -981,3 +1192,115 @@ fn the_list_of_work_takes_the_money_first() {
     assert_eq!(todo.checks, vec![check]);
     assert!(todo.own_return && todo.whose.is_empty() && todo.held.is_empty());
 }
+
+// ---- the list of work, each kind of question ----
+
+#[test]
+fn each_thing_not_known_has_its_own_question() {
+    let mut c = Case::new();
+    // An account and a card that nobody has said anything of.
+    let stray = c.row(4, (2025, 6, 2), 1_000, Kind::Paid, "SHOP ALDER");
+    let second = c.row(CHECK, (2025, 6, 3), 1_100, Kind::Purchase, "SHOP BIRCH");
+    edit(&mut c.input, &second, |r| r.card = Some("4444".to_owned()));
+    // An app payment through an account no paper names.
+    let unsourced = c.app_paid((2025, 6, 5), 2_200);
+    edit(&mut c.input, &unsourced, |r| r.through = Some("Nowhere Bank x-7777".to_owned()));
+    // A row that names no one.
+    let numbers = c.row(CHECK, (2025, 6, 20), 3_300, Kind::Paid, "12345");
+    let todo = ledger(&c.input).todo(2025);
+    assert_eq!(todo.whose, vec![(account(CHECK), Some("4444".to_owned())), (account(4), None)]);
+    assert_eq!(todo.sources.len(), 1);
+    assert_eq!((todo.sources[0].through.as_deref(), &todo.sources[0].charges), (Some("Nowhere Bank x-7777"), &vec![unsourced]));
+    assert_eq!(todo.held, vec![numbers]);
+    assert!(todo.groups.iter().any(|g| g.card.as_deref() == Some("4444")) && !todo.held.contains(&stray));
+}
+
+#[test]
+fn a_bank_row_that_two_cards_fit_is_a_route() {
+    let mut c = Case::new();
+    for card in [4, 5] {
+        c.owner(card, Whose::Own(UsedFor::Both), None);
+        c.statement(card, (2025, 5, 1), (2025, 7, 31));
+        c.row(card, (2025, 6, 3), -5_000, Kind::PaymentOrCredit, "PAYMENT THANK YOU");
+    }
+    let bank = c.row(CHECK, (2025, 6, 3), 5_000, Kind::Paid, "CARDCO PAYMENT");
+    let todo = ledger(&c.input).todo(2025);
+    assert_eq!(todo.routes.len(), 1);
+    assert_eq!((&todo.routes[0].charges, &todo.routes[0].to), (&vec![bank], &vec![account(4), account(5)]));
+    assert_eq!(todo.routes[0].account, account(CHECK));
+}
+
+#[test]
+fn money_to_an_account_whose_paper_is_not_there_yet_is_on_the_way() {
+    let mut c = Case::new();
+    let bank = c.row(CHECK, (2025, 7, 30), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    let before = ledger(&c.input);
+    c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
+    c.input.papers.retain(|p| p.account != account(PAYAPP));
+    c.export(PAYAPP, (2025, 5, 1), (2025, 6, 30));
+    let after = ledger(&c.input);
+    assert_eq!(places(&after, &bank), vec![Place::Waiting(account(PAYAPP))]);
+    let changed = before.differs(&after);
+    // What is logged of a change or a year holds no amount but a place's count.
+    for x in &changed {
+        let text = format!("{x:?}");
+        assert!(text.starts_with("Changed(") && (!text.contains("5000") || matches!(x.what, What::Place(..))), "{text}");
+    }
+    assert!(format!("{:?}", after.year(2025).expect("a year")).starts_with("Year("));
+}
+
+#[test]
+fn a_rule_that_only_reaches_anothers_account_asks_what_the_money_was_for() {
+    let mut c = with_other();
+    let sent = c.row(CHECK, (2025, 6, 3), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    c.rule(&sent, AlwaysUse::Transfer(vec![account(OTHER)]), (2025, 1, 1));
+    asked(&c, &sent);
+    // The same when his word, or a card of another's, names where an app payment was paid from.
+    let mut c = with_other();
+    let told = c.app_paid((2025, 6, 9), 700);
+    edit(&mut c.input, &told, |r| r.through = Some("Nowhere Bank x-7777".to_owned()));
+    c.input.answers.paid_from.push(links::PaidFrom {
+        number: 60,
+        about: Err(told.clone()),
+        through: None,
+        to: vec![account(OTHER)],
+        not_from: vec![],
+    });
+    asked(&c, &told);
+}
+
+#[test]
+fn a_shop_he_files_for_the_business_on_a_personal_account_is_not_filed() {
+    let mut c = Case::new();
+    let old = c.shop((2025, 5, 2), 1_000);
+    c.rule(&old, business_rule(None), (2025, 1, 1));
+    c.input.answers.owned.clear();
+    c.owner(CHECK, Whose::Own(UsedFor::Personal), None);
+    let shop = c.shop((2025, 6, 3), 2_000);
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &shop), l.notes(&shop)), (vec![Place::NotFiled], vec![Note::CardIsPersonal(category())]));
+    // His own filings say the same as a rule.
+    c.input.answers.rules.clear();
+    file(&mut c.input, &old, cost());
+    let l = ledger(&c.input);
+    assert_eq!(l.notes(&shop), vec![Note::CardIsPersonal(category())]);
+}
+
+#[test]
+fn always_set_aside_and_a_row_he_sent_back() {
+    let mut c = Case::new();
+    let shop = c.shop((2025, 6, 3), 2_000);
+    c.rule(&shop, AlwaysUse::SetAside(None), (2025, 1, 1));
+    assert_eq!(places(&ledger(&c.input), &shop), vec![Place::SetAside]);
+    edit(&mut c.input, &shop, |r| r.sent_back = true);
+    assert_eq!(places(&ledger(&c.input), &shop), vec![Place::NotFiled]);
+}
+
+#[test]
+fn an_answer_about_a_charge_that_is_gone_is_told() {
+    let mut c = Case::new();
+    assert!(ledger(&c.input).stale().is_empty());
+    c.input.stale.push((answer_id(5), charge_id(9)));
+    assert_eq!(ledger(&c.input).stale(), [(answer_id(5), charge_id(9))]);
+}
+
