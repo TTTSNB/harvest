@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** revised 2026-12-23: the model leads, the rule of `W2-filing` is the fallback, and tax categories are included. Building has not started; it waits for the classifier's owner to say so. This file is public: every shop and amount in it is invented, and it says nothing about the records of the person who uses the app.
+**Status:** revised 2026-12-23: the model leads, the rule of `W2-filing` is the fallback, and tax categories are included. Tasks 1, 2, 3, 4 and 10 are built, each reviewed and in a pull request of its own; what was settled on the way is under "Settled while building". Tasks 5 to 9 wait for what they name. Nothing in the app calls this code yet, so nothing is filed. This file is public: every shop and amount in it is invented, and it says nothing about the records of the person who uses the app.
 
 **Goal:** Show, for each charge on an account that mixes household and business spending, a percentage such as "56% likely Business" and the reason for it, and for business charges the likely tax category, such as "83% likely Repairs". File the charge automatically when his own record at that merchant is strong enough.
 
@@ -285,11 +285,37 @@ check_prints_categories              // CLI: a file with the sixth column prints
 
 ---
 
+## Settled while building
+
+Where a task above leaves something open or can be read in two ways, this holds.
+
+**Merchant names (Task 1).** A name word that contains a digit or is one character long is dropped, so a lone `&` goes. A typographic apostrophe is punctuation. `#0042` is a readable text. A text that still starts with a star after cleaning keeps its whole text as its name. Look-alike characters are not merged.
+
+**Prior and weight (Tasks 2 and 10).** Where the answers cannot decide, the smallest numbers are taken, so that every system gives the same:
+- no merchant has a second answer, and there are answers on both sides: `a : b` is business to personal, the smaller at 0.001, the larger at most 2;
+- no merchant has a second answer with a category: `K` is 0.02.
+
+**Answers (Tasks 3 and 10).**
+- His own answer outranks a workbook label, whatever the order of the rows. Among his own, and among workbook labels, the later row is the later answer.
+- `undo` steps back through his own answers only. Below them stands the latest workbook label; without one the charge counts for nothing, and a merchant without any answer left is new again.
+- The least history counts charges after this choice, those without a readable name included.
+- `file_as` considers only the side he has answered.
+- A category first seen in `answer` has a share of 0 until the next `learn`.
+
+**Yearly check (Tasks 4 and 10).**
+- Scoring business or personal learns once from the earlier years; no answers in between. "Answered both ways" means in the earlier years. A band includes its lower end. The bands are printed for both parts. The average to compare with covers all earlier charges.
+- Replay: a charge that is filed gets no answer that year. "Corrected at once" adds his answer after a wrong filing. The two versions carry their own answers. The next year learns every label, also of charges that were filed, so the figures are those of a business whose books are completed every year.
+- Categories are answered as the year goes on. "Already seen" means seen with a category, the same year included. "Most common" counts charges; of two as common, the first by name. A year with too few prints one line; a file without any category prints nothing about them. A blank category is none; names are compared exactly.
+- Skipped and counted by reason: a repeated id (also of a line that was itself skipped), a line that is not UTF-8, a date that does not exist or is outside 1900 to 2999, and a line that still holds a carriage return. A byte order mark at the start is removed. Columns after the sixth are ignored.
+- The log must be a new file; one that exists or cannot be written ends the command with code 2 before anything is read. Further fields: seconds to load the file, `needed` where a year is skipped, and `"lvl":"error"` on errors.
+- The output ends with `years scored N`, which counts the percentage of business only.
+- The file must leave out what Task 5 leaves out; the command cannot tell.
+
 ## Open decisions: ask again before Task 5 turns filing on
 
 `docs/plan/PLAN.md`, G4, says a merchant auto-files only when the lower bound on precision is at least 90% (D21) over at least 150 checked rows and 40 merchants, or he said "always". The filing settings here do not meet that test. The classifier's owner deferred the choice on 2026-12-22 until there are better performance figures: change that sentence, or keep it and leave filing switched off until his own answers meet it. PLAN.md is unchanged. Tasks 1 to 4 file nothing, so they do not depend on the answer, and neither does Task 10. The learned rule, as the fallback, meets G4 before it files anything; until then it only suggests.
 
-Also open: `PLAN.md` D21, and D22 once it is on `main`, give the app one certainty setting that starts at 90%. The cutoffs here start at 95%, as the classifier's owner chose. Before Task 5, the two have to become one setting or stay two. The open pull request for `W2-filing` Part B adds D23, "Suggestions only at first"; once it is on `main` it belongs to this decision too.
+Also open: `PLAN.md` D21 and D22 give the app one certainty setting that starts at 90%. The cutoffs here start at 95%, as the classifier's owner chose. Before Task 5, the two have to become one setting or stay two. The open pull request for `W2-filing` Part B adds D23, "Suggestions only at first"; once it is on `main` it belongs to this decision too.
 
 ## Later tasks: each needs something that does not exist yet
 
@@ -305,7 +331,9 @@ These get exact steps once their prerequisite is on `main`; writing them now wou
 - *A side he switched off* must not be filed by the fallback either.
 - *Accepted suggestions* do not count as checked rows of G4 (`W2-filing` marks them `h:offered`).
 - *Category names in past workbooks* may differ from year to year and from his list. They are matched to his list before they count.
-- *Two merchants he joined* (`Join`) have to count as one here too.
+- *Two merchants he joined* (`Join`) have to count as one here too. The name is worked out inside this module today; `learn`, `suggest` and `answer` need a way to be given it. Task 9 needs the same to compare the two names.
+- *A charge that stops counting*, because it is split, matched, sent back or no longer business, cannot be taken out one at a time. Learning again after each change would settle this and when the prior is fitted; time it first.
+- *Openings that name nobody*, such as `ZELLE PAYMENT TO` or `CHECKCARD`: `file::merchant` skips them and this module does not, so two payees behind one can share a name. Before anything is filed on an account whose statements print them, they are skipped here too.
 **Must test:** undo gives the same percentages; a restart changes no filed charge; an automatic filing never raises an answer count; switching a side off leaves nothing filed on that side.
 
 ### Task 6: Show it on Needs review
@@ -322,7 +350,7 @@ These get exact steps once their prerequisite is on `main`; writing them now wou
 
 ### Task 9: Benchmark against the app's own filing rule
 **Waits for:** `history::fits` (`W2-filing` Part C). **Comes before** Task 5 turns filing on.
-**Will do:** add to Task 4's command a replay in which the model and that rule see the same charges and the same answers. It prints, for each side, how many each would file and how many were wrong; where both file, how often they agree; what only one of them files; and the order that is planned, the model first with the rule as the fallback. The same for the tax category. It also compares the two merchant names on the same charges. If the figures speak against the planned order, the classifier's owner decides again.
+**Will do:** add to Task 4's command a replay in which the model and that rule see the same charges and the same answers. It prints, for each side, how many each would file and how many were wrong; where both file, how often they agree; what only one of them files; and the order that is planned, the model first with the rule as the fallback. The same for the tax category. It also compares the two merchant names on the same charges, and counts, in totals only, the names that begin with an opening that names nobody. `suggest-check` and `harvest-cli effort` (`W2-filing` section 10) read files of different shape; one file should serve both, with a column for the account. If the figures speak against the planned order, the classifier's owner decides again.
 
 ## Success conditions
 
