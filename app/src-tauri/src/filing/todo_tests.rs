@@ -285,8 +285,8 @@ fn a_charge_the_bank_gives_no_name_is_asked_alone() {
 
 /// A household with some rows without a name, some filed, and some of its pairs told.
 fn mixed_household(seed: u64, state: u64) -> Input {
-    // Into the next year, so that pairs lie across 31 December.
-    let h = harvest_synth::household::household(seed, 2025, 14, 1);
+    // Into the next year, so that pairs lie across 31 December; in the last state over three years.
+    let h = harvest_synth::household::household(seed, 2025, if state == 6 { 26 } else { 14 }, 1);
     let mut input = house::input(&h, 0);
     if state > 0 {
         house::routes_and_sources(&mut input);
@@ -319,6 +319,21 @@ fn mixed_household(seed: u64, state: u64) -> Input {
         }
         input.answers.own_tax_return = Some(true);
     }
+    if state >= 5 {
+        // Some payments wait for their file's question; some pairs across 31 December are refused.
+        for (n, t) in (0..h.rows.len()).map(|n| (n, house::id_of(n, 0))) {
+            if let Some(row) = input.rows.get_mut(&t).filter(|_| (n as u64 + seed).is_multiple_of(11)) {
+                Arc::make_mut(row).held = Some(Held::NotAnswered);
+            }
+        }
+        let ledger = Ledger::new(input.clone(), date((2027, 3, 1))).expect("a ledger");
+        let mut across: Vec<[TransactionId; 2]> = Vec::new();
+        for row in ledger.rows(2025) {
+            let later = |o: &TransactionId| ledger.row(o).is_some_and(|o| o.date.year != 2025);
+            across.extend(ledger.others(&row.id).into_iter().filter(later).map(|o| [row.id.clone(), o]));
+        }
+        input.answers.not_same.extend(across.into_iter().step_by(2));
+    }
     input
 }
 
@@ -347,6 +362,7 @@ fn lists(ledger: &Ledger) -> (By, BTreeSet<String>, Waiting) {
         let view = todo_of(ledger, year);
         let list = ledger.todo(year);
         assert_eq!(view.app_names.len(), list.apps.len());
+        let shown: BTreeSet<&str> = view.app_names.iter().flat_map(|a| a.pairs.iter().flatten()).map(|s| s.id.as_str()).collect();
         let mut put = |id: &str, by: String| asked.entry(id.to_owned()).or_default().push((year, by));
         for item in view.first.iter().chain(&view.then) {
             for c in &item.charges {
@@ -363,6 +379,7 @@ fn lists(ledger: &Ledger) -> (By, BTreeSet<String>, Waiting) {
         }
         view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges).for_each(|c| put(&c.id, "group".to_owned()));
         let freed: BTreeSet<&str> = list.apps.iter().flat_map(|a| &a.frees).map(|t| t.as_str()).collect();
+        assert!(freed.iter().all(|id| shown.contains(id)), "a question frees a row it does not show");
         freed.iter().for_each(|id| put(id, "app question".to_owned()));
         // A row of another year that waits for this one is settled by the question that offers it.
         let offered: BTreeSet<&str> = view
@@ -373,7 +390,33 @@ fn lists(ledger: &Ledger) -> (By, BTreeSet<String>, Waiting) {
             .map(|c| c.id.as_str())
             .filter(|id| waiting.contains(&((*id).to_owned(), year)) && !freed.contains(id))
             .collect();
-        offered.iter().for_each(|id| put(id, "offered by the app's row".to_owned()));
+        for id in offered {
+            let by = asked.entry(id.to_owned()).or_default();
+            if by.iter().all(|b| b.0 != year) {
+                by.push((year, "offered by the app's row".to_owned()));
+            }
+        }
+        // One pair is one question: a row that may be nothing but the other is offered by it, and
+        // two that may be nothing but each other are not both asked.
+        let pairs: Vec<(&str, &str)> = view
+            .then
+            .iter()
+            .filter(|i| i.code == Code::WhichPayment && i.charges.len() == 1)
+            .flat_map(|i| i.others.iter().map(move |o| (i.charges[0].id.as_str(), o.id.as_str())))
+            .collect();
+        let only = |of: &str, is: &str| {
+            let t = TransactionId::parse(of).expect("an id");
+            let mut left = ledger.others(&t);
+            left.retain(|o| !ledger.answers().not_same.iter().any(|[a, b]| (a, b) == (&t, o) || (a, b) == (o, &t)));
+            left.len() == 1 && left[0].as_str() == is
+        };
+        for &(charge, other) in &pairs {
+            assert!(!(only(charge, other) && only(other, charge) && pairs.contains(&(other, charge))), "one pair twice: {charge} {other}");
+            let taken = !asked.contains_key(other) && only(other, charge) && !named.contains(other);
+            if taken && ledger.why(&TransactionId::parse(other).expect("an id")).iter().any(|p| p.0 == Place::Held(Why::WhichPayment)) {
+                asked.entry(other.to_owned()).or_default().push((year, "offered by the other row".to_owned()));
+            }
+        }
     }
     (asked, named, waiting)
 }
@@ -398,7 +441,7 @@ fn every_charge_the_totals_leave_out_is_asked_about_exactly_once() {
     // Each kind of fault once, with how many there are and one charge in full.
     let mut wrong: BTreeMap<String, (u32, String)> = BTreeMap::new();
     for seed in 0..20 {
-        for state in 0..5 {
+        for state in 0..7 {
             let ledger = Ledger::new(mixed_household(seed, state), date((2027, 3, 1))).expect("a ledger");
             let (asked, named, waiting) = lists(&ledger);
             let none = Vec::new();
@@ -494,4 +537,77 @@ fn a_route_a_refused_row_and_a_files_question() {
     let held = c.row(CHECK, (2025, 6, 2), 1_000, Kind::Paid, "SHOP ALDER");
     c.edit(&held, |r| r.held = Some(Held::NotAnswered));
     assert_eq!(asked(&c.todo(), &held).code, Code::FileQuestion);
+}
+
+/// Would fail if two years each said a row waits for the other: the app's row is asked away from
+/// its own year, so a bank row that only it fits must not be sent there.
+#[test]
+fn a_row_waits_for_the_year_the_apps_row_is_asked_in() {
+    let mut c = Case::new();
+    // He has told the other bank row's words for this app, so no question about names holds the pair.
+    let said = c.row(CHECK, (2024, 2, 6), 333, Kind::Paid, "SAVER TRANSFER");
+    let paid = c.app_paid((2024, 2, 5), 333);
+    c.input.answers.same.push([paid, said]);
+    c.paper(CHECK, false, (2025, 12, 1), (2026, 1, 31));
+    c.paper(PAYAPP, true, (2025, 12, 1), (2026, 1, 31));
+    let app = c.app_paid((2025, 12, 30), 4_000);
+    let moved = c.row(PAYAPP, (2026, 1, 5), -4_000, Kind::Transfer, "Moved");
+    let route = c.row(CHECK, (2026, 1, 6), 4_000, Kind::Paid, "SAVER TRANSFER");
+    let bank = c.row(CHECK, (2026, 1, 3), 4_000, Kind::Paid, "0042");
+    c.input.answers.not_same.push([moved, bank.clone()]);
+    let ledger = c.ledger();
+    let (by, _, waiting) = lists(&ledger);
+    let shown = |t: &TransactionId| by.get(t.as_str()).map(|b| b.iter().map(|b| b.0).collect::<Vec<_>>());
+    let all: Vec<String> = [&app, &route, &bank].map(|t| told(&ledger, t)).into();
+    assert_eq!(shown(&app), Some(vec![2026]), "the route asks the app's row: {all:?} {by:?} {waiting:?}");
+    assert_eq!(shown(&bank), Some(vec![2026]), "{all:?} {by:?} {waiting:?}");
+    for (id, year) in &waiting {
+        assert!(by.get(id).is_some_and(|b| b.iter().any(|b| b.0 == *year)), "{id} waits for {year}: {waiting:?} {by:?}");
+    }
+}
+
+/// Would fail if a look at the list took longer than he would wait. 12,000 payments in 8 accounts
+/// with nothing answered: before and after the accounts are known to be his.
+#[test]
+#[ignore = "a timing: run in release"]
+fn todo_of_within_budget() {
+    let h = (1..).map(|s| harvest_synth::household::household(1, 2022, 48, s)).find(|h| h.rows.len() >= 12_000).unwrap();
+    let mut worst = std::time::Duration::ZERO;
+    for owned in [false, true] {
+        let mut input = house::input(&h, 0);
+        if !owned {
+            input.answers.owned.clear();
+        }
+        let ledger = Ledger::new(input, date((2026, 3, 1))).expect("a ledger");
+        // What parts of a look take, to read a miss by.
+        let start = std::time::Instant::now();
+        let near = [2021, 2022, 2024, 2025].map(|y| ledger.asking(y));
+        let asking = start.elapsed();
+        let start = std::time::Instant::now();
+        let rows = (0..10).map(|_| ledger.rows(2023).len()).sum::<usize>() / 10;
+        let sorting = start.elapsed() / 10;
+        let start = std::time::Instant::now();
+        let held = ledger.todo(2023).held;
+        let smaller: usize = held.iter().map(|t| ledger.not_shown_rows(t).1.len()).sum();
+        println!("TIMING parts: {} lists near {asking:?}; {rows} rows of the year {sorting:?} a read; the list and the rows offered for {} held ({smaller}) {:?}", near.len(), held.len(), start.elapsed());
+        let start = std::time::Instant::now();
+        let list = ledger.todo(2023);
+        let one = start.elapsed();
+        let mut times = Vec::new();
+        let begun = std::time::Instant::now();
+        while times.len() < 20 && begun.elapsed().as_secs() < 60 {
+            let start = std::time::Instant::now();
+            let view = todo_of(&ledger, 2023);
+            times.push(start.elapsed());
+            assert_eq!(view.year, 2023);
+        }
+        times.sort();
+        let at = times[(times.len() * 19 / 20).min(times.len() - 1)];
+        println!(
+            "TIMING owned {owned}: {} rows, todo_of 95th percentile {at:?} of {} looks; the core's list of one year {one:?}, {} held, {} apps, {} routes",
+            h.rows.len(), times.len(), list.held.len(), list.apps.len(), list.routes.len()
+        );
+        worst = worst.max(at);
+    }
+    assert!(worst.as_millis() <= 150, "{worst:?}");
 }

@@ -126,9 +126,11 @@ fn a_year_not_begun_is_told_and_not_asked() {
         // an account he has said is his, and that answer is no filing either.
         let account = books.ledger().rows(2025)[0].account.as_str().to_owned();
         let own = Owns { account, card: None, choice: "both".to_owned(), name: None };
-        assert_eq!(code(&change(books, &Ask::Own { accounts: vec![own] }, Some(2024), None, NOW)), None);
+        // Each change told of another year comes with a click to undo it.
+        let owned = change(books, &Ask::Own { accounts: vec![own] }, Some(2024), None, NOW);
+        assert!(matches!(owned, Done::Stored { click: Some(_), .. }), "{owned:?}");
         let always = Ask::Always { charge: id.clone(), used: used("business", Some(&supplies)) };
-        let Done::Stored { changed, .. } = change(books, &always, Some(2024), None, NOW) else { panic!("stored at once") };
+        let Done::Stored { click: Some(_), changed, .. } = change(books, &always, Some(2024), None, NOW) else { panic!("stored at once") };
         assert!(!changed.is_empty() && changed.iter().all(|c| c.year == 2025), "told: {changed:?}");
         // Only a rule has filed it: still not begun.
         let market = file(&charge(books, 700), used("personal", None));
