@@ -1707,8 +1707,8 @@ mod tests {
         assert_eq!((wrong.sheets[0].shape, &wrong.sheets[0].rows), (Shape::Columns, &plain.sheets[0].rows));
         let none = made(F::NoResults);
         assert_eq!((none.outcome, none.sheets[0].shape), (Outcome::Other, Shape::NoTotals));
-        let sheet = unpacked(&none.bytes, "xl/worksheets/sheet1.xml");
-        assert!(sheet.contains("<f>SUM(D4:D11)</f></c>"));
+        let drawn = unpacked(&none.bytes, "xl/worksheets/sheet1.xml");
+        assert!(drawn.contains("<f>SUM(D4:D11)</f></c>"));
         let errors = made(F::ErrorCells);
         assert_eq!((errors.sheets[0].rows[0].day, errors.sheets[0].rows[0].day_text.clone()), (None, None));
         assert_eq!(errors.sheets[0].rows[1..], plain.sheets[0].rows[1..]);
