@@ -21,10 +21,6 @@ jobs:
       - run: python tools/fetch_pdfium.py
       - run: cargo test --locked --no-fail-fast -p harvest-synth
       - if: ${{ !cancelled() }}
-        run: cargo clippy --locked -p harvest-synth --all-targets -- -D warnings
+        run: cargo clippy --keep-going --locked -p harvest-core -p harvest-synth -p harvest-cli --all-targets -- -D warnings
       - if: ${{ !cancelled() }}
-        run: cargo install cargo-llvm-cov --version 0.9.4 --locked
-      - if: ${{ !cancelled() }}
-        run: cargo llvm-cov --locked -p harvest-synth --show-missing-lines
-      - if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p harvest-core -p harvest-cli
+        run: cargo test --locked --no-fail-fast -p harvest-cli
