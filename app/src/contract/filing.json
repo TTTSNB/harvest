@@ -1,0 +1,722 @@
+{
+  "answers": [
+    {
+      "account": "urn:harvest:account/1",
+      "answer": "urn:harvest:answer/1",
+      "card": "8820",
+      "choice": "other",
+      "from": "2025-01-01",
+      "kind": "owner",
+      "name": "Invented Holdings"
+    },
+    {
+      "answer": "urn:harvest:answer/2",
+      "charges": [
+        {
+          "account": "urn:harvest:account/1",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/1",
+          "text": "INVENTED SHOP"
+        }
+      ],
+      "kind": "paid_from",
+      "not_from": [
+        "urn:harvest:account/2"
+      ],
+      "to": [
+        "urn:harvest:account/1"
+      ],
+      "until": "2025-03-31"
+    }
+  ],
+  "coverage": {
+    "accounts": [
+      {
+        "account": "urn:harvest:account/1",
+        "months": [
+          "covered",
+          "part",
+          "gap",
+          "not_expected",
+          "later"
+        ]
+      }
+    ],
+    "list_ends": [
+      {
+        "account": "urn:harvest:account/1",
+        "code": "list_ends",
+        "day": "2025-12-20"
+      }
+    ],
+    "missing": [
+      {
+        "account": "urn:harvest:account/1",
+        "from": "2025-03-20",
+        "kind": "break",
+        "to": "2025-04-22"
+      }
+    ],
+    "said": [
+      {
+        "account": "urn:harvest:account/1",
+        "code": "no_more_papers",
+        "from": "2025-01-01",
+        "to": "2025-01-31"
+      },
+      {
+        "account": "urn:harvest:account/2",
+        "code": "closed",
+        "from": "2025-06-01",
+        "to": null
+      }
+    ],
+    "year": 2025
+  },
+  "done": [
+    {
+      "changed": [
+        {
+          "after": {
+            "amount": "1250.00",
+            "count": 4
+          },
+          "before": {
+            "amount": "1210.00",
+            "count": 3
+          },
+          "place": {
+            "id": "urn:harvest:category/1",
+            "kind": "business",
+            "name": "Supplies"
+          },
+          "year": 2025
+        }
+      ],
+      "click": "urn:harvest:click/1"
+    },
+    {
+      "changed": [],
+      "click": null,
+      "id": "urn:harvest:category/1"
+    },
+    {
+      "changes": [
+        {
+          "after": {
+            "amount": "1250.00",
+            "count": 4
+          },
+          "before": {
+            "amount": "1210.00",
+            "count": 3
+          },
+          "place": {
+            "id": "urn:harvest:category/1",
+            "kind": "business",
+            "name": "Supplies"
+          },
+          "year": 2024
+        }
+      ],
+      "code": "also_changes",
+      "seen": "0123456789abcdef"
+    },
+    {
+      "charge": "urn:harvest:txn/1",
+      "code": "split_zero"
+    }
+  ],
+  "empty": {
+    "code": "empty_year"
+  },
+  "refused": [
+    {
+      "code": "not_there"
+    },
+    {
+      "code": "name_taken"
+    },
+    {
+      "code": "not_equal"
+    },
+    {
+      "code": "same_one"
+    },
+    {
+      "code": "two_payments"
+    },
+    {
+      "code": "days_reversed"
+    },
+    {
+      "code": "reason_needed"
+    },
+    {
+      "code": "split_sum"
+    },
+    {
+      "code": "out_of_range"
+    },
+    {
+      "code": "not_offered"
+    },
+    {
+      "code": "rule_there"
+    },
+    {
+      "code": "not_stored"
+    },
+    {
+      "code": "wrong_state"
+    },
+    {
+      "code": "disk_full"
+    },
+    {
+      "code": "io"
+    },
+    {
+      "code": "name_blank"
+    },
+    {
+      "code": "name_long"
+    },
+    {
+      "code": "payee_long"
+    },
+    {
+      "code": "reason_long"
+    },
+    {
+      "code": "not_one_payment"
+    },
+    {
+      "code": "suggestion_changed"
+    },
+    {
+      "code": "not_possible"
+    },
+    {
+      "code": "fault"
+    }
+  ],
+  "rules": [
+    {
+      "answer": "urn:harvest:answer/1",
+      "category": "urn:harvest:category/1",
+      "charge": "urn:harvest:txn/1",
+      "filed": [
+        {
+          "amount": "612.40",
+          "count": 14,
+          "year": 2025
+        }
+      ],
+      "otherwise": 1,
+      "since": "2025-01-01",
+      "text": "INVENTED SHOP",
+      "to": [],
+      "up_to": "25.00",
+      "used": "business"
+    }
+  ],
+  "todo": {
+    "also_changed": [
+      {
+        "changes": [
+          {
+            "after": {
+              "amount": "1250.00",
+              "count": 4
+            },
+            "before": {
+              "amount": "1210.00",
+              "count": 3
+            },
+            "place": {
+              "id": "urn:harvest:category/1",
+              "kind": "business",
+              "name": "Supplies"
+            },
+            "year": 2024
+          }
+        ],
+        "click": null,
+        "code": "also_changed",
+        "document": "urn:harvest:document/01"
+      }
+    ],
+    "app_names": [
+      {
+        "account": "urn:harvest:account/1",
+        "app": "urn:harvest:account/2",
+        "carrier": "PAYAPP",
+        "code": "app_name",
+        "example": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          },
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/2",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "frees": 14
+      }
+    ],
+    "first": [
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "whose_account"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "whose_card",
+        "ending": "8820"
+      },
+      {
+        "code": "own_return"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "which_source",
+        "ending": "5678"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "accounts": [
+          "urn:harvest:account/2"
+        ],
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "route"
+      }
+    ],
+    "groups": [
+      {
+        "card": "8820",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/2",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "suggestion": {
+          "kind": "mixed",
+          "ways": [
+            {
+              "times": 5,
+              "used": "personal"
+            }
+          ]
+        }
+      }
+    ],
+    "suggested": [
+      {
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "suggestion": {
+          "category": "urn:harvest:category/1",
+          "kind": "usual",
+          "times": 3,
+          "used": "business"
+        }
+      }
+    ],
+    "then": [
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "pay_or_moved"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "which_payment",
+        "others": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/2",
+            "text": "INVENTED SHOP"
+          }
+        ]
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "filed": {
+              "category": "urn:harvest:category/1",
+              "used": "business"
+            },
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "filed_twice",
+        "others": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "filed": {
+              "parts": [
+                {
+                  "amount": "6.25",
+                  "used": "personal"
+                }
+              ],
+              "used": "split"
+            },
+            "id": "urn:harvest:txn/2",
+            "text": "INVENTED SHOP"
+          }
+        ]
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "filed_but_moved"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "not_mine"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "not_shown",
+        "parts": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/3",
+            "text": "INVENTED SHOP"
+          }
+        ]
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "waiting_paper"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "no_paper"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "rules_differ",
+        "rules": [
+          "urn:harvest:answer/1",
+          "urn:harvest:answer/2"
+        ]
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "payee"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "held"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "no_name"
+      }
+    ],
+    "year": 2025
+  },
+  "transactions": [
+    {
+      "account": "urn:harvest:account/1",
+      "amount": "12.50",
+      "date": "2025-03-04",
+      "id": "urn:harvest:txn/1",
+      "notes": [
+        {
+          "kind": "above_limit",
+          "rules": [
+            "urn:harvest:answer/1"
+          ]
+        },
+        {
+          "account": "urn:harvest:account/2",
+          "code": "other_party_perhaps",
+          "kind": "other_party"
+        }
+      ],
+      "offers_always": true,
+      "payee": "Invented Person",
+      "pieces": [
+        {
+          "amount": "12.50",
+          "answer": "urn:harvest:answer/1",
+          "place": {
+            "id": "urn:harvest:category/1",
+            "kind": "business",
+            "name": "Supplies"
+          },
+          "step": "always"
+        }
+      ],
+      "suggestion": {
+        "category": "urn:harvest:category/1",
+        "kind": "usual",
+        "times": 3,
+        "used": "business"
+      },
+      "text": "INVENTED SHOP"
+    }
+  ],
+  "would": {
+    "offered": true,
+    "same_shop": [
+      {
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "same_shop",
+        "others": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/2",
+            "text": "INVENTED SHOP"
+          }
+        ]
+      }
+    ],
+    "years": [
+      {
+        "amount": "612.40",
+        "count": 14,
+        "year": 2025
+      }
+    ]
+  },
+  "year": {
+    "accounts": [
+      {
+        "ending": "4417",
+        "id": "urn:harvest:account/1",
+        "layout": "two-date-card",
+        "name": "Card 4417"
+      }
+    ],
+    "categories": [
+      {
+        "id": "urn:harvest:category/1",
+        "kind": "expense",
+        "name": "Supplies"
+      }
+    ],
+    "on_the_way": "0.00",
+    "open": [
+      {
+        "account": "urn:harvest:account/1",
+        "from": "2025-08-01",
+        "kind": "days",
+        "to": "2025-08-31"
+      }
+    ],
+    "papers": false,
+    "places": [
+      {
+        "amount": "1210.00",
+        "count": 3,
+        "place": {
+          "id": "urn:harvest:category/1",
+          "kind": "business",
+          "name": "Supplies"
+        }
+      },
+      {
+        "amount": "50.00",
+        "count": 1,
+        "place": {
+          "id": "urn:harvest:account/1",
+          "kind": "held",
+          "name": "Card 4417",
+          "why": "not_shown"
+        }
+      },
+      {
+        "amount": "-3.10",
+        "count": 2,
+        "place": {
+          "kind": "not_filed"
+        }
+      }
+    ],
+    "share": 72,
+    "sorted": false,
+    "year": 2025,
+    "you_and_business": "500.00"
+  },
+  "years": [
+    2024,
+    2025
+  ]
+}

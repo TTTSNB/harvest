@@ -25,6 +25,7 @@
       "only": [
         {
           "amount": "12.50",
+          "charge": "urn:harvest:txn/1",
           "date": "2025-03-04",
           "file": "invented.csv",
           "text": "INVENTED SHOP"
@@ -59,8 +60,17 @@
     "only": [
       {
         "amount": "-12.50",
+        "charge": "urn:harvest:txn/1",
         "date": "2025-03-04",
-        "file": "invented.csv"
+        "file": "invented.csv",
+        "may_be": [
+          {
+            "amount": "-13.00",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/2",
+            "text": "INVENTED SHOP"
+          }
+        ]
       }
     ],
     "others": [

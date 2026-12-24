@@ -13,7 +13,7 @@ impl Session {
     /// Closes the records and keeps the lock. Answers their folder.
     pub fn close_for_update(&mut self) -> PathBuf {
         self.closed.closed = true;
-        if self.model.take().is_some() {
+        if self.books.take().is_some() {
             self.closed.was_open = true;
         }
         self.dir.clone()

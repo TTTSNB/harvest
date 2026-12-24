@@ -2,6 +2,7 @@
 //! same code the app uses. Only Windows' part is a stand-in.
 use super::*;
 use crate::{
+    filing::{self, Call, Code as FilingCode, Sorting, Used},
     intake::{common, engine::{self, Intake, Which}, read::Pdfium, Code as IntakeCode, Desk, Shared},
     intake_commands::Open,
     updates_app::InApp,
@@ -9,6 +10,7 @@ use crate::{
 };
 use crate::intake::questions::Done;
 use harvest_core::{
+    file::ledger::Books,
     journal::DataKey,
     model::{self, lit::Time, Account, Context, Model, State as Doc},
     slot::StoreId,
@@ -82,7 +84,7 @@ impl Real {
     fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Session) -> T + Send + 'static) -> T {
         tauri::async_runtime::block_on(self.worker.ask(job)).expect("the worker runs")
     }
-    fn model<T: Send + 'static>(&self, job: impl FnOnce(&mut Model) -> T + Send + 'static) -> T {
+    fn model<T: Send + 'static>(&self, job: impl FnOnce(&mut Books) -> T + Send + 'static) -> T {
         self.ask(|s| job(s.model().expect("open")))
     }
     fn intake(&self) -> &Arc<Intake> { self.open.get().expect("the records opened") }
@@ -230,7 +232,7 @@ fn copy_while_answering(with_wal: bool) {
     real.statements(30);
     let ids: Vec<String> = real.intake().documents().into_iter().map(|d| d.id).collect();
     assert_eq!(ids.len(), 30);
-    let written = |done: &Done| matches!(done, Done::Click { click: Some(_) });
+    let written = |done: &Done| matches!(done, Done::Click { click: Some(_), .. });
     let first = real.intake().remove_document(&ids[0]);
     assert!(written(&first), "an answer of this kind writes: {first:?}");
     let records = real.dir.path().join("records");
@@ -262,6 +264,14 @@ fn copy_while_answering(with_wal: bool) {
     let mut done = vec![first];
     done.extend(answering.join().expect("answers"));
     done.push(real.intake().remove_document(&ids[29]));
+    // A filing click neither: he is told that nothing was done, not that HARVEST is at fault. Were
+    // the records open, the answer would be that there is no such charge.
+    let click = || {
+        let used = Used { used: "personal".to_owned(), category: None, to: Vec::new() };
+        let on = Sorting { year: 2025, seen: None };
+        Call::File { charges: vec!["nothing".to_owned()], used, payee: None, offered: false, on }
+    };
+    assert_eq!(real.intake().call(click()), filing::refused(FilingCode::WrongState));
     let refused = Done::Refused { code: IntakeCode::WrongState };
     assert_eq!(done.last(), Some(&refused), "{done:?}");
     assert!(done.iter().filter(|d| written(d)).count() >= 5, "{done:?}");
@@ -281,6 +291,7 @@ fn copy_while_answering(with_wal: bool) {
     // The same journal, so the same graph; and nothing was taken to be broken.
     assert_eq!(real.journal(), (length, copy.head_at(length)));
     assert_eq!(real.intake().status().pause, pause);
+    assert_eq!(real.intake().call(click()), filing::refused(FilingCode::NotThere));
     // What was refused is taken now: it was the closing that refused it, not the document.
     for (id, _) in ids.iter().zip(&done).filter(|(_, d)| !written(d)) {
         let again = real.intake().remove_document(id);

@@ -174,10 +174,11 @@ fn started(pid: u32) -> Result<Option<u64>, ()> { crate::webview::process_starte
 fn started(_: u32) -> Result<Option<u64>, ()> { Err(()) }
 
 /// The commands that change something: refused from step 3 of an update until the app has gone.
-const CHANGING: [&str; 17] = [
+const CHANGING: [&str; 31] = [
     "retry", "setup_begin", "setup_finish", "recover", "restore_look", "restore", "restore_side", "restore_again",
     "add_files", "set_paused", "choose_place", "forget_place", "set_empty_inbox", "answer", "remove_document",
-    "count_again", "undo",
+    "count_again", "undo", "file", "split", "own", "own_return", "paid_from", "always", "join", "same_money", "not_same",
+    "no_statement", "rename", "category", "that_payment", "take_back",
 ];
 /// The same, where the page expects a status and nothing else.
 const STATUS_ONLY: [&str; 4] = ["look_now", "dismiss_dropped", "backup_now", "check_backup"];
@@ -234,7 +235,9 @@ mod tests {
     #[test]
     fn what_changes_something_is_refused_while_installing_and_looking_is_not() {
         assert_eq!(refuse(false, "answer"), None);
-        assert_eq!(refuse(true, "answer"), Some(true));
+        for change in ["answer", "file", "take_back"] {
+            assert_eq!(refuse(true, change), Some(true), "{change}");
+        }
         assert_eq!(refuse(true, "backup_now"), Some(false));
         for look in ["app_state", "intake_status", "documents", "questions", "settings", "update_state", "app_drawn"] {
             assert_eq!(refuse(true, look), None, "{look}");

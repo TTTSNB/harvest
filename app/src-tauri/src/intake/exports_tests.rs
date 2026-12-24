@@ -9,6 +9,7 @@ use super::{
     Code,
 };
 use super::settings::Noted;
+use crate::filing;
 use harvest_core::model::{self, ids::{AccountId, DocumentId}};
 use std::sync::{atomic::{AtomicBool, AtomicI64, Ordering}, Arc};
 
@@ -136,7 +137,7 @@ pub(super) fn reply(q: &Question, account: Option<&str>, count: bool) -> Reply {
 
 pub(super) fn click(done: Done) -> String {
     match done {
-        Done::Click { click: Some(click) } => click,
+        Done::Click { click: Some(click), .. } => click,
         other => panic!("expected a click, got {other:?}"),
     }
 }
@@ -291,7 +292,7 @@ fn the_account_he_chose_and_his_yes_survive_a_restart() {
     let mut home = Home::new();
     let mut shared = home.shared();
     shared.commit = |m, b| {
-        if !FULL.load(Ordering::SeqCst) { return m.commit(b); }
+        if !FULL.load(Ordering::SeqCst) { return super::commit(m, b); }
         let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
         Err(model::WriteError::Journal(e.into()))
     };
@@ -318,7 +319,7 @@ macro_rules! fills_up {
     ($home:ident, $left:ident) => {{
         let mut shared = $home.shared();
         shared.commit = |m, b| {
-            if $left.fetch_sub(1, Ordering::SeqCst) != 0 { return m.commit(b); }
+            if $left.fetch_sub(1, Ordering::SeqCst) != 0 { return super::commit(m, b); }
             $left.store(0, Ordering::SeqCst);
             let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
             Err(model::WriteError::Journal(e.into()))
@@ -393,7 +394,7 @@ fn files_that_wait_for_a_file_that_is_then_left_out_are_asked_again() {
     home.restart();
     // Left out where its note is not dropped, as after a stop between the two.
     home.look(|m| {
-        super::write(m, 0, model::Model::commit, |m, cx| model::leave_out_change(m, &first, cx).map(Some)).expect("writes");
+        super::write(m, 0, super::commit, |m, cx| model::leave_out_change(m, &first, cx).map(Some)).expect("writes");
     });
     let intake = open(&home);
     settle(&home, &intake);
@@ -409,9 +410,9 @@ fn a_later_file_keeps_its_first_files_account_when_the_first_asks_and_the_disk_i
     // The first is refused by a check, its note is written, and then the disk is full.
     shared.commit = |m, b| {
         let left = LEFT.fetch_sub(1, Ordering::SeqCst);
-        if left > 1 { return m.commit(b); }
+        if left > 1 { return super::commit(m, b); }
         if left == 1 { return Err(model::WriteError::Rejected(vec![])); }
-        if left == 0 { return m.commit(b); }
+        if left == 0 { return super::commit(m, b); }
         let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
         Err(model::WriteError::Journal(e.into()))
     };
@@ -443,7 +444,7 @@ fn a_yes_that_cannot_be_carried_out_writes_nothing_and_says_so() {
     let home = Home::new();
     let mut shared = home.shared();
     shared.commit = |m, b| {
-        if !REFUSE.load(Ordering::SeqCst) { return m.commit(b); }
+        if !REFUSE.load(Ordering::SeqCst) { return super::commit(m, b); }
         Err(model::WriteError::Rejected(vec![]))
     };
     let intake = open_with(&home, shared, engine::on_disk(), Box::new(pdf_engine()));
@@ -533,6 +534,69 @@ fn a_yes_names_the_payments_that_only_one_list_shows() {
     assert_eq!(intake.only_here(&id("june.csv")), None);
 }
 
+/// Would fail if "this is that payment" of a row only one list shows were refused, left both
+/// counted, or held the charge for its two amounts.
+#[test]
+fn this_is_that_payment_counts_a_row_of_one_list_once() {
+    let home = Home::new();
+    let intake = open(&home);
+    // Four of five are the same, so the accounts look like one.
+    let card = card_list(&[
+        (6, 2, 1_200, "RIVER HARDWARE"), (6, 9, 700, "COPPER MARKET"), (6, 12, 800, "COPPER MARKET"),
+        (6, 16, 900, "COPPER MARKET"), (6, 20, 1_100, "COPPER MARKET"),
+    ]);
+    let bank = "Transaction Date,Transaction Description,Amount\n2025-06-02,RIVER HARDWARE,- $13.00\n2025-06-09,COPPER MARKET,- $7.00\n2025-06-12,COPPER MARKET,- $8.00\n2025-06-16,COPPER MARKET,- $9.00\n2025-06-20,COPPER MARKET,- $11.00\n";
+    for (name, bytes) in [("june.csv", card.as_slice()), ("june again.csv", bank.as_bytes())] {
+        drop_in(&home, &intake, &[(name, bytes)]);
+        let q = one_question(&intake, Code::NotProven);
+        click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    }
+    work(&home, &intake);
+    let q = one_question(&intake, Code::SameAccount);
+    let done = intake.answer(&q.id, &q.ask, Reply::Same(true));
+    assert!(matches!(done, Done::Joined { .. }), "{done:?}");
+    let june = intake.documents().into_iter().find(|r| r.name == "june.csv").expect("listed").id;
+    let only = intake.only_here(&june).expect("kept in the records").only;
+    let [one] = only.as_slice() else { panic!("{only:?}") };
+    let [other] = one.may_be.as_slice() else { panic!("{:?}", one.may_be) };
+    assert_eq!((one.amount.as_str(), other.amount.as_str()), ("12.00", "13.00"));
+    let ask = filing::Ask::ThatPayment { charge: one.charge.clone(), with: other.id.clone() };
+    home.look(|books| {
+        let done = filing::change(books, &ask, Some(2025), None, 1_900_000_000);
+        assert!(matches!(done, filing::Done::Stored { .. }), "{done:?}");
+        let rows = books.ledger().rows(2025);
+        let found: Vec<_> = rows.iter().map(|r| (r.amount.cents(), r.held.is_some())).collect();
+        assert_eq!(found, [(1_300, false), (700, false), (800, false), (900, false), (1_100, false)]);
+    });
+    assert_eq!(total(&home), 1_300 + 700 + 800 + 900 + 1_100);
+    assert_eq!(intake.only_here(&june).map_or(0, |here| here.only.len()), 0);
+}
+
+/// Would fail if a row 26 days away were offered as the same payment, though its amount is nearer.
+#[test]
+fn a_payment_weeks_away_is_not_offered_as_the_same() {
+    let home = Home::new();
+    let intake = open(&home);
+    let card = card_list(&[
+        (6, 2, 1_200, "RIVER HARDWARE"), (6, 9, 700, "COPPER MARKET"), (6, 12, 800, "COPPER MARKET"),
+        (6, 16, 900, "COPPER MARKET"), (6, 20, 1_100, "COPPER MARKET"), (6, 30, 600, "COPPER MARKET"),
+    ]);
+    let bank = "Transaction Date,Transaction Description,Amount\n2025-06-02,RIVER HARDWARE,- $13.00\n2025-06-09,COPPER MARKET,- $7.00\n2025-06-12,COPPER MARKET,- $8.00\n2025-06-16,COPPER MARKET,- $9.00\n2025-06-20,COPPER MARKET,- $11.00\n2025-06-28,RIVER HARDWARE,- $12.10\n2025-06-30,COPPER MARKET,- $6.00\n";
+    for (name, bytes) in [("june.csv", card.as_slice()), ("june again.csv", bank.as_bytes())] {
+        drop_in(&home, &intake, &[(name, bytes)]);
+        let q = one_question(&intake, Code::NotProven);
+        click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    }
+    work(&home, &intake);
+    let q = one_question(&intake, Code::SameAccount);
+    let done = intake.answer(&q.id, &q.ask, Reply::Same(true));
+    assert!(matches!(done, Done::Joined { .. }), "{done:?}");
+    let june = intake.documents().into_iter().find(|r| r.name == "june.csv").expect("listed").id;
+    let only = intake.only_here(&june).expect("kept in the records").only;
+    let [one] = only.as_slice() else { panic!("{only:?}") };
+    assert_eq!(one.may_be.iter().map(|c| c.amount.as_str()).collect::<Vec<_>>(), ["13.00"]);
+}
+
 // ---- one file of a click asks something else, and answers that are none ----
 
 #[test]
@@ -541,7 +605,7 @@ fn a_file_of_a_click_that_cannot_be_built_is_noted_and_the_others_go_in() {
     let home = Home::new();
     let mut shared = home.shared();
     shared.commit = |m, b| {
-        if LEFT.fetch_sub(1, Ordering::SeqCst) != 0 { return m.commit(b); }
+        if LEFT.fetch_sub(1, Ordering::SeqCst) != 0 { return super::commit(m, b); }
         Err(model::WriteError::Rejected(vec![]))
     };
     let intake = open_with(&home, shared, engine::on_disk(), Box::new(pdf_engine()));
@@ -559,7 +623,7 @@ fn a_refused_file_that_cannot_be_noted_stops_the_click_and_loses_no_answer() {
     let mut shared = home.shared();
     shared.commit = |m, b| {
         let left = LEFT.fetch_sub(1, Ordering::SeqCst);
-        if left > 0 { return m.commit(b); }
+        if left > 0 { return super::commit(m, b); }
         if left == 0 { return Err(model::WriteError::Rejected(vec![])); }
         let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
         Err(model::WriteError::Journal(e.into()))
@@ -645,7 +709,7 @@ fn two_statements(home: &Home, intake: &Arc<Intake>) -> Question {
         let reading = common::card_as(common::CARD, None, Some(from), to, &rows);
         home.look(|m| {
             let filing = model::Intake { file: common::file(n, name), reading: &reading, account: model::Account::New, pairs: &[], accepted: None, click: None };
-            super::write(m, 0, model::Model::commit, |m, cx| model::statement_change(m, &filing, cx)).expect("files");
+            super::write(m, 0, super::commit, |m, cx| model::statement_change(m, &filing, cx)).expect("files");
         });
         super::locked(&intake.questions.readings).insert([n; 32], Known::of(name, 1_000, reading));
     }

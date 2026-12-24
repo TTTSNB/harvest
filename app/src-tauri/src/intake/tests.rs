@@ -2,6 +2,7 @@
 use super::{fixture::Home, places::{Look, OnDisk, Open}, read::{self, Pages, Reader}, settings::Folder, take::{self, Taken, Waits}, write, Code, Failure, Shared};
 use harvest_core::{
     model::{self, ids::DocumentId, Model, State, WriteError},
+    file::ledger,
     pdf::{Engine, Page, PdfError},
     sweep::{Item, Stamp},
 };
@@ -251,7 +252,7 @@ fn open_account(home: &Home, shared: &Shared, name: &str) {
     let reading = harvest_core::read::read(&engine().pages(&sealed.bytes).expect("pages")).expect("reads");
     let file = model::File { sha256: row.id.sha256(), name: &row.name, bytes: row.bytes, media_type: &row.media_type, pages: None };
     let intake = model::Intake { file, reading: &reading, account: model::Account::New, pairs: &[], accepted: None, click: None };
-    home.look(|m| write(m, 0, Model::commit, |m, cx| model::statement_change(m, &intake, cx))).expect("files");
+    home.look(|m| write(m, 0, super::commit, |m, cx| model::statement_change(m, &intake, cx))).expect("files");
     shared.changed.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -392,16 +393,16 @@ fn p1_a_crash_counts_twice_and_an_ordinary_close_never() {
 
 thread_local!(static CALLS: Cell<u32> = const { Cell::new(0) });
 fn first() -> bool { CALLS.with(|c| { c.set(c.get() + 1); c.get() == 1 }) }
-fn stale_once(m: &mut Model, b: model::Built) -> Result<i64, WriteError> {
+fn stale_once(m: &mut ledger::Books, b: model::Built) -> Result<i64, WriteError> {
     if first() { return Err(WriteError::Stale); }
-    m.commit(b)
+    super::commit(m, b)
 }
-fn reject_once(m: &mut Model, b: model::Built) -> Result<i64, WriteError> {
+fn reject_once(m: &mut ledger::Books, b: model::Built) -> Result<i64, WriteError> {
     if first() { return Err(WriteError::Rejected(vec![model::Breach { rule: model::Rule::Shape("OneFact"), node: String::new(), message: "" }])); }
-    m.commit(b)
+    super::commit(m, b)
 }
-fn broken(_: &mut Model, _: model::Built) -> Result<i64, WriteError> { Err(WriteError::Broken) }
-fn full(_: &mut Model, _: model::Built) -> Result<i64, WriteError> {
+fn broken(_: &mut ledger::Books, _: model::Built) -> Result<i64, WriteError> { Err(WriteError::Broken) }
+fn full(_: &mut ledger::Books, _: model::Built) -> Result<i64, WriteError> {
     let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
     Err(WriteError::Journal(e.into()))
 }
@@ -524,7 +525,7 @@ fn what_cannot_be_read_or_written_now_waits() {
     assert!(!reader.step(&shared, &pages));
     assert_eq!(shared.trouble(), Some(Code::Io));
     let mut shared = home.shared();
-    shared.commit = Model::commit;
+    shared.commit = super::commit;
     assert!(reader.step(&shared, &pages));
     assert_eq!(filed(&home), 1);
     // A later reader that finds nothing new takes it up once.
@@ -556,7 +557,7 @@ fn a_start_that_cannot_record_an_orphan_says_why() {
 #[test]
 fn each_rule_that_rejects_a_change_is_named() {
     use model::Rule;
-    fn with(rule: Rule, _: &mut Model) -> Result<i64, WriteError> {
+    fn with(rule: Rule, _: &mut ledger::Books) -> Result<i64, WriteError> {
         Err(WriteError::Rejected(vec![model::Breach { rule, node: String::new(), message: "" }]))
     }
     let cases: [(super::Commit, &str); 6] = [

@@ -17,7 +17,7 @@ const strings = (value: unknown): string[] =>
   : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
 
 describe('the wording', () => {
-  const real = new Set([...variants('worker.rs'), ...variants('intake/mod.rs')]);
+  const real = new Set([...variants('worker.rs'), ...variants('intake/mod.rs'), ...variants('filing/mod.rs')]);
 
   it('has one text for every code of the app and no other', () => {
     expect(real.size).toBeGreaterThan(70);
