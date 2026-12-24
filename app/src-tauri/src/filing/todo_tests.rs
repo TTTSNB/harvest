@@ -329,13 +329,14 @@ fn not_counted(place: &Place) -> bool {
 
 /// Who put a charge before him: the year of the list, and the question.
 type By = BTreeMap<String, Vec<(i32, String)>>;
+/// The charges a year names as waiting, each with the year whose answer it waits for.
+type Waiting = BTreeSet<(String, i32)>;
 
 /// What the lists of all years put before him: every question that asks each charge, and which
 /// charges a year only names as waiting for another's answer.
-fn lists(ledger: &Ledger) -> (By, BTreeSet<String>) {
+fn lists(ledger: &Ledger) -> (By, BTreeSet<String>, Waiting) {
     let (mut asked, mut named) = (By::new(), BTreeSet::new());
-    // The charges a year names as waiting, and for which year's answer.
-    let waiting: BTreeSet<(String, i32)> = ledger
+    let waiting: Waiting = ledger
         .years()
         .into_iter()
         .flat_map(|year| todo_of(ledger, year).then)
@@ -374,7 +375,7 @@ fn lists(ledger: &Ledger) -> (By, BTreeSet<String>) {
             .collect();
         offered.iter().for_each(|id| put(id, "offered by the app's row".to_owned()));
     }
-    (asked, named)
+    (asked, named, waiting)
 }
 
 /// A charge with all that bears on where it is asked. Every value is invented.
@@ -399,7 +400,7 @@ fn every_charge_the_totals_leave_out_is_asked_about_exactly_once() {
     for seed in 0..20 {
         for state in 0..5 {
             let ledger = Ledger::new(mixed_household(seed, state), date((2027, 3, 1))).expect("a ledger");
-            let (asked, named) = lists(&ledger);
+            let (asked, named, waiting) = lists(&ledger);
             let none = Vec::new();
             for year in ledger.years() {
                 let totals = ledger.year(year).expect("a year");
