@@ -3,7 +3,7 @@
 //! Every credential call is made on that thread: the Windows store may report an entry written on
 //! one thread as missing on another. No answer holds the data key, a path or a raw error text.
 use crate::intake::{self, Books};
-use harvest_core::model::{Model, OpenError};
+use harvest_core::{file::ledger, model::{Model, OpenError}, read::Date};
 use harvest_core::recovery::CodeError;
 use harvest_core::{docs::Docs, slot::StoreId};
 use harvest_core::vault::{Opened, Pending, SecretStore, Start, Vault, VaultError, Why};
@@ -51,14 +51,13 @@ pub struct AppState {
     pub notices: Vec<Code>,
     pub version: &'static str,
     pub system: System,
-    pub updates: &'static str,
     /// What a restore did, on the answer that opens the records it brought back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restored: Option<restoring::Report>,
 }
 impl AppState {
     pub fn new(build: Build, screen: Screen, code: Option<Code>, sheet: Option<String>, notices: Vec<Code>) -> Self {
-        AppState { screen, code, sheet, notices, version: build.version, system: build.system, updates: "off", restored: None }
+        AppState { screen, code, sheet, notices, version: build.version, system: build.system, restored: None }
     }
 }
 
@@ -81,8 +80,11 @@ pub enum Answer { State(AppState), Setup(Setup), Refused(Refusal) }
 
 /// The worker's state. Fields drop in this order, so the records close before the lock is let go.
 pub struct Session {
-    /// The open records. They do not hold the lock; `vault` does.
-    model: Option<Model>,
+    /// The open records with the ledger made of them. They do not hold the lock; `vault` does.
+    books: Option<ledger::Books>,
+    /// The day the ledger is of, and where the day comes from.
+    day: Date,
+    today: fn() -> Date,
     /// What is told of records that have opened: their documents and which store they are.
     on_open: Option<OnOpen>,
     /// The set-up not yet typed back. One code until it succeeds, so a printed sheet stays good.
@@ -94,6 +96,8 @@ pub struct Session {
     store: Box<dyn SecretStore>,
     build: Build,
     restoring: restoring::Restoring,
+    /// What an update closed, to be opened again if it is not installed.
+    closed: update::Closed,
 }
 
 /// The problem screen an error leads to.
@@ -113,14 +117,21 @@ fn refused(code: Code) -> Answer { Answer::Refused(Refusal { code, at: None }) }
 
 impl Session {
     pub fn new(dir: PathBuf, store: Box<dyn SecretStore>, build: Build) -> Self {
-        Session { model: None, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default() }
+        Session { books: None, day: crate::clock::today(), today: crate::clock::today, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default(), closed: update::Closed::default() }
     }
 
     pub fn on_open(&mut self, told: OnOpen) { self.on_open = Some(told); }
     /// The records can no longer be written or shown: the problem screen, until a restart.
     pub fn broken(&mut self) { self.keep(Screen::Problem, Some(Code::Io), None, Vec::new()); }
-    /// The open records.
-    pub fn model(&mut self) -> Option<&mut Model> { self.model.as_mut() }
+    /// The open records, their ledger brought to today.
+    pub fn model(&mut self) -> Option<&mut ledger::Books> {
+        let today = (self.today)();
+        // A total too large to add up: the ledger of the day before stands.
+        if today != self.day && self.books.as_mut().is_some_and(|b| b.set_today(today).is_ok()) {
+            self.day = today;
+        }
+        self.books.as_mut()
+    }
 
     fn keep(&mut self, screen: Screen, code: Option<Code>, sheet: Option<String>, notices: Vec<Code>) -> AppState {
         let state = AppState::new(self.build, screen, code, sheet, notices);
@@ -142,7 +153,11 @@ impl Session {
                 return self.keep(Screen::Problem, Some(code), None, Vec::new());
             }
         };
-        self.model = Some(model);
+        self.day = (self.today)();
+        let Ok(books) = ledger::Books::open(model, self.day) else {
+            return self.keep(Screen::Problem, Some(Code::Damaged), None, Vec::new());
+        };
+        self.books = Some(books);
         if let Some(told) = &mut self.on_open { told(opened.docs, id); }
         self.keep(Screen::Open, None, None, notices)
     }
@@ -199,7 +214,7 @@ impl Session {
 
     /// Looks again, unless the records are already open.
     pub fn retry(&mut self) -> AppState {
-        if self.model.is_some() { self.app_state() } else { self.start() }
+        if self.books.is_some() { self.app_state() } else { self.start() }
     }
 
     pub fn setup_begin(&mut self) -> Answer {
@@ -244,7 +259,7 @@ pub struct Held;
 
 /// The handle the commands hold. The session lives on its thread and nowhere else.
 #[derive(Clone)]
-pub struct Worker { jobs: mpsc::Sender<Job>, released: Arc<AtomicBool> }
+pub struct Worker { jobs: mpsc::Sender<Job>, released: Arc<AtomicBool>, shut: Arc<AtomicBool> }
 impl Worker {
     pub fn spawn(make: impl FnOnce() -> Session + Send + 'static) -> Worker {
         let (jobs, queue) = mpsc::channel::<Job>();
@@ -252,7 +267,7 @@ impl Worker {
             let mut session = make();
             for job in queue { job(&mut session); }
         });
-        Worker { jobs, released: Arc::default() }
+        Worker { jobs, released: Arc::default(), shut: Arc::default() }
     }
     /// Runs `job` on the worker thread. `None` if that thread has stopped.
     pub async fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Session) -> T + Send + 'static) -> Option<T> {
@@ -271,6 +286,8 @@ impl Worker {
     /// Only what judges an update may call this.
     pub fn release(&self) { self.released.store(true, Ordering::SeqCst); }
     pub fn released(&self) -> bool { self.released.load(Ordering::SeqCst) }
+    /// Set before an update closes the records, lifted once they are open again.
+    pub fn set_shut(&self, shut: bool) { self.shut.store(shut, Ordering::SeqCst); }
     /// Whom to tell of records that open. Sent before any command can be.
     pub fn on_open(&self, told: impl FnMut(Arc<Docs>, StoreId) + Send + 'static) {
         let _ = self.jobs.send(Box::new(|session| session.on_open(Box::new(told))));
@@ -286,10 +303,14 @@ impl Books for Worker {
         self.jobs.send(Box::new(|session| { if let Some(model) = session.model() { job(model); } })).is_ok()
     }
     fn ready(&self) -> bool { self.released() }
+    fn shut(&self) -> bool { self.shut.load(Ordering::SeqCst) }
     fn broken(&self) {
         let _ = self.jobs.send(Box::new(Session::broken));
     }
 }
+
+#[path = "worker_update.rs"]
+mod update;
 
 #[path = "worker_restore.rs"]
 pub mod restoring;

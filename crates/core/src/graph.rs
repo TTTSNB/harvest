@@ -90,6 +90,11 @@ impl Records {
     pub(crate) fn try_with<E>(&self, change: &Change, check: impl Check<E>) -> Result<(), CommitError<E>> {
         changed(&self.store, change, check).map(drop)
     }
+    /// The change applied and checked, read, then rolled back.
+    pub(crate) fn try_read<E, T>(&self, change: &Change, check: impl Check<E>, read: impl FnOnce(&Transaction<'_>) -> T) -> Result<T, CommitError<E>> {
+        let t = changed(&self.store, change, check)?;
+        Ok(read(&t))
+    }
     pub fn store(&self) -> &Store { &self.store }
     /// Every statement, sorted, so two copies of the same records compare equal.
     pub fn export(&self) -> Result<String, Error> {

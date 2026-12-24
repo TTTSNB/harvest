@@ -2,14 +2,21 @@
 //! is logged.
 use crate::worker::{restoring::{RestoreAnswer, Step, Steps}, Answer, AppState, Build, Code, Refusal, Screen, Session, System, Worker};
 use harvest_core::vault::Side;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tauri::{State, WebviewWindow};
 use zeroize::Zeroizing;
 
-pub const BUILD: Build = Build {
-    version: env!("CARGO_PKG_VERSION"),
-    system: if cfg!(windows) { System::Windows } else { System::Macos },
-};
+/// The version Tauri was built with, which a test build sets for itself.
+static VERSION: OnceLock<String> = OnceLock::new();
+
+pub fn set_version(version: String) { let _ = VERSION.set(version); }
+
+pub fn build() -> Build {
+    Build {
+        version: VERSION.get().map_or(env!("CARGO_PKG_VERSION"), String::as_str),
+        system: if cfg!(windows) { System::Windows } else { System::Macos },
+    }
+}
 
 /// Who asked: the page looking at where things stand, or a form that may still hold typed words.
 #[derive(Clone, Copy)]
@@ -31,7 +38,7 @@ fn protect(window: &WebviewWindow, state: &AppState, asked: Asked) {
     }
 }
 /// The worker stopped: nothing can be read or written any more.
-fn lost() -> AppState { AppState::new(BUILD, Screen::Problem, Some(Code::Io), None, Vec::new()) }
+fn lost() -> AppState { AppState::new(build(), Screen::Problem, Some(Code::Io), None, Vec::new()) }
 
 async fn state(window: WebviewWindow, worker: &Worker, job: fn(&mut Session) -> AppState, asked: Asked) -> AppState {
     let state = worker.ask(job).await.unwrap_or_else(lost);

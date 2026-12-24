@@ -30,6 +30,9 @@ A Windows app for one non-technical owner of a small rental business. He drops d
 | D20 | The installer comes from one simple public download page. The getting-started email goes out when the app works from end to end; the maintainer is there for the first install. |
 | D21 | A learned rule may file by itself when it is right at least 90% of the time (2026-12-23; it was 95%). The other conditions of G4 stay. |
 | D22 | The limit of D21 is a setting (2026-12-23): 90% at first; he can choose 95%, 99%, or that HARVEST files nothing from history. |
+| D23 | The percentages of `W2-suggest` (business or personal, with the reason) lead; the learned rule of `W2-filing` section 7 is the fallback (2026-12-23). His own answer and his "always" stay above both. Suggestions only at first; D22 and G4 still decide what may file by itself. |
+| D24 | An answer that changes another year stops and asks first only if he has begun that year (he has filed a payment of it himself) or it was exported (2026-12-24; it was always). For any other year he is told afterwards what changed, with Undo beside it. |
+| D25 | He sorts his first real year only when his past workbooks can be read (2026-12-24). Until then the screens are tried with invented records. |
 
 Notes. D3: every form type is recognised, dated to a tax year and put on the checklist; its boxes are read and proposed beside the page, and a box value counts only after he confirms it. D5: a merchant files itself only after it passes G4 or he has said "always". D6: the layout is the 2024 workbook's; totals are formulas. D10: the form is chosen once in set-up, with "ask your accountant" as the default.
 

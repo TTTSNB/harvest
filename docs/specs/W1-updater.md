@@ -273,6 +273,8 @@ Tests make throwaway keys at run time; the crate `minisign` 0.10 is a dev-depend
 
 # Part B: app
 
+**Settled while building:** `Updates` also has `reason` (why the backup did not work, a code of `W1-intake`), and there is a code `back_missing` for a "Go back" file that is gone. A failed go-back does not count as a failed install. If the pending way back is missing from disk, the installer of that version is fetched again. The smoke test chooses no backup place (that takes the system's window), so E1 goes through "Use a copy on this PC instead" and checks `internal/before 0.0.1`.
+
 ## 9. Files, permissions, commands
 | File | Content |
 |---|---|
@@ -396,7 +398,16 @@ Step 2 comes first because the new version is the one he should have. After a cu
 
 The E tests run in `app.yml` after the existing smoke test. **Done when** the commands of `W0-shell` section 17, all jobs of `app.yml` and the privacy guard pass; then, on the Windows 11 virtual machine, one update between two real releases, `0.1.0` to `0.1.1` (S5, G8).
 
-**Trials for Part B**, on the virtual machine: **3**, is a file HARVEST wrote marked as downloaded, and does a warning appear (expected: neither; otherwise the text at "Update now" prepares him). **5**, keep `harvest.exe` open without sharing during `/P` (a question with "Retry", the old program whole). **6**, cut the power while files are written, then follow "By hand" word for word. Trial 1 is repeated there with an ordinary user.
+**Trials for Part B**, on the virtual machine: **3**, is a file HARVEST wrote marked as downloaded, and does a warning appear (expected: neither; otherwise the text at "Update now" prepares him). **5**, keep `harvest.exe` open without sharing during `/P` (a question with "Retry", the old program whole). **6**, cut the power while files are written, then follow "By hand" word for word. Start HARVEST by hand while the installer writes (does the old program start, does the installer then fail, what is on the screen). Trial 1 is repeated there with an ordinary user.
+
+**After the review of Part B**, and where it differs from the text above:
+- `windows-update` is a job of its own; it reads the cache and never saves it.
+- A start by a version other than the one being installed, while that installer still runs (its process id and start time are kept; if that cannot be told, 2 minutes from the hand-over), shows "HARVEST is being updated. It opens by itself in a moment." and ends without touching anything.
+- A version that runs with no `Pending`, not recorded as proved, while an older installer lies ready, takes the hold and the proof as after an update.
+- The names follow what is true at every start (`Shelf::true_names`), also with no `Pending` and no proof.
+- A way back that Windows will not start is said in a box and HARVEST closes; the next start asks again.
+- "Update now" installs the version he saw, or shows the newer offer.
+- The words of sections 6 and 11 are those of the review; new codes `could_not_prepare`, `copy_failed`. There is no switch for checking, so the sentence about GitHub stands in the "Updates" block.
 
 # Part C: download page
 

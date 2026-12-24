@@ -113,6 +113,26 @@ impl Intake {
         self.nudge();
     }
 
+    /// The backup before an update, made now, while intake rests.
+    pub fn backup_before_update(&self) -> Result<(), Code> {
+        let settings = locked(&self.settings).clone();
+        let Some(place) = settings.backup.clone() else { return Err(Code::BackupNone) };
+        if !place.is_dir() { return Err(Code::BackupPlaceMissing); }
+        let shared = &*self.shared;
+        let backup = Backup::at(&place, &self.backups.id);
+        let live = Worker { shared, gone: Cell::new(false) };
+        let records = self.records.join("records.harvest");
+        let now = shared.now();
+        let good = backup.make(&records, &shared.docs, &live, &settings.next, now, &|| !live.gone.get()).map_err(code)?;
+        // With files unread it is not complete.
+        if good.unread > 0 { return Err(Code::BackupFailed); }
+        let last = LastGood { at: good.at, length: good.length, head: good.head };
+        let _ = self.change(|s| (s.good, s.next) = (Some(last), good.next));
+        let mut state = locked(&self.backups.state);
+        (state.made, state.current, state.failed) = (now, true, None);
+        Ok(())
+    }
+
     /// Makes or checks a backup if one is due. `false`: nothing was done.
     pub fn turn_backup(&self) -> bool {
         let _turning = Busy::on(&self.turning);
