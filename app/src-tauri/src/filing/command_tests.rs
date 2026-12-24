@@ -173,7 +173,7 @@ fn what_he_says_of_charges_and_accounts() {
         let paid = |to: Vec<String>| Ask::PaidFrom { charge: gas.clone(), only_this: false, to, not_from: Vec::new() };
         refused_as(books, paid(Vec::new()), Code::NotPossible);
         stored(books, paid(vec![other.clone()]));
-        assert_eq!(said(books, "paid_from")[0].to, [other.clone()]);
+        assert_eq!(said(books, "paid_from")[0].to, std::slice::from_ref(&other));
 
         let join = |b: &str| Ask::Join { a: gas.clone(), b: b.to_owned(), same: true };
         refused_as(books, join(&gas), Code::SameOne);
