@@ -135,9 +135,12 @@ pub fn read(text: &str) -> Result<Vec<Line>, BadLine> {
     rows.filter(|r| !r.1.is_empty()).map(|(n, r)| line(r).ok_or(BadLine(n + 1))).collect()
 }
 
+/// What tells a charge in the answers file: its day, cents and first description.
+type Named<'a> = ((i32, u8, u8), i64, &'a str);
+
 /// The file's name for each account: the one most of whose rows are charges of it.
 fn labels(ledger: &Ledger, charges: &[TransactionId], lines: &[Line]) -> BTreeMap<AccountId, String> {
-    let mut named: BTreeMap<((i32, u8, u8), i64, &str), Vec<&str>> = BTreeMap::new();
+    let mut named: BTreeMap<Named, Vec<&str>> = BTreeMap::new();
     for l in lines {
         let (day, cents, account, text) = name(&l.charge);
         named.entry((day, cents, text)).or_default().push(account);
