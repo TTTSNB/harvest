@@ -45,6 +45,19 @@ pub enum Call {
     Rename { id: String, name: String, on: Sorting },
     Category { name: String, kind: String, on: Sorting },
     TakeBack { answers: Vec<String>, on: Sorting },
+    /// A value that was read wrongly.
+    Correct {
+        charge: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        amount: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        date: Option<String>,
+        reason: String,
+        /// He has said that money paid out was received, or the other way round.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        turned: bool,
+        on: Sorting,
+    },
     /// The Documents screen sorts no year.
     ThatPayment {
         charge: String,
@@ -78,6 +91,9 @@ impl Call {
             Call::Rename { id, name, on } => sorted(Ask::Rename { id, name }, on),
             Call::Category { name, kind, on } => sorted(Ask::Category { name, kind }, on),
             Call::TakeBack { answers, on } => sorted(Ask::TakeBack { answers }, on),
+            Call::Correct { charge, amount, date, reason, turned, on } => {
+                sorted(Ask::Correct { charge, amount, date, reason, turned }, on)
+            }
             Call::ThatPayment { charge, with, year, seen } => (Ask::ThatPayment { charge, with }, year, seen),
         }
     }
@@ -95,4 +111,5 @@ pub enum Look {
     Would { charge: String, used: Used, year: i32 },
     Answers {},
     Years {},
+    Detail { charge: String },
 }

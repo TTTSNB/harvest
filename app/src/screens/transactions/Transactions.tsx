@@ -5,7 +5,6 @@
 // core sent, and adds up what the core gave for each piece.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { questionsOf, useBook, useBooks } from '../../books';
-import { useToday } from '../../clock';
 import { useKeeper, useKept } from '../../kept';
 import { TEXT } from '../../messages';
 import { Heading } from '../../shell/Frame';
@@ -26,7 +25,6 @@ const narrow = () => window.matchMedia?.('(max-width: 1150px)').matches ?? false
 
 export function Transactions({ system, go, open, add }: ScreenProps) {
   const books = useBooks();
-  const today = useToday();
   const keeper = useKeeper();
   const kept = useKept((k) => k.filter);
   const list = useBook('transactions');
@@ -120,9 +118,7 @@ export function Transactions({ system, go, open, add }: ScreenProps) {
 
   function body() {
     if (list.code === 'empty_year') {
-      const others = books.years.filter((y) => y !== year);
-      // The years the records hold are not told to a screen: today's year is asked for last.
-      const next = others.find((y) => y !== today.year) ?? others[0];
+      const next = books.papers.find((y) => y !== year);
       return (
         <div className="panel">
           <div className="panel-body">

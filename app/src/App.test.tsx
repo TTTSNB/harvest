@@ -92,7 +92,7 @@ describe('U1: each state shows its screen', () => {
       expect(title).toHaveFocus();
       expect(within(rail).getByRole('button', { name })).toHaveAttribute('aria-current', 'page');
       expect(screen.getByRole('img', { name: `${SEASONS[name]}, from The Seasons by Alphonse Mucha, 1896` })).toBeInTheDocument();
-      const ready = ['Overview', 'Documents', 'Settings', 'Transactions'].includes(name);
+      const ready = ['Overview', 'Documents', 'Needs review', 'Settings', 'Transactions'].includes(name);
       expect(within(screen.getByRole('main')).queryByText('This screen is not ready yet.') !== null).toBe(!ready);
     }
   });

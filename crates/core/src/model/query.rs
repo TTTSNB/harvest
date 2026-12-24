@@ -162,21 +162,151 @@ fn used(v: View<'_>, node: &NamedNode) -> Result<Use, QueryError> {
 
 /// The filing in force, its parts in one fixed order.
 fn filing_of(v: View<'_>, tx: &NamedNode) -> Result<Option<Filing>, QueryError> {
-    let Some(answer) = v.node(tx, vocab::FILING)? else { return Ok(None) };
-    if v.text(&answer, vocab::USE)?.as_deref() != Some("split") {
-        return Ok(Some(Filing::Whole(used(v, &answer)?)));
+    v.node(tx, vocab::FILING)?.map(|answer| filing_from(v, &answer)).transpose()
+}
+
+/// What a filing answer says.
+fn filing_from(v: View<'_>, answer: &NamedNode) -> Result<Filing, QueryError> {
+    match v.text(answer, vocab::USE)?.as_deref() {
+        Some("review") => return Ok(Filing::Review),
+        Some("split") => {}
+        _ => return Ok(Filing::Whole(used(v, answer)?)),
     }
     let mut parts = vec![];
-    for part in facts::parts(v, &answer)? {
+    for part in facts::parts(v, answer)? {
         let money = v.money(&part, vocab::AMOUNT)?.ok_or(QueryError::Damaged("a part has no amount"))?;
         parts.push((used(v, &part)?, money));
     }
     parts.sort();
-    Ok(Some(Filing::Split(parts)))
+    Ok(Filing::Split(parts))
 }
 
 fn id<T>(node: &NamedNode, parse: fn(&str) -> Option<T>) -> Result<T, QueryError> {
     parse(node.as_str()).ok_or(QueryError::Damaged("a name is not in its form"))
+}
+
+/// The stored region of a printed value; none rather than one that marks nothing.
+fn spot(r: Region, export: bool) -> Option<Spot> {
+    if export {
+        let cell = |n: i32| u32::try_from(n).ok().filter(|n| *n > 0);
+        return Some(Spot::Cell { row: cell(r.top)?, column: cell(r.left)? });
+    }
+    (r.page > 0 && r.right > r.left && r.bottom > r.top).then_some(Spot::Page(r))
+}
+
+/// When it was stored; none where the records do not say, so that no day is made up.
+fn time_of(v: View<'_>, node: &NamedNode) -> Result<Option<Time>, QueryError> {
+    Ok(v.object(node, vocab::PROV_ENDED_AT)?.and_then(|t| lit::read_time(&t)))
+}
+
+/// When the first reading of its file that found this line was made: a newer reader writes the
+/// line anew, after the one it follows.
+fn first_read(v: View<'_>, line: &facts::Line) -> Result<Option<Time>, QueryError> {
+    let mut found = vec![];
+    for older in facts::chain(v, &line.id)? {
+        for (_, reading) in facts::showing(v, &older)? {
+            if v.node(&reading, vocab::PROV_USED)?.as_ref() == Some(&line.document) {
+                found.extend(time_of(v, &reading)?);
+            }
+        }
+    }
+    Ok(found.into_iter().min())
+}
+
+/// An answer as it stands in the history, and whether he gave it: what HARVEST stored by itself
+/// is no answer of his. Whether it holds is for the caller to say.
+fn past(v: View<'_>, answer: &NamedNode, did: Did) -> Result<(Past, bool), QueryError> {
+    let mut gone = None;
+    if !v.live(answer)? {
+        for undo in v.pointing(vocab::UNDOES, answer)? {
+            if v.live(&undo)? {
+                let at = time_of(v, &undo)?;
+                gone = Some(gone.flatten().into_iter().chain(at).min());
+            }
+        }
+    }
+    let number = v.int(answer, vocab::NUMBER)?.unwrap_or_default();
+    let his = v.text(answer, vocab::BY)?.as_deref() == Some("owner");
+    let answer_id = id(answer, AnswerId::parse)?;
+    let past = Past { answer: answer_id, number, at: time_of(v, answer)?, reason: v.text(answer, vocab::REASON)?, gone, holds: false, did };
+    Ok((past, his))
+}
+
+/// The filing answer in force for a charge: the one it is filed by, or that sent it back. None
+/// while a split is set aside because the amount is another now.
+fn filing_in_force(v: View<'_>, tx: &NamedNode) -> Result<Option<NamedNode>, QueryError> {
+    if let Some(answer) = v.node(tx, vocab::FILING)? {
+        return Ok(Some(answer));
+    }
+    let Some(answer) = v.winner(tx, class::FILING)? else { return Ok(None) };
+    let sent_back = v.text(&answer, vocab::USE)?.as_deref() == Some("review");
+    Ok(sent_back.then_some(answer))
+}
+
+/// The answer whose amount, or day, the charge has.
+fn mended_by(v: View<'_>, tx: &NamedNode, fact: &str) -> Result<Option<NamedNode>, QueryError> {
+    let mut found = None;
+    for answer in v.answers(tx, class::OVERRIDE)? {
+        if v.object(&answer, fact)?.is_some() {
+            found = Some(answer);
+        }
+    }
+    Ok(found)
+}
+
+/// Amount before day, so that the two of one click keep their places.
+fn rank(did: &Did) -> u8 {
+    match did {
+        Did::Amount(_) => 0,
+        Did::Date(_) => 1,
+        _ => 2,
+    }
+}
+
+/// The pairing answers that name this charge, or are about a line that is or was filed as it.
+fn pairings(v: View<'_>, tx: &NamedNode) -> Result<Vec<NamedNode>, QueryError> {
+    let mut lines = v.pointing(vocab::PAIRED_WITH, tx)?;
+    lines.extend(facts::lines_of(v, tx)?);
+    let mut found = v.pointing(vocab::TO, tx)?;
+    for line in lines {
+        found.extend(v.pointing(vocab::ABOUT, &line)?);
+    }
+    found.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    found.dedup();
+    let mut out = vec![];
+    for answer in found {
+        if v.is_a(&answer, class::PAIRING)? {
+            out.push(answer);
+        }
+    }
+    Ok(out)
+}
+
+/// What a pairing said, as seen from this charge.
+fn paired(v: View<'_>, tx: &NamedNode, answer: &NamedNode) -> Result<Did, QueryError> {
+    let lacks = QueryError::Damaged("an answer lacks something");
+    let (Some(line), Some(to)) = (v.node(answer, vocab::ABOUT)?, v.node(answer, vocab::TO)?) else { return Err(lacks) };
+    let line = facts::line(v, &line)?;
+    let original = line.paired_with.clone();
+    // The line stays with the charge it was filed as: he said it is a payment of its own.
+    if to == original && original == *tx {
+        return Ok(Did::NotSame(None));
+    }
+    if to == *tx {
+        return Ok(Did::SamePayment(Some(Other::Line {
+            charge: id(&original, TransactionId::parse)?,
+            date: line.made.or(line.posted).unwrap_or(line.paper.to),
+            amount: line.amount,
+            account: id(&line.paper.account, AccountId::parse)?,
+            text: description(v, &line.id)?.into_iter().next(),
+        })));
+    }
+    // A charge no line was ever filed as is one he made by saying "a payment of its own".
+    if original == *tx && v.pointing(vocab::PAIRED_WITH, &to)?.is_empty() {
+        // A new charge, made for the line he took out of this one.
+        return Ok(Did::NotSame(None));
+    }
+    Ok(Did::SamePayment(Some(Other::Charge(id(&to, TransactionId::parse)?))))
 }
 
 /// A printed value of a line as a place on a page.
@@ -217,6 +347,92 @@ fn owner(v: View<'_>, answer: &NamedNode, instead_of: Option<Source>) -> Result<
         reason: v.text(answer, vocab::REASON)?,
         instead_of: instead_of.map(Box::new),
     })
+}
+
+/// Where a printed value stands in its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    /// On a page as shown, in hundredths of a point.
+    Page(Region),
+    /// A cell of a table, from 1.
+    Cell { row: u32, column: u32 },
+}
+
+/// One file that shows a charge: what it prints of it, and where.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OnPaper {
+    pub document: DocumentId,
+    pub name: String,
+    pub pages: Option<u32>,
+    /// The printed row.
+    pub whole: Option<Spot>,
+    pub amount: Money,
+    pub amount_at: Option<Spot>,
+    /// The day it was made, else posted; none for a fee without a day.
+    pub date: Option<Date>,
+    pub date_at: Option<Spot>,
+    /// When the line was first read from this file.
+    pub read: Option<Time>,
+}
+impl fmt::Debug for OnPaper {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "OnPaper({:?} {:?} {:?})", self.whole, self.amount_at, self.date_at)
+    }
+}
+
+/// The other payment an answer about two names.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Other {
+    Charge(TransactionId),
+    /// A line that was put on this charge: what it shows, and the charge it was filed as.
+    Line { charge: TransactionId, date: Date, amount: Money, account: AccountId, text: Option<String> },
+}
+
+/// What one answer of his said of a charge.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Did {
+    Filed(Filing),
+    Amount(Money),
+    Date(Date),
+    /// "This line is this payment": the other one, where there was another.
+    SamePayment(Option<Other>),
+    SameMoney(TransactionId),
+    NotSame(Option<TransactionId>),
+    PaidFrom,
+}
+
+impl fmt::Debug for Did {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Did::Filed(_) => "Filed",
+            Did::Amount(_) => "Amount",
+            Did::Date(_) => "Date",
+            Did::SamePayment(_) => "SamePayment",
+            Did::SameMoney(_) => "SameMoney",
+            Did::NotSame(_) => "NotSame",
+            Did::PaidFrom => "PaidFrom",
+        })
+    }
+}
+
+/// One stored answer of his about a charge, in force or not.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Past {
+    pub answer: AnswerId,
+    /// The order of the click that stored it.
+    pub number: i64,
+    pub at: Option<Time>,
+    pub reason: Option<String>,
+    /// Set if it is taken back; within, when.
+    pub gone: Option<Option<Time>>,
+    /// Whether it is what holds now.
+    pub holds: bool,
+    pub did: Did,
+}
+impl fmt::Debug for Past {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Past({}, gone: {})", self.number, self.gone.is_some())
+    }
 }
 
 /// What orders a row: its date, then its place on the page.
@@ -395,6 +611,110 @@ impl Model {
             Some(answer) => owner(v, &answer, Some(printed)),
             None => Ok(printed),
         }
+    }
+
+    /// Every file that shows a charge now, the one its values are taken from first.
+    ///
+    /// # Errors
+    /// The charge is unknown, or the records are damaged.
+    pub fn on_paper(&self, t: &TransactionId) -> Result<Vec<OnPaper>, QueryError> {
+        let (v, tx) = (self.view(), self.charge(t)?);
+        let mut out: Vec<OnPaper> = vec![];
+        for line in facts::current_lines(v, &tx)? {
+            let document = id(&line.document, DocumentId::parse)?;
+            if out.iter().any(|f| f.document == document) {
+                continue;
+            }
+            let export = line.paper.export;
+            let day = line.made.map(|d| (d, vocab::MADE)).or_else(|| line.posted.map(|d| (d, vocab::POSTED)));
+            let date_at = match day {
+                Some((_, fact)) => match facts::values(v, &line.id)?.get(fact) {
+                    Some(value) => facts::region(v, &value.0)?.and_then(|r| spot(r, export)),
+                    None => None,
+                },
+                None => None,
+            };
+            out.push(OnPaper {
+                name: v.text(&line.document, vocab::FILE_NAME)?.unwrap_or_default(),
+                pages: v.int(&line.document, vocab::PAGE_COUNT)?.and_then(|n| u32::try_from(n).ok()),
+                whole: spot(line.region, export),
+                amount: line.amount,
+                amount_at: spot(line.amount_region, export),
+                date: day.map(|d| d.0),
+                date_at,
+                read: first_read(v, &line)?,
+                document,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Every answer of his about a charge, the newest first: also those taken back.
+    ///
+    /// # Errors
+    /// The charge is unknown, or the records are damaged.
+    pub fn history(&self, t: &TransactionId) -> Result<Vec<Past>, QueryError> {
+        let (v, tx) = (self.view(), self.charge(t)?);
+        let mut out = vec![];
+        let filed = filing_in_force(v, &tx)?;
+        let (amount_of, date_of) = (mended_by(v, &tx, vocab::AMOUNT)?, mended_by(v, &tx, vocab::DATE)?);
+        let held = |mut found: (Past, bool), holds: bool| {
+            found.0.holds = holds;
+            found
+        };
+        for answer in v.pointing(vocab::ABOUT, &tx)? {
+            if v.is_a(&answer, class::FILING)? {
+                let holds = filed.as_ref() == Some(&answer);
+                out.push(held(past(v, &answer, Did::Filed(filing_from(v, &answer)?))?, holds));
+            } else if v.is_a(&answer, class::OVERRIDE)? {
+                if let Some(amount) = v.money(&answer, vocab::AMOUNT)? {
+                    out.push(held(past(v, &answer, Did::Amount(amount))?, amount_of.as_ref() == Some(&answer)));
+                }
+                if let Some(day) = v.date(&answer, vocab::DATE)? {
+                    out.push(held(past(v, &answer, Did::Date(day))?, date_of.as_ref() == Some(&answer)));
+                }
+            } else if v.is_a(&answer, class::PAID_FROM)? {
+                let found = past(v, &answer, Did::PaidFrom)?;
+                let holds = found.0.gone.is_none();
+                out.push(held(found, holds));
+            }
+        }
+        // "The same money" and "not the same" name two charges, this one on either side. Of those
+        // about one pair that are not taken back, the latest holds.
+        let mut pairs = vec![];
+        for (near, far) in [(vocab::ABOUT, vocab::WITH), (vocab::WITH, vocab::ABOUT)] {
+            for answer in v.pointing(near, &tx)? {
+                let same = v.is_a(&answer, class::SAME_MONEY)?;
+                if !same && !v.is_a(&answer, class::NOT_SAME)? {
+                    continue;
+                }
+                let other = v.node(&answer, far)?.ok_or(QueryError::Damaged("an answer lacks something"))?;
+                let other = id(&other, TransactionId::parse)?;
+                let did = if same { Did::SameMoney(other.clone()) } else { Did::NotSame(Some(other.clone())) };
+                pairs.push((other, past(v, &answer, did)?));
+            }
+        }
+        let mut latest = BTreeMap::new();
+        for (other, (found, his)) in &pairs {
+            if *his && found.gone.is_none() {
+                let at = latest.entry(other.clone()).or_insert(found.number);
+                *at = found.number.max(*at);
+            }
+        }
+        for (other, found) in pairs {
+            let holds = found.0.gone.is_none() && latest.get(&other) == Some(&found.0.number);
+            out.push(held(found, holds));
+        }
+        for answer in pairings(v, &tx)? {
+            let line = v.node(&answer, vocab::ABOUT)?.ok_or(QueryError::Damaged("an answer lacks something"))?;
+            let newest = facts::followers(v, &line)?.pop().unwrap_or(line);
+            let holds = facts::answered(v, &newest)?.as_ref() == Some(&answer);
+            out.push(held(past(v, &answer, paired(v, &tx, &answer)?)?, holds));
+        }
+        out.retain(|p| p.1);
+        let mut out: Vec<Past> = out.into_iter().map(|p| p.0).collect();
+        out.sort_by(|a, b| (b.number, rank(&a.did), &a.answer).cmp(&(a.number, rank(&b.did), &b.answer)));
+        Ok(out)
     }
 
     /// The current lines of a charge, with the rule or answer that put each there.
