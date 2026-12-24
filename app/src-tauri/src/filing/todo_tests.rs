@@ -495,3 +495,62 @@ fn a_route_a_refused_row_and_a_files_question() {
     c.edit(&held, |r| r.held = Some(Held::NotAnswered));
     assert_eq!(asked(&c.todo(), &held).code, Code::FileQuestion);
 }
+
+/// Would fail if two years each said a row waits for the other: the app's row is asked away from
+/// its own year, so the bank row must not be sent there.
+#[test]
+fn a_row_waits_for_the_year_the_apps_row_is_asked_in() {
+    let mut c = Case::new();
+    let said = c.row(CHECK, (2024, 2, 6), 222, Kind::Paid, "PAYPAL *SHOP");
+    let paid = c.app_paid((2024, 2, 5), 222);
+    c.input.answers.same.push([paid, said]);
+    c.paper(CHECK, false, (2025, 12, 1), (2026, 1, 31));
+    c.paper(PAYAPP, true, (2025, 12, 1), (2026, 1, 31));
+    let app = c.app_paid((2025, 12, 30), 4_000);
+    c.row(PAYAPP, (2026, 1, 1), -4_000, Kind::Transfer, "Moved");
+    c.row(CHECK, (2026, 1, 2), 4_000, Kind::Paid, "PAYAPP TRANSFER");
+    let bank = c.row(CHECK, (2026, 1, 3), 4_000, Kind::Paid, "PAYPAL *SHOP");
+    let ledger = c.ledger();
+    let (by, _, waiting) = lists(&ledger);
+    let shown = |t: &TransactionId| by.get(t.as_str()).map(|b| b.iter().map(|b| b.0).collect::<Vec<_>>());
+    for (id, year) in &waiting {
+        assert!(by.get(id).is_some_and(|b| b.iter().any(|b| b.0 == *year)), "{id} waits for {year}: {waiting:?} {by:?}");
+    }
+    let found = (shown(&app), shown(&bank));
+    assert!(found.0.is_some() && found.0 == found.1, "{found:?} {waiting:?}");
+}
+
+/// Would fail if a look at the list took longer than he would wait. 12,000 payments in 8 accounts
+/// with nothing answered: before and after the accounts are known to be his.
+#[test]
+#[ignore = "a timing: run in release"]
+fn todo_of_within_budget() {
+    let h = (1..).map(|s| harvest_synth::household::household(1, 2022, 48, s)).find(|h| h.rows.len() >= 12_000).unwrap();
+    let mut worst = std::time::Duration::ZERO;
+    for owned in [false, true] {
+        let mut input = house::input(&h, 0);
+        if !owned {
+            input.answers.owned.clear();
+        }
+        let ledger = Ledger::new(input, date((2026, 3, 1))).expect("a ledger");
+        let start = std::time::Instant::now();
+        let list = ledger.todo(2023);
+        let one = start.elapsed();
+        let mut times = Vec::new();
+        let begun = std::time::Instant::now();
+        while times.len() < 20 && begun.elapsed().as_secs() < 60 {
+            let start = std::time::Instant::now();
+            let view = todo_of(&ledger, 2023);
+            times.push(start.elapsed());
+            assert_eq!(view.year, 2023);
+        }
+        times.sort();
+        let at = times[(times.len() * 19 / 20).min(times.len() - 1)];
+        println!(
+            "TIMING owned {owned}: {} rows, todo_of 95th percentile {at:?} of {} looks; the core's list of one year {one:?}, {} held, {} apps, {} routes",
+            h.rows.len(), times.len(), list.held.len(), list.apps.len(), list.routes.len()
+        );
+        worst = worst.max(at);
+    }
+    assert!(worst.as_millis() <= 100, "{worst:?}");
+}

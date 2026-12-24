@@ -20,3 +20,17 @@ jobs:
       - run: cargo test --locked --no-fail-fast -p harvest-app -- filing intake::filing_calls updates
       - if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast -p harvest-core --test ledger --test questions --test links
+  speed:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: probe-speed-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: python tools/fetch_pdfium.py
+      - run: python -c "import os; os.makedirs('app/dist', exist_ok=True); open('app/dist/index.html', 'w').write('<!doctype html>')"
+      - run: cargo test --release --locked -p harvest-app -- --ignored --nocapture todo_of_within_budget

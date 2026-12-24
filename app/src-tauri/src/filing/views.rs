@@ -657,7 +657,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
         views
     };
     let (suggested, groups) = (unasked(&list.suggested), unasked(&list.groups));
-    // LEFT OUT ON PURPOSE
+    then.extend(left_over(ledger, year, &asked));
     TodoView { year, app_names, first, suggested, groups, then, also_changed: Vec::new() }
 }
 
