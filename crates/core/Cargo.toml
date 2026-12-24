@@ -7,6 +7,8 @@ rust-version.workspace = true
 description = "Records engine for HARVEST: exact money, sealed journal, RDF graph"
 
 [dependencies]
+# Reads `.xlsx`. Exact: what the walk before it counts follows its source. Reader only.
+calamine = { version = "=0.40.0", default-features = false }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = "0.10"
 getrandom = "0.3"
@@ -18,6 +20,8 @@ shacl-rust = "=0.2.12"
 sha2 = "0.10"
 thiserror = "2"
 zeroize = "1"
+# Exact: the walk must see the archive as the reader does, and a lying size is told by this version's words.
+zip = { version = "=9.10.1", default-features = false, features = ["deflate"] }
 # Compressed journal rows. Exact: 0.13.6 changes the licence.
 zstd = { version = "=0.13.3", default-features = false }
 

@@ -6,6 +6,7 @@
 mod pdf;
 pub mod household;
 pub mod table;
+pub mod workbook;
 
 use pdf::{area_at, width, width_at, Font, Frame, Item, Text, PAGE_H, PAGE_W, SIZE};
 

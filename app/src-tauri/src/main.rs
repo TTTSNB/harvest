@@ -1,15 +1,20 @@
 // No console window behind the app on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod clock;
 mod commands;
+mod filing;
+mod filing_commands;
 mod intake;
 mod intake_commands;
 mod os_store;
 mod recycle;
+mod updates;
+mod updates_app;
 mod webview;
 mod worker;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}};
 use tauri::{webview::NewWindowResponse, App, DragDropEvent, Manager, RunEvent, Url, WindowEvent, WebviewUrl, WebviewWindowBuilder};
 
 /// Whether an address belongs to the app itself. `dev` is the development server, if any.
@@ -21,13 +26,13 @@ fn own_origin(url: &Url, dev: Option<&Url>) -> bool {
 /// Not the install folder and not the identifier folder: the uninstaller can delete the latter,
 /// and the records must survive that. A debug build keeps its own.
 fn records_folder(local_data: PathBuf) -> PathBuf {
-    local_data.join(if cfg!(debug_assertions) { "HARVEST Records (development)" } else { "HARVEST Records" })
+    local_data.join(if cfg!(debug_assertions) { "HARVEST Records (development)".to_owned() } else { updates_app::folder_name("HARVEST Records") })
 }
 
 fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     let dev = app.config().build.dev_url.clone().filter(|_| tauri::is_dev());
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-        .title("HARVEST")
+        .title(updates_app::TITLE)
         .inner_size(1280.0, 800.0)
         .min_inner_size(1024.0, 700.0)
         .incognito(true)
@@ -48,6 +53,10 @@ fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     let window = window.build()?;
     let open = app.state::<intake_commands::Open>().inner().clone();
     window.on_window_event(move |event| {
+        // What the page sent last is on disk before the window goes.
+        if let (WindowEvent::CloseRequested { .. }, Some(intake)) = (event, open.get()) {
+            intake.write_out();
+        }
         if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
             if let Some(intake) = open.get() {
                 let (intake, paths) = (Arc::clone(intake), paths.clone());
@@ -58,14 +67,26 @@ fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn start(app: &App) -> Result<(), Box<dyn std::error::Error>> {
+/// The handler of every command, behind the gate of an update.
+type Commands = Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync>;
+
+fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::error::Error>> {
+    commands::set_version(app.package_info().version.to_string());
     let dir = records_folder(app.path().local_data_dir()?);
     let records = dir.clone();
-    let worker = worker::Worker::spawn(move || worker::Session::new(dir, Box::new(os_store::OsStore), commands::BUILD));
+    let worker = worker::Worker::spawn(move || worker::Session::new(dir, Box::new(os_store::OsStore), commands::build()));
     let open = intake_commands::Open::default();
     intake_commands::at_open(app, &worker, &open, records)?;
-    // There is no updater yet, so nothing is unproved. When there is one, only its judge releases.
-    worker.release();
+    // Before there is a web view. Only the updater releases the worker: unproved, only its judge.
+    let updater = updates_app::make(app, &worker, &open, installing)?;
+    if !updater.at_start() {
+        std::process::exit(0);
+    }
+    if updates_app::broken_build() {
+        std::process::exit(1);
+    }
+    updates_app::spawn(&updater);
+    app.manage(updater);
     app.manage(worker);
     app.manage(open);
     app.manage(Arc::<worker::restoring::Steps>::default());
@@ -84,6 +105,76 @@ fn main() {
     // Before anything that could crash with a secret in memory.
     #[cfg(windows)]
     webview::exclude_from_crash_reports();
+    let installing = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&installing);
+    let commands: Commands = Box::new(tauri::generate_handler![
+        commands::app_state,
+        commands::retry,
+        commands::setup_begin,
+        commands::setup_finish,
+        commands::recover,
+        commands::restore_look,
+        commands::restore,
+        commands::restore_side,
+        commands::restore_again,
+        commands::restore_step,
+        intake_commands::intake_status,
+        intake_commands::documents,
+        intake_commands::add_files,
+        intake_commands::look_now,
+        intake_commands::dismiss_dropped,
+        intake_commands::set_paused,
+        intake_commands::settings,
+        intake_commands::choose_place,
+        intake_commands::forget_place,
+        intake_commands::set_empty_inbox,
+        intake_commands::questions,
+        intake_commands::answer,
+        intake_commands::remove_document,
+        intake_commands::only_here,
+        intake_commands::count_again,
+        intake_commands::undo,
+        intake_commands::backup_now,
+        intake_commands::check_backup,
+        intake_commands::page_image,
+        intake_commands::table_rows,
+        intake_commands::remember,
+        intake_commands::remembered,
+        filing_commands::year,
+        filing_commands::todo,
+        filing_commands::transactions,
+        filing_commands::coverage,
+        filing_commands::rules,
+        filing_commands::would,
+        filing_commands::answers,
+        filing_commands::years,
+        filing_commands::take_back,
+        filing_commands::file,
+        filing_commands::split,
+        filing_commands::own,
+        filing_commands::own_return,
+        filing_commands::paid_from,
+        filing_commands::always,
+        filing_commands::join,
+        filing_commands::same_money,
+        filing_commands::not_same,
+        filing_commands::no_statement,
+        filing_commands::rename,
+        filing_commands::category,
+        filing_commands::that_payment,
+        filing_commands::accept,
+        filing_commands::category_kind,
+        filing_commands::detail,
+        filing_commands::correct,
+        filing_commands::certainty,
+        filing_commands::set_certainty,
+        updates_app::update_state,
+        updates_app::update_check,
+        updates_app::update_install,
+        updates_app::update_go_back,
+        updates_app::update_note_read,
+        updates_app::app_drawn
+    ]);
     let run = tauri::Builder::default()
         // First, so that a second start only brings the first window forward.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -93,38 +184,17 @@ fn main() {
                 let _ = window.set_focus();
             }
         }))
-        .invoke_handler(tauri::generate_handler![
-            commands::app_state,
-            commands::retry,
-            commands::setup_begin,
-            commands::setup_finish,
-            commands::recover,
-            commands::restore_look,
-            commands::restore,
-            commands::restore_side,
-            commands::restore_again,
-            commands::restore_step,
-            intake_commands::intake_status,
-            intake_commands::documents,
-            intake_commands::add_files,
-            intake_commands::look_now,
-            intake_commands::dismiss_dropped,
-            intake_commands::set_paused,
-            intake_commands::settings,
-            intake_commands::choose_place,
-            intake_commands::forget_place,
-            intake_commands::set_empty_inbox,
-            intake_commands::questions,
-            intake_commands::answer,
-            intake_commands::remove_document,
-            intake_commands::count_again,
-            intake_commands::undo,
-            intake_commands::backup_now,
-            intake_commands::check_backup
-        ])
-        .setup(|app| {
+        .invoke_handler(move |invoke| {
+            match updates_app::refuse(gate.load(Ordering::SeqCst), invoke.message.command()) {
+                Some(true) => invoke.resolver.resolve(serde_json::json!({ "code": "updating" })),
+                Some(false) => invoke.resolver.reject("updating"),
+                None => return commands(invoke),
+            }
+            true
+        })
+        .setup(move |app| {
             // An error returned from here panics inside `tauri`, where nothing would be seen.
-            if let Err(e) = start(app) {
+            if let Err(e) = start(app, Arc::clone(&installing)) {
                 could_not_start(&e);
             }
             Ok(())
@@ -149,8 +219,8 @@ mod tests {
     fn records_have_their_own_folder_beside_the_others() {
         let folder = records_folder(PathBuf::from("local"));
         assert_eq!(folder.parent(), Some(std::path::Path::new("local")));
-        let name = if cfg!(debug_assertions) { "HARVEST Records (development)" } else { "HARVEST Records" };
-        assert_eq!(folder.file_name().and_then(|n| n.to_str()), Some(name));
+        let name = if cfg!(debug_assertions) { "HARVEST Records (development)".to_owned() } else { updates_app::folder_name("HARVEST Records") };
+        assert_eq!(folder.file_name().and_then(|n| n.to_str()), Some(name.as_str()));
     }
 
     #[test]

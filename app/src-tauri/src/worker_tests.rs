@@ -327,3 +327,18 @@ fn background_work_is_held_until_release_and_opened_records_are_told_once() {
     assert!(worker.ready() && worker.run(Box::new(move |_| job.send("intake").expect("heard"))));
     assert_eq!(run.recv(), Ok("intake"));
 }
+
+/// Would fail if `model` did not tell the ledger of a new day: the year would stay "not over".
+#[test]
+fn the_ledger_is_brought_to_the_day_of_each_job() {
+    use harvest_core::{file::ledger::Open, read::Date};
+    let dir = tempfile::tempdir().expect("a folder");
+    let store = Memory::default();
+    let mut s = session(dir.path(), &store);
+    s.today = || Date { year: 2030, month: 3, day: 9 };
+    set_up(&mut s);
+    let over = |s: &mut Session| !s.model().expect("open").ledger().complete(2030).open.contains(&Open::NotOver);
+    assert!(!over(&mut s));
+    s.today = || Date { year: 2031, month: 1, day: 1 };
+    assert!(over(&mut s));
+}

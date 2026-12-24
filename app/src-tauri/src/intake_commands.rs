@@ -1,10 +1,12 @@
 //! Intake's commands and its start: thin wrappers. A folder is chosen in the system's own window,
 //! so the page never holds a path.
 use crate::{
+    filing::Ask,
     intake::{
         engine::{self, Intake, SettingsView, Status, Which},
         listing::DocumentRow,
-        questions::{Done, Question, Reply},
+        pictures,
+        questions::{Done, OnlyHere, Question, Reply},
         read::Pdfium,
         Code, Desk, Shared,
     },
@@ -45,7 +47,7 @@ impl<T> From<Result<T, Code>> for Or<T> {
 }
 
 /// Runs `job` off the window's thread. An error: the records are not open.
-async fn with<T: Send + 'static>(open: &Open, job: impl FnOnce(&Intake) -> T + Send + 'static) -> Result<T, ()> {
+pub(crate) async fn with<T: Send + 'static>(open: &Open, job: impl FnOnce(&Intake) -> T + Send + 'static) -> Result<T, ()> {
     let intake = Arc::clone(open.get().ok_or(())?);
     tauri::async_runtime::spawn_blocking(move || job(&intake)).await.map_err(|_| ())
 }
@@ -113,18 +115,48 @@ pub async fn questions(open: State<'_, Open>) -> Result<Vec<Question>, ()> { wit
 pub async fn answer(open: State<'_, Open>, id: String, ask: String, answer: Reply) -> Result<Done, ()> {
     with(&open, move |intake| intake.answer(&id, &ask, answer)).await
 }
+/// `year`: the year he is sorting, if he is; `seen`: the other years' figures he has read.
 #[tauri::command]
-pub async fn remove_document(open: State<'_, Open>, id: String) -> Result<Done, ()> {
-    with(&open, move |intake| intake.remove_document(&id)).await
+pub async fn remove_document(open: State<'_, Open>, id: String, year: Option<i32>, seen: Option<String>) -> Result<Done, ()> {
+    with(&open, move |intake| match year {
+        Some(year) => intake.sorting(Ask::Remove { document: id }, year, seen),
+        None => intake.remove_document_seen(&id, seen),
+    }).await
 }
 #[tauri::command]
-pub async fn count_again(open: State<'_, Open>, id: String, ask: Option<String>) -> Result<Done, ()> {
-    with(&open, move |intake| intake.count_again(&id, ask.as_deref())).await
+pub async fn only_here(open: State<'_, Open>, id: String) -> Result<Option<OnlyHere>, ()> {
+    with(&open, move |intake| intake.only_here(&id)).await
 }
 #[tauri::command]
-pub async fn undo(open: State<'_, Open>, click: String) -> Result<Done, ()> {
-    with(&open, move |intake| intake.undo(&click)).await
+pub async fn count_again(open: State<'_, Open>, id: String, ask: Option<String>, year: Option<i32>, seen: Option<String>) -> Result<Done, ()> {
+    with(&open, move |intake| intake.count_again_seen(&id, ask.as_deref(), year, seen)).await
 }
+#[tauri::command]
+pub async fn undo(open: State<'_, Open>, click: String, year: Option<i32>, seen: Option<String>) -> Result<Done, ()> {
+    with(&open, move |intake| match year {
+        Some(year) => intake.sorting(Ask::Undo { click }, year, seen),
+        None => intake.undo_seen(&click, seen),
+    }).await
+}
+
+#[tauri::command]
+pub async fn page_image(open: State<'_, Open>, document: String, page: u32, width: u32) -> Result<tauri::ipc::Response, ()> {
+    with(&open, move |intake| pictures::picture_answer(intake.page_image(&document, page, width))).await
+}
+#[tauri::command]
+pub async fn table_rows(open: State<'_, Open>, document: String, row: u32) -> Result<serde_json::Value, ()> {
+    with(&open, move |intake| pictures::rows_answer(intake.table_rows(&document, row))).await
+}
+
+// Not `async`: such a command runs on the window's thread, in the order the page sent them and
+// before the window can close, so the last text is the one that stands (W3 A9). It only puts the
+// text in a box; another thread writes it, so the window never waits for the disk.
+#[tauri::command]
+pub fn remember(open: State<'_, Open>, text: String) -> Result<Or<()>, ()> {
+    Ok(open.get().ok_or(())?.remember_page(&text).into())
+}
+#[tauri::command]
+pub async fn remembered(open: State<'_, Open>) -> Result<Or<Option<String>>, ()> { with(&open, |intake| intake.remembered_page().into()).await }
 
 #[tauri::command]
 pub async fn backup_now(open: State<'_, Open>) -> Result<Status, ()> {

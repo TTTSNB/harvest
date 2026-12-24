@@ -254,6 +254,31 @@ impl Shelf {
         Ok(())
     }
 
+    /// The names when `tidy` has nothing to go by: no update is pending and `running` was never
+    /// recorded as proved. What is true even so: `running` is the version he has, and none above it
+    /// is installed. Its installer gets the plain name, and every other `HARVEST` file and every
+    /// "Go back" file for a newer version is put out of sight. Nothing is deleted.
+    pub fn true_names(&self, running: &Version, state: &State) -> io::Result<()> {
+        if state.pending.is_some() || state.proved.as_ref() == Some(running) {
+            return Ok(());
+        }
+        for p in self.programs()? {
+            let wrong = if p.back {
+                p.version > *running
+            } else {
+                p.version != *running
+            };
+            if wrong {
+                self.step_down(&p)?;
+            }
+        }
+        if self.places(running).iter().any(|p| p.is_file()) {
+            let own = state.own.as_ref().filter(|k| k.version == *running);
+            self.bring(running, own, false)?;
+        }
+        Ok(())
+    }
+
     /// Gives the installer of `version` its name in the folder he sees: the copy that is known to
     /// be right if there is one, otherwise the one that has the name, otherwise any.
     fn bring(&self, version: &Version, kept: Option<&Kept>, back: bool) -> io::Result<()> {
