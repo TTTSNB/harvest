@@ -1164,6 +1164,7 @@ impl Intake {
         self.shared.desk.shut().then_some(Done::Refused { code: Code::Updating })
     }
 
+    #[cfg(test)]
     pub fn remove_document(&self, id: &str) -> Done {
         self.remove_document_seen(id, None)
     }
@@ -1173,12 +1174,13 @@ impl Intake {
         let Some(document) = DocumentId::parse(id) else { return Done::Refused { code: Code::WrongState } };
         self.told_change(None, seen, move |m, cx| model::remove_change(m, &document, None, cx).map(Some))
     }
-    /// "Count again": takes back whatever keeps the file out. Where that would take another file
-    /// out, such as a newer copy of it, he is first asked which of the two counts; `ask` is then
-    /// that question's, sent back when he chose this one.
+    #[cfg(test)]
     pub fn count_again(&self, id: &str, ask: Option<&str>) -> Done {
         self.count_again_seen(id, ask, None, None)
     }
+    /// "Count again": takes back whatever keeps the file out. Where that would take another file
+    /// out, such as a newer copy of it, he is first asked which of the two counts; `ask` is then
+    /// that question's, sent back when he chose this one.
     /// `year`: the one he is sorting, if he is; `seen`: the figures of begun years he has read.
     pub fn count_again_seen(&self, id: &str, ask: Option<&str>, year: Option<i32>, seen: Option<String>) -> Done {
         if let Some(closed) = self.closed() { return closed; }
@@ -1220,6 +1222,7 @@ impl Intake {
         let now = self.shared.now();
         Done::Sorting(self.his_filing(move |m| filing::change(m, &ask, Some(year), seen.as_deref(), now)))
     }
+    #[cfg(test)]
     pub fn undo(&self, click: &str) -> Done {
         self.undo_seen(click, None)
     }

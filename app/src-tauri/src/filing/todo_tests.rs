@@ -3,7 +3,7 @@
 #[path = "../../../../crates/core/tests/common/house.rs"]
 mod house;
 
-use super::{views::{listed, old}, *};
+use super::*;
 use harvest_core::{
     file::{days::{Missing, NoPaper, PaperDays}, history::{Side, Suggestion, Way}, ledger::{Input, Ledger, Note, Open, Place, Step, Why}},
     model::{ids::*, Always, AlwaysRule, AlwaysUse, Filing, Held, Row, Use, UsedFor, Whose},
@@ -556,13 +556,6 @@ fn a_row_waits_for_the_year_the_apps_row_is_asked_in() {
     let bank = c.row(CHECK, (2026, 1, 3), 4_000, Kind::Paid, "0042");
     c.input.answers.not_same.push([moved, bank.clone()]);
     let ledger = c.ledger();
-    // TEMPORARY: as it was, each year sends him to the other.
-    let waits = |year: i32, of: &TransactionId| {
-        let view = old::todo_of(&ledger, year);
-        view.then.iter().find(|i| i.code == Code::WaitingAnswer && i.charges[0].id == of.as_str()).and_then(|i| i.year)
-    };
-    println!("CIRCLE before: the bank row waits for {:?}, the app's row for {:?}", waits(2026, &bank), waits(2025, &app));
-    assert_eq!((waits(2026, &bank), waits(2025, &app)), (Some(2025), Some(2026)), "the circle as it was");
     let (by, _, waiting) = lists(&ledger);
     let shown = |t: &TransactionId| by.get(t.as_str()).map(|b| b.iter().map(|b| b.0).collect::<Vec<_>>());
     let all: Vec<String> = [&app, &route, &bank].map(|t| told(&ledger, t)).into();
@@ -586,6 +579,17 @@ fn todo_of_within_budget() {
             input.answers.owned.clear();
         }
         let ledger = Ledger::new(input, date((2026, 3, 1))).expect("a ledger");
+        // What parts of a look take, to read a miss by.
+        let start = std::time::Instant::now();
+        let near = [2021, 2022, 2024, 2025].map(|y| ledger.asking(y));
+        let asking = start.elapsed();
+        let start = std::time::Instant::now();
+        let rows = (0..10).map(|_| ledger.rows(2023).len()).sum::<usize>() / 10;
+        let sorting = start.elapsed() / 10;
+        let start = std::time::Instant::now();
+        let held = ledger.todo(2023).held;
+        let smaller: usize = held.iter().map(|t| ledger.not_shown_rows(t).1.len()).sum();
+        println!("TIMING parts: {} lists near {asking:?}; {rows} rows of the year {sorting:?} a read; the list and the rows offered for {} held ({smaller}) {:?}", near.len(), held.len(), start.elapsed());
         let start = std::time::Instant::now();
         let list = ledger.todo(2023);
         let one = start.elapsed();
@@ -606,24 +610,4 @@ fn todo_of_within_budget() {
         worst = worst.max(at);
     }
     assert!(worst.as_millis() <= 100, "{worst:?}");
-}
-
-/// TEMPORARY. Would fail if the shared maps gave another list than the scans did.
-#[test]
-fn the_list_is_as_it_was_over_the_households() {
-    let mut looks = 0;
-    for seed in 0..20 {
-        for state in 0..7 {
-            let ledger = Ledger::new(mixed_household(seed, state), date((2027, 3, 1))).expect("a ledger");
-            for year in ledger.years() {
-                let (new, was) = (listed(&ledger, year, false), old::todo_of(&ledger, year));
-                let items = |v: &TodoView| v.first.iter().chain(&v.then).map(|i| format!("{i:?}")).collect::<BTreeSet<_>>();
-                let (a, b) = (items(&new), items(&was));
-                let differ = (a.difference(&b).take(2).collect::<Vec<_>>(), b.difference(&a).take(2).collect::<Vec<_>>());
-                assert!(new == was, "seed {seed} state {state} {year}: only new, only old {differ:#?}");
-                looks += 1;
-            }
-        }
-    }
-    println!("COMPARED {looks} lists");
 }

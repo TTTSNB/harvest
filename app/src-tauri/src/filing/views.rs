@@ -12,10 +12,6 @@ use harvest_core::{
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(test)]
-#[path = "old_views.rs"]
-pub(super) mod old;
-
 pub fn place_ref(place: &Place, names: &Names) -> PlaceRef {
     let plain = |kind| PlaceRef { kind, ..PlaceRef::default() };
     let account = |kind, a: &AccountId| PlaceRef { kind, id: Some(a.as_str().to_owned()), name: names.account(a), why: None };
@@ -608,23 +604,14 @@ fn app_name(ledger: &Ledger, asked: &AppText) -> Option<AppName> {
 
 /// The list of work from the ledger alone.
 pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
-    listed(ledger, year, true)
-}
-
-/// `taking`: ask here, alone, what another year sends here and no question shows; and ask one pair
-/// once.
-pub(super) fn listed(ledger: &Ledger, year: i32, taking: bool) -> TodoView {
     let list: Todo = ledger.todo(year);
     let near = [year - 2, year - 1, year + 1, year + 2];
     let mut lists: BTreeMap<i32, Asking> = near.into_iter().map(|y| (y, ledger.asking(y))).collect();
     lists.insert(year, Asking { sources: list.sources.clone(), apps: list.apps.clone(), routes: list.routes.clone() });
     let mut look = Look::new(ledger);
     look.take(&lists);
-    let asked_in_year: BTreeMap<String, i32> = [year - 1, year, year + 1]
-        .into_iter()
-        .flat_map(|y| ledger.rows(y))
-        .map(|r| (r.id.as_str().to_owned(), look.asked_in(r)))
-        .collect();
+    let rows = [year - 1, year, year + 1].map(|y| ledger.rows(y));
+    let asked_in_year: BTreeMap<&str, i32> = rows.iter().flatten().map(|r| (r.id.as_str(), look.asked_in(r))).collect();
     let here = |id: &str| asked_in_year.get(id).is_none_or(|y| *y == year);
     let mut first: Vec<Item> = list.whose.into_iter().map(|(a, card)| whose(&a, card)).collect();
     if list.own_return {
@@ -697,8 +684,8 @@ pub(super) fn listed(ledger: &Ledger, year: i32, taking: bool) -> TodoView {
     for route in first.iter_mut().filter(|i| i.code == Code::Route) {
         route.others.retain(|c| asked.insert(c.id.clone()));
     }
-    let mut then = if taking { once_each(&look, &mut asked, then) } else { once(&mut asked, then) };
-    for row in ledger.rows(year) {
+    let mut then = once_each(&look, &mut asked, then);
+    for row in &rows[1] {
         let at = asked_in_year.get(row.id.as_str()).copied().unwrap_or(year);
         if at != year && asked.insert(row.id.as_str().to_owned()) {
             let others = shown_of(ledger, &look.candidates(&row.id));
@@ -712,17 +699,15 @@ pub(super) fn listed(ledger: &Ledger, year: i32, taking: bool) -> TodoView {
         views
     };
     let (suggested, groups) = (unasked(&list.suggested), unasked(&list.groups));
-    if taking {
-        // Another year sends a row here to be asked: nothing it names as waiting may be missing.
-        let pairs = app_names.iter().flat_map(|a| &a.pairs).flatten();
-        let others = first.iter().chain(&then).filter(|i| matches!(i.code, Code::Route | Code::WhichPayment));
-        let in_sight: BTreeSet<String> = pairs.chain(others.flat_map(|i| &i.others)).map(|s| s.id.clone()).collect();
-        for row in [year - 1, year + 1].into_iter().flat_map(|y| ledger.rows(y)) {
-            let id = row.id.as_str();
-            if asked_in_year.get(id) == Some(&year) && !in_sight.contains(id) && asked.insert(id.to_owned()) {
-                let alone = || Item { charges: vec![shown(row)], ..Item::new(Code::Held) };
-                then.push(held_item(&look, &row.id).unwrap_or_else(alone));
-            }
+    // Another year sends a row here to be asked: nothing it names as waiting may be missing.
+    let pairs = app_names.iter().flat_map(|a| &a.pairs).flatten();
+    let others = first.iter().chain(&then).filter(|i| matches!(i.code, Code::Route | Code::WhichPayment));
+    let in_sight: BTreeSet<String> = pairs.chain(others.flat_map(|i| &i.others)).map(|s| s.id.clone()).collect();
+    for row in rows[0].iter().chain(&rows[2]) {
+        let id = row.id.as_str();
+        if asked_in_year.get(id) == Some(&year) && !in_sight.contains(id) && asked.insert(id.to_owned()) {
+            let alone = || Item { charges: vec![shown(row)], ..Item::new(Code::Held) };
+            then.push(held_item(&look, &row.id).unwrap_or_else(alone));
         }
     }
     then.extend(left_over(&look, year, &asked));
