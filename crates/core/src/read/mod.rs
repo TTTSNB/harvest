@@ -1,5 +1,6 @@
 //! The reader contract and the choice of layout. A reader is a list of what its layout prints; the
 //! walk over the rows in `walk.rs` is the same for all of them.
+pub mod book;
 mod card_year_report;
 mod app_list;
 mod app_month;

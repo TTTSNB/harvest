@@ -219,7 +219,7 @@ describe('01R5: stop counting, count again, and the Drive folder', () => {
     expect(await screen.findByText(`${ROWS[0].name} is no longer counted. HARVEST keeps the stored copy.`)).toBeInTheDocument();
     await go(ROWS[1].name);
     await userEvent.click(within(panel()).getByRole('button', { name: 'Count again' }));
-    expect(sent(calls, 'count_again')).toEqual([{ id: ROWS[1].id, ask: undefined }]);
+    expect(sent(calls, 'count_again')).toEqual([{ id: ROWS[1].id, ask: undefined, year: 2031 }]);
   });
 
   it('says what Pause and stopping do', async () => {
@@ -347,7 +347,7 @@ describe('what the engine says now', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Count May.pdf' }));
     expect(sent(calls, 'count_again')).toHaveLength(1);
     await go('Save answer');
-    expect(sent(calls, 'count_again')[1]).toEqual({ id, ask: 'q1' });
+    expect(sent(calls, 'count_again')[1]).toEqual({ id, ask: 'q1', year: 2031 });
     expect(await screen.findByText('May.pdf counts again.')).toBeInTheDocument();
   });
 

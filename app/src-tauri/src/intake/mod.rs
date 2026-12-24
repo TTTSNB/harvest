@@ -21,6 +21,8 @@ mod pictures_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]
+mod keeper_tests;
+#[cfg(test)]
 #[path = "../../../../crates/core/tests/common/mod.rs"]
 pub(crate) mod common;
 mod backups;
@@ -28,6 +30,7 @@ mod backups;
 mod before_update_tests;
 mod emptying;
 pub mod engine;
+mod keeper;
 pub mod listing;
 mod places;
 mod filing_calls;
@@ -45,7 +48,7 @@ use harvest_core::{
 use crate::filing;
 use serde::{Deserialize, Serialize};
 use settings::Seen;
-use std::{collections::HashSet, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex, MutexGuard, PoisonError}};
+use std::{collections::HashSet, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex, MutexGuard, PoisonError}, time::Duration};
 
 /// What the page shows for a file or a folder. It holds the wording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,8 +166,8 @@ pub struct Shared {
     pub commit: Commit,
     /// What moved without a click of his, for him to be told. Kept until the app closes.
     pub told: Mutex<Vec<filing::Told>>,
-    /// Held while the page's text is written.
-    pub page: Mutex<()>,
+    /// The page's text on its way to the disk.
+    pub page: keeper::PageBox,
 }
 impl Shared {
     pub fn new(docs: Arc<Docs>, desk: Desk, clock: Box<dyn Fn() -> i64 + Send + Sync>) -> Shared {
@@ -173,8 +176,11 @@ impl Shared {
             Err(settings::Kept::Unreadable) => (Seen::default(), true, false),
             Err(settings::Kept::Damaged) => (Seen::default(), false, true),
         };
+        let theirs = Arc::clone(&docs);
+        let write = move |text: &str| theirs.keep(Small::Page, text.as_bytes()).is_ok();
+        let page = keeper::PageBox::new(write, AGAIN);
         let (seen, seen_unread, seen_lost) = (Mutex::new(seen), AtomicBool::new(unread), AtomicBool::new(lost));
-        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit, told: Mutex::default(), page: Mutex::default() }
+        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit, told: Mutex::default(), page }
     }
     pub fn now(&self) -> i64 { (self.clock)() }
     /// Notes what moved in the background, to be told after: what a paper changed of the years it
@@ -231,29 +237,53 @@ impl Shared {
 /// The most the page may have kept (W3 section 11, A9).
 pub const PAGE_LIMIT: usize = 256 * 1024;
 
-/// What a text that was not kept answers. A full disk here stops nothing else.
-fn not_kept(e: DocError) -> Code {
-    if e == DocError::Full { Code::DiskFull } else { Code::Io }
-}
+/// Before a text that could not be written is tried again.
+const AGAIN: Duration = Duration::from_secs(2);
+/// How long closing waits for the page's text to be on disk, such as while a scanner holds it.
+const CLOSE: Duration = Duration::from_secs(3);
+/// How long an update waits for the write in hand: longer than all its tries of a busy file take.
+const IN_HAND: Duration = Duration::from_secs(20);
 
 impl engine::Intake {
-    /// Keeps what the page holds of where he was, sealed beside the settings. It does not go
-    /// through the worker, so it is taken while the records are closed for an update.
+    /// Takes what the page holds of where he was, to be sealed beside the settings. It does not
+    /// wait for the disk, and it does not go through the worker.
     ///
     /// # Errors
-    /// `too_big` over 256 KB; `disk_full` or `io`. The text kept before stands.
+    /// `too_big` over 256 KB; the text taken before stands.
     pub fn remember_page(&self, text: &str) -> Result<(), Code> {
         if text.len() > PAGE_LIMIT {
             return Err(Code::TooBig);
         }
-        // One after the other, so that the later call is the one that stands.
-        let _one = locked(&self.shared.page);
-        self.shared.docs.keep(Small::Page, text.as_bytes()).map_err(not_kept)
+        self.shared.page.put(text);
+        Ok(())
     }
-    /// What was kept last; nothing if there is none, or it is not what was sealed.
-    pub fn remembered_page(&self) -> Option<String> {
-        String::from_utf8(self.shared.docs.kept(Small::Page).ok()??).ok()
+    /// What was taken last; nothing if there is none, or it is not what was sealed.
+    ///
+    /// # Errors
+    /// `io`: it is there and could not be read now, so it must not be written over.
+    pub fn remembered_page(&self) -> Result<Option<String>, Code> {
+        if let Some(text) = self.shared.page.waiting() {
+            return Ok(Some(text));
+        }
+        match self.shared.docs.kept(Small::Page) {
+            Ok(bytes) => Ok(bytes.and_then(|b| String::from_utf8(b).ok())),
+            Err(DocError::Damaged) => Ok(None),
+            Err(_) => Err(Code::Io),
+        }
     }
+    /// Writes the page's text out, as far as that goes in a few seconds.
+    pub fn write_out(&self) {
+        let _ = self.shared.page.drain(CLOSE);
+    }
+    /// Before the records folder is let go of: writes the text out, and then nothing more until
+    /// `resume`.
+    pub fn give_up_page(&self) {
+        self.write_out();
+        let _ = self.shared.page.hold(IN_HAND);
+    }
+    /// For tests of an update: whether nothing is left in the box once it has had time.
+    #[cfg(test)]
+    pub fn shared_page_is_written(&self) -> bool { self.shared.page.drain(Duration::from_secs(10)) }
 }
 
 /// Why a change was not written.

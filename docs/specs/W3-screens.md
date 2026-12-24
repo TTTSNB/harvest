@@ -50,7 +50,7 @@ The look stays; the core's truth wins. Three things are *added* to the approved 
 ## 3. His first hour
 
 ### 3.1 The year
-The list in the top bar holds `years()`, newest first, and this year if it is missing. At first the newest year that is over and has anything in it is chosen; else the newest with anything; else this year. Once he has stored an answer or chosen a year himself, the year he last sorted is kept, so that New Year does not put "0%" over his finished work. Changing the year keeps the screen. All screens of part 1 show that year.
+The list in the top bar holds `years()`, newest first, and this year if it is missing. At first the newest year that is over and has anything in it is chosen; else the newest with anything; else this year. Once he has stored an answer or chosen a year himself, the year he last sorted is kept, so that New Year does not put "0%" over his finished work. Changing the year keeps the screen. All screens of part 1 show that year. When papers of another year arrive, the year at the top stays, and one calm line says it: "New: papers of 2023. Choose the year at the top to see them." A click on **Dismiss** or choosing that year takes it away.
 
 ### 3.2 What he sees, in order
 1. **Overview.** Step 2 says "28 questions" and has the button **Start sorting**, later **Go on where you stopped**. While files are still being read, the line of section 5.4 stands above it.
@@ -136,7 +136,7 @@ Top to bottom: heading (the shop, or what it is about), amount and days; the que
 | `waiting_answer` | as is | **Open {year}** | none: changes the year and opens that row | |
 | `same_shop` | Section 4.3; never a row | Yes, treat them as one / No | `join(a, b, true or false)` | Undo; Settings |
 | `also_changed` | Section 5.3; never a row | Undo or "Do not count this statement" / Dismiss | `undo` or `removeDocument`, each with the year | Documents: Count again |
-| `also_changes` | Section 5.1 | Go on / Stop | the same call with `seen` | |
+| `also_changes` | Section 5.1 | Yes, change 2024 too / No, change nothing | the same call with `seen` | |
 | `list_ends`, `no_more_papers`, `closed`, missing days | On Overview, section 8 | | `noStatement` | Undo; Settings |
 | `split_zero` | as is, with day, shop and amount for {charge}; under the split form | | | |
 | `other_party_perhaps` | as is; the `code` on an `other_party` note, shown above the choices | | | |
@@ -227,9 +227,9 @@ Each is one click. Task 10a proves the four in a core test before drawing the pa
 
 *Not begun: told.* The note goes on: "This also set 2024 and 2026." with **See what changed**, which opens the figures of each year from `changed`, and the same Undo for all of it. In his first year this is what he meets; a pane that shows `would` ("... and 9 in 2026") has told him before the click too.
 
-*Begun: asked (`also_changes`).* Nothing is stored yet. The buttons give way to a block in the same pane, and focus goes to its heading, **"This also changes {year}, which you have worked on"**. A year with one or two changed figures shows them: "2024: Supplies was $1,210.00, will be $1,250.00." With more: "2024: 5 figures change", which opens to the list. Then **Go on** and **Stop**. Only begun years stand there; the others follow in the note.
-- *Go on* sends the same call with `seen`. If the figures have moved since, the answer is `also_changes` again: "The figures have changed since you looked. Please look again."
-- *Stop* returns to the pane as it was, with everything he chose and typed.
+*Begun: asked (`also_changes`).* Nothing is stored yet. The buttons give way to a block in the same pane, and focus goes to its heading, **"This also changes {year}, which you have worked on"**. A year with one or two changed figures shows them: "2024: Supplies was $1,210.00, will be $1,250.00." With more: "2024: 5 figures change", which opens to the list. The block's first line says what would be done, with the year: "Stop counting invented.pdf, tax year 2025". Then **Yes, change 2024 too** (with several years **Yes, change those years too**) and **No, change nothing**. Only begun years stand there; the others follow in the note.
+- *Yes* sends the same call with `seen`. If the figures have moved since, the answer is `also_changes` again: "The figures have changed since you looked. Please look again."
+- *No* returns to the pane as it was, with everything he chose and typed, and one short line says "Nothing was changed." Turning the year at the top while the question is open does the same: it is never answered from another year.
 - The page never says yes for him.
 
 **This amends `W2-filing`.** Task 1 changes these sentences there, together with the code and its tests:
@@ -306,7 +306,7 @@ A payment with several pieces shows "Split" as its category and the sum of its `
 | `learned` | HARVEST, from history |
 | `nothing` | Not filed |
 
-**Money** is shown as he thinks of it: paid out "$12.50", received "+$12.50", read aloud as "received". The core's sign is the other way round. One function, `shownAmount`, does this for all new screens. Income is shown without the plus where the heading says income.
+**Money** is shown as he thinks of it: paid out "$12.50", received "+$12.50", read aloud as "received". A changed figure of money received reads "$5.00 received", without a minus. The core's sign is the other way round. One function, `shownAmount`, does this for all new screens. Income is shown without the plus where the heading says income.
 
 **Search** looks in shop, payee, account, category, day ("Dec 5") and amount. `$`, `+` and commas are ignored, and every word must be found. **Filters:** Type, Category (with "Needs review"), Account, Filed by; and Clear filters. **Sorting:** Date (newest first at the start), Shop, Amount by size. **Foot:** "214 payments shown" (`role="status"`), then "Of the payments shown: $8,410.20 out, $9,000.00 in. Counted: $7,900.00 out, $9,000.00 in." Out and in are never netted, and these are not the year's totals. No list matches: "No payment matches. Shorten the search or clear the filters."
 
@@ -399,7 +399,7 @@ Missing days of an account that `year.open` does not name stand below, under "No
 
 ## 9. Never lose his work
 - **One keeper.** `kept.ts` holds for each question (code and first payment) what he typed, chose and unticked; and the year, screen, chosen row, filter, "Decide later", the last share shown for each year, the lines of 5.3 he has not dismissed and those he has, and the last 100 clicks: each its id, its time and one line. The screens read it when they open, so going away and back loses nothing.
-- **On the disk.** Half a second after a change, and when the window loses focus or is hidden, the page sends all of it to `remember` (A9), which seals it beside the settings. At start `remembered` gives it back. It is not in the backup. If it is damaged or of a newer version, the page starts empty and says nothing: no answer is lost by that, and questions he had put off simply stand in the queue again.
+- **On the disk.** Half a second after a change, and when the window loses focus or is hidden, the page sends all of it to `remember` (A9), which seals it beside the settings. At start `remembered` gives it back. It is not in the backup. If it is damaged, the page starts empty and says nothing. If it could not be read (`io`) or is of a newer version, the page also starts empty, but never writes over it: it asks again at each save, and joins what he did meanwhile to the old text once that can be read. No answer is lost by either, and questions he had put off simply stand in the queue again.
 - **Gone when done.** A stored answer removes its draft. Undo does not bring the draft back. A draft whose question is gone is dropped after 30 days.
 - **Update now.** A form with typed text registers with `unsaved(screen)`: payee, split, reason, a new category or name, "Whose is it?", the Change dialog, and account choices not saved. "Update now" then says, for these screens: "You have not finished Needs review. Finish it first, or update now: what you typed will still be there." Ticks and a chosen category alone do not hold an update back.
 - **Your last answers** (the approved "Filed this session", placed as in 4.1): the last 100 clicks, newest first, each with Undo, also after a restart. An Undo that finds nothing left to undo says "This was already undone." and its button goes.

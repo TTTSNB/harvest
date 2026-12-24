@@ -52,7 +52,10 @@ describe('the filing answers', () => {
       waiting_paper: 'add none', no_paper: 'moved split later', same_shop: 'yes no', list_ends: 'nothing add',
       also_changes: 'go stop', also_changed: 'undo remove', app_name: 'yes no none',
     });
-    expect(TEXT.filing.answers.app_name).toEqual({ yes: 'Yes, the same payment', no: 'No', none: 'None of these' });
+    expect(TEXT.filing.answers.app_name).toEqual({ yes: 'Yes, the same payment', no: 'No, two different payments', none: 'None of these' });
+    expect(TEXT.filing.answers.whose_account.other).toBe('Belongs to someone else or another company');
+    expect([TEXT.filing.answers.not_shown.later, TEXT.filing.answers.no_paper.later]).toEqual(['Decide later', 'Decide later']);
+    expect(TEXT.filing.answers.also_changed.remove).toBe('Do not count this statement');
   });
 
   it('put the names in', () => {
@@ -69,8 +72,10 @@ describe('the filing answers', () => {
       .toEqual(['This also set 2024.', 'This also set 2024 and 2026.', 'This also set 2023, 2024 and 2026.']);
     expect(TEXT.seeChanged).toBe('See what changed');
     expect([TEXT.upTo(1), TEXT.upTo(4)]).toEqual(['Up to 1 payment', 'Up to 4 payments']);
-    expect(say('no_name')).toBe('The bank gives no name for this payment. What was it?');
-    expect(say('app_name', { app: 'Payapp', account: 'Checking' })).toBe('Is this how payments from Payapp are called at Checking?');
+    expect(say('no_name')).toBe('The statement gives no name for this payment. What was it?');
+    expect(say('app_name', { app: 'Payapp', account: 'Checking', carrier: 'PAYAPP' }))
+      .toBe('Checking lists some payments under the name “PAYAPP”. Are these payments you made with Payapp? Here is one that fits:');
+    expect(say('route', { account: 'Checking', text: 'CARDCO', other: 'Card 4417' })).toBe('On Checking, some payments are named “CARDCO”. Do they pay Card 4417?');
     expect(say('filed_twice', { app: 'Payapp', other: 'Checking' }))
       .toBe('Payapp and Checking both show this payment, and you filed it differently on each. Which is right?');
     for (const code of ['held', 'not_equal', 'name_blank', 'name_long', 'payee_long', 'reason_long', 'not_one_payment', 'fault'] as const) {
@@ -83,6 +88,12 @@ describe('the filing answers', () => {
     for (const text of words) expect(text).not.toMatch(/\bpapers?\b(?!_)/i);
     expect(refusalText('disk_full', 'windows')).toBe('The disk is full, so nothing was changed. Free some space, then try again.');
     expect(refusalText('fault', 'windows')).toBe(CODES.fault);
+  });
+
+  it('speak of payments, never of charges', () => {
+    const asked = [...TABLE, 'held', 'not_offered', 'suggestion_changed'] as const;
+    for (const code of asked) expect(codeText(code, 'windows'), code).not.toMatch(/\bcharges?\b/i);
+    expect(JSON.stringify(TEXT.filing)).not.toMatch(/\bcharges?\b/i);
   });
 
   it('leave no placeholder and give no advice on tax', () => {

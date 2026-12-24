@@ -71,8 +71,10 @@ describe('the shape', () => {
   it('writes the contract from what the screens tell it', async () => {
     const keeper = await open();
     const [draft] = CONTRACT.drafts;
+    keeper.at(2025);
+    keeper.queue(2025, [{ ...ROW, charges: draft.seen! }, { ...CONTRACT.later[0], charges: CONTRACT.later[0].seen! }]);
     keeper.setDraft(ROW, { typed: draft.typed, chose: draft.chose, unticked: draft.unticked });
-    keeper.queue(0, []); // the question is gone
+    keeper.queue(2025, [{ ...CONTRACT.later[0], charges: CONTRACT.later[0].seen! }]); // the question is gone
     keeper.go({ year: 2025, screen: 'review', row: ROW, filter: CONTRACT.filter });
     keeper.later(CONTRACT.later[0], true);
     keeper.share(2025, 72);
@@ -400,5 +402,172 @@ describe('in the page', () => {
   it('cannot be used outside it', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() => render(<Screen />)).toThrow('KeptProvider');
+  });
+});
+
+const EMPTY_KEPT = { version: 1, year: 0, screen: '', row: null, filter: {}, drafts: [], later: [], shares: {}, lines: [], dismissed: [], clicks: [] };
+
+describe('a first read that fails is not taken for "nothing kept"', () => {
+  const [draft] = CONTRACT.drafts;
+  let answer: () => unknown;
+  beforeEach(() => {
+    calls = backend({
+      remembered: () => answer(),
+      remember: (args) => ((stored = args.text as string), null),
+    });
+  });
+  const blind: [string, () => unknown][] = [
+    ['the app says it could not read', () => ({ code: 'io' })],
+    ['the call fails', () => Promise.reject(new Error('held'))],
+    ['the call does not come back', () => new Promise(() => {})],
+  ];
+
+  it.each(blind)('nothing is written over while %s, and both come together afterwards', async (_, failing) => {
+    answer = failing;
+    const keeper = createKeeper();
+    const loaded = keeper.load();
+    await tick(3000);
+    await loaded;
+    expect(keeper.get()).toEqual(EMPTY_KEPT);
+    keeper.go({ screen: 'transactions' });
+    keeper.setTyped(ROW, 'payee', 'Invented New');
+    keeper.click('urn:harvest:click/2', 'Filed 1 payment.');
+    keeper.answered(CONTRACT.later[0]);
+    await tick(4000);
+    keeper.flush();
+    await tick(4000);
+    expect(sent()).toEqual([]);
+    expect(keeper.get().screen).toBe('transactions');
+
+    answer = () => TEXT;
+    keeper.flush();
+    await tick(1000);
+    expect(sent()).toHaveLength(1);
+    const now = last();
+    expect([now.year, now.screen, now.later]).toEqual([2025, 'transactions', []]);
+    expect(now.lines).toEqual(CONTRACT.lines);
+    expect(now.dismissed).toEqual(CONTRACT.dismissed);
+    expect(now.clicks.map((c) => c.id)).toEqual(['urn:harvest:click/2', 'urn:harvest:click/1']);
+    expect(now.drafts[0].typed).toEqual({ payee: 'Invented New', reason: draft.typed.reason });
+    expect(keeper.get()).toEqual(now);
+    expect(keeper.atStart()).toEqual(CONTRACT);
+  });
+
+  it('a text of a newer version is never written over', async () => {
+    answer = () => TEXT.replace('"version":1', '"version":2');
+    const keeper = createKeeper();
+    await keeper.load();
+    keeper.go({ screen: 'review' });
+    await tick(5000);
+    keeper.flush();
+    await tick(5000);
+    expect(sent()).toEqual([]);
+    expect(keeper.get().screen).toBe('review');
+  });
+
+  it('a second read that answers after the first takes nothing back', async () => {
+    const ends: ((text: string) => void)[] = [];
+    answer = () => new Promise<string>((done) => ends.push(done)) as never;
+    const keeper = createKeeper();
+    void keeper.load();
+    await tick(5000);
+    keeper.go({ screen: 'review' });
+    await tick();
+    expect(ends).toHaveLength(2);
+    ends[0](TEXT);
+    await tick();
+    keeper.setTyped(OTHER, 'note', 'typed between the two');
+    ends[1](TEXT);
+    await tick(5000);
+    expect(keeper.get().screen).toBe('review');
+    expect(draftOf(keeper.get(), OTHER)?.typed.note).toBe('typed between the two');
+  });
+
+  it('a damaged text starts empty and is written over', async () => {
+    answer = () => '{"version":';
+    const keeper = createKeeper();
+    await keeper.load();
+    keeper.go({ screen: 'review' });
+    await tick();
+    expect(sent()).toHaveLength(1);
+  });
+});
+
+describe('a question is found again by its payments', () => {
+  const shop = (first: string, ...rest: string[]) => ({ code: 'suggested', first, charges: [first, ...rest] });
+  const key = (first: string) => ({ code: 'suggested', first });
+
+  it('keeps what he left out unticked after the first payment was filed, also after a restart', async () => {
+    let keeper = await open();
+    keeper.at(2025);
+    keeper.queue(2025, [shop('t1', 't2', 't3')]);
+    keeper.setDraft(key('t1'), { unticked: ['t2'] });
+    keeper.queue(2025, [shop('t2')]);
+    expect(draftOf(keeper.get(), key('t2'))?.unticked).toEqual(['t2']);
+    expect(draftOf(keeper.get(), key('t2'))?.gone).toBeUndefined();
+    keeper = await restart(keeper);
+    keeper.queue(2025, [shop('t2')]);
+    expect(draftOf(keeper.get(), key('t2'))?.unticked).toEqual(['t2']);
+  });
+
+  it('keeps a half typed reason when an earlier payment arrives, and when the first one goes', async () => {
+    const keeper = await open();
+    keeper.queue(2025, [shop('t1', 't2')]);
+    keeper.setTyped(key('t1'), 'reason', 'half');
+    keeper.queue(2025, [shop('t0', 't1', 't2')]);
+    expect(draftOf(keeper.get(), key('t0'))?.typed).toEqual({ reason: 'half' });
+    keeper.queue(2025, [shop('t2')]);
+    expect(draftOf(keeper.get(), key('t2'))?.typed).toEqual({ reason: 'half' });
+  });
+
+  it('keeps a shop put off, with the payments he had seen', async () => {
+    const keeper = await open();
+    keeper.queue(2025, [shop('t1', 't2')]);
+    keeper.later(key('t1'), true);
+    keeper.queue(2025, [shop('t0', 't1', 't2')]);
+    expect(keeper.get().later).toEqual([{ ...key('t0'), seen: ['t1', 't2'] }]);
+    keeper.later(key('t0'), false);
+    expect(keeper.get().later).toEqual([]);
+  });
+
+  it('does not move a question to a shop of another code', async () => {
+    const keeper = await open();
+    keeper.queue(2025, [shop('t1', 't2')]);
+    keeper.setTyped(key('t1'), 'reason', 'half');
+    keeper.queue(2025, [{ code: 'shop', first: 't2', charges: ['t2'] }]);
+    expect(draftOf(keeper.get(), key('t1'))?.gone).toBeDefined();
+  });
+
+  it('shows a form no choice of the year, and reads the year an older text put there', async () => {
+    const old = JSON.stringify({ version: 1, drafts: [{ ...OTHER, typed: {}, chose: { _year: '2028', used: 'personal' }, unticked: [] }] });
+    const keeper = await open(old);
+    expect(draftOf(keeper.get(), OTHER)).toEqual({ ...OTHER, typed: {}, chose: { used: 'personal' }, unticked: [], year: 2028 });
+    keeper.at(2025);
+    keeper.setDraft(ROW, { chose: { used: 'business' } });
+    expect(draftOf(keeper.get(), ROW)?.chose).toEqual({ used: 'business' });
+  });
+
+  it('knows the year of a draft before any year is kept', async () => {
+    const keeper = await open();
+    keeper.at(2031);
+    keeper.setDraft(ROW, { typed: { reason: 'x' } });
+    keeper.queue(2030, []);
+    expect(draftOf(keeper.get(), ROW)?.gone).toBeUndefined();
+    expect(keeper.get().year).toBe(0);
+  });
+
+  it('takes one typed field without losing the other, and one filter without losing the other', async () => {
+    const keeper = await open();
+    keeper.setTyped(ROW, 'payee', 'A');
+    keeper.setTyped(ROW, 'reason', 'B');
+    expect(draftOf(keeper.get(), ROW)?.typed).toEqual({ payee: 'A', reason: 'B' });
+    keeper.setTyped(ROW, 'payee', '');
+    keeper.setTyped(ROW, 'reason', '');
+    expect(keeper.get().drafts).toEqual([]);
+    keeper.go({ filter: { type: 'out' } });
+    keeper.go({ filter: { words: 'gas' } });
+    expect(keeper.get().filter).toEqual({ type: 'out', words: 'gas' });
+    keeper.go({ filter: { type: '' } });
+    expect(keeper.get().filter).toEqual({ words: 'gas' });
   });
 });
