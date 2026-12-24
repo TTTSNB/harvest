@@ -1,6 +1,7 @@
 //! Intake's commands and its start: thin wrappers. A folder is chosen in the system's own window,
 //! so the page never holds a path.
 use crate::{
+    filing::Ask,
     intake::{
         engine::{self, Intake, SettingsView, Status, Which},
         listing::DocumentRow,
@@ -113,9 +114,13 @@ pub async fn questions(open: State<'_, Open>) -> Result<Vec<Question>, ()> { wit
 pub async fn answer(open: State<'_, Open>, id: String, ask: String, answer: Reply) -> Result<Done, ()> {
     with(&open, move |intake| intake.answer(&id, &ask, answer)).await
 }
+/// `year`: the year he is sorting, if he is; `seen`: the other years' figures he has read.
 #[tauri::command]
-pub async fn remove_document(open: State<'_, Open>, id: String) -> Result<Done, ()> {
-    with(&open, move |intake| intake.remove_document(&id)).await
+pub async fn remove_document(open: State<'_, Open>, id: String, year: Option<i32>, seen: Option<String>) -> Result<Done, ()> {
+    with(&open, move |intake| match year {
+        Some(year) => intake.sorting(Ask::Remove { document: id }, year, seen),
+        None => intake.remove_document(&id),
+    }).await
 }
 #[tauri::command]
 pub async fn only_here(open: State<'_, Open>, id: String) -> Result<Option<OnlyHere>, ()> {
@@ -126,8 +131,11 @@ pub async fn count_again(open: State<'_, Open>, id: String, ask: Option<String>)
     with(&open, move |intake| intake.count_again(&id, ask.as_deref())).await
 }
 #[tauri::command]
-pub async fn undo(open: State<'_, Open>, click: String) -> Result<Done, ()> {
-    with(&open, move |intake| intake.undo(&click)).await
+pub async fn undo(open: State<'_, Open>, click: String, year: Option<i32>, seen: Option<String>) -> Result<Done, ()> {
+    with(&open, move |intake| match year {
+        Some(year) => intake.sorting(Ask::Undo { click }, year, seen),
+        None => intake.undo(&click),
+    }).await
 }
 
 #[tauri::command]

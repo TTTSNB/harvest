@@ -299,6 +299,7 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
             }}
             remove={() => act(() => ipc.removeDocument(row.id), T.removed(row.name))}
             countAgain={() => act(() => ipc.countAgain(row.id), T.countsAgain(row.name))}
+            onePayment={(charge, other) => act(() => ipc.thatPayment(charge, other) as Promise<Done>, TEXT.documents.countedOnce)}
             rival={rival?.id === row.id ? rival : null}
             choose={(one) => {
               if (one) return act(() => ipc.countAgain(row.id, rival!.ask), T.countsAgain(row.name));
@@ -401,7 +402,7 @@ function title(system: System, q: Question): string {
 const SHOWN = 8;
 
 /** A payment's name and amount. */
-const said = (o: ipc.OnlyOne) => [o.text, TEXT.documents.moved(money(o.amount))].filter(Boolean).join(', ');
+const said = (o: Pick<ipc.OnlyOne, 'text' | 'amount'>) => [o.text, TEXT.documents.moved(money(o.amount))].filter(Boolean).join(', ');
 
 function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy, refused, named, reply, dismiss, solve, failed }: NeedsProps) {
   const [all, setAll] = useState(false);
@@ -506,6 +507,8 @@ type DetailsProps = {
   question: Question | null;
   answer: (id: string) => void;
   remove: () => void;
+  /** A row only this file shows is the payment `other`. */
+  onePayment: (charge: string, other: string) => void;
   countAgain: () => void;
   rival: Question | null;
   choose: (this_one: boolean) => void;
@@ -514,7 +517,7 @@ type DetailsProps = {
   close: () => void;
 };
 
-function Details({ system, row, question, answer, remove, countAgain, rival, choose, refused, busy, close }: DetailsProps) {
+function Details({ system, row, question, answer, remove, countAgain, onePayment, rival, choose, refused, busy, close }: DetailsProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   // The button he pressed has gone with the status it changed.
@@ -564,7 +567,14 @@ function Details({ system, row, question, answer, remove, countAgain, rival, cho
             <p>{T.onlyHere(only.only.length, listed(only.others), only.others.length > 1)}</p>
             <ul>
               {(whole === row.id ? only.only : only.only.slice(0, SHOWN)).map((o, i) => (
-                <li key={i}>{`${isoDate(o.date)}, ${said(o)}`}</li>
+                <li key={i}>
+                  {`${isoDate(o.date)}, ${said(o)}`}
+                  {o.may_be?.map((c) => (
+                    <button key={c.id} type="button" className="link" disabled={busy} onClick={() => onePayment(o.charge, c.id)}>
+                      {T.samePayment(`${isoDate(c.date)}, ${said(c)}`)}
+                    </button>
+                  ))}
+                </li>
               ))}
             </ul>
             {whole !== row.id && only.only.length > SHOWN && (

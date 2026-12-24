@@ -1168,6 +1168,17 @@ impl Ledger {
     /// made shows nothing.
     pub fn would(&self, on: &TransactionId, a: &Always) -> BTreeMap<i32, (u32, Money)> {
         let mut out = BTreeMap::new();
+        for (_, year, amount) in self.covered(on, a) {
+            let total = out.entry(year).or_insert((0u32, Money::ZERO));
+            total.0 = total.0.saturating_add(1);
+            total.1 = total.1.checked_add(amount).unwrap_or(total.1);
+        }
+        out
+    }
+
+    /// The pieces [`Ledger::would`] counts, each with its charge and year.
+    pub fn covered(&self, on: &TransactionId, a: &Always) -> Vec<(TransactionId, i32, Money)> {
+        let mut out = Vec::new();
         let merchants = merchants(&self.input);
         let Some(&m) = merchants.get(on) else { return out };
         let Some(id) = AnswerId::parse(&format!("{}x/{}", vocab::ID, "f".repeat(32))) else { return out };
@@ -1181,10 +1192,102 @@ impl Ledger {
             for (place, amount, step) in &stand.pieces {
                 let ruled = *step == Step::Always(id.clone()) || *step == Step::Route(id.clone());
                 if ruled || (of_shop && matches!(place, Place::Moved | Place::Waiting(_))) {
-                    let total = out.entry(stand.year).or_insert((0u32, Money::ZERO));
-                    total.0 = total.0.saturating_add(1);
-                    total.1 = total.1.checked_add(*amount).unwrap_or(total.1);
+                    out.push((t.clone(), stand.year, *amount));
                 }
+            }
+        }
+        out
+    }
+
+    /// The other side of a charge's open cluster.
+    pub fn others(&self, t: &TransactionId) -> Vec<TransactionId> {
+        let open = self.stands.get(t).and_then(|s| s.open.as_deref());
+        open.map(<[TransactionId]>::to_vec).unwrap_or_default()
+    }
+
+    /// Which days the papers cover.
+    pub fn cover(&self) -> &Cover {
+        &self.cover
+    }
+
+    pub fn answers(&self) -> &Answers {
+        &self.input.answers
+    }
+
+    /// The charges of a year, by day.
+    pub fn rows(&self, year: i32) -> Vec<&Row> {
+        let mut out: Vec<&Row> = self.input.rows.values().map(|r| &**r).filter(|r| r.date.year == year).collect();
+        out.sort_by(|a, b| (a.date, &a.id).cmp(&(b.date, &b.id)));
+        out
+    }
+
+    /// Whether any charge or paper is of this year.
+    pub fn has_year(&self, year: i32) -> bool {
+        !self.accounts_of(year).is_empty()
+    }
+
+    /// Whether "always" may be offered: the shop has one, is no check and no unknown kind, and he
+    /// has not filed it in two ways.
+    pub fn offers_always(&self, t: &TransactionId) -> bool {
+        let found = self.input.rows.get(t).zip(self.merchants.get(t));
+        let Some((r, m)) = found else { return false };
+        let of_merchant = self.filed.get(m).map(Vec::as_slice).unwrap_or_default();
+        let mut ways = of_merchant.iter().map(|f| &f.filing).filter(|f| **f != Filing::Review);
+        let first = ways.next();
+        r.kind != Kind::Other && ways.all(|f| Some(f) == first)
+    }
+
+    /// The rules of this charge's shop that begin on `since` or later.
+    pub fn rules_of(&self, t: &TransactionId, since: Date) -> Vec<&AlwaysRule> {
+        let Some(m) = self.merchants.get(t) else { return Vec::new() };
+        let rules = self.input.answers.rules.iter();
+        rules.filter(|r| self.merchants.get(&r.on) == Some(m) && r.always.since >= since).collect()
+    }
+
+    /// What a rule filed, by year, and how many charges of its shop he filed himself from its day.
+    pub fn ruled(&self, rule: &AlwaysRule) -> (BTreeMap<i32, (u32, Money)>, u32) {
+        let mut by_year = BTreeMap::new();
+        let steps = [Step::Always(rule.id.clone()), Step::Route(rule.id.clone())];
+        for stand in self.stands.values() {
+            for piece in stand.pieces.iter().filter(|p| steps.contains(&p.2)) {
+                let total = by_year.entry(stand.year).or_insert((0u32, Money::ZERO));
+                total.0 = total.0.saturating_add(1);
+                total.1 = total.1.checked_add(piece.1).unwrap_or(total.1);
+            }
+        }
+        let m = self.merchants.get(&rule.on);
+        let otherwise = self.input.rows.values().filter(|r| {
+            let own = r.filing.is_some() || r.sent_back;
+            own && m.is_some() && self.merchants.get(&r.id) == m && r.date >= rule.always.since
+        });
+        (by_year, u32::try_from(otherwise.count()).unwrap_or(u32::MAX))
+    }
+
+    fn key_of(&self, r: &Row) -> Option<Key> {
+        let text = r.texts.first()?;
+        self.input.keys.get(text).cloned().unwrap_or_else(|| merchant::key(text))
+    }
+
+    /// "Same shop?": one charge of each other shop whose name is alike, unless he has said no.
+    pub fn alike_shops(&self, t: &TransactionId) -> Vec<TransactionId> {
+        let found = self.input.rows.get(t).and_then(|r| Some((r, self.key_of(r)?, *self.merchants.get(t)?)));
+        let Some((row, mine, m)) = found else { return Vec::new() };
+        let of_account = self.input.rows.values().filter(|r| r.account == row.account);
+        let keys: Vec<Key> = of_account.filter_map(|r| self.key_of(r)).collect();
+        let common = merchant::common(&keys);
+        let said = self.input.answers.not_joined.iter();
+        let apart = said.flat_map(|[a, b]| {
+            let (a, b) = (self.merchants.get(a), self.merchants.get(b));
+            [(a, b), (b, a)]
+        });
+        let mut seen: BTreeSet<u32> = apart.filter(|p| p.0 == Some(&m)).filter_map(|p| p.1.copied()).collect();
+        seen.insert(m);
+        let mut out = Vec::new();
+        for r in self.input.rows.values() {
+            let Some(&other) = self.merchants.get(&r.id) else { continue };
+            if !seen.contains(&other) && self.key_of(r).is_some_and(|k| merchant::alike(&mine, &k, &common)) {
+                seen.insert(other);
+                out.push(r.id.clone());
             }
         }
         out
@@ -1249,6 +1352,17 @@ impl Ledger {
 pub struct Books {
     model: Model,
     ledger: Ledger,
+    changed: Vec<Changed>,
+}
+
+/// Every reading of the records. Writing needs `Model::commit`, which takes `&mut`: with no
+/// `DerefMut`, nothing gets past [`Books::commit`].
+impl std::ops::Deref for Books {
+    type Target = Model;
+
+    fn deref(&self) -> &Model {
+        &self.model
+    }
 }
 
 impl Books {
@@ -1256,7 +1370,7 @@ impl Books {
     /// The records are damaged, or a total is too large.
     pub fn open(m: Model, today: Date) -> Result<Books, QueryError> {
         let ledger = Ledger::new(m.ledger_input()?, today)?;
-        Ok(Books { model: m, ledger })
+        Ok(Books { model: m, ledger, changed: Vec::new() })
     }
 
     pub fn model(&self) -> &Model {
@@ -1292,7 +1406,21 @@ impl Books {
         let next = Ledger::new(input, self.ledger.today).map_err(|_| WriteError::Broken)?;
         let changed = changes(&self.ledger, &next);
         self.ledger = next;
+        self.changed.clone_from(&changed);
         Ok((number, changed))
+    }
+
+    /// What the last commit altered.
+    pub fn last_changed(&self) -> &[Changed] {
+        &self.changed
+    }
+
+    /// Writes the small copy of a row's place again. No figure depends on it.
+    ///
+    /// # Errors
+    /// As [`Model::mend_slot`].
+    pub fn mend_slot(&mut self, row: &crate::journal::SlotRow) -> Result<(), crate::journal::Error> {
+        self.model.mend_slot(row)
     }
 
     fn again(&mut self, input: Input, today: Date) -> Result<Vec<Changed>, QueryError> {

@@ -1,0 +1,405 @@
+//! The changing commands. Each builds one change, looks at what it would alter in every year, and
+//! commits it through [`Books::commit`], the only way in.
+use super::*;
+use harvest_core::{
+    file::{
+        days::NoPaper,
+        history::Side as Suggested,
+        history::Suggestion,
+        ledger::{Changed, What},
+    },
+    model::{
+        self, ids::{ClickId, DocumentId, PartyId, TransactionId}, AlwaysUse, Answer, BuildError, Built, CategoryKind,
+        Context, Decision, Filing, Owner, PaidFrom, Role, Undo, Use, UsedFor, Whose, WriteError,
+    },
+};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+/// What he says of one account, or one card on it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Owns {
+    pub account: String,
+    pub card: Option<String>,
+    /// `business`, `personal`, `both` or `other`.
+    pub choice: String,
+    /// Of the other company or person.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PartOf {
+    #[serde(flatten)]
+    pub used: Used,
+    pub amount: String,
+}
+
+/// A split in percent of one or more charges, or in amounts of one.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Split {
+    /// The business part, in hundredths of a percent: 1 to 9999.
+    Percent { percent: u32, category: String },
+    Parts(Vec<PartOf>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ask {
+    File { charges: Vec<String>, used: Used, payee: Option<String>, offered: bool },
+    Split { charges: Vec<String>, split: Split, reason: String },
+    Own { accounts: Vec<Owns> },
+    OwnReturn { says: bool },
+    PaidFrom { charge: String, only_this: bool, to: Vec<String>, not_from: Vec<String> },
+    Always { charge: String, used: Used },
+    Join { a: String, b: String, same: bool },
+    SameMoney { a: String, b: String },
+    NotSame { pairs: Vec<[String; 2]> },
+    NoStatement { account: String, from: String, to: Option<String> },
+    Rename { id: String, name: String },
+    Category { name: String, kind: String },
+    Undo { click: String },
+    Remove { document: String },
+    /// "This is that payment": a row only one of two joined lists shows.
+    ThatPayment { charge: String, with: String },
+}
+
+/// What a changing command answers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Done {
+    /// `id`: of a category that was made.
+    Done {
+        click: Option<String>,
+        changed: Vec<Change>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
+    /// Nothing is stored; sent again with `seen`, it is.
+    Also { code: Code, changes: Vec<Change>, seen: String },
+    Refused {
+        code: Code,
+        /// The charge that stands in the way.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        charge: Option<String>,
+    },
+}
+
+pub fn refused(code: Code) -> Done { Done::Refused { code, charge: None } }
+
+/// The figures he can see that differ.
+pub fn figures(changed: &[Changed], names: &Names) -> Vec<Change> {
+    let money = |amount: Money| Sum { count: 0, amount: amount.to_string() };
+    let beside = |kind| PlaceRef { kind, ..PlaceRef::default() };
+    let one = |c: &Changed| {
+        let (place, before, after) = match &c.what {
+            What::Place(p, a, b) => (place_ref(p, names), Sum::of(*a), Sum::of(*b)),
+            What::YouAndBusiness(a, b) => (beside("you_and_business"), money(*a), money(*b)),
+            What::OnTheWay(a, b) => (beside("on_the_way"), money(*a), money(*b)),
+            What::Complete(..) | What::Notes(_) => return None,
+        };
+        Some(Change { year: c.year, place, before, after })
+    };
+    changed.iter().filter_map(one).collect()
+}
+
+/// Stands for what he was shown, so that a yes to other figures is none.
+fn token(changes: &[Change]) -> String {
+    let said = serde_json::to_vec(changes).unwrap_or_default();
+    Sha256::digest(said).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+fn built_code(e: &BuildError) -> Code {
+    use BuildError as E;
+    match e {
+        E::Unknown | E::NoSource => Code::NotThere,
+        E::LabelTaken => Code::NameTaken,
+        E::NotEqual => Code::NotEqual,
+        E::SameAccount | E::SameFactTwice | E::OtherAccount | E::SameDocument => Code::SameOne,
+        E::DatesReversed => Code::DaysReversed,
+        E::ReasonNeeded => Code::ReasonNeeded,
+        E::SplitSum { .. } | E::SplitSign | E::SplitTooFew => Code::SplitSum,
+        E::SplitZero => Code::SplitZero,
+        E::PayeeNeeded => Code::Payee,
+        E::RuleThere | E::RuleStays => Code::RuleThere,
+        E::NotPositive | E::TooLarge => Code::OutOfRange,
+        E::NotOffered => Code::NotOffered,
+        _ => Code::WrongState,
+    }
+}
+
+fn write_code(e: &WriteError) -> Code {
+    match e {
+        WriteError::Journal(e) if e.is_full() => Code::DiskFull,
+        WriteError::Rejected(_) => Code::NotStored,
+        WriteError::Stale => Code::WrongState,
+        _ => Code::Io,
+    }
+}
+
+fn charge_id(text: &str) -> Result<TransactionId, Done> {
+    TransactionId::parse(text).ok_or_else(|| refused(Code::NotThere))
+}
+
+fn row<'a>(books: &'a Books, text: &str) -> Result<&'a harvest_core::model::Row, Done> {
+    books.ledger().row(&charge_id(text)?).ok_or_else(|| refused(Code::NotThere))
+}
+
+fn account_id(text: &str) -> Result<AccountId, Done> {
+    AccountId::parse(text).ok_or_else(|| refused(Code::NotThere))
+}
+
+fn date(text: &str) -> Result<Date, Done> {
+    day_of(text).ok_or_else(|| refused(Code::OutOfRange))
+}
+
+fn use_of(used: &Used) -> Result<Use, Done> {
+    Ok(match used.used.as_str() {
+        "business" => Use::Business(used.category.as_deref().and_then(CategoryId::parse).ok_or_else(|| refused(Code::NotThere))?),
+        "personal" => Use::Personal,
+        "set_aside" => Use::SetAside,
+        "transfer" => Use::Transfer,
+        _ => return Err(refused(Code::WrongState)),
+    })
+}
+
+fn went_to(used: &Used) -> Result<Option<AccountId>, Done> {
+    used.to.first().map(|a| account_id(a)).transpose()
+}
+
+fn filing(books: &Books, charge: &str, used: &Used, payee: Option<&str>, offered: bool) -> Result<Answer, Done> {
+    let t = row(books, charge)?.id.clone();
+    let decision = if used.used == "review" {
+        Decision::File(t, Filing::Review)
+    } else {
+        let filed = use_of(used)?;
+        let filing = Filing::Whole(filed.clone());
+        if let Some(to) = went_to(used)? {
+            Decision::Moved(t, to)
+        } else if let Some(payee) = payee {
+            Decision::Check(t, filing, payee.to_owned())
+        } else if offered {
+            let found = books.ledger().suggestion(&t);
+            let side = match &found {
+                Suggestion::Usual { side, .. } | Suggestion::Once { side } => Some(match side {
+                    Suggested::Business(c) => Use::Business(c.clone()),
+                    Suggested::Personal => Use::Personal,
+                }),
+                _ => None,
+            };
+            let offer = found.offer().filter(|_| side == Some(filed)).ok_or_else(|| refused(Code::NotOffered))?;
+            Decision::Offered(t, filing, offer)
+        } else {
+            Decision::File(t, filing)
+        }
+    };
+    Ok(Answer { decision, reason: None })
+}
+
+/// The business part of an amount, half away from zero.
+fn share(amount: i64, percent: u32) -> i64 {
+    let part = (u128::from(amount.unsigned_abs()) * u128::from(percent) + 5_000) / 10_000;
+    i64::try_from(part).unwrap_or(i64::MAX).saturating_mul(amount.signum())
+}
+
+fn split_of(books: &Books, charge: &str, split: &Split, reason: &str) -> Result<Answer, Done> {
+    let r = row(books, charge)?;
+    let parts = match split {
+        Split::Percent { percent, category } => {
+            if !(1..=9_999).contains(percent) {
+                return Err(refused(Code::OutOfRange));
+            }
+            let category = CategoryId::parse(category).ok_or_else(|| refused(Code::NotThere))?;
+            let whole = r.amount.cents();
+            let business = share(whole, *percent);
+            let rest = whole.saturating_sub(business);
+            if business == 0 || rest == 0 {
+                return Err(Done::Refused { code: Code::SplitZero, charge: Some(charge.to_owned()) });
+            }
+            vec![(Use::Business(category), Money::from_cents(business), None), (Use::Personal, Money::from_cents(rest), None)]
+        }
+        Split::Parts(parts) => {
+            let part = |p: &PartOf| {
+                let amount: Money = p.amount.parse().map_err(|_| refused(Code::OutOfRange))?;
+                Ok::<_, Done>((use_of(&p.used)?, amount, went_to(&p.used)?))
+            };
+            parts.iter().map(part).collect::<Result<_, _>>()?
+        }
+    };
+    Ok(Answer { decision: Decision::SplitTo(r.id.clone(), parts), reason: Some(reason.to_owned()) })
+}
+
+/// The other company or person of this name, made if there is none. It changes no figure, so it
+/// is stored before what he is asked to confirm.
+fn party(books: &mut Books, name: &str, cx: &mut Context) -> Result<PartyId, Done> {
+    let plain = |s: &str| s.trim().to_lowercase();
+    let there = books.ledger().answers().parties.iter().find(|p| p.role == Role::Other && plain(&p.name) == plain(name));
+    if let Some(party) = there {
+        return Ok(party.id.clone());
+    }
+    let (id, built) = model::party_change(books, name, cx).map_err(|e| refused(built_code(&e)))?;
+    books.commit(built).map_err(|e| refused(write_code(&e)))?;
+    Ok(id)
+}
+
+fn owners(books: &mut Books, accounts: &[Owns], year: Option<i32>, cx: &mut Context) -> Result<Vec<Answer>, Done> {
+    let mut out = Vec::new();
+    for owns in accounts {
+        let account = account_id(&owns.account)?;
+        let whose = match owns.choice.as_str() {
+            "business" => Whose::Business(UsedFor::Business),
+            "personal" => Whose::Own(UsedFor::Personal),
+            "both" => Whose::Own(UsedFor::Both),
+            "other" => Whose::Other(party(books, owns.name.as_deref().unwrap_or_default(), cx)?),
+            _ => return Err(refused(Code::WrongState)),
+        };
+        // A later change holds from 1 January of the year he is sorting; the first for all days.
+        let answered = books.ledger().answers().owned.iter().any(|o| o.account == account && o.owner.card == owns.card);
+        let since = year.filter(|_| answered).map(|year| Date { year, month: 1, day: 1 });
+        out.push(Answer { decision: Decision::Owner(account, Owner { whose, card: owns.card.clone(), since }), reason: None });
+    }
+    Ok(out)
+}
+
+/// A rule with its upper amount, twice the largest charge it covers, and the older ones it takes
+/// back: those of the shop from the same day or later.
+fn always(books: &Books, charge: &str, used: &Used, year: i32, cx: &mut Context) -> Result<Built, Done> {
+    let ledger = books.ledger();
+    let r = row(books, charge)?;
+    let mut rule = rule_of(used, year).map_err(refused)?;
+    if !matches!(rule.used, AlwaysUse::Transfer(_) | AlwaysUse::Review) && !ledger.offers_always(&r.id) {
+        return Err(refused(Code::NotOffered));
+    }
+    let older = ledger.rules_of(&r.id, rule.since);
+    let replaces: Vec<_> = older.iter().map(|x| x.id.clone()).collect();
+    if let AlwaysUse::Transfer(to) = &mut rule.used {
+        for old in &older {
+            if let AlwaysUse::Transfer(also) = &old.always.used {
+                to.extend(also.iter().cloned());
+            }
+        }
+        to.sort();
+        to.dedup();
+    }
+    let covered = ledger.covered(&r.id, &rule);
+    let largest = covered.iter().map(|c| c.2.cents().unsigned_abs()).max().unwrap_or(0).max(r.amount.cents().unsigned_abs());
+    let up_to = i64::try_from(largest.saturating_mul(2)).ok().filter(|c| *c > 0).map(Money::from_cents);
+    match &mut rule.used {
+        AlwaysUse::Business(_, limit) => *limit = up_to,
+        AlwaysUse::Personal(limit) | AlwaysUse::SetAside(limit) => *limit = up_to,
+        AlwaysUse::Transfer(_) | AlwaysUse::Review => {}
+    }
+    model::always_change(books, &r.id, &rule, &replaces, cx)
+        .map_err(|e| refused(built_code(&e)))
+}
+
+/// The lines of the one charge join the other, which keeps its amount.
+fn that_payment(books: &Books, charge: &str, with: &str) -> Result<Vec<Answer>, Done> {
+    let (a, b) = (row(books, charge)?, row(books, with)?);
+    if a.id == b.id {
+        return Err(refused(Code::SameOne));
+    }
+    let lines = books.lines(&a.id).map_err(|_| refused(Code::NotThere))?;
+    let pair = |line| Answer { decision: Decision::Pair(line, model::Pair::With(b.id.clone())), reason: None };
+    let mut out: Vec<Answer> = lines.into_iter().map(|l| pair(l.0)).collect();
+    if a.amount != b.amount {
+        // Two amounts for one charge hold it until he says which: that of the one he picked.
+        let reason = Some("You said these are one payment.".to_owned());
+        out.push(Answer { decision: Decision::Amount(b.id.clone(), b.amount), reason });
+    }
+    Ok(out)
+}
+
+/// The change his command asks for, and the id of what it makes.
+fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> Result<(Built, Option<String>), Done> {
+    let bad = |e: BuildError| refused(built_code(&e));
+    let sorting = || year.ok_or_else(|| refused(Code::WrongState));
+    let answers: Vec<Answer> = match ask {
+        Ask::File { charges, used, payee, offered } => {
+            charges.iter().map(|c| filing(books, c, used, payee.as_deref(), *offered)).collect::<Result<_, _>>()?
+        }
+        Ask::Split { charges, split, reason } => {
+            if matches!(split, Split::Parts(_)) && charges.len() != 1 {
+                return Err(refused(Code::WrongState));
+            }
+            charges.iter().map(|c| split_of(books, c, split, reason)).collect::<Result<_, _>>()?
+        }
+        Ask::Own { accounts } => owners(books, accounts, year, cx)?,
+        Ask::OwnReturn { says } => vec![Answer { decision: Decision::OwnTaxReturn(*says), reason: None }],
+        Ask::PaidFrom { charge, only_this, to, not_from } => {
+            let r = row(books, charge)?;
+            let about = if *only_this { Err(r.id.clone()) } else { Ok(r.account.clone()) };
+            let through = r.through.clone().filter(|_| !*only_this);
+            let said = PaidFrom { about, through, to: accounts_of(to).map_err(refused)?, not_from: accounts_of(not_from).map_err(refused)? };
+            vec![Answer { decision: Decision::PaidFrom(said), reason: None }]
+        }
+        Ask::Always { charge, used } => return Ok((always(books, charge, used, sorting()?, cx)?, None)),
+        Ask::Join { a, b, same } => {
+            let (a, b) = (charge_id(a)?, charge_id(b)?);
+            let decision = if *same { Decision::Join(a, b) } else { Decision::NotJoined(a, b) };
+            vec![Answer { decision, reason: None }]
+        }
+        Ask::SameMoney { a, b } => vec![Answer { decision: Decision::SameMoney(charge_id(a)?, charge_id(b)?), reason: None }],
+        Ask::NotSame { pairs } => {
+            let pair = |p: &[String; 2]| {
+                Ok::<_, Done>(Answer { decision: Decision::NotSame(charge_id(&p[0])?, charge_id(&p[1])?), reason: None })
+            };
+            pairs.iter().map(pair).collect::<Result<_, _>>()?
+        }
+        Ask::NoStatement { account, from, to } => {
+            let said = NoPaper { account: account_id(account)?, from: date(from)?, to: to.as_deref().map(date).transpose()? };
+            vec![Answer { decision: Decision::NoStatement(said), reason: None }]
+        }
+        Ask::Rename { id, name } => return Ok((model::rename_change(books, id, name).map_err(bad)?, None)),
+        Ask::Category { name, kind } => {
+            let kind = match kind.as_str() {
+                "income" => CategoryKind::Income,
+                "expense" => CategoryKind::Expense,
+                "not_counted" => CategoryKind::NotCounted,
+                _ => return Err(refused(Code::WrongState)),
+            };
+            let (id, built) = model::category_change(books, name, kind, cx).map_err(bad)?;
+            return Ok((built, Some(id.as_str().to_owned())));
+        }
+        Ask::Undo { click } => {
+            let click = ClickId::parse(click).ok_or_else(|| refused(Code::NotThere))?;
+            return Ok((model::undo_change(books, Undo::Click(&click), cx).map_err(bad)?, None));
+        }
+        Ask::Remove { document } => {
+            let document = DocumentId::parse(document).ok_or_else(|| refused(Code::NotThere))?;
+            return Ok((model::remove_change(books, &document, None, cx).map_err(bad)?, None));
+        }
+        Ask::ThatPayment { charge, with } => that_payment(books, charge, with)?,
+    };
+    if answers.is_empty() {
+        return Err(refused(Code::WrongState));
+    }
+    Ok((model::answer_change(books, &answers, cx).map_err(bad)?, None))
+}
+
+/// Carries out a command. With the year he is sorting, a change of another year's figures is
+/// stored only when `seen` says he has read that very change.
+pub fn change(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>, now: i64) -> Done {
+    let mut mint = model::Random;
+    let mut cx = Context { now: model::lit::Time(now), mint: &mut mint };
+    match carry_out(books, ask, year, seen, &mut cx) {
+        Ok(done) | Err(done) => done,
+    }
+}
+
+fn carry_out(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>, cx: &mut Context) -> Result<Done, Done> {
+    let (built, id) = build(books, ask, year, cx)?;
+    let click = built.click().map(|c| c.as_str().to_owned());
+    if let Some(year) = year {
+        let would = books.preview(&built).map_err(|e| refused(write_code(&e)))?;
+        let names = Names::of(books).map_err(refused)?;
+        let mut other = figures(&would, &names);
+        other.retain(|c| c.year != year);
+        let shown = token(&other);
+        if !other.is_empty() && seen != Some(shown.as_str()) {
+            return Ok(Done::Also { code: Code::AlsoChanges, changes: other, seen: shown });
+        }
+    }
+    let (_, changed) = books.commit(built).map_err(|e| refused(write_code(&e)))?;
+    let names = Names::of(books).map_err(refused)?;
+    Ok(Done::Done { click, changed: figures(&changed, &names), id })
+}

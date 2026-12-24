@@ -105,6 +105,20 @@ describe('the table', () => {
     await vi.waitFor(() => expect(screen.queryByText(line)).not.toBeInTheDocument());
   });
 
+  it('counts a payment of one list and one of the other once, when he says they are one', async () => {
+    const other = { id: 'urn:harvest:txn/2', date: '2025-03-04', amount: '13.00', text: 'INVENTED SHOP' };
+    const only = [{ date: '2025-03-04', amount: '12.50', text: 'INVENTED SHOP', file: 'invented 0.pdf', charge: 'urn:harvest:txn/1', may_be: [other] }];
+    const calls = await show({
+      only_here: () => ({ only, others: ['invented statement.pdf'] }),
+      that_payment: () => ({ click: 'urn:harvest:click/9', changed: [] }),
+    });
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    await userEvent.click(await within(panel()).findByRole('button', { name: 'Same payment as Mar 4, 2025, INVENTED SHOP, $13.00' }));
+    expect(sent(calls, 'that_payment')).toEqual([{ charge: 'urn:harvest:txn/1', with: 'urn:harvest:txn/2' }]);
+    expect(await screen.findByText('Counted once.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
   it('removes a file that is in force, and Undo brings it back', async () => {
     const calls = await show({ remove_document: () => ({ click: 'urn:harvest:click/7' }), undo: () => ({ click: 'urn:harvest:click/8' }) });
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));

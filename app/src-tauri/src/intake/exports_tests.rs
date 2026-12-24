@@ -291,7 +291,7 @@ fn the_account_he_chose_and_his_yes_survive_a_restart() {
     let mut home = Home::new();
     let mut shared = home.shared();
     shared.commit = |m, b| {
-        if !FULL.load(Ordering::SeqCst) { return m.commit(b); }
+        if !FULL.load(Ordering::SeqCst) { return super::commit(m, b); }
         let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
         Err(model::WriteError::Journal(e.into()))
     };
@@ -318,7 +318,7 @@ macro_rules! fills_up {
     ($home:ident, $left:ident) => {{
         let mut shared = $home.shared();
         shared.commit = |m, b| {
-            if $left.fetch_sub(1, Ordering::SeqCst) != 0 { return m.commit(b); }
+            if $left.fetch_sub(1, Ordering::SeqCst) != 0 { return super::commit(m, b); }
             $left.store(0, Ordering::SeqCst);
             let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
             Err(model::WriteError::Journal(e.into()))
@@ -393,7 +393,7 @@ fn files_that_wait_for_a_file_that_is_then_left_out_are_asked_again() {
     home.restart();
     // Left out where its note is not dropped, as after a stop between the two.
     home.look(|m| {
-        super::write(m, 0, model::Model::commit, |m, cx| model::leave_out_change(m, &first, cx).map(Some)).expect("writes");
+        super::write(m, 0, super::commit, |m, cx| model::leave_out_change(m, &first, cx).map(Some)).expect("writes");
     });
     let intake = open(&home);
     settle(&home, &intake);
@@ -409,9 +409,9 @@ fn a_later_file_keeps_its_first_files_account_when_the_first_asks_and_the_disk_i
     // The first is refused by a check, its note is written, and then the disk is full.
     shared.commit = |m, b| {
         let left = LEFT.fetch_sub(1, Ordering::SeqCst);
-        if left > 1 { return m.commit(b); }
+        if left > 1 { return super::commit(m, b); }
         if left == 1 { return Err(model::WriteError::Rejected(vec![])); }
-        if left == 0 { return m.commit(b); }
+        if left == 0 { return super::commit(m, b); }
         let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
         Err(model::WriteError::Journal(e.into()))
     };
@@ -443,7 +443,7 @@ fn a_yes_that_cannot_be_carried_out_writes_nothing_and_says_so() {
     let home = Home::new();
     let mut shared = home.shared();
     shared.commit = |m, b| {
-        if !REFUSE.load(Ordering::SeqCst) { return m.commit(b); }
+        if !REFUSE.load(Ordering::SeqCst) { return super::commit(m, b); }
         Err(model::WriteError::Rejected(vec![]))
     };
     let intake = open_with(&home, shared, engine::on_disk(), Box::new(pdf_engine()));
@@ -541,7 +541,7 @@ fn a_file_of_a_click_that_cannot_be_built_is_noted_and_the_others_go_in() {
     let home = Home::new();
     let mut shared = home.shared();
     shared.commit = |m, b| {
-        if LEFT.fetch_sub(1, Ordering::SeqCst) != 0 { return m.commit(b); }
+        if LEFT.fetch_sub(1, Ordering::SeqCst) != 0 { return super::commit(m, b); }
         Err(model::WriteError::Rejected(vec![]))
     };
     let intake = open_with(&home, shared, engine::on_disk(), Box::new(pdf_engine()));
@@ -559,7 +559,7 @@ fn a_refused_file_that_cannot_be_noted_stops_the_click_and_loses_no_answer() {
     let mut shared = home.shared();
     shared.commit = |m, b| {
         let left = LEFT.fetch_sub(1, Ordering::SeqCst);
-        if left > 0 { return m.commit(b); }
+        if left > 0 { return super::commit(m, b); }
         if left == 0 { return Err(model::WriteError::Rejected(vec![])); }
         let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
         Err(model::WriteError::Journal(e.into()))
@@ -645,7 +645,7 @@ fn two_statements(home: &Home, intake: &Arc<Intake>) -> Question {
         let reading = common::card_as(common::CARD, None, Some(from), to, &rows);
         home.look(|m| {
             let filing = model::Intake { file: common::file(n, name), reading: &reading, account: model::Account::New, pairs: &[], accepted: None, click: None };
-            super::write(m, 0, model::Model::commit, |m, cx| model::statement_change(m, &filing, cx)).expect("files");
+            super::write(m, 0, super::commit, |m, cx| model::statement_change(m, &filing, cx)).expect("files");
         });
         super::locked(&intake.questions.readings).insert([n; 32], Known::of(name, 1_000, reading));
     }

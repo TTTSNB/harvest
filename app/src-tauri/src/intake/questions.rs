@@ -1,8 +1,10 @@
 //! What he is asked, and what he answers, removes and takes back. What a question needs is not
 //! stored: it is worked out by reading the document again.
-use super::{settings::{Chosen, Noted}, engine::Intake, locked, read::{self, QUESTIONS}, write, Code, Failure};
+use super::{settings::{Chosen, Noted}, engine::Intake, locked, other_years, read::{self, QUESTIONS}, write, Code, Failure};
+use crate::filing;
 use harvest_core::{
     docs::DocError,
+    file::ledger,
     money::Money,
     model::{self, ids::{AccountId, ClickId, DocumentId, TransactionId}, Answer, BuildError, Current, Decision, Fact, Model, Pair, Queued, State, Undo, Which},
     read::{Date, Method, Reading},
@@ -101,6 +103,10 @@ pub struct OnlyOne {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub file: String,
+    pub charge: String,
+    /// The rows of the other list that this one may be: "this is that payment".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub may_be: Vec<Charge>,
 }
 /// What the document's panel says of payments that only this file shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -191,6 +197,8 @@ pub enum Done {
     /// The question is no longer the one he answered; nothing was written.
     Changed { code: Code, question: Box<Question> },
     Refused { code: Code },
+    /// An undo or a removal made while he sorts a year.
+    Sorting(filing::Done),
 }
 
 /// What a question needs of a stored file.
@@ -293,12 +301,14 @@ struct Filed {
     /// What he said of files that ask something else now, or that a failure did not reach.
     kept: Kept,
     failed: Option<Failure>,
+    /// What files changed of years they are not of.
+    told: Vec<Option<filing::Told>>,
 }
 
 /// Files or leaves out each, in one job so that the reader comes between none of them. A file
 /// that then asks something else is noted, with what he said of it.
-fn file_all(m: &mut Model, now: i64, commit: super::Commit, account: Option<model::Account>, jobs: Vec<Job>) -> Filed {
-    let mut filed = Filed { click: None, done: Vec::new(), kept: Vec::new(), failed: None };
+fn file_all(m: &mut ledger::Books, now: i64, commit: super::Commit, account: Option<model::Account>, jobs: Vec<Job>) -> Filed {
+    let mut filed = Filed { click: None, done: Vec::new(), kept: Vec::new(), failed: None, told: Vec::new() };
     let mut created: Option<AccountId> = None;
     let mut jobs = jobs.into_iter();
     for Job { document, known, count, was } in jobs.by_ref() {
@@ -327,6 +337,9 @@ fn file_all(m: &mut Model, now: i64, commit: super::Commit, account: Option<mode
         };
         match done {
             Ok(made) => {
+                if made.is_some() && count != Some(false) {
+                    filed.told.push(other_years(m, &document, made.as_ref().and_then(Option::as_ref)));
+                }
                 filed.click = filed.click.take().or(made.flatten());
                 filed.done.push(sha256);
                 if count != Some(false) && account == model::Account::New {
@@ -387,7 +400,20 @@ fn unsigned(m: Money) -> String {
 
 /// A row only one list shows; money that came in has a minus.
 fn only_one(l: &model::Lone, names: &HashMap<DocumentId, String>) -> OnlyOne {
-    OnlyOne { date: day(l.date), amount: l.amount.to_string(), text: l.text.clone(), file: names.get(&l.file).cloned().unwrap_or_default() }
+    OnlyOne {
+        date: day(l.date), amount: l.amount.to_string(), text: l.text.clone(), file: names.get(&l.file).cloned().unwrap_or_default(),
+        charge: l.charge.as_str().to_owned(), may_be: Vec::new(),
+    }
+}
+
+/// The rows of the other file that only it shows, of money going the same way; the nearest amount
+/// first, and five at most.
+fn may_be_that(m: &Model, lone: &model::Lone) -> Vec<Charge> {
+    let mut others = m.only_here(&lone.other).unwrap_or_default();
+    let sign = |a: Money| a.cents().signum();
+    others.retain(|o| o.other == lone.file && o.charge != lone.charge && sign(o.amount) == sign(lone.amount));
+    others.sort_by_key(|o| (o.amount.cents().abs_diff(lone.amount.cents()), o.date));
+    others.iter().take(5).filter_map(|o| charge(m, &o.charge)).collect()
 }
 
 fn digest(said: &[u8]) -> String {
@@ -776,6 +802,7 @@ impl Intake {
             Reply::One(_) | Reply::Files { .. } | Reply::Same(_) => return wrong,
         }
         let chosen = account.clone();
+        let filed = document.clone();
         // Noted before it is tried: a full disk or a stop must not lose it.
         self.remember(sha256, (Noted::Account(chosen.clone()), accepted));
         let done = self.his_change(move |m, cx| {
@@ -788,6 +815,11 @@ impl Intake {
                 None => model::statement_change(m, &intake, cx),
             }
         });
+        if let Ok(Some(click)) = &done {
+            let click = click.clone();
+            let told = self.shared.desk.his(move |m| other_years(m, &filed, Some(&click))).flatten();
+            self.shared.tell(told);
+        }
         match &done {
             Ok(_) => self.forget(&sha256),
             // His account stands; the file now asks something else, and the records say what.
@@ -852,6 +884,7 @@ impl Intake {
         };
         // Only what is in, or left out, is done with: what was not reached keeps what he said.
         for sha256 in &filed.done { self.forget(sha256); }
+        for told in filed.told { self.shared.tell(told); }
         for (sha256, (account, word)) in filed.kept {
             // "That of the first file" stays so: no new account of its own is noted over it.
             let shared = account == model::Account::New && matches!(locked(&self.shared.seen).choice(&sha256).0, Noted::As(_));
@@ -902,7 +935,12 @@ impl Intake {
         let Some((scan, done)) = read else { return false };
         if done {
             // Compared outside the worker.
-            *locked(&self.questions.twins) = scan.twins();
+            let twins = scan.twins();
+            // No rule files anything on an account with this question open.
+            let asked: Vec<AccountId> = twins.iter().flat_map(|t| [t.from.clone(), t.to.clone()]).collect();
+            // A total too large to add up leaves the ledger as it was.
+            let _ = self.shared.desk.ask(move |m| m.set_asked(asked).is_ok());
+            *locked(&self.questions.twins) = twins;
             self.recount();
         } else {
             *locked(&self.questions.scan) = Some(scan);
@@ -1042,7 +1080,8 @@ impl Intake {
             let rows = m.queue();
             let names: HashMap<DocumentId, String> = rows.into_iter().map(|r| (r.id, r.name)).collect();
             let others: Vec<String> = others.iter().filter_map(|d| names.get(*d).cloned()).collect();
-            (!found.is_empty()).then(|| OnlyHere { only: found.iter().map(|l| only_one(l, &names)).collect(), others })
+            let only = found.iter().map(|l| OnlyOne { may_be: may_be_that(m, l), ..only_one(l, &names) }).collect();
+            (!found.is_empty()).then(|| OnlyHere { only, others })
         }).flatten()
     }
 
@@ -1098,6 +1137,24 @@ impl Intake {
             model::undo_change(m, Undo::Answers(std::slice::from_ref(&answer)), cx).map(Some)
         });
         self.finished(done)
+    }
+    /// The papers that changed a year they are not of.
+    pub fn told(&self) -> Vec<filing::Told> {
+        locked(&self.shared.told).clone()
+    }
+
+    /// An undo or a removal made while he sorts `year`: what it changes of another year is shown
+    /// first, and stored once `seen` says he has read it.
+    pub fn sorting(&self, ask: filing::Ask, year: i32, seen: Option<String>) -> Done {
+        let now = self.shared.now();
+        let done = self.shared.desk.his(move |m| filing::change(m, &ask, Some(year), seen.as_deref(), now));
+        let done = done.unwrap_or_else(|| filing::refused(filing::Code::Io));
+        match &done {
+            filing::Done::Done { .. } => self.after_his_change(),
+            filing::Done::Refused { code: filing::Code::Io, .. } => self.shared.set_trouble(Some(Code::Io)),
+            _ => {}
+        }
+        Done::Sorting(done)
     }
     pub fn undo(&self, click: &str) -> Done {
         let Some(click) = ClickId::parse(click) else { return Done::Refused { code: Code::WrongState } };

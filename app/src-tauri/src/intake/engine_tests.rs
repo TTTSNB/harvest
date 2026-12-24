@@ -11,6 +11,7 @@ use super::{
     Books, Code, Desk, Job, Shared,
 };
 use harvest_core::{
+    file::ledger,
     model::{self, ids::*, State},
     pdf::Engine,
     sweep::{Item, Stamp},
@@ -361,7 +362,7 @@ fn i10_a_full_disk_pauses_and_is_tried_again_each_minute() {
     let home = Home::new();
     let mut shared = home.shared();
     shared.commit = |m, b| {
-        if !FULL.load(Ordering::SeqCst) { return m.commit(b); }
+        if !FULL.load(Ordering::SeqCst) { return super::commit(m, b); }
         let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
         Err(model::WriteError::Journal(e.into()))
     };
@@ -488,7 +489,7 @@ pub(super) fn file_reading(home: &Home, n: u8, reading: &harvest_core::read::Rea
     home.look(|m| {
         let file = common::file(n, "paper.pdf");
         let intake = model::Intake { file, reading, account, pairs: &[], accepted: None, click: None };
-        super::write(m, 0, model::Model::commit, |m, cx| model::statement_change(m, &intake, cx)).expect("files");
+        super::write(m, 0, super::commit, |m, cx| model::statement_change(m, &intake, cx)).expect("files");
     });
 }
 pub(super) fn two() -> [common::Ln; 2] { [common::on(1_250, (2025, 6, 2)), common::on(700, (2025, 6, 3))] }
@@ -507,7 +508,7 @@ fn a_charge_that_may_repeat_is_asked_line_by_line() {
     home.docs.put(&sha256, bytes, "report.pdf", 5).expect("puts");
     home.look(|m| {
         let file = model::File { sha256, name: "report.pdf", bytes: 14, media_type: "application/pdf", pages: None };
-        super::write(m, 0, model::Model::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
+        super::write(m, 0, super::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
     });
     super::locked(&intake.questions.readings).insert(sha256, Known::of("report.pdf", 14, report));
     super::locked(&intake.shared.seen).note_choice(&sha256, &(super::settings::Noted::Account(model::Account::Existing(account)), None));
@@ -625,7 +626,7 @@ fn i2_stopping_after_any_step_gives_the_same_records() {
         outcome(&home)
     };
     assert_eq!(whole.1, truth(&made));
-    fn stops(_: &mut model::Model, _: model::Built) -> Result<i64, model::WriteError> { Err(model::WriteError::Broken) }
+    fn stops(_: &mut ledger::Books, _: model::Built) -> Result<i64, model::WriteError> { Err(model::WriteError::Broken) }
     for boundary in ["seen", "sealed", "row", "read", "filed", "seen written", "backed up"] {
         let mut home = Home::new();
         files(&home);
@@ -795,7 +796,7 @@ fn i3_child() {
     let key: [u8; 32] = std::array::from_fn(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).expect("hex"));
     let (_vault, _store, opened) = super::fixture::opened(&dir.join("records"), key);
     let (docs, id) = (Arc::clone(&opened.docs), opened.records.store_id().expect("an id"));
-    let held = Held(Arc::new(Mutex::new(Some(model::Model::open(opened.records).expect("a model")))));
+    let held = Held(Arc::new(Mutex::new(Some(super::fixture::books(opened)))));
     let clock = Arc::new(std::sync::atomic::AtomicI64::new(1_900_000_000));
     let told = Arc::clone(&clock);
     let shared = Shared::new(docs, Desk::new(Box::new(held)), Box::new(move || told.load(Ordering::SeqCst)));
@@ -996,7 +997,7 @@ fn a_statement_whose_charges_a_report_has_asks_about_each_and_one_with_nothing_i
     home.docs.put(&sha256, bytes, "june.pdf", 5).expect("puts");
     home.look(|m| {
         let file = model::File { sha256, name: "june.pdf", bytes: 14, media_type: "application/pdf", pages: None };
-        super::write(m, 0, model::Model::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
+        super::write(m, 0, super::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
     });
     let statement = common::card("1111", Some((2025, 5, 21)), (2025, 6, 20), &[common::made(800, (2025, 6, 3))]);
     super::locked(&intake.questions.readings).insert(sha256, Known::of("june.pdf", 14, statement));
@@ -1019,7 +1020,7 @@ fn an_answer_that_cannot_be_written_says_why_and_a_stuck_reader_is_not_waited_fo
     let mut shared = home.shared();
     static FAIL: AtomicUsize = AtomicUsize::new(0);
     shared.commit = |m, b| match FAIL.load(Ordering::SeqCst) {
-        0 => m.commit(b),
+        0 => super::commit(m, b),
         1 => {
             let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
             Err(model::WriteError::Journal(e.into()))
@@ -1043,7 +1044,7 @@ fn an_answer_that_cannot_be_written_says_why_and_a_stuck_reader_is_not_waited_fo
     home.docs.put(&sha256, other, "other.pdf", 1).expect("puts");
     home.look(|m| {
         let file = model::File { sha256, name: "other.pdf", bytes: 11, media_type: "application/pdf", pages: None };
-        super::write(m, 0, model::Model::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
+        super::write(m, 0, super::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
     });
     assert_eq!(intake.answer(DocumentId::of(&sha256).as_str(), "", Reply::Account("new".into())), Done::Refused { code: Code::ReaderStuck });
 }

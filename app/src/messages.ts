@@ -102,16 +102,76 @@ export const CODES: Record<Code, string> = {
   backup_no_sheet: 'No backup can be made, because your recovery sheet no longer opens these records. Please tell the person who looks after HARVEST.',
   backup_failed: 'The last backup did not work. HARVEST will try again. Earlier backups are still there.',
   documents_missing: '{n} stored documents are missing. They are marked in Documents. Everything else is backed up.',
+
+  whose_account: 'What is this account used for?',
+  whose_card: 'Someone buys with card {ending} on this account. What is it used for?',
+  own_return: 'Is the rental run in your own name, or does it have its own company and its own tax return?',
+  pay_or_moved: 'Was this pay or rent to you, or did it only move?',
+  which_source: '{app} paid with an account ending {ending}. Which of yours is it?',
+  route: 'Are payments on {account} under “{text}” payments to {other}?',
+  which_payment: '{other} shows a payment of {amount}. Which of these is it?',
+  filed_twice: 'This is one payment, filed twice. Which one is right?',
+  filed_but_moved: 'You filed this {amount} under {place}. It went into {app}, and what {app} paid is listed there.',
+  not_mine: 'You filed this, and now the account is another company’s. Which holds?',
+  not_shown: '{account} should show this payment, but does not.',
+  waiting_paper: 'This went to {account}. Its paper is not here yet.',
+  no_paper: 'No paper will show this. What was it?',
+  rules_differ: 'Two of your rules fit this shop. Which one holds?',
+  same_shop: 'Are these the same shop?',
+  payee: 'Who was this check written to?',
+  split_zero: '{charge} is too small to split like this.',
+  list_ends: 'The list ends on {day}.',
+  no_more_papers: 'There is no paper for these days.',
+  closed: 'This account is closed.',
+  also_changes: 'This also changes {year}: {place} was {before}, will be {after}.',
+  also_changed: 'This also changed {year}: {place} was {before}, is now {after}.',
+  held: 'HARVEST cannot count this charge yet, because the amounts said of it do not agree.',
+  not_there: 'That is no longer there. Please look again.',
+  name_taken: 'There is already one with that name.',
+  not_equal: 'These two amounts cannot be one payment.',
+  same_one: 'Please choose two different ones.',
+  days_reversed: 'The first day is after the last.',
+  reason_needed: 'Please say why, in a few words.',
+  split_sum: 'The parts do not add up to the whole.',
+  out_of_range: 'That amount or day is not possible.',
+  not_offered: 'HARVEST cannot do this for every charge of this shop. Please file them one by one.',
+  rule_there: 'There is already a rule for this shop from that day.',
+  empty_year: 'Nothing is recorded for {year} yet.',
+  not_stored: 'HARVEST could not store this, because of a fault of its own. Nothing was changed. Please tell the person who looks after HARVEST.',
+};
+
+/** What stands in a filing question where the answer brought no name. */
+const UNNAMED = {
+  app: 'The app', account: 'This account', other: 'another account', amount: 'that amount', place: 'another heading',
+  charge: 'This charge', day: 'that day', year: 'another year', before: 'another figure', after: 'another figure',
+  text: 'this name', ending: '',
+};
+const NAMED = new Set<Code>([
+  'whose_card', 'which_source', 'route', 'which_payment', 'filed_but_moved', 'not_shown', 'waiting_paper', 'split_zero',
+  'list_ends', 'also_changes', 'also_changed', 'empty_year',
+]);
+/** The two questions that read otherwise without a number. */
+const NO_ENDING: Partial<Record<Code, string>> = {
+  whose_card: 'Someone buys with another card on this account. What is it used for?',
+  which_source: '{app} paid with an account of yours. Which one is it?',
 };
 
 export function say(text: string, system: System): string {
   return system === 'macos' ? text.replaceAll('Windows', 'macOS').replaceAll('this PC', 'this Mac').replaceAll('Recycle Bin', 'Trash') : text;
 }
 
-export type Values = { at?: number | null; file?: string; sheet?: string; n?: number; ending?: string | null; other?: string | null; name?: string; when?: string; days?: number };
+export type Values = {
+  at?: number | null; file?: string; sheet?: string; n?: number; ending?: string | null; other?: string | null; name?: string; when?: string; days?: number;
+  app?: string; account?: string; amount?: string; place?: string; charge?: string; day?: string; year?: number; before?: string; after?: string; text?: string;
+};
 
 export function codeText(code: Code, system: System, values: Values = {}): string {
   let text = CODES[code];
+  if (NAMED.has(code)) {
+    // The words are made the Mac's before the names go in, so that a name stays as he gave it.
+    const words = say((!values.ending && NO_ENDING[code]) || text, system);
+    return words.replace(/\{(\w+)\}/g, (_, key: keyof typeof UNNAMED) => String(values[key] || UNNAMED[key]));
+  }
   if (values.n === 1) {
     text = text.replace('{n} documents were', '{n} document was').replace('{n} stored documents are', '{n} stored document is')
       .replace('They are marked', 'It is marked').replace('{n} files', '{n} file');
@@ -138,6 +198,28 @@ export const listed = (names: string[]) => (names.length <= 2 ? names.join(' and
 
 export const TEXT = {
   product: 'HARVEST',
+  /** The buttons of the filing questions (W2 section 11). The accounts and rows to pick from are named by the screen. */
+  filing: {
+    answers: {
+      whose_account: { business: 'Only for the business', personal: 'Only personal', both: 'Both', other: 'Not mine: another company’s or person’s' },
+      whose_card: { business: 'Only for the business', personal: 'Only personal', both: 'Both', other: 'Not mine: another company’s or person’s' },
+      own_return: { no: 'In my own name', yes: 'It has its own' },
+      pay_or_moved: { pay: 'Pay or rent', moved: 'It only moved' },
+      which_source: { none: 'None of these' },
+      route: { yes: 'Yes', none: 'None of these' },
+      which_payment: { none: 'None of them' },
+      filed_twice: { first: 'The first', second: 'The second' },
+      filed_but_moved: { moved: 'It only moved', another: 'It is another payment' },
+      not_mine: { account: 'The account is not mine', filing: 'How I filed it' },
+      not_shown: { row: 'It is this row', another_way: 'It was paid another way', incomplete: 'The paper is not complete', later: 'Later' },
+      waiting_paper: { add: 'Add the paper', none: 'There is no paper' },
+      no_paper: { moved: 'It only moved', split: 'Split it', later: 'Later' },
+      same_shop: { yes: 'Yes, treat them as one', no: 'No' },
+      list_ends: { nothing: 'Nothing more happened', add: 'Add a newer list' },
+      also_changes: { go: 'Go on', stop: 'Stop' },
+      also_changed: { undo: 'Undo', remove: 'Take the paper out' },
+    },
+  },
   notReady: 'This screen is not ready yet.',
   tryAgain: 'Try again',
   art: (season: Season) => `${SEASON_NAMES[season]}, from The Seasons by Alphonse Mucha, 1896`,
@@ -240,6 +322,8 @@ export const TEXT = {
     notFinal: (n: number) => `Not final yet: ${n}. Download a newer file to count ${n === 1 ? 'it' : 'them'}.`,
     onlyHere: (n: number, others: string, several: boolean) =>
       `${n === 1 ? '1 payment is' : `${n} payments are`} only on this list, although ${others} ${several ? 'cover' : 'covers'} the same days.`,
+    samePayment: (what: string) => `Same payment as ${what}`,
+    countedOnce: 'Counted once.',
     checkedTitle: 'What was checked',
     checked: {
       balanced: () => 'The amounts add up to the balance this file prints.',

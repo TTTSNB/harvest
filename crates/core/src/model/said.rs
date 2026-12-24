@@ -809,6 +809,61 @@ pub fn account_change(m: &Model, name: &str, cx: &mut Context) -> Result<(Accoun
     Ok((id, work.finish()))
 }
 
+/// Another name for an account or a category. It is no answer: he renames again to take it back.
+///
+/// # Errors
+/// The thing is unknown, or the name is blank or taken.
+pub fn rename_change(m: &Model, id: &str, name: &str) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    let (node, class) = match (AccountId::parse(id), CategoryId::parse(id)) {
+        (Some(a), _) => (a.node(), class::ACCOUNT),
+        (None, Some(c)) => (c.node(), class::CATEGORY),
+        (None, None) => return Err(BuildError::Unknown),
+    };
+    is_a(&work, &node, class)?;
+    // Its own name, written another way, is not taken.
+    let own = work.view().text(&node, vocab::LABEL)?;
+    if own.is_none_or(|l| l.trim().to_lowercase() != name.trim().to_lowercase()) {
+        blank_or_taken(&work, class, name)?;
+    }
+    work.set(&node, vocab::LABEL, vec![lit::text(name.trim()).into()])?;
+    Ok(work.finish())
+}
+
+/// What an account or a category is called, and of a category what it is for.
+impl Model {
+    /// # Errors
+    /// The records are damaged.
+    pub fn categories(&self) -> Result<Vec<(CategoryId, String, CategoryKind)>, QueryError> {
+        let v = View(self.records().store(), None);
+        let mut out = vec![];
+        for node in v.all_of(class::CATEGORY)? {
+            let kind = match v.text(&node, vocab::KIND)?.as_deref() {
+                Some("income") => CategoryKind::Income,
+                Some("expense") => CategoryKind::Expense,
+                _ => CategoryKind::NotCounted,
+            };
+            out.push((id(&node, CategoryId::parse)?, need(v.text(&node, vocab::LABEL)?)?, kind));
+        }
+        out.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
+        Ok(out)
+    }
+
+    /// Every account, with his name for it if it has one.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn account_names(&self) -> Result<Vec<(AccountId, Option<String>)>, QueryError> {
+        let v = View(self.records().store(), None);
+        let mut out = vec![];
+        for node in v.all_of(class::ACCOUNT)? {
+            out.push((id(&node, AccountId::parse)?, v.text(&node, vocab::LABEL)?));
+        }
+        out.sort();
+        Ok(out)
+    }
+}
+
 /// A list of categories in one change: all, or none.
 ///
 /// # Errors

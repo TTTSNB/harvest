@@ -1,7 +1,7 @@
 //! The reader: one stored document at a time, through `Pages` and `read()`. Nothing else here
 //! opens a PDF. A file that crashes or holds the reader is set aside: a started-mark is kept
 //! while a read is in hand, and a document started twice without an outcome is not started again.
-use super::{locked, settings::{Chosen, Noted}, write, Code, Failure, Shared};
+use super::{locked, other_years, settings::{Chosen, Noted}, write, Code, Failure, Shared};
 use harvest_core::{
     docs::{DocError, Small},
     model::{self, ids::{AccountId, DocumentId}, BuildError, Model, Refused, State},
@@ -206,15 +206,22 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
                 Some(account) => {
                 let intake = model::Intake { file, reading: &reading, account, pairs: &[], accepted, click: None };
                 match write(m, now, commit, |m, cx| model::statement_change(m, &intake, cx)) {
-                    Ok(new) => return Ok(new.is_some()),
+                    Ok(new) => {
+                        let document = DocumentId::of(&stored.sha256);
+                        let told = new.as_ref().and_then(|click| other_years(m, &document, click.as_ref()));
+                        return Ok((new.is_some(), told));
+                    }
                     Err(failure) => refusal_of(failure)?,
                 }
                 }
             },
         };
-        write(m, now, commit, |m, cx| model::refused_change(m, &file, why.clone(), cx)).map(|_| false)
+        write(m, now, commit, |m, cx| model::refused_change(m, &file, why.clone(), cx)).map(|_| (false, None))
     });
-    let done = done.unwrap_or(Err(Failure::Broken));
+    let done = done.unwrap_or(Err(Failure::Broken)).map(|(new, told)| {
+        shared.tell(told);
+        new
+    });
     if done == Ok(true) {
         let mut seen = locked(&shared.seen);
         if seen.forget_choice(&sha256) { shared.save_seen(&seen); }

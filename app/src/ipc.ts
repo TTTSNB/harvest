@@ -1,6 +1,14 @@
 // The typed calls into the app. No answer holds the key, a path or a raw error.
 import { invoke } from '@tauri-apps/api/core';
+// The filing questions, and why a filing command did nothing (W2 section 11).
+export type FilingCode =
+  | 'whose_account' | 'whose_card' | 'own_return' | 'pay_or_moved' | 'which_source' | 'route' | 'which_payment' | 'filed_twice'
+  | 'filed_but_moved' | 'not_mine' | 'not_shown' | 'waiting_paper' | 'no_paper' | 'rules_differ' | 'same_shop' | 'payee'
+  | 'split_zero' | 'list_ends' | 'no_more_papers' | 'closed' | 'also_changes' | 'also_changed' | 'held' | 'not_there'
+  | 'name_taken' | 'not_equal' | 'same_one' | 'days_reversed' | 'reason_needed' | 'split_sum' | 'out_of_range' | 'not_offered'
+  | 'rule_there' | 'empty_year' | 'not_stored';
 export type Code =
+  | FilingCode
   // Tables that were not read, and what is asked about exports.
   | 'resaved' | 'cut_short' | 'bad_row' | 'unknown_word' | 'table_sum' | 'no_rows' | 'table_too_large'
   | 'not_proven' | 'same_account' | 'not_joined' | 'same_days' | 'reads_anew' | 'read_newer'
@@ -136,7 +144,8 @@ export type Done = { click: string | null }
   | { click: string; code: Code }
   /** "Yes" was carried out, and these payments stand on one of the two lists only. */
   | { click: string; count: number; only: OnlyOne[] };
-export type OnlyOne = { date: string; amount: string; text?: string; file: string };
+/** `charge`: the row's; `may_be`: the rows of the other list it may be. */
+export type OnlyOne = { date: string; amount: string; text?: string; file: string; charge: string; may_be?: Charge[] };
 /** Payments that only this file shows, and the files that cover the same days without them. */
 export type OnlyHere = { only: OnlyOne[]; others: string[] };
 export type Settings = {
@@ -182,3 +191,107 @@ export const restore = (made: number, typed: string) => invoke<RestoreAnswer>('r
 export const restoreSide = (side: Side) => invoke<RestoreAnswer>('restore_side', { side });
 export const restoreAgain = (without: boolean) => invoke<RestoreAnswer>('restore_again', { without });
 export const restoreStep = () => invoke<{ done: number; of: number }>('restore_step');
+
+// Filing (W2 part D). Amounts are text with two decimals, days `YYYY-MM-DD`.
+export type Sum = { count: number; amount: string };
+export type PlaceRef = {
+  kind: 'business' | 'personal' | 'set_aside' | 'moved' | 'twin' | 'other_books' | 'not_final' | 'waiting' | 'held' | 'not_filed' | 'you_and_business' | 'on_the_way';
+  id?: string;
+  name?: string;
+  why?: string;
+};
+export type OpenRef = { kind: 'not_over' | 'days' | 'break' | 'whose' | 'document' | 'place'; account?: string; from?: string; to?: string; document?: string; place?: PlaceRef };
+export type CategoryKind = 'income' | 'expense' | 'not_counted';
+export type YearView = {
+  year: number;
+  places: ({ place: PlaceRef } & Sum)[];
+  you_and_business: string;
+  on_the_way: string;
+  share: number | null;
+  papers: boolean;
+  sorted: boolean;
+  open: OpenRef[];
+  categories: { id: string; name: string; kind: CategoryKind }[];
+  accounts: { id: string; name: string | null; ending: string | null; layout: string | null }[];
+};
+export type Shown = { id: string; date: string; amount: string; account: string; text?: string };
+/** One question. What it has not is absent. */
+export type Item = { code: FilingCode; account?: string; ending?: string; accounts?: string[]; charges?: Shown[]; others?: Shown[]; rules?: string[] };
+export type UseWord = 'business' | 'personal' | 'set_aside' | 'transfer' | 'review';
+export type Used = { used: UseWord; category?: string; to?: string[] };
+export type Suggest = {
+  kind: 'usual' | 'once' | 'mixed' | 'new';
+  used?: 'business' | 'personal';
+  category?: string;
+  times?: number;
+  ways?: { used: 'business' | 'personal' | 'set_aside' | 'split'; category?: string; times: number }[];
+};
+export type Group = { charges: Shown[]; card?: string; suggestion: Suggest };
+export type Change = { year: number; place: PlaceRef; before: Sum; after: Sum };
+export type Told = { code: 'also_changed'; document: string; click: string | null; changes: Change[] };
+export type TodoView = { year: number; first: Item[]; suggested: Group[]; groups: Group[]; then: Item[]; also_changed: Told[] };
+export type Piece = { place: PlaceRef; amount: string; step: string; partner?: Shown; answer?: string; times?: number };
+export type TxView = Shown & {
+  card?: string;
+  payee?: string;
+  pieces: Piece[];
+  notes: { kind: string; rules?: string[]; category?: string }[];
+  suggestion: Suggest;
+  offers_always: boolean;
+};
+export type Month = 'covered' | 'part' | 'gap' | 'not_expected' | 'later';
+export type Coverage = {
+  year: number;
+  accounts: { account: string; months: Month[] }[];
+  missing: OpenRef[];
+  list_ends: { code: 'list_ends'; account: string; day: string }[];
+  said: { code: 'no_more_papers' | 'closed'; account: string; from: string; to: string | null }[];
+};
+export type YearSum = { year: number } & Sum;
+export type RuleView = {
+  answer: string;
+  charge: string;
+  text: string | null;
+  used: UseWord;
+  category: string | null;
+  up_to: string | null;
+  since: string;
+  to: string[];
+  filed: YearSum[];
+  otherwise: number;
+};
+export type Would = { years: YearSum[]; offered: boolean; same_shop: Item[] };
+/** Stored; or nothing is, until it is sent again with `seen`; or why not. */
+export type Filed =
+  | { click: string | null; changed: Change[]; id?: string }
+  | { code: 'also_changes'; changes: Change[]; seen: string }
+  | { code: Code; charge?: string };
+export type Read<T> = T | { code: Code };
+/** The year he is sorting, and the other years' figures he has read. */
+export type Sorting = { year: number; seen?: string };
+export type Owns = { account: string; card?: string; choice: 'business' | 'personal' | 'both' | 'other'; name?: string };
+export type Split = { percent: { percent: number; category: string } } | { parts: (Used & { amount: string })[] };
+
+export const year = (year: number) => invoke<Read<YearView>>('year', { year });
+export const todo = (year: number) => invoke<Read<TodoView>>('todo', { year });
+export const transactions = (year: number) => invoke<Read<TxView[]>>('transactions', { year });
+export const coverage = (year: number) => invoke<Read<Coverage>>('coverage', { year });
+export const rules = () => invoke<Read<RuleView[]>>('rules');
+export const would = (charge: string, used: Used, year: number) => invoke<Read<Would>>('would', { charge, used, year });
+export const file = (charges: string[], used: Used, on: Sorting, payee?: string, offered = false) =>
+  invoke<Filed>('file', { charges, used, payee, offered, on });
+export const split = (charges: string[], split: Split, reason: string, on: Sorting) => invoke<Filed>('split', { charges, split, reason, on });
+export const own = (accounts: Owns[], on: Sorting) => invoke<Filed>('own', { accounts, on });
+export const ownReturn = (says: boolean, on: Sorting) => invoke<Filed>('own_return', { says, on });
+export const paidFrom = (source: { charge: string; only_this: boolean; to: string[]; not_from: string[] }, on: Sorting) =>
+  invoke<Filed>('paid_from', { source, on });
+export const always = (charge: string, used: Used, on: Sorting) => invoke<Filed>('always', { charge, used, on });
+export const join = (a: string, b: string, same: boolean, on: Sorting) => invoke<Filed>('join', { a, b, same, on });
+export const sameMoney = (a: string, b: string, on: Sorting) => invoke<Filed>('same_money', { a, b, on });
+export const notSame = (pairs: [string, string][], on: Sorting) => invoke<Filed>('not_same', { pairs, on });
+export const noStatement = (account: string, from: string, to: string | null, on: Sorting) =>
+  invoke<Filed>('no_statement', { account, from, to, on });
+export const rename = (id: string, name: string, on: Sorting) => invoke<Filed>('rename', { id, name, on });
+export const category = (name: string, kind: CategoryKind, on: Sorting) => invoke<Filed>('category', { name, kind, on });
+/** A row that only one of two joined lists shows is the payment `with`. */
+export const thatPayment = (charge: string, other: string) => invoke<Filed>('that_payment', { charge, with: other });

@@ -2,6 +2,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod commands;
+mod filing;
+mod filing_commands;
 mod intake;
 mod intake_commands;
 mod os_store;
@@ -121,7 +123,26 @@ fn main() {
             intake_commands::count_again,
             intake_commands::undo,
             intake_commands::backup_now,
-            intake_commands::check_backup
+            intake_commands::check_backup,
+            filing_commands::year,
+            filing_commands::todo,
+            filing_commands::transactions,
+            filing_commands::coverage,
+            filing_commands::rules,
+            filing_commands::would,
+            filing_commands::file,
+            filing_commands::split,
+            filing_commands::own,
+            filing_commands::own_return,
+            filing_commands::paid_from,
+            filing_commands::always,
+            filing_commands::join,
+            filing_commands::same_money,
+            filing_commands::not_same,
+            filing_commands::no_statement,
+            filing_commands::rename,
+            filing_commands::category,
+            filing_commands::that_payment
         ])
         .setup(|app| {
             // An error returned from here panics inside `tauri`, where nothing would be seen.
