@@ -1771,8 +1771,8 @@ mod tests {
         }
         let family = years(1, 2025);
         let texts: BTreeSet<&str> = family.papers.rows.iter().map(|r| r.text.as_str()).collect();
-        for text in ["CEDARBROOK MARKET", BAKERY, "BLUE KETTLE CAFE", CAFE_TOWN] {
-            assert!(texts.contains(text), "{text}");
+        for shop in ["CEDARBROOK MARKET", BAKERY, "BLUE KETTLE CAFE", CAFE_TOWN] {
+            assert!(texts.contains(shop), "{shop}");
         }
         assert_eq!(family, years(1, 2025));
     }
