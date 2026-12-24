@@ -5,6 +5,7 @@ use crate::{
     intake::{
         engine::{self, Intake, SettingsView, Status, Which},
         listing::DocumentRow,
+        pictures,
         questions::{Done, OnlyHere, Question, Reply},
         read::Pdfium,
         Code, Desk, Shared,
@@ -136,6 +137,15 @@ pub async fn undo(open: State<'_, Open>, click: String, year: Option<i32>, seen:
         Some(year) => intake.sorting(Ask::Undo { click }, year, seen),
         None => intake.undo(&click),
     }).await
+}
+
+#[tauri::command]
+pub async fn page_image(open: State<'_, Open>, document: String, page: u32, width: u32) -> Result<tauri::ipc::Response, ()> {
+    with(&open, move |intake| pictures::picture_answer(intake.page_image(&document, page, width))).await
+}
+#[tauri::command]
+pub async fn table_rows(open: State<'_, Open>, document: String, row: u32) -> Result<serde_json::Value, ()> {
+    with(&open, move |intake| pictures::rows_answer(intake.table_rows(&document, row))).await
 }
 
 #[tauri::command]
