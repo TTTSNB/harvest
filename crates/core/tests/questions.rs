@@ -208,3 +208,26 @@ fn a_year_is_begun_by_a_filing_of_his_own() {
         assert!(!books.ledger().begun(2025), "taken back");
     }
 }
+
+/// Would fail if a click could write what an older HARVEST cannot read without raising the version,
+/// so that after "Go back" the older one opened records it does not understand.
+#[test]
+fn a_click_that_needs_a_newer_harvest_keeps_an_older_one_out() {
+    let (w, _) = june();
+    let path = w.path();
+    let charge = w.id(2025, 1_250);
+    let World { dir: _dir, model, mut mint } = w;
+    let mut books = Books::open(model, date((2026, 3, 1))).expect("opens");
+    let mut click = |books: &mut Books, used: Use| {
+        let answer = Answer { decision: Decision::File(charge.clone(), Filing::Whole(used)), reason: None };
+        let built = answer_change(books, &[answer], &mut Context { now: NOW, mint: &mut mint }).expect("answers");
+        books.commit(built).expect("commits");
+    };
+    click(&mut books, Use::Personal);
+    drop(books);
+    let mut books = Books::open(Model::open(records(path.clone())).expect("this version opens it"), date((2026, 3, 1))).expect("opens");
+    books.pretend_since(|_| 2);
+    click(&mut books, Use::SetAside);
+    drop(books);
+    assert!(matches!(Model::open(records(path)), Err(OpenError::Newer(2))));
+}
