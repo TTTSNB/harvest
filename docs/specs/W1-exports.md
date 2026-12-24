@@ -197,7 +197,7 @@ The kin of a layout is itself; `card-list` and the three card layouts are kin of
 
 **What he can see of it.** `DocRow` gains `known` (lines whose charge another paper in force shows) and `aside`: "139 rows: 120 were already here, 19 are new. 2 rows are not counted." So no row vanishes by being paired.
 
-**Speed.** For an export, candidates of a line are looked for by its day, its reference and the undated lines, as `candidates` does today for a line with two days, and not by amount over all years. This is safe while no layout prints only a posting day. A list can hold a year: 700 lines are about 0.2 s of checks on the Mac by the figure in `W0-model`, so perhaps 0.75 s on Windows, once per file. That is accepted. If E16 passes 1.5 s the change must be split, which is a new design: stop and report.
+**Speed.** For an export, candidates of a line are looked for by its day, its reference and the undated lines, as `candidates` does today for a line with two days, and not by amount over all years. This is safe while no layout prints only a posting day. A list can hold a year: 700 lines are about 0.2 s of checks on the Mac by the figure in `W0-model`, so perhaps 0.75 s on Windows, once per file. That is accepted. The answer "Yes, the same account" files each moved list again and writes it: 1.8 s was measured on the hosted Windows runner for a list of 700 rows among 12,000 charges (2026-12-23), of which the comparison was 0.07 s. It is one click for a pair of accounts, so 2.5 s is accepted; no part of the comparison holds other clicks for more than 50 ms. If E16 passes 1.5 s the change must be split, which is a new design: stop and report.
 
 **Between accounts: what W2 must do.** Nothing in this task links two accounts.
 

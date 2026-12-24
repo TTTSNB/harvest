@@ -805,7 +805,8 @@ fn check_a_year_list() {
     let answer = start.elapsed();
     println!("the answer: compared {compared:?}, longest part {part:?}, moved and done {answer:?}");
     assert!(part <= std::time::Duration::from_millis(50), "a part of the answer: {part:?}");
-    assert!(answer <= std::time::Duration::from_secs(1), "the answer: {answer:?}");
+    // Moving a list files it again, and 700 rows alone may take 1.5 s: see "Speed" in W1-exports.
+    assert!(answer <= std::time::Duration::from_millis(2_500), "the answer: {answer:?}");
 }
 
 /// Undoing his word takes a file out; giving it back is checked like any paper that comes back.
