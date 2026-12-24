@@ -146,6 +146,39 @@ impl Household {
     }
 }
 
+/// What the accounts are called, by their places in [`Household::accounts`].
+pub const LABELS: [&str; 7] = ["Checking", "Card A", "Card B", "Pay app", "Savings", "Pay list", "Loan"];
+
+/// How he files a row, as the answers file says it: a way and a category. Money that a paper or
+/// he knows to have moved is moved; one shop is filed in two ways.
+fn filed_as(event: &Event, cents: i64) -> (&'static str, &'static str) {
+    if event.meaning != Meaning::Real {
+        return ("moved", "");
+    }
+    match event.payee {
+        "SHOP BIRCH" => ("business", "Repairs"),
+        "SHOP CEDAR" => ("personal", ""),
+        "SHOP MAPLE" if cents % 2 != 0 => ("personal", ""),
+        "RENT" => ("business", "Rent"),
+        LOAN_TEXT => ("business", "Interest"),
+        payee if PEOPLE.contains(&payee) || HELPERS.contains(&payee) => ("business", "Labor"),
+        _ => ("business", "Supplies"),
+    }
+}
+
+impl Household {
+    /// The answers file of the effort figures, one row of a paper a line, tabs between: day, cents
+    /// with sign, account, description, way, category.
+    pub fn answers_file(&self) -> String {
+        let line = |r: &Row| {
+            let ((year, month, day), (way, category)) = (r.day, filed_as(&self.events[r.event], r.cents));
+            let account = LABELS[r.account];
+            format!("{year:04}-{month:02}-{day:02}\t{}\t{account}\t{}\t{way}\t{category}\n", r.cents, r.text)
+        };
+        self.rows.iter().map(line).collect()
+    }
+}
+
 /// Amounts that come up again and again.
 const ROUND: [i64; 4] = [2_500, 4_000, 5_000, 10_000];
 /// Days a bank or card row may come after the row that names it.
@@ -155,9 +188,20 @@ struct Make {
     rng: SplitMix,
     rows: Vec<Row>,
     events: Vec<Event>,
+    /// How the banks of this household print a payment of the app.
+    style: u64,
 }
 
 impl Make {
+    /// The app's own words; or an app that names itself and then a shop, as a purchase there
+    /// names it; or two texts of the app's own.
+    fn app_text(&self, event: usize) -> String {
+        match self.style {
+            1 => format!("PAYPAL *{}", SHOPS[event % SHOPS.len()]),
+            2 if event % 2 == 1 => "PAYAPP INST XFER".to_owned(),
+            _ => "PAYAPP PURCHASE".to_owned(),
+        }
+    }
     fn amount(&mut self) -> i64 {
         if self.rng.below(2) == 0 {
             ROUND[self.rng.below(4) as usize]
@@ -196,7 +240,7 @@ impl Make {
 /// `months` whole months from January of `year`, `scale` times as busy as usual. Events begin on
 /// 8 January; monthly statements run one month past the last of them.
 pub fn household(seed: u64, year: i32, months: u32, scale: u32) -> Household {
-    let mut m = Make { rng: SplitMix(seed), rows: Vec::new(), events: Vec::new() };
+    let mut m = Make { rng: SplitMix(seed), rows: Vec::new(), events: Vec::new(), style: seed % 3 };
     let month_start = |n: u32| days((year + (n / 12) as i32, (n % 12) as u8 + 1, 1));
     for month in 0..months {
         let start = month_start(month) + if month == 0 { 7 } else { 0 };
@@ -310,7 +354,8 @@ fn one_month(m: &mut Make, start: i64, span: u64) {
             let on = m.later(day);
             // Sometimes the app pays part from its balance, and the bank shows the rest.
             let balance = if account == CHECKING && cents > 200 && m.rng.below(8) == 0 { cents / 2 } else { 0 };
-            m.row(account, on, cents + fee - balance, kind, "PAYAPP PURCHASE", e);
+            let text = m.app_text(e);
+            m.row(account, on, cents + fee - balance, kind, &text, e);
             // Sometimes something else of that amount is bought from the same account about then.
             if !back && m.rng.below(5) == 0 {
                 let other = (day + m.rng.below(15) as i64 - 3).max(start);

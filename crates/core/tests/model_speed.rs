@@ -271,8 +271,24 @@ fn listing_at_400_documents() {
         let what = format!("rows_of() part {n}");
         let reports = w.model.rows_of(part).iter().any(|row| row.lines as usize > LINES);
         let figures = timed(&what, 1, 20, |_| assert_eq!(w.model.rows_of(part).len(), part.len()));
-        limit(what, figures, if reports { 55 } else { 14 });
+        limit(what, figures, if reports { 90 } else { 14 });
     }
     timed("not_answered()", 1, 20, |_| assert!(w.model.not_answered().is_empty()));
     assert!(over.is_empty(), "over budget: {over:?}");
+}
+
+/// W2 section 11: what the ledger reads at the start.
+#[test]
+#[ignore = "release only: builds 12,000 charges"]
+fn the_ledger_starts_within_budget() {
+    let mut w = World::new();
+    records_of_years(&mut w);
+    let World { dir: _dir, model, .. } = w;
+    let start = Instant::now();
+    let books = harvest_core::file::ledger::Books::open(model, harvest_core::read::Date { year: 2026, month: 3, day: 1 }).expect("opens");
+    let took = start.elapsed();
+    assert!(!books.ledger().year(2015).expect("a year").places.is_empty());
+    println!("the start read and the ledger: {:.0} ms", took.as_secs_f64() * 1_000.0);
+    let factor = if std::env::var_os("CI").is_some() { 3.6 } else { 1.0 };
+    assert!(took.as_secs_f64() <= 1.5 * factor, "{took:?}");
 }

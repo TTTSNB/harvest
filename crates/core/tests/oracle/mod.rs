@@ -167,9 +167,23 @@ fn route<'a>(said: &'a Said, c: &Charge) -> Option<&'a Vec<AccountId>> {
     timeline.iter().filter(|r| number(r.0) <= day).max_by_key(|r| number(r.0)).map(|r| &r.1)
 }
 
-fn named(said: &Said, s: &Charge, t: &Charge) -> bool {
+/// Who his pairs have said carries app payments: app, bank account, carrier.
+type Taught = BTreeSet<(AccountId, AccountId, u32)>;
+
+fn is_taught(taught: &Taught, s: &Charge, t: &Charge) -> bool {
+    t.carrier.is_some_and(|m| taught.contains(&(s.account.clone(), t.account.clone(), m)))
+}
+
+fn knows(taught: &Taught, s: &Charge, t: &Charge) -> bool {
+    taught.iter().any(|x| x.0 == s.account && x.1 == t.account)
+}
+
+/// `reach`: the days to the farthest candidate of `s` that has proof.
+fn named(said: &Said, taught: &Taught, s: &Charge, t: &Charge, reach: Option<i64>) -> bool {
     if s.speaks == Some(Relation::Behind) {
-        return source(said, s).is_some_and(|x| !x.known.is_empty());
+        let source = source(said, s).is_some_and(|x| !x.known.is_empty());
+        let rival = apart(s, t).zip(reach).is_some_and(|(d, r)| d <= r);
+        return source && (is_taught(taught, s, t) || !knows(taught, s, t) || rival);
     }
     let routed = route(said, t).is_some_and(|to| to.contains(&s.account));
     let written = t.digits.iter().any(|w| {
@@ -210,6 +224,16 @@ pub fn settle(all: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transaction
             pair(&mut out, s, t);
         }
     }
+    let taught: Taught = out
+        .iter()
+        .filter_map(|(id, link)| match link {
+            Link::Pair { with, relation: Relation::Behind, speaker: true } => {
+                let (s, t) = (by(id)?, by(with)?);
+                Some((s.account.clone(), t.account.clone(), t.carrier?))
+            }
+            _ => None,
+        })
+        .collect();
     // Who is asked for the source.
     let mut unknown: BTreeSet<TransactionId> = BTreeSet::new();
     for s in &speakers {
@@ -242,15 +266,24 @@ pub fn settle(all: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transaction
     }
     // 2. Without evidence, a candidate goes if both its charges have better, or one has and no
     // paper and no word names this account.
-    let evidence = |s: &Charge, t: &Charge| apart(s, t).is_some_and(|d| d <= 5) && named(said, s, t);
+    let tied = |s: &Charge, t: &Charge| s.speaks != Some(Relation::Behind) || is_taught(&taught, s, t);
+    let evidence = |s: &Charge, t: &Charge| {
+        tied(s, t) && apart(s, t).is_some_and(|d| d <= 5) && named(said, &taught, s, t, None)
+    };
+    let mut reach: HashMap<TransactionId, i64> = HashMap::new();
+    for (s, t) in edges.iter().filter(|(s, t)| evidence(s, t)) {
+        let far = reach.entry(s.id.clone()).or_default();
+        *far = (*far).max(apart(s, t).unwrap_or_default());
+    }
+    let named = |s: &Charge, t: &Charge| named(said, &taught, s, t, reach.get(&s.id).copied());
     let has: BTreeSet<TransactionId> =
         edges.iter().filter(|(s, t)| evidence(s, t)).flat_map(|(s, t)| [s.id.clone(), t.id.clone()]).collect();
     let both = |s: &Charge, t: &Charge| has.contains(&s.id) && has.contains(&t.id);
     let mut dropped: Vec<(&Charge, &Charge)> =
-        edges.iter().filter(|(s, t)| !evidence(s, t) && both(s, t) && named(said, s, t)).copied().collect();
+        edges.iter().filter(|(s, t)| !evidence(s, t) && both(s, t) && named(s, t)).copied().collect();
     edges.retain(|(s, t)| {
         let (a, b) = (has.contains(&s.id), has.contains(&t.id));
-        evidence(s, t) || !((a && b) || ((a || b) && !named(said, s, t)))
+        evidence(s, t) || !((a && b) || ((a || b) && !named(s, t)))
     });
     // 3 and 4. Clusters; again, as long as a dropped candidate has one side paired and one not.
     let before = out.clone();
@@ -325,6 +358,57 @@ pub fn settle(all: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transaction
         }
         dropped.retain(|(s, t)| !back.iter().any(|(a, b)| a.id == s.id && b.id == t.id));
         edges.extend(back);
+    }
+    // Part of a payment may have come from the app's balance: ask while a smaller row near it,
+    // with the app's text or where none is known, is in no pair.
+    let paired: BTreeSet<TransactionId> =
+        out.iter().filter(|x| matches!(x.1, Link::Pair { .. })).map(|x| x.0.clone()).collect();
+    for s in &speakers {
+        let with = match out.get(&s.id) {
+            Some(Link::Pair { with, .. }) => Some(with.clone()),
+            Some(_) => continue,
+            None => None,
+        };
+        let his = with.as_ref().is_some_and(|w| {
+            let same = |x: &TransactionId| group(all, s).iter().any(|c| c.id == *x);
+            said.same.iter().any(|[a, b]| (same(a) && b == w) || (same(b) && a == w))
+        });
+        if s.speaks != Some(Relation::Behind) || his || unknown.contains(&s.id) || !usable(s) {
+            continue;
+        }
+        let partner = with.as_ref().and_then(|w| all.iter().find(|c| c.id == *w));
+        let limit = partner.and_then(|t| apart(s, t)).unwrap_or(15);
+        let Some((x, total)) = source(said, s).zip(amount(all, s)) else { continue };
+        let mut near: Vec<&Charge> = all
+            .iter()
+            .filter(|t| {
+                let bank = t.printed.cents();
+                usable(t)
+                    && silent(Relation::Behind, t)
+                    && x.known.contains(&t.account)
+                    && t.account != s.account
+                    && bank.signum() == total.signum()
+                    && bank.unsigned_abs() < total.unsigned_abs()
+                    && apart(s, t).is_some_and(|d| d <= limit)
+                    && !paired.contains(&t.id)
+                    && (is_taught(&taught, s, t) || !knows(&taught, s, t))
+                    && !group(all, s).iter().any(|c| is_not_same(said, c, t))
+            })
+            .collect();
+        if near.is_empty() {
+            continue;
+        }
+        near.sort_by_key(|t| (apart(s, t), std::cmp::Reverse(t.printed.cents().unsigned_abs()), t.id.clone()));
+        near.truncate(12);
+        let mut others: Vec<TransactionId> = near.iter().map(|t| t.id.clone()).collect();
+        if let Some(with) = with {
+            others.push(with.clone());
+            out.insert(with, Link::Open(vec![s.id.clone()].into()));
+        }
+        others.sort();
+        for row in group(all, s) {
+            out.insert(row.id.clone(), Link::Open(others.clone().into()));
+        }
     }
     // A side without a partner.
     for c in all {

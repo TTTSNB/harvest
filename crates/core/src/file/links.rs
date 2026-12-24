@@ -25,6 +25,8 @@ const PROVEN: i64 = 5;
 const NONE: usize = usize::MAX;
 /// No day.
 const NO_DAY: i64 = i64::MIN;
+/// The rows offered for a payment that may have been paid in part.
+const OFFERED: usize = 12;
 
 /// One charge with a source.
 #[derive(Clone)]
@@ -41,6 +43,8 @@ pub struct Charge {
     pub speaks: Option<Relation>,
     pub through: Option<String>,
     pub merchant: Option<u32>,
+    /// Who its text says carried the money: an app or a processor, numbered as merchants are.
+    pub carrier: Option<u32>,
     /// Words of its texts that may be an ending.
     pub digits: Vec<String>,
     pub filed: Option<Filing>,
@@ -150,6 +154,8 @@ struct Like {
     named: usize,
     /// Set for one that an answer of his names: it is like no other.
     only: usize,
+    /// A silent charge's carrier.
+    carrier: Option<u32>,
 }
 
 /// A run of like charges.
@@ -217,6 +223,8 @@ struct Table<'a> {
     not_same: Vec<(usize, usize)>,
     /// The rows that say they are payments to a card: card, amount, day; sorted.
     paid: Vec<(usize, i64, i64)>,
+    /// Who carries the payments of an app at a bank, by his answers: app, bank account, carrier.
+    taught: BTreeSet<(usize, usize, u32)>,
 }
 
 fn number(accounts: &[&AccountId], a: &AccountId) -> usize {
@@ -275,6 +283,7 @@ impl<'a> Table<'a> {
             said,
             not_same: Vec::new(),
             paid: Vec::new(),
+            taught: BTreeSet::new(),
             all,
             accounts,
         };
@@ -492,6 +501,93 @@ impl<'a> Table<'a> {
         }
     }
 
+    fn his_pair(&self, a: usize, b: usize) -> bool {
+        let (a, b) = (&self.all[a].id, &self.all[b].id);
+        self.said.same.iter().any(|[x, y]| (x, y) == (a, b) || (x, y) == (b, a))
+    }
+
+    /// Every pair of his with a payment behind an app says who carries them at that bank.
+    fn learn(&mut self, his: &[Option<Found>]) {
+        for (i, found) in his.iter().enumerate() {
+            let Some(Found::Pair { with, relation: Relation::Behind, speaker: true }) = *found else { continue };
+            if let Some(m) = self.all[with].carrier {
+                self.taught.insert((self.account[i], self.account[with], m));
+            }
+        }
+    }
+
+    /// Whether the text of this bank row is one the payments of this app are known by.
+    fn is_taught(&self, s: usize, t: usize) -> bool {
+        self.all[t].carrier.is_some_and(|m| self.taught.contains(&(self.account[s], self.account[t], m)))
+    }
+
+    /// Whether anything is known of what this app's payments are called at the account of `t`.
+    fn knows(&self, s: usize, t: usize) -> bool {
+        let (app, bank) = (self.account[s], self.account[t]);
+        self.taught.range((app, bank, 0)..=(app, bank, u32::MAX)).next().is_some()
+    }
+
+    /// An app payment without a partner may have been paid in part from the app's balance, the
+    /// rest by a smaller bank row near it. While such a row stands unexplained, he is asked: one
+    /// under the app's carrier, or any on an account where no carrier of the app is known. One
+    /// paired by its amount is asked too, if such a row is as near to it as its partner or nearer.
+    fn part_left_open(&self, found: &mut [Option<Found>], lists: &mut Vec<Vec<usize>>, unknown: &[bool]) {
+        let mut bank: Vec<(usize, i64, usize)> = (0..self.all.len())
+            .filter(|&i| usable(self.all[i]) && silent(Relation::Behind, self.all[i]))
+            .map(|i| (self.account[i], self.day[i], i))
+            .collect();
+        bank.sort_unstable();
+        let paired: Vec<Option<usize>> = found
+            .iter()
+            .map(|f| if let Some(Found::Pair { with, .. }) = f { Some(*with) } else { None })
+            .collect();
+        for s in 0..self.all.len() {
+            let c = self.all[s];
+            let behind = c.speaks == Some(Relation::Behind) && self.head[s] == s && !matches!(found[s], Some(Found::Open(_)));
+            // His word on a pair stands.
+            let his = paired[s].is_some_and(|t| self.rows(s).any(|i| self.his_pair(i, t)));
+            if !behind || his || !usable(c) || unknown[s] {
+                continue;
+            }
+            let limit = paired[s].and_then(|t| self.apart(s, t)).unwrap_or(CONSIDERED);
+            let Some((source, total)) = self.source(s).zip(self.amount(s)) else { continue };
+            let day = self.day[s];
+            let mut near: Vec<usize> = Vec::new();
+            for &account in &source.known {
+                let from = bank.partition_point(|&(a, d, _)| (a, d) < (account, day - CONSIDERED));
+                let span = bank[from..].iter().take_while(|&&(a, d, _)| a == account && d <= day + CONSIDERED);
+                near.extend(span.map(|x| x.2).filter(|&u| {
+                    let amount = self.all[u].printed.cents();
+                    let smaller = amount.signum() == total.signum() && amount.unsigned_abs() < total.unsigned_abs();
+                    smaller
+                        && paired[u].is_none()
+                        && self.apart(s, u).is_some_and(|d| d <= limit)
+                        && self.account[u] != self.account[s]
+                        && (self.is_taught(s, u) || !self.knows(s, u))
+                        && !self.rows(s).any(|i| self.not_same.binary_search(&(i, u)).is_ok())
+                }));
+            }
+            if near.is_empty() {
+                continue;
+            }
+            // The likeliest first: the nearest, then the largest.
+            near.sort_by_key(|&u| (self.apart(s, u), Reverse(self.all[u].printed.cents().unsigned_abs()), u));
+            near.truncate(OFFERED);
+            if let Some(t) = paired[s] {
+                near.push(t);
+                found[t] = Some(Found::Open(lists.len() + 1));
+            }
+            near.sort_unstable();
+            for row in self.rows(s) {
+                found[row] = Some(Found::Open(lists.len()));
+            }
+            lists.push(near);
+            if paired[s].is_some() {
+                lists.push(vec![s]);
+            }
+        }
+    }
+
     fn units(&self, taken: &[Option<Found>]) -> Units {
         let n = self.all.len();
         let mut alone = vec![false; n];
@@ -514,6 +610,7 @@ impl<'a> Table<'a> {
                     through: self.through[i],
                     named: if c.speaks.is_some() { 0 } else { self.named[i] },
                     only: if alone[i] { i } else { NONE },
+                    carrier: c.carrier.filter(|_| c.speaks.is_none()),
                 };
                 (like, i)
             })
@@ -553,16 +650,23 @@ impl<'a> Table<'a> {
         })
     }
 
-    /// Whether a paper or his word names the speaker's account for this pair.
-    fn named(&self, s: usize, t: usize) -> bool {
+    /// Whether a paper or his word names the speaker's account for this pair. A payment behind
+    /// an app whose carrier is known at an account names no row of that account under another,
+    /// unless that row fits its day as well as the rows with proof: `reach`, the farthest of them.
+    fn named(&self, s: usize, t: usize, reach: Option<i64>) -> bool {
         if self.all[s].speaks == Some(Relation::Behind) {
-            return self.source(s).is_some_and(|x| !x.known.is_empty());
+            let source = self.source(s).is_some_and(|x| !x.known.is_empty());
+            let rival = self.apart(s, t).zip(reach).is_some_and(|(d, r)| d <= r);
+            return source && (self.is_taught(s, t) || !self.knows(s, t) || rival);
         }
         self.sets[self.named[t]].contains(&self.account[s])
     }
 
+    /// An equal amount on a near day proves a payment behind an app only where the bank's text is
+    /// one he has said the app's payments have.
     fn evidence(&self, s: usize, t: usize) -> bool {
-        self.apart(s, t).is_some_and(|d| d <= PROVEN) && self.named(s, t)
+        let tied = self.all[s].speaks != Some(Relation::Behind) || self.is_taught(s, t);
+        tied && self.apart(s, t).is_some_and(|d| d <= PROVEN) && self.named(s, t, None)
     }
 
     /// The speakers whose source he has to be asked for, by position. `found`: every candidate.
@@ -611,13 +715,15 @@ impl<'a> Table<'a> {
         });
         let proven: Vec<bool> = all.iter().map(|&(s, t)| self.evidence(units.first(s), units.first(t))).collect();
         let mut has = vec![false; units.all.len()];
+        let mut reach: Vec<Option<i64>> = vec![None; units.all.len()];
         for (&(s, t), _) in all.iter().zip(&proven).filter(|e| *e.1) {
             (has[s], has[t]) = (true, true);
+            reach[s] = reach[s].max(self.apart(units.first(s), units.first(t)));
         }
         let (mut stay, mut dropped) = (Vec::new(), Vec::new());
         for (&(s, t), &proof) in all.iter().zip(&proven) {
             let (a, b) = (has[s], has[t]);
-            let named = || self.named(units.first(s), units.first(t));
+            let named = || self.named(units.first(s), units.first(t), reach[s]);
             if proof || !(a || b) || (!(a && b) && named()) {
                 stay.push((s, t));
             } else if a && b && named() {
@@ -772,13 +878,15 @@ impl<'a> Table<'a> {
 
 /// A charge that is absent from the result is an ordinary charge.
 pub fn settle(charges: &[Charge], said: &Said, cover: &Cover) -> HashMap<TransactionId, Link> {
-    let table = Table::new(charges, said);
+    let mut table = Table::new(charges, said);
     let days: Vec<AccountDays<'_>> = table.accounts.iter().map(|a| cover.of(a)).collect();
     let mut found = vec![None; table.all.len()];
     table.his_pairs(&mut found);
+    table.learn(&found);
     let units = table.units(&found);
     let (edges, dropped, unknown) = table.edges(&units);
-    let lists = table.clusters(&mut found, &units, (edges, dropped), &days);
+    let mut lists = table.clusters(&mut found, &units, (edges, dropped), &days);
+    table.part_left_open(&mut found, &mut lists, &unknown);
     let id = |i: usize| table.all[i].id.clone();
     let lists: Vec<Arc<[TransactionId]>> = lists.iter().map(|l| l.iter().map(|&i| id(i)).collect()).collect();
     let mut out = HashMap::with_capacity(table.all.len());

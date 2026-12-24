@@ -116,6 +116,7 @@ pub struct Rule {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Owned {
+    pub id: AnswerId,
     pub number: u32,
     pub account: AccountId,
     pub owner: Owner,
@@ -265,7 +266,7 @@ fn there(v: View<'_>, tx: &NamedNode) -> Result<bool, QueryError> {
 }
 
 /// What the charge shows, or showed when a paper last did. `None`: nothing ever did.
-fn on_charge(v: View<'_>, tx: &NamedNode) -> Result<Option<OnCharge>, QueryError> {
+pub(super) fn on_charge(v: View<'_>, tx: &NamedNode) -> Result<Option<OnCharge>, QueryError> {
     let mut lines = facts::current_lines(v, tx)?;
     if lines.is_empty() {
         let mut ids = facts::lines_of(v, tx)?;
@@ -342,7 +343,7 @@ fn owner_of(v: View<'_>, answer: &Stored) -> Result<Owner, QueryError> {
 }
 
 /// The endings of accounts and of the cards printed on their charges.
-fn endings_of(v: View<'_>) -> Result<Vec<(String, AccountId)>, QueryError> {
+pub(super) fn endings_of(v: View<'_>) -> Result<Vec<(String, AccountId)>, QueryError> {
     let mut out = BTreeSet::new();
     for paper in facts::papers(v)? {
         if let Some(ending) = &paper.ending {
@@ -389,79 +390,83 @@ impl Model {
     /// # Errors
     /// The records are damaged.
     pub fn answers(&self) -> Result<Answers, QueryError> {
-        let v = View(self.records().store(), None);
-        let undone = v.undone()?;
-        let live = |class| live(v, &undone, class);
-        let charge = |node: &NamedNode| id(node, TransactionId::parse);
-        let mut out = Answers::default();
-        for node in v.all_of(class::PARTY)? {
-            let name = need(v.text(&node, vocab::LABEL)?)?;
-            out.parties.push(Party { id: id(&node, PartyId::parse)?, name, role: role_of(v, &node)? });
-        }
-        // The last of the list holds.
-        for a in live(class::OWN_TAX_RETURN)? {
-            out.own_tax_return = Some(a.says().text(&a.node, vocab::SAYS)?.as_deref() == Some("yes"));
-        }
-        for a in live(class::OWNERSHIP)? {
-            let account = id(&a.about()?, AccountId::parse)?;
-            out.owned.push(Owned { number: a.number, account, owner: owner_of(v, &a)? });
-        }
-        for a in live(class::PAID_FROM)? {
-            let node = a.about()?;
-            let about = match AccountId::parse(node.as_str()) {
-                Some(account) => Ok(account),
-                None if there(v, &node)? => Err(charge(&node)?),
-                None => continue,
-            };
-            out.paid_from.push(links::PaidFrom {
-                number: a.number,
-                about,
-                through: a.says().text(&a.node, vocab::THROUGH)?,
-                to: accounts(a.says(), &a.node, vocab::PAID_BY)?,
-                not_from: accounts(a.says(), &a.node, vocab::NOT_FROM)?,
-            });
-        }
-        // Every live rule: they are told apart by their first days.
-        for a in live(class::ALWAYS)? {
-            let on = charge(&a.about()?)?;
-            out.rules.push(Rule { id: id(&a.node, AnswerId::parse)?, number: a.number, on, always: always_of(a.says(), &a.node)? });
-        }
-        // "One merchant" and "not one" about one pair are one thing.
-        for (join, a, b) in latest_of_pairs(live(class::JOIN)?, live(class::NOT_JOINED)?)? {
-            let list = if join { &mut out.joins } else { &mut out.not_joined };
+        answers_of(View(self.records().store(), None))
+    }
+}
+
+/// [`Model::answers`] of a store, or of a transaction that holds a change.
+pub(super) fn answers_of(v: View<'_>) -> Result<Answers, QueryError> {
+    let undone = v.undone()?;
+    let live = |class| live(v, &undone, class);
+    let charge = |node: &NamedNode| id(node, TransactionId::parse);
+    let mut out = Answers::default();
+    for node in v.all_of(class::PARTY)? {
+        let name = need(v.text(&node, vocab::LABEL)?)?;
+        out.parties.push(Party { id: id(&node, PartyId::parse)?, name, role: role_of(v, &node)? });
+    }
+    // The last of the list holds.
+    for a in live(class::OWN_TAX_RETURN)? {
+        out.own_tax_return = Some(a.says().text(&a.node, vocab::SAYS)?.as_deref() == Some("yes"));
+    }
+    for a in live(class::OWNERSHIP)? {
+        let account = id(&a.about()?, AccountId::parse)?;
+        out.owned.push(Owned { id: id(&a.node, AnswerId::parse)?, number: a.number, account, owner: owner_of(v, &a)? });
+    }
+    for a in live(class::PAID_FROM)? {
+        let node = a.about()?;
+        let about = match AccountId::parse(node.as_str()) {
+            Some(account) => Ok(account),
+            None if there(v, &node)? => Err(charge(&node)?),
+            None => continue,
+        };
+        out.paid_from.push(links::PaidFrom {
+            number: a.number,
+            about,
+            through: a.says().text(&a.node, vocab::THROUGH)?,
+            to: accounts(a.says(), &a.node, vocab::PAID_BY)?,
+            not_from: accounts(a.says(), &a.node, vocab::NOT_FROM)?,
+        });
+    }
+    // Every live rule: they are told apart by their first days.
+    for a in live(class::ALWAYS)? {
+        let on = charge(&a.about()?)?;
+        out.rules.push(Rule { id: id(&a.node, AnswerId::parse)?, number: a.number, on, always: always_of(a.says(), &a.node)? });
+    }
+    // "One merchant" and "not one" about one pair are one thing.
+    for (join, a, b) in latest_of_pairs(live(class::JOIN)?, live(class::NOT_JOINED)?)? {
+        let list = if join { &mut out.joins } else { &mut out.not_joined };
+        list.push([charge(&a)?, charge(&b)?]);
+    }
+    // So are "the same money" and "not the same".
+    for (same, a, b) in latest_of_pairs(live(class::SAME_MONEY)?, live(class::NOT_SAME)?)? {
+        if there(v, &a)? && there(v, &b)? {
+            let list = if same { &mut out.same } else { &mut out.not_same };
             list.push([charge(&a)?, charge(&b)?]);
         }
-        // So are "the same money" and "not the same".
-        for (same, a, b) in latest_of_pairs(live(class::SAME_MONEY)?, live(class::NOT_SAME)?)? {
-            if there(v, &a)? && there(v, &b)? {
-                let list = if same { &mut out.same } else { &mut out.not_same };
-                list.push([charge(&a)?, charge(&b)?]);
-            }
-        }
-        // Of two about one account and first day the later holds.
-        let mut days = BTreeMap::new();
-        for a in live(class::NO_STATEMENT)? {
-            let account = id(&a.about()?, AccountId::parse)?;
-            let from = need(a.says().date(&a.node, vocab::FROM)?)?;
-            let to = a.says().date(&a.node, vocab::TO)?;
-            days.insert((account.clone(), from.number()), (a.number, NoPaper { account, from, to }));
-        }
-        let mut days: Vec<(u32, NoPaper)> = days.into_values().collect();
-        days.sort_by_key(|d| d.0);
-        out.no_paper = days.into_iter().map(|d| d.1).collect();
-        let mut sides = BTreeMap::new();
-        for a in live(class::FILES_FROM_HISTORY)? {
-            let business = a.says().text(&a.node, vocab::SIDE)?.as_deref() == Some("business");
-            let since = need(a.says().date(&a.node, vocab::SINCE)?)?;
-            sides.insert(business, FilesFromHistory { id: id(&a.node, AnswerId::parse)?, business, since });
-        }
-        out.files_from_history = sides.into_values().collect();
-        for a in live(class::CERTAINTY)? {
-            let at_least = need(a.says().int(&a.node, vocab::AT_LEAST)?)?;
-            out.certainty = u8::try_from(at_least).map_err(|_| QueryError::Damaged("a limit is out of range"))?;
-        }
-        Ok(out)
     }
+    // Of two about one account and first day the later holds.
+    let mut days = BTreeMap::new();
+    for a in live(class::NO_STATEMENT)? {
+        let account = id(&a.about()?, AccountId::parse)?;
+        let from = need(a.says().date(&a.node, vocab::FROM)?)?;
+        let to = a.says().date(&a.node, vocab::TO)?;
+        days.insert((account.clone(), from.number()), (a.number, NoPaper { account, from, to }));
+    }
+    let mut days: Vec<(u32, NoPaper)> = days.into_values().collect();
+    days.sort_by_key(|d| d.0);
+    out.no_paper = days.into_iter().map(|d| d.1).collect();
+    let mut sides = BTreeMap::new();
+    for a in live(class::FILES_FROM_HISTORY)? {
+        let business = a.says().text(&a.node, vocab::SIDE)?.as_deref() == Some("business");
+        let since = need(a.says().date(&a.node, vocab::SINCE)?)?;
+        sides.insert(business, FilesFromHistory { id: id(&a.node, AnswerId::parse)?, business, since });
+    }
+    out.files_from_history = sides.into_values().collect();
+    for a in live(class::CERTAINTY)? {
+        let at_least = need(a.says().int(&a.node, vocab::AT_LEAST)?)?;
+        out.certainty = u8::try_from(at_least).map_err(|_| QueryError::Damaged("a limit is out of range"))?;
+    }
+    Ok(out)
 }
 
 /// Of the answers of two classes about one pair of charges the latest, in the order of the

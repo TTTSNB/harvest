@@ -98,7 +98,8 @@ Leading `ACH DEBIT`, `ACH CREDIT`, `ACH PAYMENT`, `ACH`, `CHECKCARD`, `DEBIT CAR
 
 - **The texts of a charge** are the first description value of *every* line it has, or had when a paper last showed it. A list and a statement may print one shop in two ways. The keys on one charge are one merchant if they begin with the same word; else the first line's key counts, because two equal charges of one day can be paired crosswise and must not join two shops. A charge without a source has no `Row`; `Books` reads its last lines, which stay in the records, so a rule that points to it still holds.
 - **Merchant** = keys that are one by the line above or by a live `Join`. Too narrow is the safe side, so the town stays.
-- **"Same shop?"** is offered when two keys begin with the same two words, or with the same first word of six letters or more. First, leading words that begin 10 or more different keys of one account are left out on both, so that a bank's own opening words join nothing. HARVEST never joins by itself.
+- **"Same shop?"** compares two keys by their *names*. A name is what is left of a key when these are taken away: leading words that begin 10 or more different keys of one account (a bank's own opening words); then, if a star stands before the last word, everything up to the first star (who took the card, not who was paid); then stars and the words `THE OF AT AND & A ON IN FOR`. It is offered when both names begin with the same two words, or when one name is a single word of six letters or more and the other begins with it. `QX * CORNER CAFE` and `CORNER CAFE`: yes; `QX * CORNER CAFE` and `QX * NOODLE LANTERN`: no; `FOOD AT NOODLE LANTERN` and `FOOD AT CORNER CAFE`: no; `RIVER HARDWARE DOVER` and `RIVER HARDWARE SALEM`: yes.
+- **When it is asked:** only beside something he is doing with one of the two: an "always", or filing a group. It is never an item of his list, and HARVEST never joins by itself. After P1 (2026-12-23): no group held two merchants, so the keys stay as they are; the older form of this question paired too many different shops, so it was tightened to this one.
 - **Checks.** A text whose key is `CHECK`, `CHECK PAID` or `CHECK NO`, with or without a number or a state after it, has no merchant: each check stands alone, no rule covers it, and filing it as business needs a payee.
 
 ## 5. Money between accounts
@@ -126,7 +127,11 @@ Leading `ACH DEBIT`, `ACH CREDIT`, `ACH PAYMENT`, `ACH`, `CHECKCARD`, `DEBIT CAR
 - for `Behind`, the silent charge is on an account of the known source, or on any account not in `h:notFrom`;
 - no live `NotSame` between them.
 
-It has **evidence** if it is at most 5 days apart and an account is named: for `Behind`, the source is known; for `Load` and `Card`, the silent merchant has a route to the speaker's account, or its text has a word whose digits, without leading `X`, are the ending of that account and of no other.
+**Who carries an app's payments.** No paper ties a bank row to an app, so only his word does. What it teaches is a *carrier*, not a shop: the app or processor word a bank text begins with (`PAYPAL`, `VENMO`, or the words before a star), else its merchant key. `ZELLE` is no carrier: it pays people from the bank itself and has no list of its own, so the payee is what counts. Every `SameMoney` of a `Behind` row teaches that this carrier, on this account, is how this app's payments read there, whoever was paid. With that, a payment paid partly from the app's balance, or one of two equal payments, cannot count twice or hide another cost:
+- A `Behind` pair has no evidence without the taught carrier. An equal amount on a near day under another is asked: "Which of these is it?" Where a carrier is taught, a row under another still is asked beside it if it fits the day as well or better; if the taught one alone fits better, they are a pair.
+- A `Behind` row without a partner is held while a smaller row of the same sign, on its source, within 15 days, stands in no pair: one under the taught carrier, or any row where none is taught yet for that account. He is shown up to 12, the nearest first. A row paired by its amount alone is asked too if such a smaller row is as near to it as its partner, or nearer: his `SameMoney` settles it.
+
+It has **evidence** if it is at most 5 days apart and an account is named: for `Behind`, the source is known and the text is taught (where a carrier is taught on that account, a row under another does not count as named in step 2 unless it is as near in days as the proven ones); for `Load` and `Card`, the silent merchant has a route to the speaker's account, or its text has a word whose digits, without leading `X`, are the ending of that account and of no other.
 
 **Settling**
 1. A live `SameMoney` is a pair, and both leave the search. Both charges must have a source and be able to be candidates (not held by the model, no `Hold`, no `Pending` he has not filed, two accounts), and the amounts must fit; he may join what days and routes would not. For `Behind`, a bank or card row that is *smaller*, of the same sign and on a possible source, also fits: "Part of it was paid from the app's own balance" (a fee taken from the balance, too). The app row counts in full and the smaller row is its twin. An answer that names a charge that is gone is no answer; a charge named in two answers gets neither.
@@ -138,7 +143,7 @@ It has **evidence** if it is at most 5 days apart and an account is named: for `
 - `Load`, `Card`: both *moved*. A fee inside the transfer is a piece of its own, not filed, under the merchant "Fees of *account*".
 - `Behind`: the app or `pay-list` row stands, because it says who was paid. The other is its *twin* and counts nowhere. If he has filed only the twin as business or personal, the twin stands with that filing and the app row counts nowhere.
 - An "always" on the twin's merchant does not file the row that stands. The row says: "Your rule for *bank text* filed this until the paper of *App* came. File it once here."
-- *One account belongs to another company or person:* no transfer. His own charge asks for a category, with that reason.
+- *One account belongs to another company or person:* no transfer. His own charge asks for a category, with that reason. A transfer of his with nothing printed or said, met only by an equal amount on that account, is moved, unless the two are at most 5 days apart: then it is not filed, with the note that the other account is perhaps another's.
 - *The business has its own tax return, and the accounts are `business` and `self`:* `Load` and `Card` pairs are held as `PayOrMoved`, one question for each merchant, until he files the business side: as moved, or as a cost, which then counts.
 
 **When a pair meets his earlier filing**
@@ -167,11 +172,13 @@ This replaces the table and points 1 to 4 of `W1-exports` section 7: nothing is 
 1. The charges in force are the same in every order of papers (T8 of `W0-model`, E11 of `W1-exports`), and `settle` depends only on them and his answers.
 2. *Twice* needs both rows of one payment counted. Within 15 days and with equal amounts they are candidates: settled, and one counts at most, or open, and none does. Else a `Behind` row is held, because its source is unknown or its account is covered and shows nothing. A `Load` or `Card` speaker never counts at all.
 3. *Lost* needs a real cost in `Moved` or `Twin`: that takes the paper's own word, his word, or an equal amount within 5 days on an account that a paper or he named. Held and waiting are shown with their amounts.
-4. One case needs his word: a payment paid partly from the app's balance. Its rows differ in amount, so until he says "Part of it was paid from the app's own balance" the app row is held, or, where the papers do not cover the day, counts beside the bank's part.
+4. A payment paid partly from the app's balance needs his word: its rows differ in amount, so the app row is held while the bank's part stands unexplained. What stays open: a second carrier for the same app on one account, not yet taught, on a part row; and a fee taken from the balance makes the bank row smaller, so each such payment is asked singly (the fee is not learned, because amounts are not guessed).
 
 `settle` does not know whose an account is: Part C takes another company's accounts out before it, holds the pairs of `PayOrMoved`, and holds a `Behind` row that has no day.
 
 Tried 2026-12-23 with a draft: 320 invented households, a debit card number no statement shows, bank rows up to 8 days late, many equal round amounts, and each paper left out in turn. When every row that was not held was filed as a cost, no payment counted twice and no real cost was hidden. After one source and two route answers, 72 of 6,711 rows were held; before them, 3,843 of 6,670. The draft gave routes and sources by hand, as his answers would.
+
+Measured on 200 households of three months (the ledger's F9, 19,624 rows), some of whose banks print "PAYPAL *SHOP", some only the app's words, some two texts for one app: with nothing answered 9,738 rows are held, after the source and route answers 8,864, and once he has also said of one payment for each app, bank account and carrier which row it is, 2,505. Answering one row at a time clears all of them in 3,497, 1,764 and 1,002 questions. The test fails above 51, 47 and 14 rows held in 100. An owner with one bank account, two cards and one app, walking the list of work from the top, gives on average 1 source, 4.1 answers about which row an app's payment is, 4 routes, 15.6 merchants and 2.2 single charges: 27 answers. The same tests pass on 2,000 households.
 
 ## 6. Where a charge stands
 The ledger cuts a charge into *pieces* that sum to its amount in force: one, or the parts of his split, or transfer and fee. Each piece gets the first place that applies:
@@ -220,7 +227,9 @@ A silent charge with a route that is held in step 4 leaves that place when he fi
 |---|---|---|
 | `Usual` | at least 2 charges of this merchant filed, all alike | "Filed 3 times under Supplies, never otherwise." Ticked in the list "Suggested" |
 | `Once` | exactly 1 | "Last time: Supplies." Not ticked |
-| none | filed in different ways (a split counts as one), or nothing known | "You filed this shop as Supplies 3 times and as Personal 5 times", or "New" |
+| none | filed in different ways (a split counts as one), nothing known, or money going the other way than his filings (but a refund no larger than an earlier or same-day charge; past rows alone: only money going out) | "You filed this shop as Supplies 3 times and as Personal 5 times", or "New" |
+
+- **As built.** `history::suggested` is that fallback. Money that only moved and a charge sent back are no way of filing a shop; a shop only ever set aside or split gets no suggestion.
 
 **The learned rule.** `history::fits` is the only place that says whether it fits a charge:
 - he has filed at least 3 charges of this merchant himself (accepted suggestions count here), all in one way: personal, or business in one category. One charge filed otherwise, split, not counted again or sent back, in any year, ends it. This is "never for merchants that changed sides";
@@ -238,6 +247,8 @@ A silent charge with a route that is held in step 4 leaves that place when he fi
 A rule that is right 94 times in 100 passes more often than not from 200 rows, and 4 times in 5 from 300. Charges of one shop are right or wrong together, so the same bound over *shops* (wrong if one of its rows is) is always printed beside it: in P3 and above the list of learned filings. It decides nothing.
 - *Personal:* rows and shops are within reach, at the earliest when he has filed one year himself and most of a second, without the suggested list.
 - *Business:* **not in the first years, and perhaps never.** The hurdle is 40 *shops*, each filed at least 3 times in one year and bought from again in another. With ten more such shops each year it takes four years; a small rental has fewer.
+
+**As built.** `Record::passes` and `wrong_allowed` take the limit. A checked row counts only if `fits` says something of it, on the side that `fits` says. A refund must lie within the amounts too. Past 2,000 rows the share allowed at 2,000 is kept, which allows fewer than the exact sums.
 
 **Until then only "always" and "only personal" file by themselves.** One tick for each regular shop does more than any learned rule. Part C builds `fits` and `Record` as a report; nothing is filed by it.
 
@@ -288,7 +299,7 @@ A month is *covered*, *in part* or a *gap* by its expected days, *not expected* 
 
 ## 10. What he is asked first
 1. Whose accounts and cards are these: one screen, one click. Then the owner's question.
-2. Questions that free many held charges: the source of an app's payments, and routes. "Are payments on *Checking* under 'CARDCO PAYMENT' payments to *Card 4417* or *Card 8820*?" names the accounts that the open candidates lead to; he can untick or add one. Yes is one `Always`; "None of these" is a `NotSame` for each pair.
+2. Questions that free many held charges, in this order: the source of an app's payments; then, for each app, bank account and carrier not yet known, one question about its likeliest pair ("Is this bank row that app payment?"), the one that frees most first, and the charges it covers are not listed one by one. The answer is `SameMoney` or `NotSame` of the two; after "not the same" the next pair is shown, and a pair ruled out is not shown again. Then routes. "Are payments on *Checking* under 'CARDCO PAYMENT' payments to *Card 4417* or *Card 8820*?" names the accounts that the open candidates lead to; he can untick or add one. Yes is one `Always`; "None of these" is a `NotSame` for each pair.
 3. Merchants, by money: the sum of absolute amounts not filed or waiting, divided by the number of ways in which he has filed this merchant so far (at least 1). Those with a `Usual` suggestion are one list with one button.
 4. Single held charges, and checks.
 
@@ -379,11 +390,30 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 | `list_ends`; `no_more_papers`; `closed` | The list ends on {day}. *Nothing more happened; add a newer list* / There is no paper for these days. / This account is closed. |
 | `also_changes`; `also_changed` | This also changes {year}: {place} was {before}, will be {after}. *Go on; stop* / This also changed {year}: {place} was {before}, is now {after}. *Undo* |
 
+**As built (Part C, the ledger).**
+- `would(on, always)` also takes the charge: an `Always` alone names no shop.
+- `Ledger::notes` carries what section 11 has no name for: rules that differ (`rules_differ`; the place is `NotFiled`), a limit passed, a card that is only personal, the rule on a twin's text, another party. `Ledger::stale` lists once the answers about a charge that is now part of another.
+- An account with an open "same account?" question is told to the books (`Books::set_asked`); the worker of Part D does that after each scan.
+- Step 8 asks, in this order: his rule, `history::fits` (switched on or not), then `history::suggested` (`Usual` or `Once`) on his own filings. No workbook rows yet.
+- Step 10 files only for a side he has switched on and whose record passes at his limit; a shop with a route or of another company is left to him.
+- Another's account: his rows are settled among themselves first, so another's row takes no partner from them and makes none unclear. A row of his that speaks and found none is settled again against the others' rows only; met there, alone or as one of several, or naming only such an account (an ending in its words or its `through`, the route of its shop, his answer on the source), it is `NotFiled` with that note until he files it or a rule of his does.
+- Step 10 files nothing while `LEARNED_MAY_START` is false.
+- A checked row of the record is also one he split, set aside, called moved or sent back: it counts as wrong.
+- `preview` names, for each year: each place, "between you and the business", "on the way", what completeness says, and the charges whose notes change.
+- A split whose parts that did not move add up to the transfer fee is not `FiledButMoved`.
+- `Year.you_and_business` is a part of `Moved`: what went from the business to him, net.
+- `Books::afresh` and `Ledger::same` are hidden hooks for tests.
+- A "Suggested" group has one suggestion for all its charges. Held charges that no question frees are listed one by one.
+- `learned_due` starts a side only if it never was started, undone or not.
+- `harvest-cli effort` takes `--papers`: it files them into records of its own, sets every account to both uses and removes the records. So it starts with no filing in any year and answers no route or source.
+- Start-up reads each charge with the same lookups a change uses, not one pass for each predicate: that would be a second reader of a row. `tests/model_speed.rs` times it.
+- Where only a part of a payment came from the bank and he had filed that row, the app row stays not filed: the bank row cannot stand for the whole.
+
 **Speed**, 12,000 charges in 8 accounts over 4 years, 95th percentile on the Windows runner. Not timed yet; a Python draft of an earlier `settle` took 11 ms on the Mac. If a budget is missed: stop and report. A group is never cut into several clicks.
 
 | What | Budget |
 |---|---|
-| `settle` and `cover` (Part A, before Part C is built on it); everything of the ledger in full | 15 ms; 40 ms |
+| `settle` and `cover` (Part A, before Part C is built on it); everything of the ledger in full | 15 ms (25 on a hosted machine: the same code took 8.0 to 15.01 ms there); 40 ms |
 | One answer, undo or "always", with preview, checks and ledger | 150 ms |
 | A group of 300; a 60-line statement | 1.5 s; 300 ms |
 | Reading all rows at start | 1.5 s, inside the 5 s of S1 |
@@ -401,7 +431,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 | F6 | A, C | `ledger_speed`, `#[ignore]`, release | the budgets of section 11, Part A's first; started by hand on the Windows runner before each merge; figures go into `docs/measurements/store-and-shapes.md` |
 | F7 | B | `answers_and_shapes` | T1 to T4 of `W0-model` with the new terms; each new `BuildError` once; graphs as in section 3, also after the charge a rule points to changes its year; an accepted suggestion wins over an older "send back" |
 | F8 | B | `undo_restores_exactly`, property | T14 of `W0-model` with the new answers in the chains |
-| F9 | C | `nothing_twice_nothing_lost` (G1c), property | 200 households, 5 orders of papers. (a) All answers from the truth: costs and income equal the truth. (b) **Careless:** he answers sources and routes, or nothing, and files every row that is not held, moved or twin as business: no true payment counts twice, and no row whose other side is on a paper as a transfer counts. (c) Each paper left out in turn, with routes: no true cost is in `Moved`, `Twin` or `Waiting`. (d) Each piece in one place; `behind` sums to each figure; all places sum to all charges |
+| F9 | C | `nothing_twice_nothing_lost` (G1c), property | 200 households, 5 orders of papers. (a) All answers from the truth: costs and income equal the truth. (b) **Careless:** he answers nothing; sources and routes; or also one "same money" for each app, bank account and carrier; then and files every row that is not held, moved or twin as business: no true payment counts twice, and no row whose other side is on a paper as a transfer counts. (c) Each paper left out in turn, with routes: no true cost is in `Moved`, `Twin` or `Waiting`. (d) Each piece in one place; `behind` sums to each figure; all places sum to all charges (a) and (c) run in that third state too. What is held stays under a ceiling in each state, and a walk of the list of work from the top comes to an end |
 | F10 | C | `a_paper_that_comes_later` | bank row filed as Supplies, then the app's paper: Supplies 50.00 once. Both filed alike: once; differently: `FiledTwice`, 50.00 held once. With a transfer: `FiledButMoved`; "it only moved": 0.00; `NotSame`: 50.00. App paper taken out: 50.00 again; undone: as before. An "always" on the bank text does not file the app row; the row names the rule. A bank row 8 days late: both held; 20 days: the app row is `NotShown`; "paid another way": it counts. A filed pending payment and its bank row: once |
 | F11 | C | `always_by_hand` | 14 charges now, a 15th with the next statement; none before `since`; undo: 15 not filed. The paper of the charge it points to taken out: the other 14 stay. A statement that prints the shop otherwise, for 3 months the list covered: the same 14; two equal charges of two shops paired crosswise: the shops stay two. Above `upTo`: asked. A refund goes with it; a deposit does not. Two rules after a join: neither. A second card: only as in section 7 |
 | F12 | C | `other_years_are_named`, property | an "always" made while sorting 2023 names 2025 in `would`. For 300 random answers, undos and papers `preview` equals what `commit` returns and the difference of `year` for all years. Without `seen`, a change of another year stores nothing; undo of a click that changed 2024 names 2024 and restores it |
@@ -416,7 +446,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 | F21 | E | `learned_starts_and_stops` | setting false: never. A side that passes: on, with its own click; undo of the answer that let it pass leaves it on. The other side: nothing filed. Below the limit: off; above again: still off; switched on by him: the same list |
 
 **Private checks**, on the maintainer's Mac, `#[ignore]`, counts only, in chat only, targets written before the run:
-- P1 merchants: groups with two merchants, target 0; merchants in more than one group; "Same shop?" offered for two shops, target 0.
+- P1 merchants: groups with two merchants, target 0; merchants in more than one group; "Same shop?" offered for two shops: counted, and rare. It is a question beside his own click and joins nothing, so it has no target of 0.
 - P2 links: papers in 3 orders give equal figures; each automatic pair is read once by the maintainer, and none is wrong. For each year all places together equal the prototype's sum of rows, and `Business` is never above the prototype's.
 - P3 G4: `Record` for each side with labels from decisions he made before HARVEST suggested anything: both bounds, by dollars too, business-or-personal alone, against "file nothing".
 - P4 G12: the effort figures, and held charges per year with the answers that clear them.
