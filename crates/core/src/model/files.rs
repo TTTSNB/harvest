@@ -17,6 +17,16 @@ pub fn store_change(m: &Model, f: &File, cx: &mut Context) -> Result<Option<Buil
     Ok(Some(work.finish()))
 }
 
+/// An account as its papers in force show it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccountPapers {
+    /// The layout of the newest of them.
+    pub kind: String,
+    pub ending: Option<String>,
+    pub from: Date,
+    pub to: Date,
+}
+
 /// The hash of every file the records name, sound or not.
 ///
 /// # Errors
@@ -115,6 +125,130 @@ impl Model {
             proof: paper.as_ref().map(|p| p.proof),
             id,
         }
+    }
+}
+
+/// A file as intake's queue needs it: no lines, no period, no other look through the records.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Queued {
+    pub id: ids::DocumentId,
+    pub name: String,
+    pub added: lit::Time,
+    pub media_type: String,
+    pub state: State,
+    /// The highest version of the reader that has read it.
+    pub read_by: Option<u32>,
+}
+
+/// The number of a replaced card changes, and he knows the one in his hand.
+fn newest_ending(papers: &[facts::Paper]) -> Option<String> {
+    papers.iter().filter(|p| p.ending.is_some()).max_by_key(|p| p.to).and_then(|p| p.ending.clone())
+}
+
+/// Keeps a file that is not in force out: "Leave it out". An undo brings the question back.
+///
+/// # Errors
+/// The document is unknown, in force or out already.
+pub fn leave_out_change(m: &Model, d: &ids::DocumentId, cx: &mut Context) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    let document = d.node();
+    if !work.view().is_a(&document, vocab::class::DOCUMENT)? {
+        return Err(BuildError::Unknown);
+    }
+    if facts::in_force(work.view(), &document)?.is_some() || work.view().kept_out(&document)?.is_some() {
+        return Err(BuildError::AlreadyIn);
+    }
+    work.answer(cx, vocab::class::REMOVAL, Some(&document), None)?;
+    Ok(work.finish())
+}
+
+impl Model {
+    /// The rows of these files, in the order given: a list is made a part at a time, so that
+    /// nothing else waits for all of it.
+    pub fn rows_of(&self, ids: &[ids::DocumentId]) -> Vec<DocRow> {
+        let v = view::View(self.records.store(), None);
+        ids.iter().map(|id| self.doc_row(v, id.clone())).collect()
+    }
+
+    /// Every file in the order of `documents`, without what a row of the list costs.
+    pub fn queue(&self) -> Vec<Queued> {
+        let v = view::View(self.records.store(), None);
+        let all = v.all_of(vocab::class::DOCUMENT).unwrap_or_default();
+        let mut out: Vec<Queued> = all
+            .iter()
+            .filter_map(|n| ids::DocumentId::parse(n.as_str()))
+            .map(|id| {
+                let node = id.node();
+                let text = |p| v.text(&node, p).ok().flatten().unwrap_or_default();
+                let readings = facts::readings(v, &node).unwrap_or_default();
+                Queued {
+                    name: text(vocab::FILE_NAME),
+                    added: v.object(&node, vocab::ADDED_AT).ok().flatten().and_then(|t| lit::read_time(&t)).unwrap_or(lit::Time(0)),
+                    media_type: text(vocab::MEDIA_TYPE),
+                    state: self.document(&id).unwrap_or(State::Waiting),
+                    read_by: readings.iter().filter_map(|r| v.int(r, vocab::READER_VERSION).ok().flatten()).max().and_then(|n| u32::try_from(n).ok()),
+                    id,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| (a.added.0, &a.name, &a.id).cmp(&(b.added.0, &b.name, &b.id)));
+        out
+    }
+
+    /// The charges of every year that are held until he answers, in order of id.
+    pub fn not_answered(&self) -> Vec<ids::TransactionId> {
+        let held = oxigraph::model::NamedNodeRef::new_unchecked(vocab::HELD);
+        let word = lit::text("not-answered");
+        let found = self.records.store().quads_for_pattern(None, Some(held), Some((&word).into()), None);
+        let mut out: Vec<ids::TransactionId> = found
+            .filter_map(Result::ok)
+            .filter_map(|q| match q.subject {
+                oxigraph::model::NamedOrBlankNode::NamedNode(n) => ids::TransactionId::parse(n.as_str()),
+                _ => None,
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// What the papers in force say of an account.
+    pub fn account_papers(&self, account: &ids::AccountId) -> Option<AccountPapers> {
+        let node = account.node();
+        let papers = facts::papers(view::View(self.records.store(), None)).ok()?;
+        let own: Vec<_> = papers.into_iter().filter(|p| p.account == node).collect();
+        let newest = own.iter().max_by_key(|p| p.to)?;
+        Some(AccountPapers {
+            kind: newest.layout.clone(),
+            ending: newest_ending(&own),
+            from: own.iter().map(|p| p.from).min()?,
+            to: newest.to,
+        })
+    }
+
+    /// The description a paper prints for a charge, row by row; `None` if no paper prints one.
+    pub fn charge_text(&self, t: &ids::TransactionId) -> Option<String> {
+        let v = view::View(self.records.store(), None);
+        for line in facts::current_lines(v, &self.charge(t).ok()?).ok()? {
+            let mut rows: Vec<(u32, String)> = v.pointing(vocab::OF, &line.id).ok()?.into_iter()
+                .filter_map(|node| {
+                    let row = node.as_str().rsplit('/').next()?.parse().ok()?;
+                    Some((row, v.text(&node, vocab::DESCRIPTION).ok()??))
+                })
+                .collect();
+            if !rows.is_empty() {
+                rows.sort();
+                return Some(rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(" "));
+            }
+        }
+        None
+    }
+
+    /// The ending that the newest paper in force prints for this account.
+    pub fn account_ending(&self, account: &ids::AccountId) -> Option<String> {
+        let node = account.node();
+        let papers = facts::papers(view::View(self.records.store(), None)).ok()?;
+        newest_ending(&papers.into_iter().filter(|p| p.account == node).collect::<Vec<_>>())
     }
 }
 

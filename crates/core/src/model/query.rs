@@ -336,7 +336,7 @@ impl Model {
         View(self.records().store(), None)
     }
 
-    fn charge(&self, t: &TransactionId) -> Result<NamedNode, QueryError> {
+    pub(super) fn charge(&self, t: &TransactionId) -> Result<NamedNode, QueryError> {
         let node = t.node();
         if self.view().is_a(&node, class::TRANSACTION)? {
             Ok(node)
@@ -471,6 +471,45 @@ impl Model {
             }
         }
         Ok(out)
+    }
+
+    /// The document in force that counting `d` again would take out: the one that replaced it, or
+    /// the one it had replaced before that was undone.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn rival(&self, d: &DocumentId) -> Result<Option<DocumentId>, QueryError> {
+        let (v, node) = (self.view(), d.node());
+        let in_force = |n: &NamedNode| -> Result<bool, QueryError> { Ok(v.node(n, vocab::CURRENT_READING)?.is_some()) };
+        // Forward from `d` through what replaced it, to the copy that counts now.
+        let mut seen = vec![node.clone()];
+        let mut at = node.clone();
+        while let Some(answer) = v.kept_out(&at)? {
+            if !v.is_a(&answer, class::REPLACEMENT)? {
+                break;
+            }
+            let Some(newer) = v.node(&answer, vocab::TO)? else { break };
+            if seen.contains(&newer) {
+                break;
+            }
+            if in_force(&newer)? {
+                return Ok(Some(id(&newer, DocumentId::parse)?));
+            }
+            seen.push(newer.clone());
+            at = newer;
+        }
+        // Back: what `d` took the place of, and which counts again.
+        for answer in v.pointing(vocab::TO, &node)? {
+            if !v.is_a(&answer, class::REPLACEMENT)? {
+                continue;
+            }
+            if let Some(older) = v.node(&answer, vocab::ABOUT)? {
+                if older != node && in_force(&older)? {
+                    return Ok(Some(id(&older, DocumentId::parse)?));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// # Errors
