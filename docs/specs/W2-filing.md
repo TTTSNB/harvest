@@ -420,7 +420,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 **As built (Part D).**
 - The worker holds `Books`, which reads as a `Model`; only `Books::commit` writes. The day is the one on his computer's clock (`clock.rs`); a development build not on Windows counts in UTC.
 - Each changing command takes `on: { year, seen }`. `seen` is the token that came with `also_changes`, so a yes to other figures is none. Figures are places, "between you and the business" and "on the way"; a year that only becomes complete is not one.
-- `undo`, `remove_document` and `that_payment` without a year are stored at once, and Documents then shows each figure of each year that changed, with Undo. W3 passes the year, and then he is asked first.
+- `undo`, `remove_document`, `count_again` and `that_payment` take the year and `seen` too. Without a year every year he has begun counts: one that would move is asked about first, and the rest is stored at once, told with Undo. Documents sends no year yet, so it can only tell him (`also_changes`); W3 adds the yes.
 - `also_changed` comes with `todo`, for the papers filed since the app was opened. It is not kept over a restart, and a "Yes" to "same account?" is not told. What he loses when the app closes first: the notice that a paper changed a year it is not of, and its Undo or "Take the paper out" button. The figures are right and are not marked; he can still take the paper out under Documents.
 - A `category` command is added, since `file` needs one; `rename` takes an account or a category and is no answer, so it has no click.
 - "Another company" is stored by its name in a change of its own, before the rest is shown or stored; it changes no figure.
@@ -434,6 +434,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 |---|---|
 | `settle` and `cover` (Part A, before Part C is built on it); everything of the ledger in full | 15 ms (25 on a hosted machine: the same code took 8.0 to 15.01 ms there); 40 ms |
 | One answer, undo or "always", with preview, checks and ledger | 150 ms |
+| One look at the list of work, 12,000 payments with nothing answered (`todo_of_within_budget`, release, started by hand) | 100 ms at the 95th percentile on the hosted Windows machine |
 | A group of 300; a 60-line statement | 1.5 s; 300 ms |
 | Reading all rows at start | 1.5 s, inside the 5 s of S1 |
 - Every filing command goes through intake (`intake/filing_calls.rs`): one job, after a change the same follow-up as an answer to intake, and a panic is one refused step (`fault`).

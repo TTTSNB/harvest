@@ -390,7 +390,12 @@ fn lists(ledger: &Ledger) -> (By, BTreeSet<String>, Waiting) {
             .map(|c| c.id.as_str())
             .filter(|id| waiting.contains(&((*id).to_owned(), year)) && !freed.contains(id))
             .collect();
-        offered.iter().for_each(|id| put(id, "offered by the app's row".to_owned()));
+        for id in offered {
+            let by = asked.entry(id.to_owned()).or_default();
+            if by.iter().all(|b| b.0 != year) {
+                by.push((year, "offered by the app's row".to_owned()));
+            }
+        }
         // One pair is one question: a row that may be nothing but the other is offered by it, and
         // two that may be nothing but each other are not both asked.
         let pairs: Vec<(&str, &str)> = view
@@ -612,7 +617,10 @@ fn the_list_is_as_it_was_over_the_households() {
             let ledger = Ledger::new(mixed_household(seed, state), date((2027, 3, 1))).expect("a ledger");
             for year in ledger.years() {
                 let (new, was) = (listed(&ledger, year, false), old::todo_of(&ledger, year));
-                assert_eq!(new, was, "seed {seed} state {state} {year}");
+                let items = |v: &TodoView| v.first.iter().chain(&v.then).map(|i| format!("{i:?}")).collect::<BTreeSet<_>>();
+                let (a, b) = (items(&new), items(&was));
+                let differ = (a.difference(&b).take(2).collect::<Vec<_>>(), b.difference(&a).take(2).collect::<Vec<_>>());
+                assert!(new == was, "seed {seed} state {state} {year}: only new, only old {differ:#?}");
                 looks += 1;
             }
         }

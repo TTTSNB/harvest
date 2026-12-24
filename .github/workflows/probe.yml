@@ -17,9 +17,13 @@ jobs:
           key: probe-app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - run: python tools/fetch_pdfium.py
       - run: python -c "import os; os.makedirs('app/dist', exist_ok=True); open('app/dist/index.html', 'w').write('<!doctype html>')"
-      - run: cargo test --locked --no-fail-fast -p harvest-app -- filing intake::filing_calls updates
+      - run: cargo test --locked --no-fail-fast -p harvest-app
       - if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p harvest-core --test ledger --test questions --test links
+        run: cargo test --locked --no-fail-fast -p harvest-core --test ledger --test questions --test links --test books
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --keep-going --locked -p harvest-core -p harvest-cli --all-targets -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --keep-going --locked -p harvest-app --all-targets -- -D warnings
   speed:
     runs-on: windows-latest
     steps:
@@ -34,4 +38,3 @@ jobs:
       - run: python tools/fetch_pdfium.py
       - run: python -c "import os; os.makedirs('app/dist', exist_ok=True); open('app/dist/index.html', 'w').write('<!doctype html>')"
       - run: cargo test --release --locked -p harvest-app -- --ignored --nocapture todo_of_within_budget
-      - run: cargo test --locked -p harvest-app -- --nocapture the_list_is_as_it_was a_row_waits_for

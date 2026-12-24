@@ -611,7 +611,8 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     listed(ledger, year, true)
 }
 
-/// `taking`: ask here, alone, what another year sends here and no question shows.
+/// `taking`: ask here, alone, what another year sends here and no question shows; and ask one pair
+/// once.
 pub(super) fn listed(ledger: &Ledger, year: i32, taking: bool) -> TodoView {
     let list: Todo = ledger.todo(year);
     let near = [year - 2, year - 1, year + 1, year + 2];
@@ -696,7 +697,7 @@ pub(super) fn listed(ledger: &Ledger, year: i32, taking: bool) -> TodoView {
     for route in first.iter_mut().filter(|i| i.code == Code::Route) {
         route.others.retain(|c| asked.insert(c.id.clone()));
     }
-    let mut then = once_each(&look, &mut asked, then);
+    let mut then = if taking { once_each(&look, &mut asked, then) } else { once(&mut asked, then) };
     for row in ledger.rows(year) {
         let at = asked_in_year.get(row.id.as_str()).copied().unwrap_or(year);
         if at != year && asked.insert(row.id.as_str().to_owned()) {
