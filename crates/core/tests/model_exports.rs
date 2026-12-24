@@ -1646,6 +1646,76 @@ fn two_equal_charges_of_one_day_stay_two_also_after_its_own() {
     }
 }
 
+// ---- over all the files of one move, a charge there is taken once ----
+
+/// June's statement with one 5.00, and two lists of one other account that each show a 5.00 on
+/// that day. `own`: he has said that those are two payments. Gives the lists.
+fn two_lists_and_a_statement(w: &mut World, own: bool) -> (Reading, Reading) {
+    let statement = june(&[on(500, (2025, 6, 3)), on(700, (2025, 6, 9)), on(3_015, (2025, 6, 12)), on(900, (2025, 6, 14))]);
+    let first = card_list(&[((6, 3), 500), ((6, 9), 700), ((6, 12), 3_015)]);
+    // Alike row for row, so that filing the second beside the first asks nothing.
+    let second = card_list(&[((6, 3), 500), ((6, 9), 700), ((6, 12), 3_015)]);
+    filed(w, 1, &statement);
+    apart(w, 2, &first);
+    let other = accounts(w, 2);
+    try_file(w, 3, &second, Account::Existing(other.clone()), true, &[]).expect("files beside it");
+    if own {
+        let row = w.rows(2025).into_iter().find(|r| r.amount.cents() == 500 && r.account == other).expect("there");
+        let line = w.model.lines(&row.id).expect("lines").into_iter().find(|l| l.1 == doc(3)).expect("of the second").0;
+        w.answer(Decision::Pair(line, Pair::Own));
+    }
+    (first, second)
+}
+
+#[test]
+fn what_were_two_stay_two_and_what_was_one_stays_one_over_the_files_of_a_move() {
+    for (own, fives) in [(true, 2), (false, 1)] {
+        let mut seen = vec![];
+        for swapped in [false, true] {
+            let mut w = World::new();
+            let (first, second) = two_lists_and_a_statement(&mut w, own);
+            let twin = twins(&w).pop().expect("asked");
+            assert_eq!(twin.moves.len(), 2);
+            let mut files = vec![(2, &first), (3, &second)];
+            if swapped {
+                files.reverse();
+            }
+            // `move_them` keeps the order it is given.
+            move_them(&mut w, &twin, &files);
+            assert_eq!(charges(&w).iter().filter(|c| c.1 == 500).count(), fives, "own: {own}, swapped: {swapped}");
+            assert_eq!(charges(&w).len(), 3 + fives);
+            w.settle();
+            seen.push(charges(&w));
+        }
+        assert_eq!(seen[0], seen[1]);
+    }
+}
+
+#[test]
+fn what_he_said_between_two_files_that_move_together_is_not_named_again() {
+    let mut w = World::new();
+    let (first, second) = two_lists_and_a_statement(&mut w, true);
+    let twin = twins(&w).pop().expect("asked");
+    move_them(&mut w, &twin, &[(2, &first), (3, &second)]);
+    let named = only_here(&w, 3);
+    assert!(!named.contains(&(500, doc(2))), "{named:?}");
+}
+
+#[test]
+fn ask_me_is_no_filing_that_goes_along_or_stands_against_one() {
+    for leaving in [true, false] {
+        let mut w = World::new();
+        let (list, twin) = two_accounts(&mut w);
+        let (stays, old) = (twelve_fifty(&w, 1).id, twelve_fifty(&w, 2).id);
+        let (ask, real) = if leaving { (old, stays) } else { (stays, old) };
+        w.answer(Decision::File(ask, Filing::Review));
+        w.answer(Decision::File(real, Filing::Whole(Use::Personal)));
+        move_them(&mut w, &twin, &[(2, &list)]);
+        assert_eq!(twelve_fifty(&w, 1).filing, Some(Filing::Whole(Use::Personal)), "leaving: {leaving}");
+        w.settle();
+    }
+}
+
 // ---- E20 ----
 
 /// An app that paid 2 to 6 rows from one card and received as much again and more, and the card's

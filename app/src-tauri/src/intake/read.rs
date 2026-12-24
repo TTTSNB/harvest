@@ -1,10 +1,10 @@
 //! The reader: one stored document at a time, through `Pages` and `read()`. Nothing else here
 //! opens a PDF. A file that crashes or holds the reader is set aside: a started-mark is kept
 //! while a read is in hand, and a document started twice without an outcome is not started again.
-use super::{locked, settings::Noted, write, Code, Failure, Shared};
+use super::{locked, settings::{Chosen, Noted}, write, Code, Failure, Shared};
 use harvest_core::{
     docs::{DocError, Small},
-    model::{self, BuildError, Model, Refused, State},
+    model::{self, ids::{AccountId, DocumentId}, BuildError, Model, Refused, State},
     pdf::{Engine, Page, PdfError},
     read::{self, Reading},
 };
@@ -134,18 +134,46 @@ pub(super) fn refusal_of(failure: Failure) -> Result<Refused, Failure> {
     })
 }
 
-/// The account a note stands for. `None`: it is that of another document, which is not filed yet.
-/// A note of an account that is gone counts for nothing.
-pub(super) fn account_of(m: &Model, noted: &Noted, first_waits: bool) -> Option<model::Account> {
+/// The account a note stands for. `None`: it is that of another document, which is still to be
+/// filed. A note of an account that is gone, or of the account of a file that will not be filed by
+/// itself, counts for nothing: the file is asked about again. `papers` is the account of every
+/// document in force; `first_waits`: a new account is still noted for the other one.
+pub(super) fn account_of(m: &Model, papers: &HashMap<DocumentId, AccountId>, noted: &Noted, first_waits: bool) -> Option<model::Account> {
     Some(match noted {
-        Noted::Account(model::Account::Existing(a)) if m.account_papers(a).is_none() => model::Account::ByRule,
+        Noted::Account(model::Account::Existing(a)) if !papers.values().any(|held| held == a) => model::Account::ByRule,
         Noted::Account(account) => account.clone(),
-        Noted::As(first) => match m.rows_of(std::slice::from_ref(first)).pop().and_then(|r| r.account) {
-            Some(a) => model::Account::Existing(a),
-            None if first_waits => return None,
+        Noted::As(first) => match papers.get(first) {
+            Some(a) => model::Account::Existing(a.clone()),
+            None if first_waits && to_be_filed(m, first) => return None,
             None => model::Account::ByRule,
         },
     })
+}
+
+/// Whether a stored file will still be filed: it is unread, or he is being asked about it. One that
+/// is left out, taken out, gone or set aside for good is not.
+fn to_be_filed(m: &Model, d: &DocumentId) -> bool {
+    match m.document(d) {
+        Ok(model::State::Waiting) => true,
+        Ok(model::State::Refused { name, .. }) => QUESTIONS.contains(&name.as_str()),
+        _ => false,
+    }
+}
+
+/// What he said of a file, and whether it waits for another file's new account.
+pub(super) fn noted(shared: &Shared, sha256: &[u8; 32]) -> (Chosen, bool) {
+    let (chosen, first) = {
+        let seen = locked(&shared.seen);
+        let chosen = seen.choice(sha256);
+        let first = match &chosen.0 {
+            Noted::As(first) if seen.new_for(&first.sha256()) => Some(first.sha256()),
+            _ => None,
+        };
+        (chosen, first)
+    };
+    // A stored file that is not there any more will not be read.
+    let waits = first.is_some_and(|d| !locked(&shared.missing).contains(&d));
+    (chosen, waits)
 }
 
 /// How a read ended.
@@ -167,17 +195,12 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
     let (commit, now) = (shared.commit, shared.now());
     // What he has said of it holds after a restart too.
     let sha256 = stored.sha256;
-    let ((noted, accepted), first_waits) = {
-        let seen = locked(&shared.seen);
-        let chosen = seen.choice(&sha256);
-        let first_waits = matches!(&chosen.0, Noted::As(first) if seen.new_for(&first.sha256()));
-        (chosen, first_waits)
-    };
+    let ((noted, accepted), first_waits) = noted(shared, &sha256);
     let done = shared.desk.ask(move |m| {
         let file = model::File { sha256: stored.sha256, name: &stored.name, bytes: stored.bytes, media_type: stored.media_type, pages: count };
         let why = match end {
             End::Refused(why) => why,
-            End::Reading(reading) => match account_of(m, &noted, first_waits) {
+            End::Reading(reading) => match account_of(m, &m.paper_accounts(), &noted, first_waits) {
                 // Once the other one is filed, this one is read again.
                 None => Refused::WhichAccount,
                 Some(account) => {

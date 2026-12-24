@@ -105,7 +105,8 @@ pub struct OnlyOne {
 /// What the document's panel says of payments that only this file shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OnlyHere {
-    pub count: u32,
+    /// In the order of the paper.
+    pub only: Vec<OnlyOne>,
     /// The files that cover the same days without them.
     pub others: Vec<String>,
 }
@@ -180,6 +181,13 @@ pub enum Done {
     Partly { click: String, code: Code },
     /// "Yes" was carried out, and these payments stand on one of the two lists only.
     Joined { click: String, count: u32, only: Vec<OnlyOne> },
+    /// "Yes" could not be carried out because of `file`, and `other` where two are the cause.
+    NotJoined {
+        code: Code,
+        file: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        other: Option<String>,
+    },
     /// The question is no longer the one he answered; nothing was written.
     Changed { code: Code, question: Box<Question> },
     Refused { code: Code },
@@ -223,7 +231,6 @@ pub struct Questions {
     /// The reader thread runs. Without it, as in a test of one turn, the caller serves itself.
     pub(super) threaded: AtomicBool,
     /// What he said of a document that then asked something else: its account, and his word.
-    pub(super) chosen: Mutex<HashMap<[u8; 32], model::Account>>,
     /// Accounts that look like one, as last compared; not stored.
     twins: Mutex<Vec<model::Twin>>,
     /// Something was filed, answered or undone since.
@@ -235,7 +242,7 @@ impl Default for Questions {
     fn default() -> Self {
         Questions {
             readings: Mutex::default(), wanted: Mutex::default(), served: Condvar::new(),
-            patience: Mutex::new(Duration::from_secs(5)), threaded: AtomicBool::new(false), chosen: Mutex::default(),
+            patience: Mutex::new(Duration::from_secs(5)), threaded: AtomicBool::new(false),
             twins: Mutex::default(), compare: AtomicBool::new(true), scan: Mutex::default(),
         }
     }
@@ -378,6 +385,11 @@ fn unsigned(m: Money) -> String {
     m.to_string().trim_start_matches('-').to_owned()
 }
 
+/// A row only one list shows; money that came in has a minus.
+fn only_one(l: &model::Lone, names: &HashMap<DocumentId, String>) -> OnlyOne {
+    OnlyOne { date: day(l.date), amount: l.amount.to_string(), text: l.text.clone(), file: names.get(&l.file).cloned().unwrap_or_default() }
+}
+
 fn digest(said: &[u8]) -> String {
     Sha256::digest(said).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
@@ -451,19 +463,16 @@ impl Intake {
 
     fn known(&self, sha256: &[u8; 32]) -> Option<Known> { locked(&self.questions.readings).get(sha256).cloned() }
 
-    /// What he said of it. `None`: its account is that of another file, not filed yet.
-    fn chosen(&self, sha256: &[u8; 32]) -> Option<Answered> {
-        let ((noted, word), first_waits) = {
-            let seen = locked(&self.shared.seen);
-            let chosen = seen.choice(sha256);
-            let first_waits = matches!(&chosen.0, Noted::As(first) if seen.new_for(&first.sha256()));
-            (chosen, first_waits)
-        };
-        if let Some(account) = locked(&self.questions.chosen).get(sha256) {
-            return Some((account.clone(), word));
-        }
-        let account = self.shared.desk.his(move |m| read::account_of(m, &noted, first_waits)).flatten()?;
-        Some((account, word))
+    /// What he said of each of these files, from one look at the papers. One whose account is that
+    /// of another file, not filed yet, has no entry.
+    fn chosen(&self, files: &[[u8; 32]]) -> HashMap<[u8; 32], Answered> {
+        let noted: Vec<_> = files.iter().map(|d| (*d, read::noted(&self.shared, d))).collect();
+        self.shared.desk.his(move |m| {
+            let papers = m.paper_accounts();
+            noted.into_iter().filter_map(|(sha256, ((account, word), first_waits))| {
+                Some((sha256, (read::account_of(m, &papers, &account, first_waits)?, word)))
+            }).collect()
+        }).unwrap_or_default()
     }
     /// Keeps what he said, on this PC, so that a restart does not lose it.
     fn remember(&self, sha256: [u8; 32], chosen: Chosen) {
@@ -471,7 +480,6 @@ impl Intake {
         if seen.note_choice(&sha256, &chosen) { self.shared.save_seen(&seen); }
     }
     fn forget(&self, sha256: &[u8; 32]) {
-        locked(&self.questions.chosen).remove(sha256);
         let mut seen = locked(&self.shared.seen);
         if seen.forget_choice(sha256) { self.shared.save_seen(&seen); }
     }
@@ -494,7 +502,7 @@ impl Intake {
     }
 
     /// The question one document asks, from what the reader thread has made of it.
-    fn question_of(&self, row: &Queued, names: &HashMap<DocumentId, String>) -> Option<Question> {
+    fn question_of(&self, row: &Queued, names: &HashMap<DocumentId, String>, chosen: &HashMap<[u8; 32], Answered>) -> Option<Question> {
         let (code, against) = asks(&row.state)?;
         let mut question = Question {
             id: row.id.as_str().to_owned(), code, name: row.name.clone(), ending: None, files: 1, accounts: None, lines: None,
@@ -505,7 +513,7 @@ impl Intake {
         match self.known(&sha256) {
             None if !locked(&self.shared.missing).contains(&sha256) => question.code = Code::StillReading,
             Some(known) => {
-                let chosen = self.chosen(&sha256)?;
+                let chosen = chosen.get(&sha256)?.clone();
                 question.ending = known.reading.as_ref().and_then(|r| r.account()).map(|a| a.value.clone());
                 let export = known.reading.as_ref().is_some_and(|r| r.method() == Method::Table);
                 match (self.stands_against(sha256, &known, chosen), known.reading.as_ref()) {
@@ -567,6 +575,7 @@ impl Intake {
         let Some((rows, held)) = self.shared.desk.his(|m| (m.queue(), held_charges(m))) else { return Vec::new() };
         let asking: Vec<[u8; 32]> = rows.iter().filter(|r| asks(&r.state).is_some()).map(|r| r.id.sha256()).collect();
         self.fetch(&asking);
+        let chosen = self.chosen(&asking);
         let names: HashMap<DocumentId, String> = rows.iter().map(|r| (r.id.clone(), r.name.clone())).collect();
         let mut out: Vec<Question> = Vec::new();
         // One question for each layout and printed ending, put with the oldest document.
@@ -585,7 +594,7 @@ impl Intake {
                     cards.insert(card, out.len());
                 }
             }
-            let Some(mut question) = self.question_of(row, &names) else { continue };
+            let Some(mut question) = self.question_of(row, &names, &chosen) else { continue };
             let layout = self.known(&row.id.sha256()).and_then(|k| k.reading)
                 .filter(|r| question.code == Code::WhichAccount && question.batch.is_some() && r.holder().is_none())
                 .map(|r| r.layout());
@@ -710,7 +719,8 @@ impl Intake {
         if asks(&row.state).is_none() { return wrong; }
         self.fetch(&[sha256]);
         let names: HashMap<DocumentId, String> = rows.iter().map(|r| (r.id.clone(), r.name.clone())).collect();
-        let Some(question) = self.question_of(row, &names) else { return wrong };
+        let chosen = self.chosen(&[sha256]);
+        let Some(question) = self.question_of(row, &names, &chosen) else { return wrong };
         if question.code == Code::StillReading {
             return Done::Refused { code: if read::stuck(&self.shared) { Code::ReaderStuck } else { Code::StillReading } };
         }
@@ -734,7 +744,7 @@ impl Intake {
             return self.finished(done);
         }
         let Some(reading) = reading else { return wrong };
-        let Some((mut account, accepted)) = self.chosen(&sha256) else { return wrong };
+        let Some((mut account, accepted)) = chosen.get(&sha256).cloned() else { return wrong };
         let mut pairs = Vec::new();
         let mut other = None;
         match reply {
@@ -810,6 +820,8 @@ impl Intake {
         let mut jobs = Vec::new();
         // The first file that is filed; "a new one" is its account for the others.
         let mut first: Option<DocumentId> = None;
+        let ids: Vec<[u8; 32]> = files.iter().filter_map(|f| DocumentId::parse(&f.id)).map(|d| d.sha256()).collect();
+        let said = self.chosen(&ids);
         for reply in files {
             let Some(shown) = question.batch.iter().flatten().find(|f| f.id == reply.id) else { return changed(question) };
             if shown.ask != reply.ask { return changed(question); }
@@ -817,7 +829,7 @@ impl Intake {
             let Some(document) = DocumentId::parse(&reply.id) else { return wrong };
             let sha256 = document.sha256();
             let Some(known) = self.known(&sha256) else { return wrong };
-            let mut was = self.chosen(&sha256).unwrap_or((model::Account::ByRule, None));
+            let mut was = said.get(&sha256).cloned().unwrap_or((model::Account::ByRule, None));
             if reply.count == Some(true) {
                 if let Some(Some(BuildError::NotProven(figures))) = self.stands_against(sha256, &known, (model::Account::New, None)) {
                     was.1 = Some(figures);
@@ -840,7 +852,11 @@ impl Intake {
         };
         // Only what is in, or left out, is done with: what was not reached keeps what he said.
         for sha256 in &filed.done { self.forget(sha256); }
-        for (sha256, (account, word)) in filed.kept { self.remember(sha256, (Noted::Account(account), word)); }
+        for (sha256, (account, word)) in filed.kept {
+            // "That of the first file" stays so: no new account of its own is noted over it.
+            let shared = account == model::Account::New && matches!(locked(&self.shared.seen).choice(&sha256).0, Noted::As(_));
+            if !shared { self.remember(sha256, (Noted::Account(account), word)); }
+        }
         self.after_his_change();
         match filed.failed {
             None => self.finished(Ok(filed.click)),
@@ -972,28 +988,44 @@ impl Intake {
         // What the move found on one list only, kept from the change that is written.
         let lone = Arc::new(Mutex::new(Vec::new()));
         let found = Arc::clone(&lone);
+        // Which of the files could not move, and why.
+        let stopped = Arc::new(Mutex::new(None));
+        let blamed = Arc::clone(&stopped);
         let done = self.his_change(move |m, cx| {
             let intakes: Vec<model::Intake> = files.iter().filter_map(|(sha256, k)| {
                 let file = model::File { sha256: *sha256, name: &k.name, bytes: k.bytes, media_type: k.media_type, pages: None };
                 let reading = k.reading.as_deref()?;
                 Some(model::Intake { file, reading, account: model::Account::ByRule, pairs: &[], accepted: None, click: None })
             }).collect();
-            let built = model::move_change(m, &intakes, &to, cx).map_err(|e| e.1)?;
+            let built = model::move_change(m, &intakes, &to, cx).map_err(|(at, e)| {
+                *locked(&blamed) = intakes.get(at).map(|i| DocumentId::of(&i.file.sha256));
+                e
+            })?;
             *locked(&found) = built.lone().to_vec();
             Ok(Some(built))
         });
         if done.is_ok() { self.answered_twin(&a, &b); }
         match done {
-            // The two papers disagree somewhere: nothing was written.
-            Err(Failure::Asked(_) | Failure::Rejected(_)) => Done::Refused { code: Code::NotJoined },
+            // Nothing was written.
+            Err(Failure::Asked(why)) => {
+                let name = |d: &DocumentId| names.get(d).cloned().unwrap_or_default();
+                let (code, other) = match &why {
+                    BuildError::Overlaps(d) | BuildError::Replaces(d) => (Code::SameDays, Some(name(d))),
+                    BuildError::OtherReading => (Code::ReadsAnew, None),
+                    BuildError::AlreadyIn => (Code::ReadNewer, None),
+                    _ => (Code::NotJoined, None),
+                };
+                let file = locked(&stopped).as_ref().map(name).unwrap_or_default();
+                Done::NotJoined { code, file, other }
+            }
+            // A check of the records refused the change: a fault, and nothing he can put right.
+            Err(Failure::Rejected(_)) => {
+                let file = twin.moves.first().and_then(|d| names.get(d)).cloned().unwrap_or_default();
+                Done::NotJoined { code: Code::NotJoined, file, other: None }
+            }
             Ok(Some(click)) if !locked(&lone).is_empty() => {
                 let lone = locked(&lone);
-                let only = lone.iter().take(5).map(|l| OnlyOne {
-                    date: day(l.date),
-                    amount: unsigned(l.amount),
-                    text: l.text.clone(),
-                    file: names.get(&l.file).cloned().unwrap_or_default(),
-                }).collect();
+                let only = lone.iter().take(5).map(|l| only_one(l, &names)).collect();
                 Done::Joined { click: click.as_str().to_owned(), count: u32::try_from(lone.len()).unwrap_or(u32::MAX), only }
             }
             done => self.finished(done),
@@ -1008,8 +1040,9 @@ impl Intake {
             let found = m.only_here(&document).ok()?;
             let others: BTreeSet<&DocumentId> = found.iter().map(|l| &l.other).collect();
             let rows = m.queue();
-            let others: Vec<String> = others.iter().filter_map(|d| rows.iter().find(|r| r.id == **d)).map(|r| r.name.clone()).collect();
-            (!found.is_empty()).then(|| OnlyHere { count: u32::try_from(found.len()).unwrap_or(u32::MAX), others })
+            let names: HashMap<DocumentId, String> = rows.into_iter().map(|r| (r.id, r.name)).collect();
+            let others: Vec<String> = others.iter().filter_map(|d| names.get(*d).cloned()).collect();
+            (!found.is_empty()).then(|| OnlyHere { only: found.iter().map(|l| only_one(l, &names)).collect(), others })
         }).flatten()
     }
 

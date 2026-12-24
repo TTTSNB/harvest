@@ -5,6 +5,7 @@ use super::{
     ids::*,
     intake,
     lit::{self, Time},
+    same,
     view::{self, View},
     vocab::{self, class},
     work::Work,
@@ -301,6 +302,8 @@ pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context
     }
     let moving: Vec<_> = files.iter().map(|f| intake::document_of(&f.file.sha256)).collect();
     let mut moved = vec![];
+    let papers = facts::papers(work.view()).map_err(|e| (0, e.into()))?;
+    let join = same::joins(work.view(), &papers, &to.node(), &moving).map_err(|e| (0, BuildError::Graph(e.to_string())))?;
     // The charge of every line before anything moves, to see which of them joined another.
     let mut before = vec![];
     for (n, document) in moving.iter().enumerate() {
@@ -323,7 +326,7 @@ pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context
             return Err(at(BuildError::OtherReading));
         }
         let intake = Intake { account: Account::Existing(to.clone()), ..*i };
-        let filing = intake::Filing { intake: &intake, document: document.clone(), old: vec![], reason: None, by_amount: m.by_amount(), moving: &moving };
+        let filing = intake::Filing { intake: &intake, document: document.clone(), old: vec![], reason: None, by_amount: m.by_amount(), moving: &moving, join: &join };
         moved.push((n, document, intake::file(&mut work, cx, &filing, m.reader_version).map_err(at)?));
     }
     if moved.is_empty() {
@@ -343,7 +346,7 @@ pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context
     Ok(built)
 }
 
-/// How he has filed a charge, "review" included.
+/// How he has filed a charge.
 #[derive(PartialEq, Eq)]
 struct FiledAs {
     used: String,
@@ -362,6 +365,11 @@ fn filed_as(v: View<'_>, tx: &NamedNode) -> Result<Option<(NamedNode, FiledAs)>,
     parts.sort_by(|a, b| (&a.0, a.1.as_ref().map(NamedNode::as_str), a.2).cmp(&(&b.0, b.1.as_ref().map(NamedNode::as_str), b.2)));
     let category = v.node(&answer, vocab::CATEGORY)?;
     Ok(Some((answer, FiledAs { used, category, parts })))
+}
+
+/// His filing of a charge. "Ask me" is none: it neither goes along nor stands against one.
+fn real_filing(v: View<'_>, tx: &NamedNode) -> Result<Option<(NamedNode, FiledAs)>, BuildError> {
+    Ok(filed_as(v, tx)?.filter(|f| f.1.used != "review"))
 }
 
 /// A figure of his on a charge, with the answer that gave it.
@@ -420,9 +428,9 @@ fn said_follows(work: &mut Work<'_>, cx: &mut Context, before: &[(NamedNode, Nam
             }
         }
         let mut copy_of = None;
-        if let Some((answer, mine)) = filed_as(work.view(), &old)? {
+        if let Some((answer, mine)) = real_filing(work.view(), &old)? {
             let reason = work.view().text(&answer, vocab::REASON)?;
-            match filed_as(work.view(), &stays)? {
+            match real_filing(work.view(), &stays)? {
                 None => copy_of = Some((mine, reason)),
                 // The same, but only the one that leaves says why.
                 Some((theirs_answer, theirs)) if theirs == mine => {
@@ -491,7 +499,7 @@ pub fn statement_change(m: &Model, i: &Intake, cx: &mut Context) -> Result<Optio
     if let Some(click) = i.click {
         work.use_click(click.node());
     }
-    let filing = intake::Filing { intake: i, document, old: vec![], reason: None, by_amount: m.by_amount(), moving: &[] };
+    let filing = intake::Filing { intake: i, document, old: vec![], reason: None, by_amount: m.by_amount(), moving: &[], join: &BTreeMap::new() };
     intake::file(&mut work, cx, &filing, m.reader_version)?;
     Ok(Some(work.finish()))
 }
@@ -518,7 +526,7 @@ pub fn replace_change(m: &Model, old: &DocumentId, i: &Intake, reason: Option<&s
     if let Some(click) = i.click {
         work.use_click(click.node());
     }
-    let filing = intake::Filing { intake: i, document, old: olds, reason: reason_of(reason), by_amount: m.by_amount(), moving: &[] };
+    let filing = intake::Filing { intake: i, document, old: olds, reason: reason_of(reason), by_amount: m.by_amount(), moving: &[], join: &BTreeMap::new() };
     intake::file(&mut work, cx, &filing, m.reader_version)?;
     Ok(work.finish())
 }

@@ -61,7 +61,7 @@ pub enum Code {
     /// Why a table was not read, in the words for a table.
     Resaved, CutShort, BadRow, UnknownWord, TableSum, NoRows, TableTooLarge,
     /// A list without a total waits for his word; two accounts that look like one.
-    NotProven, SameAccount, NotJoined,
+    NotProven, SameAccount, NotJoined, SameDays, ReadsAnew, ReadNewer,
     /// What a question is about is still being read; the question is no longer the one shown.
     StillReading, QuestionChanged,
 }

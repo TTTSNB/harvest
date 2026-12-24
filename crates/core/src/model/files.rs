@@ -226,6 +226,12 @@ impl Model {
         out
     }
 
+    /// The account of every document in force, from one look at the papers.
+    pub fn paper_accounts(&self) -> std::collections::HashMap<ids::DocumentId, ids::AccountId> {
+        let papers = facts::papers(view::View(self.records.store(), None)).unwrap_or_default();
+        papers.iter().filter_map(|p| Some((ids::DocumentId::parse(p.document.as_str())?, ids::AccountId::parse(p.account.as_str())?))).collect()
+    }
+
     /// What the papers in force say of an account.
     pub fn account_papers(&self, account: &ids::AccountId) -> Option<AccountPapers> {
         let node = account.node();

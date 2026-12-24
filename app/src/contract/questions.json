@@ -32,6 +32,15 @@
       ]
     },
     {
+      "code": "same_days",
+      "file": "invented.pdf",
+      "other": "invented statement.pdf"
+    },
+    {
+      "code": "reads_anew",
+      "file": "invented.csv"
+    },
+    {
       "code": "question_changed",
       "question": {
         "accounts": null,
@@ -47,7 +56,13 @@
     }
   ],
   "only": {
-    "count": 2,
+    "only": [
+      {
+        "amount": "-12.50",
+        "date": "2025-03-04",
+        "file": "invented.csv"
+      }
+    ],
     "others": [
       "invented statement.pdf"
     ]

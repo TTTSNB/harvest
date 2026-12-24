@@ -510,7 +510,7 @@ fn a_charge_that_may_repeat_is_asked_line_by_line() {
         super::write(m, 0, model::Model::commit, |m, cx| model::refused_change(m, &file, model::Refused::MayRepeat, cx)).expect("writes");
     });
     super::locked(&intake.questions.readings).insert(sha256, Known::of("report.pdf", 14, report));
-    super::locked(&intake.questions.chosen).insert(sha256, model::Account::Existing(account));
+    super::locked(&intake.shared.seen).note_choice(&sha256, &(super::settings::Noted::Account(model::Account::Existing(account)), None));
     let id = DocumentId::of(&sha256);
     let question = intake.questions().remove(0);
     let lines = question.lines.clone().expect("lines");
@@ -1000,14 +1000,14 @@ fn a_statement_whose_charges_a_report_has_asks_about_each_and_one_with_nothing_i
     });
     let statement = common::card("1111", Some((2025, 5, 21)), (2025, 6, 20), &[common::made(800, (2025, 6, 3))]);
     super::locked(&intake.questions.readings).insert(sha256, Known::of("june.pdf", 14, statement));
-    super::locked(&intake.questions.chosen).insert(sha256, model::Account::Existing(account));
+    super::locked(&intake.shared.seen).note_choice(&sha256, &(super::settings::Noted::Account(model::Account::Existing(account)), None));
     let question = intake.questions().remove(0);
     let lines = question.lines.clone().expect("lines");
     assert_eq!((lines.len(), lines[0].line, lines[0].may_be.len()), (1, Some(1), 1), "{question:?}");
     // A reading with nothing in its way is filed by the next round, without him.
     let other = common::card("2222", Some((2025, 6, 21)), (2025, 7, 20), &[common::made(100, (2025, 7, 3))]);
     super::locked(&intake.questions.readings).insert(sha256, Known::of("june.pdf", 14, other));
-    super::locked(&intake.questions.chosen).insert(sha256, model::Account::New);
+    super::locked(&intake.shared.seen).note_choice(&sha256, &(super::settings::Noted::Account(model::Account::New), None));
     intake.shared.changed.store(false, Ordering::Relaxed);
     assert!(intake.questions()[0].lines.is_none());
     assert!(intake.shared.changed.load(Ordering::Relaxed));
