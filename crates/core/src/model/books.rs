@@ -18,7 +18,7 @@ use crate::{
         merchant,
     },
     money::Money,
-    read::Proof,
+    read::{book::Outcome, Proof},
 };
 use oxigraph::model::{NamedNode, NamedOrBlankNode, Term};
 use std::{
@@ -191,12 +191,18 @@ fn reread(v: View<'_>, seeds: &BTreeSet<String>, mut touched: Touched, input: &m
 }
 
 impl Model {
-    /// The documents that wait to be read or were refused.
+    /// The documents that wait to be read or were refused. A workbook of a past year, or one with
+    /// no amounts, is known and holds no payment, so it keeps no year from being complete.
     fn waiting_documents(&self) -> Result<Vec<DocumentId>, QueryError> {
         let mut out = vec![];
         for node in View(self.records().store(), None).all_of(class::DOCUMENT)? {
             let document: DocumentId = id(&node, DocumentId::parse)?;
-            if matches!(self.document(&document)?, State::Waiting | State::Refused { .. }) {
+            let waits = match self.document(&document)? {
+                State::Waiting => true,
+                State::Refused { name, .. } => ![Outcome::Past, Outcome::Blank].iter().any(|known| known.name() == name),
+                State::In(_) | State::Out(_) => false,
+            };
+            if waits {
                 out.push(document);
             }
         }

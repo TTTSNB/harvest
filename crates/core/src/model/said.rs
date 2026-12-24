@@ -129,6 +129,38 @@ pub struct FilesFromHistory {
     pub since: Date,
 }
 
+/// His word about one workbook: the live answer with the highest number about that document.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PastBook {
+    pub id: AnswerId,
+    pub number: u32,
+    pub document: DocumentId,
+    /// `None`: it is not a workbook of his.
+    pub year: Option<i32>,
+}
+
+/// What a heading means in every workbook: by its compared text, the latest word holds.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HeadingSaid {
+    pub id: AnswerId,
+    pub number: u32,
+    pub text: String,
+    /// `None`: no cost of the business.
+    pub category: Option<CategoryId>,
+}
+
+/// "Ask about this charge again", for one charge: the latest word holds.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AskAgain {
+    pub id: AnswerId,
+    pub number: u32,
+    pub charge: TransactionId,
+    /// What his workbooks say it is; `None`: he said it is personal.
+    pub category: Option<CategoryId>,
+    /// Stored where no click of his did.
+    pub by_workbook: bool,
+}
+
 /// All his live answers but the filings and corrections, which stand on their charges.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Answers {
@@ -145,6 +177,12 @@ pub struct Answers {
     pub no_paper: Vec<NoPaper>,
     pub files_from_history: Vec<FilesFromHistory>,
     pub certainty: u8,
+    /// One for each document not kept out, by number.
+    pub past_books: Vec<PastBook>,
+    /// One for each heading, by number.
+    pub headings: Vec<HeadingSaid>,
+    /// One for each charge that is there, by number.
+    pub ask_again: Vec<AskAgain>,
 }
 
 impl Default for Answers {
@@ -162,6 +200,9 @@ impl Default for Answers {
             no_paper: vec![],
             files_from_history: vec![],
             certainty: 90,
+            past_books: vec![],
+            headings: vec![],
+            ask_again: vec![],
         }
     }
 }
@@ -219,6 +260,19 @@ impl Answers {
             same: self.same.clone(),
             not_same: self.not_same.clone(),
         }
+    }
+
+    /// The workbook of each year: of those given one year, the one with the highest-numbered
+    /// answer. By year.
+    pub fn books_in_use(&self) -> Vec<&PastBook> {
+        // By number, so that a later answer takes the year from an earlier one.
+        let mut years: BTreeMap<i32, &PastBook> = BTreeMap::new();
+        for book in &self.past_books {
+            if let Some(year) = book.year {
+                years.insert(year, book);
+            }
+        }
+        years.into_values().collect()
     }
 
     /// Whose an account, or one card on it, is on a day: the latest word that holds by then.
@@ -543,6 +597,42 @@ pub(super) fn answers_of(v: View<'_>) -> Result<Answers, QueryError> {
         sides.insert(business, FilesFromHistory { id: id(&a.node, AnswerId::parse)?, business, since });
     }
     out.files_from_history = sides.into_values().collect();
+    // The latest answer about each document, and one that is kept out has none.
+    let mut books = BTreeMap::new();
+    for a in live(class::PAST_BOOK)? {
+        let node = a.about()?;
+        if v.kept_out(&node)?.is_some() {
+            continue;
+        }
+        let year = a.says().int(&a.node, vocab::YEAR)?;
+        let year = year.map(|y| i32::try_from(y).map_err(|_| QueryError::Damaged("a year is out of range"))).transpose()?;
+        let document = id(&node, DocumentId::parse)?;
+        books.insert(document.clone(), PastBook { id: id(&a.node, AnswerId::parse)?, number: a.number, document, year });
+    }
+    out.past_books = books.into_values().collect();
+    out.past_books.sort_by_key(|b| b.number);
+    let mut headings = BTreeMap::new();
+    for a in live(class::HEADING)? {
+        let text = need(a.says().text(&a.node, vocab::TEXT)?)?;
+        let category = a.says().node(&a.node, vocab::CATEGORY)?.map(|n| id(&n, CategoryId::parse)).transpose()?;
+        headings.insert(text.clone(), HeadingSaid { id: id(&a.node, AnswerId::parse)?, number: a.number, text, category });
+    }
+    out.headings = headings.into_values().collect();
+    out.headings.sort_by_key(|h| h.number);
+    let mut again = BTreeMap::new();
+    for a in live(class::ASK_AGAIN)? {
+        let node = a.about()?;
+        // As for any answer about a charge: none while its paper is out.
+        if !there(v, &node)? {
+            continue;
+        }
+        let category = a.says().node(&a.node, vocab::CATEGORY)?.map(|n| id(&n, CategoryId::parse)).transpose()?;
+        let by_workbook = a.says().text(&a.node, vocab::BY)?.as_deref() == Some("workbook");
+        let charge = charge(&node)?;
+        again.insert(charge.clone(), AskAgain { id: id(&a.node, AnswerId::parse)?, number: a.number, charge, category, by_workbook });
+    }
+    out.ask_again = again.into_values().collect();
+    out.ask_again.sort_by_key(|a| a.number);
     for a in live(class::CERTAINTY)? {
         let at_least = need(a.says().int(&a.node, vocab::AT_LEAST)?)?;
         out.certainty = u8::try_from(at_least).map_err(|_| QueryError::Damaged("a limit is out of range"))?;
@@ -801,9 +891,49 @@ pub(super) fn answer(work: &mut Work<'_>, cx: &mut Context, decision: &Decision,
             let answer = work.answer(cx, class::CERTAINTY, None, reason)?;
             work.state(&answer, vocab::AT_LEAST, lit::int(i64::from(*at_least)))?;
         }
+        Decision::PastBook(document, year) => {
+            is_a(work, &document.node(), class::DOCUMENT)?;
+            if year.is_some_and(|y| !(1990..=2999).contains(&y)) {
+                return Err(BuildError::YearOutOfRange);
+            }
+            let answer = work.answer(cx, class::PAST_BOOK, Some(&document.node()), reason)?;
+            if let Some(year) = year {
+                work.state(&answer, vocab::YEAR, lit::int(i64::from(*year)))?;
+            }
+        }
+        Decision::Heading(text, category) => {
+            if text.trim().is_empty() {
+                return Err(BuildError::Empty);
+            }
+            if let Some(category) = category {
+                is_a(work, &category.node(), class::CATEGORY)?;
+            }
+            let answer = work.answer(cx, class::HEADING, None, reason)?;
+            work.state(&answer, vocab::TEXT, lit::text(text))?;
+            if let Some(category) = category {
+                work.state(&answer, vocab::CATEGORY, category.node())?;
+            }
+        }
+        Decision::AskAgain(charge, category) => {
+            ask_again(work, cx, charge, category.as_ref(), reason)?;
+        }
         _ => return Err(BuildError::Unknown),
     }
     Ok(None)
+}
+
+/// "Ask me about this charge again". It stays in the shared graph with the other answers about
+/// merchants, whatever year the charge is in: it moves no place.
+fn ask_again(work: &mut Work<'_>, cx: &mut Context, charge: &TransactionId, category: Option<&CategoryId>, reason: Option<&str>) -> Result<NamedNode, BuildError> {
+    in_force(work.view(), &charge.node())?;
+    if let Some(category) = category {
+        is_a(work, &category.node(), class::CATEGORY)?;
+    }
+    let answer = work.answer(cx, class::ASK_AGAIN, Some(&charge.node()), reason)?;
+    if let Some(category) = category {
+        work.state(&answer, vocab::CATEGORY, category.node())?;
+    }
+    Ok(answer)
 }
 
 /// A payment's amount as each way of reading it: as printed, without the fee inside it, and for a
@@ -1023,6 +1153,27 @@ pub fn history_stop(m: &Model, what: &[AnswerId], cx: &mut Context) -> Result<Bu
     super::answer::undo(&mut work, cx, Undo::Answers(what), true)?;
     for undo in work.answered() {
         work.answered_by(&undo, "history")?;
+    }
+    Ok(work.finish())
+}
+
+/// His workbooks say these charges are costs, on a card he said is only personal: they are asked
+/// about again, in one click that one undo takes back. Written by HARVEST, so `h:by` says so.
+///
+/// # Errors
+/// Nothing is named, one is named twice, or a charge or category is not in the records.
+pub fn past_due_change(m: &Model, charges: &[(TransactionId, CategoryId)], cx: &mut Context) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    if charges.is_empty() {
+        return Err(BuildError::Empty);
+    }
+    let mut seen = HashSet::new();
+    for (charge, category) in charges {
+        if !seen.insert(charge) {
+            return Err(BuildError::SameFactTwice);
+        }
+        let answer = ask_again(&mut work, cx, charge, Some(category), None)?;
+        work.answered_by(&answer, "workbook")?;
     }
     Ok(work.finish())
 }
