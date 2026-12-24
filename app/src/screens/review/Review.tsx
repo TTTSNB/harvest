@@ -2,17 +2,16 @@
 // The list never moves under his hand: the open row is kept, and only his own answer opens another.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { leftOf, questionsOf, useBook, useBooks, useHold, type Row } from '../../books';
+import { leftOf, putOff, questionsOf, useBook, useBooks, useHold, type Row } from '../../books';
 import { AlsoChanged, Outcome, PaneHeading, useClick } from '../../Click';
-import { useToday } from '../../clock';
 import { moment, money } from '../../format';
 import type { Status, TodoView, YearView } from '../../ipc';
-import { draftOf, useKeeper, useKept } from '../../kept';
+import { useKeeper, useKept } from '../../kept';
 import { TEXT } from '../../messages';
 import { Heading } from '../../shell/Frame';
 import type { ScreenProps } from '../props';
 import { useTicks } from './draft';
-import { chargesOf, findRow, idOf, nameOf, putOff } from './order';
+import { chargesOf, findRow, idOf, nameOf } from './order';
 import { Unbuilt, type Tools } from './Pane';
 import { Queue } from './Queue';
 import { Shop } from './Shop';
@@ -61,13 +60,13 @@ export function Review({ status, go, open, add }: ScreenProps) {
         rows.length ? (
           <>
             <Nothing rows={rows} off={rows.every((r) => offs.get(idOf(r)))} year={year} go={go} />
-            <Desk rows={rows} shown={shown} offs={offs} show={show} find={find} year={year} open={open} go={go} />
+            <Desk rows={rows} questions={leftOf(todo.data, later).left} shown={shown} offs={offs} show={show} find={find} year={year} open={open} go={go} />
           </>
         ) : (
           <Nothing rows={rows} off={false} year={year} go={go} />
         )
       ) : (
-        todo.code && <NoList code={todo.code} again={todo.again} years={books.years} year={books.year} choose={books.choose} add={add} />
+        todo.code && <NoList code={todo.code} again={todo.again} papers={books.papers} year={books.year} choose={books.choose} add={add} />
       )}
       <LastAnswers />
     </div>
@@ -77,10 +76,7 @@ export function Review({ status, go, open, add }: ScreenProps) {
 /** How far he is: the app's share, never worked out here. */
 function Far({ todo, year }: { todo: TodoView; year: YearView | null }) {
   const later = useKept((k) => k.later);
-  const rows = questionsOf(todo);
-  // A row that has come back with a new payment is not put off.
-  const back = new Set(rows.filter((r) => putOff(r, later).since > 0).map(idOf));
-  const { left, off } = leftOf(todo, later.filter((l) => !back.has(idOf(l))));
+  const { left, off } = leftOf(todo, later);
   const share = year?.share ?? null;
   return (
     <div className="far">
@@ -109,37 +105,45 @@ function Lines({ todo, year, status, rows }: { todo: TodoView | null; year: Year
     if (share !== null && share < ENOUGH && keeper.get().filter.stop === String(books.year)) keeper.go({ filter: { stop: '' } });
   }, [share, books.year, keeper]);
   const reading = status && (status.adding || status.to_read > 0);
-  return (
-    <>
-      {reading && (
-        <p className="notice flush" role="status">
-          {status.to_read > 0 ? T.reading(status.to_read) : WORDS.reading}
-        </p>
-      )}
-      {books.waiting && (
-        <p className="notice flush" role="status">
-          {T.newQuestions}{' '}
-          <button type="button" className="link" onClick={books.show}>
-            {T.showThem}
-          </button>
-        </p>
-      )}
-      {todo && rows > 0 && !answered && <p className="notice flush calm">{T.first}</p>}
-      {year && share !== null && share >= ENOUGH && <Stop key={books.year} year={year} at={books.year} />}
-    </>
-  );
+  // Never two together: they would push the question off a small window.
+  if (books.waiting)
+    return (
+      <p className="notice flush" role="status">
+        {T.newQuestions}{' '}
+        <button type="button" className="link" onClick={books.show}>
+          {T.showThem}
+        </button>
+      </p>
+    );
+  if (reading)
+    return (
+      <p className="notice flush" role="status">
+        {status.to_read > 0 ? T.reading(status.to_read) : WORDS.reading}
+      </p>
+    );
+  if (year && share !== null && share >= ENOUGH) return <Stop key={books.year} year={year} at={books.year} />;
+  return todo && rows > 0 && !answered ? <p className="notice flush calm">{T.first}</p> : null;
 }
 
 /** Said aloud once for each time the share reaches it. */
 function Stop({ year, at }: { year: YearView; at: number }) {
   const keeper = useKeeper();
   const [aloud] = useState(() => keeper.get().filter.stop !== String(at));
+  const [more, setMore] = useState(false);
   useEffect(() => keeper.go({ filter: { stop: String(at) } }), [at, keeper]);
   const { count, out, into } = year.open_sum;
   return (
     <p className="notice flush good" role={aloud ? 'status' : undefined}>
-      {T.stopHere(count, money(out), money(into))}
-      {!year.papers && ` ${T.missing}`}
+      {WORDS.canStop}{' '}
+      <button type="button" className="link" aria-expanded={more} onClick={() => setMore(!more)}>
+        {WORDS.stillOpen}
+      </button>
+      {more && (
+        <span className="rest">
+          {WORDS.openFigures(SHOP.payments(count), money(out), money(into))} {WORDS.stayHere}
+          {!year.papers && ` ${T.missing}`}
+        </span>
+      )}
     </p>
   );
 }
@@ -175,10 +179,9 @@ function Nothing({ rows, off, year, go }: { rows: Row[]; off: boolean; year: Yea
   );
 }
 
-type NoListProps = { code: string; again: () => void; years: number[]; year: number; choose: (year: number) => void; add: () => void };
+type NoListProps = { code: string; again: () => void; papers: number[]; year: number; choose: (year: number) => void; add: () => void };
 
-function NoList({ code, again, years, year, choose, add }: NoListProps) {
-  const today = useToday().year;
+function NoList({ code, again, papers, year, choose, add }: NoListProps) {
   if (code !== 'empty_year')
     return (
       <div className="panel panel-body">
@@ -190,9 +193,7 @@ function NoList({ code, again, years, year, choose, add }: NoListProps) {
         </div>
       </div>
     );
-  // This year is in the list also when nothing is in it.
-  const others = years.filter((y) => y !== year);
-  const other = others.find((y) => y !== today) ?? others[0];
+  const other = papers.find((y) => y !== year);
   return (
     <div className="panel panel-body">
       <p>{other === undefined ? T.nothingYet : T.empty(year)}</p>
@@ -212,6 +213,8 @@ function NoList({ code, again, years, year, choose, add }: NoListProps) {
 
 type DeskProps = {
   rows: Row[];
+  /** As the line at the top and the rail count them. */
+  questions: number;
   shown: Row[];
   offs: Map<string, boolean>;
   show: Show;
@@ -222,34 +225,52 @@ type DeskProps = {
 };
 
 /** The table and beside it the pane; where both do not fit, one in place of the other. */
-function Desk({ rows, shown, offs, show, find, year, open, go }: DeskProps) {
+function Desk({ rows, questions, shown, offs, show, find, year, open, go }: DeskProps) {
   const ticks = useTicks(rows);
-  const [touched, setTouched] = useState(false);
+  const books = useBooks();
+  const drafts = useKept((k) => k.drafts);
   /** The form of a question that a refusal found gone. */
   const [gone, setGone] = useState<{ id: string; form: string } | null>(null);
   const keeper = useKeeper();
   const later = useKept((k) => k.later);
-  const kept = useKept((k) => k.row);
-  const at = useKept((k) => Number(k.filter.at ?? 0));
-  const picked = useKept((k) => k.filter.picked === '1');
+  // His place in each year, so that turning the year and back finds it again.
+  const stored = useKept((k) => k.filter[`row ${books.year}`]);
+  const last = useKept((k) => k.row);
+  const kept = stored ? { code: stored.slice(0, stored.indexOf(' ')), first: stored.slice(stored.indexOf(' ') + 1) } : last;
+  const at = useKept((k) => Number(k.filter[`at ${books.year}`] ?? 0));
+  // Where the pane takes the table's place it shows the question, until he goes back to the list.
+  const picked = useKept((k) => k.filter.picked !== '0');
   // Gone: the one that took its place in the order.
   const current = (kept && findRow(shown, kept)) ?? shown[Math.min(at, shown.length - 1)];
   const place = current ? shown.indexOf(current) : -1;
   const id = current ? idOf(current) : '';
+  // A search only hides his question; it does not choose another for him.
+  const hidden = !!find && !!kept && !findRow(shown, kept) && !!findRow(rows, kept);
+  const placed = useCallback(
+    (row: Row, index: number) => ({
+      row: { code: row.code, first: row.first },
+      filter: { [`row ${books.year}`]: `${row.code} ${row.first}`, [`at ${books.year}`]: String(index) },
+    }),
+    [books.year],
+  );
 
   // Once it is open it stays: a list read again does not choose another.
   useEffect(() => {
-    if (!current) return;
-    if (kept?.code !== current.code || kept.first !== current.first) {
-      keeper.go({ row: { code: current.code, first: current.first }, filter: { at: String(place) } });
-    } else if (at !== place) keeper.go({ filter: { at: String(place) } });
-  }, [current, place, kept, at, keeper]);
+    if (!current || hidden) return;
+    const to = placed(current, place);
+    keeper.go(last?.code === current.code && last.first === current.first ? { filter: to.filter } : to);
+  }, [current, place, hidden, last, stored, at, placed, keeper]);
 
-  const draft = useKept((k) => (current ? draftOf(k, current) : undefined));
-  // Something of his is on the open question, or ticked: new files wait.
-  useHold(!!draft || touched);
+  // A question in front of him, read or worked on: new files wait until he asks for them.
+  useHold(!!current);
 
+  const latest = useRef(shown);
+  latest.current = shown;
   const pane = useRef<HTMLElement>(null);
+  // In a small window the question starts at the top, when it opens and after each answer.
+  useEffect(() => {
+    if (picked && window.innerWidth <= 1150) pane.current?.scrollIntoView?.({ block: 'start' });
+  }, [id, picked]);
   const focus = useRef(false);
   const [asked, setAsked] = useState(0);
   useLayoutEffect(() => {
@@ -264,16 +285,15 @@ function Desk({ rows, shown, offs, show, find, year, open, go }: DeskProps) {
   }, [settled]);
 
   const select = useCallback(
-    (row: Row, take: boolean, to = true) => {
+    (row: Row, take: boolean) => {
       focus.current = take;
-      keeper.go({ row: { code: row.code, first: row.first }, filter: { picked: to ? '1' : '' } });
+      const to = placed(row, latest.current.indexOf(row));
+      keeper.go({ row: to.row, filter: { ...to.filter, picked: '' } });
       setAsked((n) => n + 1);
     },
-    [keeper],
+    [placed, keeper],
   );
 
-  const latest = useRef(shown);
-  latest.current = shown;
   /** The questions after this one, then those before it, by what they are now. */
   function advance() {
     const order = [...shown.slice(place + 1), ...shown.slice(0, Math.max(place, 0))];
@@ -282,24 +302,24 @@ function Desk({ rows, shown, offs, show, find, year, open, go }: DeskProps) {
         const now =
           latest.current.find((r) => idOf(r) === idOf(old)) ??
           latest.current.find((r) => r.code === old.code && r.charges.some((c) => old.charges.includes(c)));
-        if (now) return void keeper.go({ row: { code: now.code, first: now.first } });
+        if (now) return void keeper.go(placed(now, latest.current.indexOf(now)));
       }
     };
   }
 
   const tools: Tools = {
     year,
+    current: id,
     off: !!current && offs.get(id)!,
     advance,
     open,
     settings: () => go('settings'),
-    touched: () => setTouched(true),
     show(charge) {
       const row = latest.current.find((r) => r.charges.includes(charge));
       if (row) select(row, false);
     },
     showAnswers() {
-      keeper.go({ filter: { picked: '' } });
+      keeper.go({ filter: { picked: '0' } });
       const list = document.querySelector<HTMLDetailsElement>('details.last');
       if (!list) return;
       list.open = true;
@@ -319,11 +339,16 @@ function Desk({ rows, shown, offs, show, find, year, open, go }: DeskProps) {
 
   function escape(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
-    flushSync(() => keeper.go({ filter: { picked: '' } }));
+    flushSync(() => keeper.go({ filter: { picked: '0' } }));
     document.querySelector<HTMLElement>(`tr[data-row="${CSS_ESCAPE(id)}"]`)?.focus();
   }
 
-  const count = (f: Show) => rows.filter((row) => FILTERS[f](row, offs.get(idOf(row))!)).length;
+  // "All" counts questions, as the line at the top and the rail do; the others count rows.
+  const rowsOf = (f: Show) => rows.filter((row) => FILTERS[f](row, offs.get(idOf(row))!)).length;
+  const count = (f: Show) => (f === 'all' ? questions : rowsOf(f));
+  const chose = (row: Row) =>
+    drafts.some((d) => d.code === row.code && d.first === row.first && (Object.keys(d.chose).length > 0 || Object.values(d.typed).some(Boolean)));
+  const started = (row: Row) => chose(row) || row.charges.some((c) => ticks.off.has(c));
 
   return (
     <div className={picked ? 'desk picked' : 'desk'} data-testid="review">
@@ -344,12 +369,15 @@ function Desk({ rows, shown, offs, show, find, year, open, go }: DeskProps) {
             onChange={(e) => keeper.go({ filter: { find: e.target.value } })}
           />
         </div>
-        <Together
-          rows={shown.filter((r) => r.section === 3 && !offs.get(idOf(r)))}
-          ticks={ticks}
-          tools={tools}
-          done={() => setTouched(false)}
-        />
+        {find && (
+          <p className="found" role="status">
+            {WORDS.shownOf(shown.length, rowsOf(show))}
+            <button type="button" className="link" onClick={() => keeper.go({ filter: { find: '' } })}>
+              {WORDS.clearSearch}
+            </button>
+          </p>
+        )}
+        <Together rows={shown.filter((r) => r.section === 3 && !offs.get(idOf(r)))} started={started} tools={tools} />
         {shown.length ? (
           <Queue
             rows={shown}
@@ -358,10 +386,8 @@ function Desk({ rows, shown, offs, show, find, year, open, go }: DeskProps) {
             year={year}
             open={(row, take) => select(row, take)}
             off={ticks.off}
-            tick={(row, on) => {
-              setTouched(true);
-              ticks.tick(row, row.charges, on);
-            }}
+            tick={(row, on) => ticks.tick(row, row.charges, on)}
+            chose={chose}
           />
         ) : (
           <p className="empty">{WORDS.noMatch}</p>
@@ -370,7 +396,7 @@ function Desk({ rows, shown, offs, show, find, year, open, go }: DeskProps) {
       {current && (
         <aside ref={pane} className="panel pane" aria-label={WORDS.pane} onKeyDown={escape}>
           <div className="pane-moves">
-            <button type="button" className="link" onClick={() => keeper.go({ filter: { picked: '' } })}>
+            <button type="button" className="link" onClick={() => keeper.go({ filter: { picked: '0' } })}>
               {T.backToList}
             </button>
             {!settled && (

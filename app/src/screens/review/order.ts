@@ -1,9 +1,9 @@
 // What the list says of a question, worked out from the question itself. The order is the app's
 // (`questionsOf`); nothing here says where a payment stands.
 import type { Row } from '../../books';
-import { cents, shownAmount } from '../../format';
+import { cents, dollars } from '../../format';
 import type { Shown, Suggest, YearView } from '../../ipc';
-import type { KeptKey, Later } from '../../keptIpc';
+import type { KeptKey } from '../../keptIpc';
 import { TEXT } from '../../messages';
 import { WORDS } from './words';
 
@@ -12,13 +12,6 @@ export const idOf = (key: KeptKey) => `${key.code}:${key.first}`;
 /** The row a kept key means: by the key, else the one of its code that holds that payment. */
 export const findRow = (rows: Row[], key: KeptKey): Row | undefined =>
   rows.find((r) => r.code === key.code && r.first === key.first) ?? rows.find((r) => r.code === key.code && r.charges.includes(key.first));
-
-/** Put off, unless the shop has a payment it did not have then. */
-export function putOff(row: Row, later: Later[]): { off: boolean; since: number } {
-  const entry = later.find((l) => l.code === row.code && l.first === row.first);
-  const since = entry?.seen ? row.charges.filter((c) => !entry.seen!.includes(c)).length : 0;
-  return { off: !!entry && since === 0, since };
-}
 
 /** The payments of a question; of a pair on two lists, one of the two. */
 export function chargesOf(row: Row): Shown[] {
@@ -36,13 +29,15 @@ export function nameOf(row: Row): string {
   return row.group ? WORDS.noName : WORDS.titles[row.code];
 }
 
+/** An amount as he reads it in this screen: money that came in says so, without a sign. */
+export const read = (total: number) => `${dollars(Math.abs(total))}${total < 0 ? ` ${TEXT.review.received}` : ''}`;
+
 /** Money out and in of some payments: paid less what came back. */
 export function moneyOf(charges: Shown[]) {
   const each = charges.map((c) => cents(c.amount));
   const total = each.reduce((a, b) => a + b, 0);
   const net = each.some((c) => c < 0) && each.some((c) => c > 0);
-  const amount = shownAmount((total / 100).toFixed(2)).text;
-  return { total, net, amount, text: `${amount}${total < 0 ? ` ${TEXT.review.received}` : ''}${net ? ' net' : ''}` };
+  return { total, net, amount: read(total), text: `${read(total)}${net ? ' net' : ''}` };
 }
 
 export const categoryName = (year: YearView | null, id?: string) => year?.categories.find((c) => c.id === id)?.name ?? '';

@@ -2,23 +2,23 @@
 // out, and one Undo takes the whole click back.
 import { useRef } from 'react';
 import { useBooks, type Row } from '../../books';
-import { Outcome, useClick, useForm } from '../../Click';
-import { dollars, isoDate, shownAmount } from '../../format';
+import { Outcome, StoreButton, useClick, useForm } from '../../Click';
+import { cents, dollars, isoDate } from '../../format';
 import * as ipc from '../../ipc';
 import type { Used } from '../../ipc';
 import { TEXT } from '../../messages';
-import type { Ticks } from './draft';
 import { asked, figures } from './filed';
-import { moneyOf } from './order';
+import { idOf, moneyOf, read } from './order';
 import type { Tools } from './Pane';
 import { SHOP } from './words';
 
 const T = TEXT.review;
 const FORM = 'accept';
 
-type Props = { rows: Row[]; ticks: Ticks; tools: Tools; done: () => void };
+type Props = { rows: Row[]; started: (row: Row) => boolean; tools: Tools };
 
-export function Together({ rows, ticks, tools, done }: Props) {
+/** A shop he has started is his to finish in its pane: it is not filed as suggested behind him. */
+export function Together({ rows, started, tools }: Props) {
   const { year } = useBooks();
   const { busy, send } = useClick();
   const { asking, refused } = useForm(FORM);
@@ -27,9 +27,9 @@ export function Together({ rows, ticks, tools, done }: Props) {
   const groups = rows.map((row) => {
     const { suggestion: s, charges } = row.group!;
     const used: Used = s.used === 'business' ? { used: 'business', category: s.category } : { used: 'personal' };
-    return { row, used, charges: charges.filter((c) => !ticks.off.has(c.id)) };
+    return { row, used, charges };
   });
-  const ticked = groups.filter((g) => g.charges.length);
+  const ticked = groups.filter((g) => !started(g.row));
   const charges = ticked.flatMap((g) => g.charges);
   const ids = charges.map((c) => c.id);
   const left = rows.flatMap((r) => r.charges).length - ids.length;
@@ -45,14 +45,14 @@ export function Together({ rows, ticks, tools, done }: Props) {
     void send({
       form: FORM,
       what: label,
-      keys: ticked.filter((g) => g.charges.length === g.row.charges.length).map((g) => ({ code: g.row.code, first: g.row.first })),
+      keys: ticked.map((g) => ({ code: g.row.code, first: g.row.first })),
       stands: asked(ids),
       line: (changed) => {
         const done = figures(changed, year, ticked.map((g) => g.used), charges);
         return T.filedSuggested(done.count, ticked.length, done.amount, left);
       },
-      then: tools.advance(),
-      after: done,
+      // A question this click does not answer stays open.
+      then: ticked.some((g) => idOf(g.row) === tools.current) ? tools.advance() : () => {},
       refused: (answer) => answer.charge && tools.show(answer.charge),
       buttons: () => (window.innerWidth <= 1150 ? [{ label: T.lastAnswers, run: tools.showAnswers }] : []),
       send: (on) => ipc.accept(ticked.map((g) => ({ charges: g.charges.map((c) => c.id), used: g.used })), on),
@@ -64,9 +64,9 @@ export function Together({ rows, ticks, tools, done }: Props) {
       {!asking && rows.length > 0 && (
         <>
           <p>{T.suggestedSum(ticked.length, ids.length, amount, money.net)}</p>
-          <button ref={button} type="button" className="button primary" disabled={busy || !ids.length} onClick={file}>
+          <StoreButton ref={button} of={rows.map(idOf).join()} className="button primary" disabled={busy || !ids.length} onClick={file}>
             {label}
-          </button>
+          </StoreButton>
           <p className="note">{SHOP.eachRow}</p>
         </>
       )}
@@ -74,7 +74,7 @@ export function Together({ rows, ticks, tools, done }: Props) {
       {refused && (
         <p className="error" role="alert">
           {refused.code === 'suggestion_changed' ? T.suggestionsChanged : refused.text}
-          {inTheWay && ` ${SHOP.inTheWay(inTheWay.text ?? '', isoDate(inTheWay.date), shownAmount(inTheWay.amount).spoken)}`}
+          {inTheWay && ` ${SHOP.inTheWay(inTheWay.text ?? '', isoDate(inTheWay.date), read(cents(inTheWay.amount)))}`}
         </p>
       )}
     </div>

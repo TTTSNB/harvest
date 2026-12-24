@@ -2,6 +2,7 @@
 // The preview rounds as the app does; the note prints the app's own figures.
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useHold } from '../../books';
+import { StoreButton } from '../../Click';
 import { cents, dollars, share } from '../../format';
 import type { Shown, Split as Sent, UseWord, YearView } from '../../ipc';
 import { TEXT } from '../../messages';
@@ -205,9 +206,9 @@ export function Split(props: Props) {
             <button type="button" className="button" onClick={close}>
               {T.cancel}
             </button>
-            <button type="submit" className="button primary" disabled={busy || !ready}>
+            <StoreButton of="split" type="submit" className="button primary" disabled={busy || !ready}>
               {T.saveSplit}
-            </button>
+            </StoreButton>
           </div>
         )}
       </form>

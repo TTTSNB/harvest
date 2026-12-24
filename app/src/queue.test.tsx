@@ -67,7 +67,7 @@ describe('the order of the questions', () => {
     await review(books({ todo: todo({ suggested, groups }) }));
     const cells = (name: string) => [...row(name).querySelectorAll('td')].slice(1).map((td) => td.textContent);
     expect(cells('USUAL HARDWARE')).toEqual(['2', '$25.00 net', 'Suggested', 'Supplies', 'Filed 3 times under Supplies']);
-    expect(cells('REFUNDS')).toEqual(['1', '+$20.00 received', 'Needs your answer', 'Personal', 'Filed as Personal last time']);
+    expect(cells('REFUNDS')).toEqual(['1', '$20.00 received', 'Needs your answer', 'Personal', 'Filed as Personal last time']);
     expect(cells('MIXED')).toEqual(['1', '$2.00', 'Needs your answer', '', 'Filed in different ways']);
   });
 });
@@ -94,22 +94,37 @@ describe('how far he is', () => {
     expect(screen.queryByText(/^Start with the first line/)).not.toBeInTheDocument();
   });
 
-  const STOP = /^90% of this year’s money is sorted\. You can stop here\./;
+  const STOP = /^90% of this year’s money is sorted, so you can stop here\./;
   it.each([[89, false], [90, true], [97, true]])('at %i% says whether he may stop', async (share, said) => {
     await review(books({ todo: every(), year: year({ share }) }));
     expect(screen.queryByText(STOP) !== null).toBe(said);
   });
 
-  it('gives the open figures and names missing statements, and says it aloud once', async () => {
+  it('says it in one sentence, the rest behind a link, and aloud once', async () => {
     const { kept } = await review(books({ todo: every(), year: year({ share: 91, papers: false }) }));
-    const line = screen.getByText(STOP);
+    const line = screen.getByText(STOP).closest('p')!;
+    expect(line).not.toHaveTextContent('Still open');
+    expect(line).toHaveAttribute('role', 'status');
+    await press('What is still open');
     expect(line).toHaveTextContent('Still open: 3 payments, $46.90 paid out and $3.10 received.');
     expect(line).toHaveTextContent('Some statements are still missing. Overview lists them.');
-    expect(line).toHaveAttribute('role', 'status');
     await go(/^Settings/);
     await go(/^Needs review/);
-    expect(screen.getByText(STOP)).not.toHaveAttribute('role');
+    expect(screen.getByText(STOP).closest('p')).not.toHaveAttribute('role');
     expect(kept().filter.stop).toBe('2031');
+  });
+
+  it('never has two notices together', async () => {
+    const data = books({ todo: every(), year: year({ share: 91 }) });
+    await review(data);
+    expect(screen.queryByText(/^Start with the first line/)).not.toBeInTheDocument();
+    expect(document.querySelectorAll('.review-screen .notice')).toHaveLength(1);
+  });
+
+  it('says of the reading before anything else', async () => {
+    await review(books({ todo: every(), year: year({ share: 91 }), status: quiet({ ...STATUS[0], to_read: 2 }) }));
+    expect(document.querySelectorAll('.review-screen .notice')).toHaveLength(1);
+    expect(screen.getByText(/^HARVEST is still reading 2 files/)).toBeInTheDocument();
   });
 
   it('says it aloud again when the share reaches 90 anew', async () => {
@@ -155,7 +170,7 @@ describe('filters', () => {
     await review(data());
     const show = screen.getByRole('group', { name: 'Show' });
     expect(within(show).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      `All ${SINGLE.length + 6}`, 'Suggested 1', `Needs your answer ${SINGLE.length + 5}`, 'Decide later 1',
+      `All ${SINGLE.length + 7}`, 'Suggested 1', `Needs your answer ${SINGLE.length + 5}`, 'Decide later 1',
     ]);
     await press('Suggested 1');
     expect(rowNames()).toEqual(['USUAL HARDWARE']);
@@ -258,7 +273,7 @@ describe('keyboard and the pane', () => {
   });
 
   it('opens the next one in order when the kept question is gone', async () => {
-    await review(books({ todo: todo({ groups }), kept: { row: { code: 'shop', first: 'gone' }, filter: { at: '1' } } }));
+    await review(books({ todo: todo({ groups }), kept: { row: { code: 'shop', first: 'gone' }, filter: { 'at 2031': '1' } } }));
     expect(paneHeading()).toHaveTextContent('TWO');
   });
 
@@ -267,9 +282,10 @@ describe('keyboard and the pane', () => {
     expect(pane()).toHaveTextContent('Pay, or moved money?');
     expect(pane()).toHaveTextContent('This screen is not ready yet.');
     expect(pane()).toHaveTextContent('Mar 4, 2031');
-    expect(pane()).toHaveTextContent('+$12.50 received');
+    expect(pane()).toHaveTextContent('$12.50 received');
+    expect(pane()).not.toHaveTextContent('+$');
     expect(pane()).toHaveTextContent('Checking 4417');
-    await userEvent.click(within(pane()).getByRole('button', { name: 'See it on the statement' }));
+    await userEvent.click(within(pane()).getByRole('button', { name: 'See it on the statement: Mar 4, 2031, $12.50 received' }));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Needs review');
   });
 
@@ -298,6 +314,52 @@ describe('the list does not move under his hand', () => {
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(rowNames()).toEqual(['NEWER', 'OLD']);
     expect(paneHeading()).toHaveTextContent('OLD');
+  });
+});
+
+describe('a question he is only reading', () => {
+  it('is held when new files are read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const data = books({ todo: todo({ groups: [shop([pay('g', '1.00', 'OLD')])] }) });
+    await review(data);
+    data.todo = todo({ groups: [shop([pay('z', '9.00', 'NEWER')])] });
+    data.status = quiet({ read: 90, found: 90, stored: 90 });
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.getByText('There are new questions.')).toBeInTheDocument();
+    expect(paneHeading()).toHaveTextContent('OLD');
+  });
+});
+
+describe('his place in each year', () => {
+  const of = (year: number) => todo({ year, groups: [shop([pay(`a${year}`, '1.00', `ONE ${year}`)]), shop([pay(`b${year}`, '1.00', `TWO ${year}`)])] });
+  const turn = async (to: string) => {
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Tax year' }), to);
+    await flush();
+  };
+
+  it('is there when he turns back', async () => {
+    await review(books({ years: [2030, 2031], kept: { year: 2031 } }), { todo: (a) => of(a.year as number) });
+    await userEvent.click(row('TWO 2031'));
+    await turn('2030');
+    expect(paneHeading()).toHaveTextContent('ONE 2030');
+    await turn('2031');
+    expect(paneHeading()).toHaveTextContent('TWO 2031');
+  });
+});
+
+describe('a search', () => {
+  const groups = ['ONE', 'TWO', 'THREE'].map((name) => shop([pay(name, '1.00', name)]));
+
+  it('says how many are shown, can be cleared, and leaves his place', async () => {
+    await review(books({ todo: todo({ groups }) }));
+    await userEvent.click(row('THREE'));
+    expect(screen.queryByText(/ shown$/)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter by shop' }), 'one');
+    expect(screen.getByText('1 of 3 shown')).toBeInTheDocument();
+    await press('Clear the search');
+    expect(rowNames()).toHaveLength(3);
+    expect(paneHeading()).toHaveTextContent('THREE');
   });
 });
 

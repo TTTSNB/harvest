@@ -1,5 +1,6 @@
 // The list of what a payment can be filed under (W3 section 4.3), and the form for a new category.
 import { useId } from 'react';
+import { StoreButton } from '../../Click';
 import type { CategoryKind, Used, YearView } from '../../ipc';
 import { TEXT } from '../../messages';
 import { accountName } from './order';
@@ -37,7 +38,7 @@ export function Use({ year, received, use, to, pick }: Props) {
     <>
       <div className="field">
         <label htmlFor={under}>{T.fileUnder}</label>
-        <select id={under} value={use} onChange={(e) => pick({ use: e.target.value, to: '' })}>
+        <select id={under} value={use} onChange={(e) => pick({ use: e.target.value || 'none', to: '' })}>
           <option value="">{SHOP.chooseOne}</option>
           {categories(year, received).map((c) => (
             <option key={c.id} value={`cat:${c.id}`}>
@@ -102,9 +103,9 @@ export function NewCategory({ name, kind, type, pickKind, busy, add }: NewProps)
           </label>
         ))}
       </fieldset>
-      <button type="submit" className="button" disabled={busy || !ready}>
+      <StoreButton of="add" type="submit" className="button" disabled={busy || !ready}>
         {T.add}
-      </button>
+      </StoreButton>
     </form>
   );
 }

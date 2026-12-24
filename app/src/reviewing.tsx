@@ -1,10 +1,14 @@
 // Shared by the tests of Needs review: a year of invented questions, and the app opened on it. It
 // answers as the app does, from `books`, which a test changes between two looks.
-import { act, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
+import App from './App';
+import { StoreWait } from './Click';
+import { Clock } from './clock';
 import type { Item, Group, Shown, Suggest, TodoView, YearView } from './ipc';
 import type { Kept } from './keptIpc';
-import { backend, opened, quiet, start } from './testing';
+import { backend, opened, quiet } from './testing';
 
 type Args = Record<string, unknown>;
 
@@ -47,8 +51,8 @@ export const press = async (name: string | RegExp) => {
   await flush();
 };
 
-/** The app, open on Needs review. */
-export async function review(data: Books, handlers: Record<string, (args: Args) => unknown> = {}) {
+/** The app, open on Needs review. `wait`: that of the storing buttons; none, but where it is tested. */
+export async function review(data: Books, handlers: Record<string, (args: Args) => unknown> = {}, wait = 0) {
   let saved: string | null = data.kept ? JSON.stringify({ version: 1, ...data.kept }) : null;
   const calls = backend(
     opened({
@@ -61,7 +65,15 @@ export async function review(data: Books, handlers: Record<string, (args: Args) 
       ...handlers,
     }),
   );
-  const view = start();
+  const view = render(
+    <StrictMode>
+      <StoreWait.Provider value={wait}>
+        <Clock.Provider value={() => ({ year: 2031, month: 3, day: 9 })}>
+          <App />
+        </Clock.Provider>
+      </StoreWait.Provider>
+    </StrictMode>,
+  );
   await flush();
   await go(/^Needs review/);
   // What is kept is sent at once when the window loses the focus.

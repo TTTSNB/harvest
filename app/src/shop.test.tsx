@@ -1,10 +1,13 @@
 // W3 task 8: a shop, the split, and filing the suggested shops together.
-import { screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as ipc from './ipc';
 import type { Change, PlaceRef, Suggest, TodoView } from './ipc';
 import { books, flush, go, pane, paneHeading, pay, press, queue, review, row, rowNames, sent, shop, todo, usual, year, type Books } from './reviewing';
+
+// The detail page is not built: this one says which payment it was handed.
+vi.mock('./screens/detail/Detail', () => ({ Detail: (p: { charge: string }) => <h1>Detail of {p.charge}</h1> }));
 
 afterEach(() => vi.useRealTimers());
 
@@ -21,7 +24,7 @@ const market = [pay('m1', '5.00', 'MARKET')];
 const two = (suggestion: Suggest = { kind: 'new' }) => todo({ groups: [shop(hardware, suggestion), shop(market)] });
 
 /** As the app: what is filed is not asked again. */
-function filing(data: Books, more: Record<string, (args: Record<string, unknown>) => unknown> = {}) {
+function filing(data: Books, more: Record<string, (args: Record<string, unknown>) => unknown> = {}, wait = 0) {
   const drop = (ids: string[]) => {
     const keep = (groups: TodoView['groups']) =>
       groups.map((g) => ({ ...g, charges: g.charges.filter((c) => !ids.includes(c.id)) })).filter((g) => g.charges.length);
@@ -34,7 +37,7 @@ function filing(data: Books, more: Record<string, (args: Record<string, unknown>
     accept: (args) => (drop((args.groups as { charges: string[] }[]).flatMap((g) => g.charges)), stored()),
     split: (args) => (drop(args.charges as string[]), stored()),
     ...more,
-  });
+  }, wait);
 }
 
 const inPane = () => within(pane());
@@ -64,9 +67,10 @@ describe('what is asked of a shop', () => {
     const groups = [shop([pay('a', '10.00', 'BOTH'), pay('b', '-2.00', 'BOTH')]), shop([pay('c', '-9.00', 'PAYER')])];
     await filing(books({ todo: todo({ groups }) }));
     expect(pane()).toHaveTextContent('2 payments, Jan 5, 2031, $8.00 net');
-    expect(pane()).toHaveTextContent('+$2.00 received');
+    expect(pane()).toHaveTextContent('$2.00 received');
+    expect(pane()).not.toHaveTextContent('+$');
     await press('Next question');
-    expect(pane()).toHaveTextContent('1 payment, Jan 5, 2031, +$9.00 received');
+    expect(pane()).toHaveTextContent('1 payment, Jan 5, 2031, $9.00 received');
     expect(options(under()).slice(1, 3)).toEqual(['Rent received', 'Supplies']);
   });
 
@@ -114,7 +118,7 @@ describe('filing a shop', () => {
       },
     });
     await click('File 2 payments');
-    expect(sent(calls, 'file')).toEqual([{ charges: ['h1', 'h2'], used: { used: 'business', category: SUPPLIES }, offered: false, on: { year: 2031 } }]);
+    expect(sent(calls, 'file')).toEqual([{ charges: ['h1', 'h2'], used: { used: 'business', category: SUPPLIES }, offered: true, on: { year: 2031 } }]);
     expect(note()).toHaveTextContent('Filed 2 payments, $30.00, as Supplies.');
     expect(paneHeading()).toHaveTextContent('MARKET');
     expect(paneHeading()).toHaveFocus();
@@ -270,15 +274,41 @@ describe('filing a shop', () => {
     expect(note()).toHaveTextContent('It was saved.');
   });
 
-  it('opens the statement', async () => {
+  it('leads from each payment to its own statement', async () => {
     await filing(books({ todo: two() }));
-    await click('See it on the statement');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Needs review');
+    await click('See it on the statement: Dec 12, 2031, $20.00');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Detail of h2');
+  });
+});
+
+describe('what counts as his own choice', () => {
+  const offeredOf = (calls: [string, Record<string, unknown>][]) => sent(calls, 'file').map((a) => a.offered);
+
+  it.each<[string, Suggest, () => Promise<void>, boolean]>([
+    ['the offered category, untouched', usual(), () => click('File 2 payments'), true],
+    ['a category he picked, also the same one', usual(), async () => (await choose('Rent received'), await choose('Supplies'), await click('File 2 payments')), false],
+    ['Personal where that is offered', { kind: 'once', used: 'personal' }, () => click('Personal'), true],
+    ['Personal where a category is offered', usual(), () => click('Personal'), false],
+    ['Personal on a new shop', { kind: 'new' }, () => click('Personal'), false],
+  ])('%s', async (_, suggestion, act_, offeredWanted) => {
+    const { calls } = await filing(books({ todo: two(suggestion) }));
+    await act_();
+    expect(offeredOf(calls)).toEqual([offeredWanted]);
+  });
+
+  it('does not look like the suggestion, and can be taken back to nothing', async () => {
+    await filing(books({ todo: two(usual()) }));
+    expect(pane()).toHaveTextContent('HARVEST chose this from your past answers. Change it if it is wrong.');
+    await choose('Rent received');
+    expect(pane()).toHaveTextContent('You chose this.');
+    expect(pane()).not.toHaveTextContent('HARVEST chose this');
+    await choose('Choose one');
+    expect(under().value).toBe('');
+    expect(button('File 2 payments')).toBeDisabled();
   });
 });
 
 describe('a rule', () => {
-  const rule = { answer: 'a', charge: 'zz', text: 'HARDWARE', used: 'personal', category: null, up_to: null, since: '2030-01-01', to: [], filed: [], otherwise: 0 };
   const always = () => inPane().getByRole('checkbox', { name: 'Always file this shop this way' });
 
   it('is offered only where the app offers it', async () => {
@@ -286,16 +316,15 @@ describe('a rule', () => {
     expect(inPane().queryByRole('checkbox', { name: /^Always/ })).not.toBeInTheDocument();
   });
 
-  it('says what it files, which rule it replaces, locks the ticks, and sends only the rule', async () => {
+  it('says what it files, locks the ticks, and sends only the rule', async () => {
     const data = books({ todo: two(usual()) });
     const would = vi.fn(() => offered({ years: [{ year: 2032, count: 9, amount: '233.10' }, { year: 2031, count: 14, amount: '612.40' }] }));
-    const { calls } = await filing(data, { would, rules: () => [rule], always: () => stored([moved(place('business', SUPPLIES), 14, '612.40')]) });
+    const { calls } = await filing(data, { would, always: () => stored([moved(place('business', SUPPLIES), 14, '612.40')]) });
     await userEvent.click(tick(/^Jan 3/));
     await userEvent.click(always());
     expect(pane()).toHaveTextContent(
       'This files 14 payments in 2031 ($612.40) and 9 in 2032 ($233.10), and later ones by itself. A payment more than twice the largest of these is still asked about.',
     );
-    expect(pane()).toHaveTextContent('This replaces your rule: always Personal.');
     expect(pane()).toHaveTextContent('A rule is for every payment of this shop.');
     for (const box of [tick(/^Jan 3/), tick(/^Dec 12/)]) {
       expect(box).toBeChecked();
@@ -387,35 +416,67 @@ describe('filing the suggested shops together', () => {
     expect(within(queue()).getAllByRole('checkbox')).toHaveLength(2);
   });
 
-  it('leaves out what he unticks, one shop or single payments, and says the figures', async () => {
+  it('leaves out a shop he has started, keeps what he did, and says the figures', async () => {
     const data = books({ todo: suggested() });
-    const { calls } = await filing(data, {
+    const { calls, kept } = await filing(data, {
       accept: () => {
-        data.todo = todo({ suggested: [shop([five[0]], { kind: 'usual', used: 'personal', times: 4 })], groups: [shop(market)] });
-        return stored([moved(place('business', SUPPLIES), 2, '30.00'), moved(place('personal'), 4, '8.00'), moved(place('not_filed'), 0, '0.00')]);
+        data.todo = todo({ suggested: [shop(five, { kind: 'usual', used: 'personal', times: 4 })], groups: [shop(market)] });
+        return stored([moved(place('business', SUPPLIES), 2, '30.00'), moved(place('not_filed'), 0, '0.00')]);
       },
     });
     await userEvent.click(row('TOOLS'));
     await userEvent.click(tick(/^Feb 1, 2031/));
     expect(box(/^TOOLS/).indeterminate).toBe(true);
     expect(row(/^TOOLS/)).toHaveTextContent('4 of 5');
+    expect(row(/^TOOLS/)).toHaveTextContent('You have started this one');
+    expect(all()).toHaveTextContent('File 1 shop as suggested');
+    expect(screen.getByText('1 shop, 2 payments, $30.00')).toBeInTheDocument();
     await userEvent.click(all());
     await flush();
     expect(sent(calls, 'accept')).toEqual([
-      {
-        groups: [
-          { charges: ['h1', 'h2'], used: { used: 'business', category: SUPPLIES } },
-          { charges: ['t1', 't2', 't3', 't4'], used: { used: 'personal' } },
-        ],
-        on: { year: 2031 },
-      },
+      { groups: [{ charges: ['h1', 'h2'], used: { used: 'business', category: SUPPLIES } }], on: { year: 2031 } },
     ]);
-    expect(note()).toHaveTextContent('Filed 6 payments of 2 shops as suggested, $38.00. 1 payment you left out is still in the list.');
+    expect(note()).toHaveTextContent('Filed 2 payments of 1 shop as suggested, $30.00. 5 payments you left out are still in the list.');
     expect(within(note()).getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
-    expect(box(/^TOOLS/)).not.toBeChecked();
+    expect(row(/^TOOLS/)).toHaveTextContent('4 of 5');
+    expect(kept().drafts.map((d) => d.unticked)).toEqual([['t0']]);
+    expect(paneHeading()).toHaveTextContent('TOOLS');
+    expect(paneHeading()).toHaveFocus();
+    await userEvent.click(box(/^TOOLS/));
+    expect(row(/^TOOLS/)).not.toHaveTextContent('You have started this one');
+    expect(all()).toBeEnabled();
+  });
+
+  it('opens the next one when the open shop is among those filed', async () => {
+    const data = books({ todo: suggested() });
+    await filing(data);
+    expect(paneHeading()).toHaveTextContent('HARDWARE');
+    await userEvent.click(all());
+    await flush();
     expect(paneHeading()).toHaveTextContent('MARKET');
     expect(paneHeading()).toHaveFocus();
-    expect(screen.queryByRole('button', { name: /as suggested$/ })).toBeDisabled();
+  });
+
+  it('leaves out a shop for which he chose something else, and keeps his choice', async () => {
+    const { calls, kept } = await filing(books({ todo: suggested() }));
+    await choose('Rent received');
+    expect(row(/^HARDWARE/)).toHaveTextContent('You have started this one');
+    expect(box(/^HARDWARE/)).not.toBeChecked();
+    expect(box(/^HARDWARE/)).toBeDisabled();
+    row(/^HARDWARE/).focus();
+    await userEvent.keyboard(' ');
+    expect(all()).toHaveTextContent('File 1 shop as suggested');
+    await userEvent.click(all());
+    await flush();
+    expect((sent(calls, 'accept')[0].groups as { charges: string[] }[]).map((g) => g.charges)).toEqual([['t0', 't1', 't2', 't3', 't4']]);
+    expect(kept().drafts.map((d) => [d.first, d.chose.use])).toEqual([['h1', 'cat:urn:harvest:category/2']]);
+  });
+
+  it('leaves out a shop with something typed', async () => {
+    const drafts = [{ code: 'suggested', first: 'h1', typed: { why: 'half' }, chose: {}, unticked: [] }];
+    await filing(books({ todo: suggested(), kept: { drafts } }));
+    expect(row(/^HARDWARE/)).toHaveTextContent('You have started this one');
+    expect(all()).toHaveTextContent('File 1 shop as suggested');
   });
 
   it('can leave out a whole shop, by the tick or with Space, also over a restart', async () => {
@@ -597,5 +658,147 @@ describe('a split', () => {
     await flush();
     expect(inDialog().getByRole('alert')).not.toBeEmptyDOMElement();
     expect(field(why).value).toBe('long');
+  });
+});
+
+describe('a storing button of a pane that has just opened', () => {
+  const tick_ = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  /** The clock is a stand-in from the start, and moves with the real one while the app opens. */
+  const open = async (data: Books, more = {}) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    return filing(data, more, 600);
+  };
+  const shops = () =>
+    books({ todo: todo({ groups: [shop(hardware, usual()), shop(market, usual()), shop([pay('z', '1.00', 'ZOO')], usual())] }) });
+  const hit = async (name: string | RegExp, more = {}) => {
+    fireEvent.click(button(name), more);
+    await tick_(0);
+  };
+
+  it('does nothing for about 600 ms, so a second click does not file the next one', async () => {
+    const { calls } = await open(shops());
+    await hit('File 2 payments');
+    expect(sent(calls, 'file')).toEqual([]);
+    await tick_(700);
+    await hit('File 2 payments');
+    expect(sent(calls, 'file')).toHaveLength(1);
+    await tick_(100);
+    expect(paneHeading()).toHaveTextContent('MARKET');
+    // Nothing shows or says that it waits.
+    for (const name of ['File 1 payment', 'Personal']) {
+      expect(button(name)).toBeEnabled();
+      expect(button(name)).not.toHaveAttribute('aria-disabled');
+      await hit(name);
+    }
+    expect(sent(calls, 'file')).toHaveLength(1);
+    await tick_(600);
+    await hit('File 1 payment');
+    expect(sent(calls, 'file')).toHaveLength(2);
+  });
+
+  it('never stores on the second click of a double click, or on a held Enter', async () => {
+    const { calls } = await open(shops());
+    await tick_(700);
+    await hit('File 2 payments', { detail: 2 });
+    expect(sent(calls, 'file')).toEqual([]);
+    expect(fireEvent.keyDown(button('File 2 payments'), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(button('File 2 payments'), { key: ' ', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(button('File 2 payments'), { key: 'Enter' })).toBe(true);
+    await hit('File 2 payments', { detail: 1 });
+    expect(sent(calls, 'file')).toHaveLength(1);
+  });
+
+  it('holds "Decide later" and the split the same', async () => {
+    const { calls, kept } = await open(shops(), {});
+    await hit('Decide later');
+    expect(kept().later ?? []).toEqual([]);
+    await tick_(700);
+    await hit('Split');
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Why this share? Your accountant will see it.' }), { target: { value: 'half' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save split' }));
+    await tick_(0);
+    expect(sent(calls, 'split')).toEqual([]);
+    await tick_(600);
+    fireEvent.click(dialog.getByRole('button', { name: 'Save split' }));
+    await tick_(0);
+    expect(sent(calls, 'split')).toHaveLength(1);
+  });
+
+  it('holds "File all as suggested" too', async () => {
+    const { calls } = await open(books({ todo: todo({ suggested: [shop(hardware, usual())] }) }));
+    const all = () => screen.getByRole('button', { name: /as suggested$/ });
+    fireEvent.click(all());
+    await tick_(0);
+    expect(sent(calls, 'accept')).toEqual([]);
+    await tick_(700);
+    fireEvent.click(all());
+    await tick_(0);
+    expect(sent(calls, 'accept')).toHaveLength(1);
+  });
+
+  it('waits anew when "would" turns it into "Make this rule", and takes nothing before', async () => {
+    const drafts = [{ code: 'shop', first: 'h1', typed: {}, chose: { always: '1' }, unticked: ['h2'] }];
+    let answer!: (value: unknown) => void;
+    const { calls } = await open(books({ todo: two(usual()), kept: { drafts } }), {
+      would: () => new Promise((done) => (answer = done)), always: () => stored(),
+    });
+    await tick_(700);
+    // He asked for a rule last time: the ticked payments alone are not filed meanwhile.
+    await hit('File 1 payment');
+    await hit('Personal');
+    expect(sent(calls, 'file')).toEqual([]);
+    expect(button('File 1 payment')).toBeEnabled();
+    await act(async () => answer(offered()));
+    await hit('Make this rule');
+    expect(sent(calls, 'always')).toEqual([]);
+    await tick_(600);
+    await hit('Make this rule');
+    expect(sent(calls, 'always')).toHaveLength(1);
+  });
+
+  it('files after all where "would" cannot be had', async () => {
+    const drafts = [{ code: 'shop', first: 'h1', typed: {}, chose: { always: '1' }, unticked: [] }];
+    const { calls } = await open(books({ todo: two(usual()), kept: { drafts } }), { would: () => ({ code: 'fault' }) });
+    await tick_(700);
+    await hit('File 2 payments');
+    expect(sent(calls, 'file')).toHaveLength(1);
+  });
+});
+
+describe('where the pane takes the place of the table', () => {
+  const width = window.innerWidth;
+  afterEach(() => {
+    window.innerWidth = width;
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+  const scrolled = () => {
+    const found: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      found.push(this);
+    };
+    return found;
+  };
+
+  it('opens on the question, brought to the top, also after each answer', async () => {
+    window.innerWidth = 1100;
+    const found = scrolled();
+    await filing(books({ todo: two(usual()) }));
+    expect(screen.getByTestId('review')).toHaveClass('picked');
+    expect(found.at(-1)).toBe(pane());
+    const before = found.length;
+    await click('File 2 payments');
+    expect(found.length).toBeGreaterThan(before);
+    expect(found.at(-1)).toBe(pane());
+    await click('Back to the list');
+    expect(screen.getByTestId('review')).not.toHaveClass('picked');
+  });
+
+  it('moves nothing where both stand side by side', async () => {
+    window.innerWidth = 1440;
+    const found = scrolled();
+    await filing(books({ todo: two(usual()) }));
+    await click('File 2 payments');
+    expect(found).toEqual([]);
   });
 });

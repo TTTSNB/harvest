@@ -2,15 +2,15 @@
 // answer will change, all before he clicks.
 import { useEffect, useId, useRef, useState } from 'react';
 import { useBook, useBooks, type Row } from '../../books';
-import { Outcome, useClick, useForm, useStored, formOf } from '../../Click';
+import { formOf, Outcome, StoreButton, useClick, useForm, useStored } from '../../Click';
 import { cents as moneyOfText, dollars } from '../../format';
 import * as ipc from '../../ipc';
-import type { CategoryKind, Code, RuleView, Split as Sent, Used, Would } from '../../ipc';
+import type { CategoryKind, Code, Split as Sent, Used, Would } from '../../ipc';
 import { TEXT } from '../../messages';
 import { useDraft, useUnsaved, type Ticks } from './draft';
 import { asked, figures, gained } from './filed';
-import { filingName, moneyOf, nameOf } from './order';
-import { DecideLater, PaneHead, Payments, SeeStatement, type Tools } from './Pane';
+import { filingName, moneyOf, nameOf, read } from './order';
+import { DecideLater, PaneHead, Payments, type Tools } from './Pane';
 import { Split } from './Split';
 import { Suggested } from './Suggested';
 import { NewCategory, Use, usedOf } from './Use';
@@ -18,8 +18,9 @@ import { SHOP } from './words';
 
 const T = TEXT.review;
 const PERSONAL: Used = { used: 'personal' };
+const NONE: Would = { offered: false, same_shop: [], years: [] };
 
-/** What "Always" would do; asked again after a click. */
+/** What "Always" would do; asked again after a click. Where it cannot be had, no rule is offered. */
 function useWould(charge: string, used: Used, year: number): Would | null {
   const stored = useStored();
   const [found, setFound] = useState<{ of: string; would: Would } | null>(null);
@@ -29,9 +30,9 @@ function useWould(charge: string, used: Used, year: number): Would | null {
     const [at, how, when] = JSON.parse(of) as [string, Used, number];
     ipc.would(at, how, when).then(
       (would) => {
-        if (here && 'offered' in would) setFound({ of, would });
+        if (here) setFound({ of, would: 'offered' in would ? would : NONE });
       },
-      () => {},
+      () => here && setFound({ of, would: NONE }),
     );
     return () => {
       here = false;
@@ -55,7 +56,6 @@ export function Shop({ row, tools, ticks, gone }: Props) {
   const { year } = tools;
   const books = useBooks();
   const todo = useBook('todo').data;
-  const rules = useBook('rules').data as RuleView[] | null;
   const { busy, send } = useClick();
   const form = formOf(row);
   const catForm = `category:${form}`;
@@ -73,11 +73,14 @@ export function Shop({ row, tools, ticks, gone }: Props) {
     (suggestion.kind === 'usual' || suggestion.kind === 'once') && year?.categories.some((c) => c.id === suggestion.category)
       ? `cat:${suggestion.category}`
       : '';
-  const use = chose.use ?? offer;
+  // "none": he set the list back to nothing, which the offer must not fill again.
+  const use = chose.use === 'none' ? '' : (chose.use ?? offer);
   const used = usedOf(year, use, chose.to ?? '');
   const would = useWould(row.charges[0], used ?? PERSONAL, books.year);
   const offered = !!would?.offered;
   const always = offered && chose.always === '1';
+  // He asked for a rule and it is not yet known whether one is offered: nothing is filed meanwhile.
+  const pending = chose.always === '1' && !would;
 
   const ticked = always ? charges : charges.filter((c) => !ticks.off.has(c.id));
   const left = charges.filter((c) => !ticked.includes(c)).map((c) => c.id);
@@ -102,7 +105,15 @@ export function Shop({ row, tools, ticks, gone }: Props) {
     refused: (answer: { code?: Code }) => gone(answer.code === 'not_there' || answer.code === 'wrong_state' || answer.code === 'suggestion_changed' ? form : ''),
   });
 
+  /** Taking what is offered proves less than a choice of his own, and is said to the app. */
+  const accepts = (how: Used) =>
+    chose.use === undefined &&
+    (suggestion.kind === 'usual' || suggestion.kind === 'once') &&
+    suggestion.used === how.used &&
+    (how.used !== 'business' || suggestion.category === how.category);
+
   function fileAs(how: Used) {
+    const offeredUse = accepts(how);
     void send({
       ...common(),
       what: SHOP.fileAs(T.fileN(ticked.length), filing(how)),
@@ -111,7 +122,7 @@ export function Shop({ row, tools, ticks, gone }: Props) {
         return T.filedUnder(done.count, done.amount, filing(how));
       },
       buttons: lastAnswers,
-      send: (on) => ipc.file(ids, how, on),
+      send: (on) => ipc.file(ids, how, on, undefined, offeredUse),
     });
   }
 
@@ -195,7 +206,6 @@ export function Shop({ row, tools, ticks, gone }: Props) {
   const thisYear = would?.years.find((y) => y.year === books.year);
   const account = charges[0].account;
   const unanswered = todo?.first.some((i) => (i.code === 'whose_account' || i.code === 'whose_card') && i.account === account);
-  const replaced = rules?.find((r) => r.text?.toLowerCase() === name.toLowerCase() || row.charges.includes(r.charge));
   const yearAmount = (text: string) => dollars(Math.abs(moneyOfText(text)));
 
   const missing = !ticked.length ? SHOP.tickOne : !used ? SHOP.chooseFirst : '';
@@ -211,16 +221,15 @@ export function Shop({ row, tools, ticks, gone }: Props) {
           charges={charges}
           year={year}
           off={ticks.off}
-          tick={(id, on) => {
-            tools.touched();
-            ticks.tick(row, [id], on);
-          }}
+          tick={(id, on) => ticks.tick(row, [id], on)}
           locked={always ? T.lockedForRule : undefined}
           marked={(refused ?? together)?.charge}
+          open={tools.open}
         />
         {group.card && <p className="note">{T.card(group.card)}</p>}
         {year && !year.categories.length && <p className="note">{T.noCategories}</p>}
         <Use year={year} received={moneyOf(charges).total < 0} use={use} to={chose.to ?? ''} pick={pick} />
+        {use && <p className="note">{chose.use ? SHOP.yourChoice : SHOP.ourChoice}</p>}
         {use === 'add' && (
           <>
             <NewCategory
@@ -249,27 +258,34 @@ export function Shop({ row, tools, ticks, gone }: Props) {
               )}
             </p>
             {!thisYear?.count && unanswered && <p>{T.rulesWait}</p>}
-            {replaced && <p>{T.replacesRule(filingName(year, replaced.used, replaced.category ?? undefined))}</p>}
             <p>{T.lockedForRule}</p>
           </div>
         )}
-        {!always && used && ticked.length > 0 && <p className="effect">{SHOP.willFile(SHOP.payments(ticked.length), money.total < 0 ? `+${amount} ${T.received}` : amount, filing(used))}</p>}
+        {!always && used && ticked.length > 0 && <p className="effect">{SHOP.willFile(SHOP.payments(ticked.length), read(money.total), filing(used))}</p>}
         {!splitting && <Outcome form={form} back={main} />}
         {!asking && (
           <>
             <div className="buttons">
-              <button ref={main} type="button" className="button primary" disabled={busy || !!reason} aria-describedby={reason ? why : undefined} onClick={() => (always ? makeRule(used!) : fileAs(used!))}>
+              <StoreButton
+                ref={main}
+                of={always ? 'rule' : 'file'}
+                held={pending}
+                className="button primary"
+                disabled={busy || !!reason}
+                aria-describedby={reason ? why : undefined}
+                onClick={() => (always ? makeRule(used!) : fileAs(used!))}
+              >
                 {always ? T.makeRule : T.fileN(ticked.length)}
-              </button>
+              </StoreButton>
               {always ? (
-                <button type="button" className="button" disabled={busy} onClick={() => makeRule(PERSONAL)}>
+                <StoreButton of="rule" className="button" disabled={busy} onClick={() => makeRule(PERSONAL)}>
                   {SHOP.alwaysPersonal}
-                </button>
+                </StoreButton>
               ) : (
                 <>
-                  <button type="button" className="button" disabled={busy || !ticked.length} onClick={() => fileAs(PERSONAL)}>
+                  <StoreButton of="file" held={pending} className="button" disabled={busy || !ticked.length} onClick={() => fileAs(PERSONAL)}>
                     {T.personal}
-                  </button>
+                  </StoreButton>
                   <button ref={splitButton} type="button" className="button" disabled={busy || !ticked.length} onClick={() => setSplitting(true)}>
                     {T.split}
                   </button>
@@ -284,7 +300,7 @@ export function Shop({ row, tools, ticks, gone }: Props) {
             )}
           </>
         )}
-        <SeeStatement charges={charges} tools={tools} />
+        <p className="note">{SHOP.dates}</p>
       </div>
       {splitting && (
         <Split
