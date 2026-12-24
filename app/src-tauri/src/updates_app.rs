@@ -232,8 +232,8 @@ mod tests {
     use super::*;
 
     /// What may still be called: looks, and the updater's own commands.
-    const HARMLESS: [&str; 21] = [
-        "app_state", "restore_step", "intake_status", "documents", "settings", "questions", "only_here", "year", "todo",
+    const HARMLESS: [&str; 23] = [
+        "app_state", "restore_step", "intake_status", "documents", "settings", "questions", "only_here", "page_image", "table_rows", "year", "todo",
         "transactions", "coverage", "rules", "would", "answers", "years", "update_state", "update_check",
         "update_install", "update_go_back", "update_note_read", "app_drawn",
     ];
