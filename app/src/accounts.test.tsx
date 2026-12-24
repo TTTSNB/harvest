@@ -404,6 +404,15 @@ describe('an account he answered before', () => {
     expect(saveIt()).toBeDisabled();
   });
 
+  it('counts the payments of each year, also when an answer that changed left two', async () => {
+    await open([
+      answered({ per_year: [{ year: 2029, count: 1 }, { year: 2030, count: 212 }] }),
+      answered({ answer: 'urn:harvest:answer/8', choice: 'both', per_year: [{ year: 2030, count: 2 }, { year: 2031, count: 5 }] }),
+      answered({ answer: 'urn:harvest:answer/9', card: '8820', per_year: [{ year: 2031, count: 40 }] }),
+    ]);
+    expect(screen.getByText(/5 payments in 2031, 214 in 2030, 1 in 2029/)).toBeTruthy();
+  });
+
   it('takes the old answer back, then stores the new one, as two steps with an Undo each', async () => {
     const { calls } = await open([answered(), answered({ answer: 'urn:harvest:answer/8', choice: 'both', card: '8820' }), answered({ answer: 'urn:harvest:answer/9', kind: 'paid_from' })]);
     await pick('It was wrong from the start');

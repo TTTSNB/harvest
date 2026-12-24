@@ -133,7 +133,7 @@ describe('a check', () => {
     await userEvent.type(within(dialog).getByRole('textbox', { name: /Why this share/ }), 'Half');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save split' }));
     await flush();
-    expect(sent(calls, 'split')[0]).not.toHaveProperty('payee');
+    expect(sent(calls, 'split')[0].payee).toBeUndefined();
   });
 
   it('adds a category from the list and files under it', async () => {

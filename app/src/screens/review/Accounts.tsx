@@ -6,7 +6,7 @@ import { useId, useState } from 'react';
 import { useBook, useBooks } from '../../books';
 import { formOf, Outcome, StoreButton, useClick, useForm, type Request } from '../../Click';
 import * as ipc from '../../ipc';
-import type { Item, Owns, Said, TxView, YearView } from '../../ipc';
+import type { Item, Owns, Said, TxView, YearCount, YearView } from '../../ipc';
 import { TEXT, codeText } from '../../messages';
 import { ACCOUNT } from './accountWords';
 import { useDraft, useUnsaved } from './draft';
@@ -21,11 +21,9 @@ type Choice = Owns['choice'];
 const CHOICES: Choice[] = ['business', 'personal', 'both', 'other'];
 
 /** An account, or a card used on one: what the question is about. */
-type Subject = { account: string; card?: string; perYear?: { year: number; count: number }[] };
+type Subject = { account: string; card?: string; perYear?: YearCount[] };
 const keyOf = ({ account, card }: Subject) => (card ? `${account}|${card}` : account);
-/** `per_year`: the payments of each year, which the app gives when it can count them. */
-type Counted = Item & { per_year?: { year: number; count: number }[] };
-const subjectOf = (item: Counted): Subject => ({
+const subjectOf = (item: Item): Subject => ({
   account: item.account!,
   ...(item.code === 'whose_card' ? { card: item.ending } : {}),
   ...(item.per_year ? { perYear: item.per_year } : {}),
@@ -340,11 +338,14 @@ type AgainProps = {
     take-back must never be skipped by mistake. With no old answer the account is asked like a new
     one, for all years. */
 export function ChangeAccount({ account, card, done }: AgainProps) {
-  const subject: Subject = { account, ...(card ? { card } : {}) };
   const { year } = useBooks();
   const view = useBook('year').data;
   const book = useBook('answers');
   const old = book.data;
+  // An answer that changed in a year leaves two, each with the years it decides about.
+  const counts = (old ?? []).filter((s) => s.kind === 'owner' && s.account === account && (s.card ?? undefined) === card).flatMap((s) => s.per_year ?? []);
+  const counted = [...new Set(counts.map((c) => c.year))].map((y) => ({ year: y, count: counts.reduce((n, c) => (c.year === y ? n + c.count : n), 0) }));
+  const subject: Subject = { account, ...(card ? { card } : {}), ...(counted.length ? { perYear: counted } : {}) };
   const { busy, send } = useClick();
   const key = { code: 'change_account', first: keyOf(subject) };
   const form = formOf(key);
