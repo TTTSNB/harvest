@@ -135,6 +135,10 @@ pub enum BookFlaw {
     WideSums,
     /// One long shared formula over many cells.
     WideShared,
+    /// Formulas that are too long together, though neither the shared ones nor the others alone are.
+    ManyFormulas,
+    /// A second sheet that reads the part of the first.
+    SharedPart,
     Password,
     OldForm,
     /// An export of an account, saved as a workbook.
@@ -764,6 +768,21 @@ fn flaw_sheet(flaw: BookFlaw) -> Option<(&'static str, String)> {
             }
             "Wide"
         }
+        BookFlaw::ManyFormulas => {
+            // A shared text of 8,000 characters on 6,125 cells, 49,000,000, and 200 formulas of
+            // 8,000 characters, 1,600,000.
+            let text = escaped(&format!("LEN(\"{}\")+A1", "a".repeat(7_990)));
+            for row in 1..=6_125 {
+                let formula = if row == 1 {
+                    format!("<f t=\"shared\" ref=\"B1:B6125\" si=\"0\">{text}</f>")
+                } else {
+                    "<f t=\"shared\" si=\"0\"/>".to_owned()
+                };
+                let own = if row <= 200 { format!("<c><f>{text}</f><v>1</v></c>") } else { String::new() };
+                rows += &format!("<row r=\"{row}\"><c><v>1</v></c><c>{formula}<v>1</v></c>{own}</row>");
+            }
+            "Formulas"
+        }
         BookFlaw::WideShared => {
             // A text of 8,000 characters written out for 7,000 cells: 56,000,000 characters. The
             // long part stands between quotes, so that writing it out is quick.
@@ -1146,6 +1165,12 @@ pub fn make(plan: &BookPlan) -> MadeBook {
         }
     }
     let mut parts = parts(xml, d1904);
+    if has(BookFlaw::SharedPart) {
+        for part in parts.iter_mut().filter(|p| p.name == "xl/workbook.xml") {
+            let again = "<sheet name=\"Again\" sheetId=\"99\" r:id=\"rId1\"/></sheets>";
+            part.data = String::from_utf8_lossy(&part.data).replace("</sheets>", again).into_bytes();
+        }
+    }
     if has(BookFlaw::NoWorkbookPart) {
         parts.retain(|p| p.name != "xl/workbook.xml");
     }
@@ -1170,6 +1195,7 @@ pub fn make(plan: &BookPlan) -> MadeBook {
     }
     let outcome = match () {
         () if has(BookFlaw::CutFile) || has(BookFlaw::PartTwice) || has(BookFlaw::NoWorkbookPart) => Outcome::Damaged,
+        () if has(BookFlaw::SharedPart) => Outcome::Damaged,
         () if has(BookFlaw::SizesLie) || has(BookFlaw::UnpacksTooLarge) => Outcome::TooLarge,
         () if plan.flaws.iter().any(|&f| flaw_sheet(f).is_some()) => Outcome::TooLarge,
         () => outcome_of(&sheets),
@@ -1725,7 +1751,13 @@ mod tests {
         let shared = made(F::WideShared);
         let xml = unpacked(&shared.bytes, "xl/worksheets/sheet2.xml");
         assert_eq!((xml.matches("si=\"0\"").count(), xml.matches("LEN(").count()), (7_000, 1));
-        for large in [many, long, wide, shared] {
+        let formulas = made(F::ManyFormulas);
+        let xml = unpacked(&formulas.bytes, "xl/worksheets/sheet2.xml");
+        assert_eq!((xml.matches("si=\"0\"").count(), xml.matches("LEN(").count()), (6_125, 201));
+        let part = made(F::SharedPart);
+        assert_eq!(part.outcome, Outcome::Damaged);
+        assert_eq!(unpacked(&part.bytes, "xl/workbook.xml").matches("r:id=\"rId1\"").count(), 2);
+        for large in [many, long, wide, shared, formulas] {
             assert_eq!(large.outcome, Outcome::TooLarge);
         }
         let export = made(F::ResavedExport);

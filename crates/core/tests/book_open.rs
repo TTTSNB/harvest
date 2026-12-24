@@ -50,8 +50,12 @@ fn one(data: &str) -> Parts {
 }
 
 fn zip_of(parts: &Parts) -> Vec<u8> {
+    zipped(parts, CompressionMethod::Deflated)
+}
+
+fn zipped(parts: &Parts, method: CompressionMethod) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let options = SimpleFileOptions::default().compression_method(method);
     for (name, data) in parts {
         zip.start_file(name.as_str(), options).unwrap();
         zip.write_all(data).unwrap();
@@ -101,7 +105,9 @@ fn words(text: &str) -> String {
 #[test]
 fn cells_by_hand() {
     let row = "<row r=\"1\"><c r=\"A1\"><v>64.069999999999993</v></c><c><v>7.345</v></c><c><v>-7.345</v></c>\
-               <c><v>13.4</v></c><c><v>5</v></c><c><v>-0.5</v></c><c><v>0.1</v></c><c><v>1.005</v></c></row>";
+               <c><v>13.4</v></c><c><v>5</v></c><c><v>-0.5</v></c><c><v>0.1</v></c><c><v>1.005</v></c>\
+               <c><v>3.4499999999999997</v></c><c><v>24.974999999999998</v></c><c><v>-2.8749999999999996</v></c>\
+               <c><v>434.99999999999994</v></c><c><v>0.005</v></c></row>";
     let expected = [
         (6407, false, 64.07, "64.07"),
         (735, true, 7.345, "7.345"),
@@ -111,6 +117,12 @@ fn cells_by_hand() {
         (-50, false, -0.5, "-0.50"),
         (10, false, 0.1, "0.10"),
         (101, true, 1.005, "1.005"),
+        // Seventeen digits are stored, fifteen are shown: 1.15 times 2.5 is 2.875.
+        (345, false, 3.4499999999999997, "3.45"),
+        (2498, true, 24.974999999999998, "24.974999999999998"),
+        (-288, true, -2.8749999999999996, "-2.8749999999999996"),
+        (43_500, false, 434.99999999999994, "435"),
+        (1, true, 0.005, "0.005"),
     ];
     let expected: Vec<_> = (1..).zip(expected).map(|(column, e)| (column, money(e.0, e.1, e.2), e.3.to_owned())).collect();
     assert_eq!(first_row(row, false), expected);
@@ -120,6 +132,10 @@ fn cells_by_hand() {
     let march = vec![(1, day(2024, 3, 4), "2024-03-04".to_owned())];
     assert_eq!(first_row(&dated(45_355), false), march);
     assert_eq!(first_row(&dated(43_893), true), march);
+
+    let serials = "<row><c s=\"1\"><v>60</v></c><c s=\"1\"><v>61</v></c><c s=\"1\"><v>45355.75</v></c></row>";
+    let days: Vec<_> = first_row(serials, false).into_iter().map(|c| c.1).collect();
+    assert_eq!(days, [Value::Words, day(1900, 3, 1), day(2024, 3, 4)]);
 
     let texts = ["3/4/25", "2025-03-04", "03/04/2025", "monthly", "3/4/2025", "2/30/25", "13/1/25", "2025-3-4", "3/4/25/1", "+3/4/25", "20x5-03-04"];
     let cells: String = texts.iter().map(|t| words(t)).collect();
@@ -184,6 +200,82 @@ fn shared_formulas_are_written_out_for_each_cell() {
     assert_eq!(formulas, expected);
 }
 
+#[test]
+fn a_written_out_text_is_counted_before_and_after_it_is_made() {
+    // 6,249 cells of one text of 8,000 characters leave 8,000 of the total.
+    let full = format!("LEN(\"{}\")", "a".repeat(7_993));
+    assert_eq!(full.len(), 8_000);
+    let mut rows = format!("<row r=\"1\"><c><f t=\"shared\" ref=\"A1:A6249\" si=\"0\">{full}</f></c></row>");
+    rows += &"<row><c><f t=\"shared\" si=\"0\"/></c></row>".repeat(6_248);
+    // A second text of `length` characters on a first cell and on one far below, where its twenty
+    // references are written out longer.
+    let second = |length: usize| {
+        let refs = "A1+".repeat(20);
+        let text = format!("{refs}LEN(\"{}\")", "a".repeat(length - refs.len() - 7));
+        assert_eq!(text.len(), length);
+        format!(
+            "{rows}<row r=\"6250\"><c><f t=\"shared\" ref=\"A6250:A500000\" si=\"1\">{}</f></c></row>\
+             <row r=\"500000\"><c><f t=\"shared\" si=\"1\"/></c></row>",
+            text.replace('"', "&quot;")
+        )
+    };
+    let prior = 6_249 * 8_000;
+    // No room for the text as it stands: it is never written out, and only its length is added.
+    let (result, work) = tried(&zip_of(&one(&second(4_001))));
+    assert_eq!((result.err(), work.formula_chars), (Some(BookError::TooLarge), prior + 2 * 4_001));
+    // Room for the text as it stands, and not for what it grows to.
+    let (result, work) = tried(&zip_of(&one(&second(3_990))));
+    assert_eq!(result.err(), Some(BookError::TooLarge));
+    assert!(work.formula_chars > 50_000_000 && work.formula_chars < 50_000_200, "{work:?}");
+    let (result, work) = tried(&zip_of(&one(&second(3_800))));
+    assert!(result.is_ok() && work.formula_chars > prior + 2 * 3_800, "{work:?}");
+}
+
+#[test]
+fn an_index_used_twice_and_a_shift_off_the_sheet() {
+    let first = |at: &str, index: u32, text: &str| format!("<c r=\"{at}\"><f t=\"shared\" ref=\"{at}\" si=\"{index}\">{text}</f></c>");
+    let next = |at: &str, index: u32| format!("<c r=\"{at}\"><f t=\"shared\" si=\"{index}\"/><v>1</v></c>");
+    let formulas = |cells: &[String]| {
+        let grid = grids(&zip_of(&one(&format!("<row>{}</row>", cells.concat())))).remove(0);
+        grid.cells.into_iter().map(|c| (c.column, c.row, c.formula)).collect::<Vec<_>>()
+    };
+    let got = |column, row, text: Option<&str>| (column, row, text.map(str::to_owned));
+    // The first cell of an index holds: a second one keeps its own text and gives it to no other.
+    let twice = [first("B1", 0, "A1"), first("C1", 0, "Z9"), next("D1", 0)];
+    assert_eq!(formulas(&twice), [got(2, 1, Some("A1")), got(3, 1, Some("Z9")), got(4, 1, Some("C1"))]);
+    // A reference that would leave the sheet makes it no formula; the value stays.
+    let edges = [
+        first("B2", 0, "a1+$A$1"),
+        next("B1", 0),
+        next("A2", 0),
+        next("B3", 0),
+        first("C5", 1, "SUM(A1:B2)"),
+        next("C4", 1),
+        first("D6", 2, "XFD1048576"),
+        next("D7", 2),
+        next("E6", 2),
+    ];
+    let expected = [
+        got(2, 2, Some("a1+$A$1")),
+        got(2, 1, None),
+        got(1, 2, None),
+        got(2, 3, Some("A2+$A$1")),
+        got(3, 5, Some("SUM(A1:B2)")),
+        got(3, 4, None),
+        got(4, 6, Some("XFD1048576")),
+        got(4, 7, None),
+        got(5, 6, None),
+    ];
+    assert_eq!(formulas(&edges), expected);
+    // Half a sheet and more from its first cell is no formula either.
+    let far = [first("A1", 0, "A1"), next("A524290", 0), next("XFD1", 0), next("A524289", 0)];
+    let texts: Vec<_> = formulas(&far).into_iter().map(|c| c.2).collect();
+    assert_eq!(texts, [Some("A1".to_owned()), None, None, Some("A524289".to_owned())]);
+    // Another sheet is named after writing out too, whatever its name has become.
+    let linked = [first("A1", 0, "Q1!B2"), next("A2", 0)];
+    assert!(formulas(&linked).iter().all(|c| c.2.as_deref().is_some_and(|f| f.contains('!'))));
+}
+
 /// The workbook the generator makes with this flaw.
 fn flawed(flaw: BookFlaw) -> Vec<u8> {
     make(&BookPlan { flaws: vec![flaw], ..BookPlan::seeded(5, 2024) }).bytes
@@ -204,6 +296,8 @@ fn each_flaw_has_its_error() {
         (F::TooManyCells, E::TooLarge),
         (F::LongCell, E::TooLarge),
         (F::WideShared, E::TooLarge),
+        (F::ManyFormulas, E::TooLarge),
+        (F::SharedPart, E::Damaged),
         (F::ResavedExport, E::Resaved),
     ];
     for (flaw, error) in expected {
@@ -219,7 +313,13 @@ fn each_flaw_has_its_error() {
     let work = tried(&flawed(F::TooManyCells)).1;
     assert_eq!(work.content, 300_001, "{work:?}");
     let work = tried(&flawed(F::WideShared)).1;
-    assert!(work.shared_chars > 50_000_000 && work.shared_chars <= 50_100_000, "{work:?}");
+    assert!(work.formula_chars > 50_000_000 && work.formula_chars <= 50_008_192, "{work:?}");
+
+    // Every formula text kept counts toward one total, and it stops within one formula of it.
+    let work = tried(&flawed(F::ManyFormulas)).1;
+    assert!(work.formula_chars > 50_000_000 && work.formula_chars <= 50_008_192, "{work:?}");
+    let work = tried(&flawed(F::SharedPart)).1;
+    assert_eq!(work.cells, 0, "{work:?}");
 
     let (far, work) = tried(&flawed(F::FarCorner));
     let far = far.expect("two cells at opposite corners read");
@@ -292,12 +392,22 @@ fn what_opening_reads_is_counted_first() {
         ("border", 65_536),
         ("name", 65_536),
         ("numFmt", 4_096),
+        ("definedName", 65_536),
     ];
     for (tag, limit) in floods {
         let flood = |n: usize| with(base(), "xl/any.bin", format!("<a>{}</a>", format!("<{tag}/>").repeat(n)));
         assert!(tried(&zip_of(&flood(limit - 4))).1.handed_over, "{tag}");
         stopped(&flood(limit + 1), E::TooLarge, tag);
     }
+    // The styles of cells and the named styles they start from are counted apart.
+    let styles = |named: usize, cell: usize| {
+        let (named, cell) = ("<xf/>".repeat(named), "<xf/>".repeat(cell));
+        let body = format!("<styleSheet><cellStyleXfs>{named}</cellStyleXfs><x:cellXfs>{cell}</x:cellXfs></styleSheet>");
+        with(base(), "xl/styles.xml", body)
+    };
+    assert!(tried(&zip_of(&styles(65_490, 65_490))).0.is_ok());
+    stopped(&styles(65_491, 0), E::TooLarge, "named styles");
+    stopped(&styles(0, 65_491), E::TooLarge, "cell styles");
     let relations = "<Relationship/>".repeat(65_537);
     stopped(&with(base(), "xl/x.rels", relations), E::TooLarge, "relationships");
     let sheets: Vec<_> = (0..61).map(|i| format!("S{i}")).collect();
@@ -317,19 +427,73 @@ fn what_opening_reads_is_counted_first() {
     // A tag that never ends is no concern of the walk.
     assert!(tried(&zip_of(&with(base(), "xl/open.xml", "<name"))).1.handed_over);
 
-    // Only UTF-8, so that the walk sees the tags the library will see.
+}
+
+#[test]
+fn only_utf8_of_the_parts_the_library_reads() {
+    // Another encoding would hide tags from the count.
     let utf16: Vec<u8> = "<a/>".encode_utf16().flat_map(u16::to_le_bytes).collect();
     let marked: Vec<u8> = [vec![0xFF, 0xFE], utf16.clone()].concat();
     let big: Vec<u8> = "<a/>".encode_utf16().flat_map(u16::to_be_bytes).collect();
-    for (what, body) in [("plain", utf16), ("marked", marked), ("big", big), ("big marked", vec![0xFE, 0xFF])] {
-        stopped(&with(base(), "xl/w.xml", body), E::Damaged, what);
-    }
+    let mut others = vec![utf16, marked, big, vec![0xFE, 0xFF, 0, 0]];
     for declared in ["<?xml version=\"1.0\" encoding=\"ISO-2022-JP\"?>", "<a/><?xml encoding = 'gbk' ?>", "<?xml encoding=utf-8?>", "<?xml version=\"1.0\""] {
-        stopped(&with(base(), "xl/e.xml", declared), E::Damaged, declared);
+        others.push(declared.into());
+    }
+    let read = ["_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "xl/sharedStrings.xml", "xl/theme/theme1.xml", "xl/worksheets/sheet1.xml"];
+    for body in &others {
+        for part in read {
+            let (result, work) = tried(&zip_of(&with(one(""), part, body.clone())));
+            assert_eq!((result.err(), work.cells), (Some(BookError::Damaged), 0), "{part} {body:?}");
+        }
+        // A part the library never opens, such as a picture, may be written as it likes.
+        assert!(tried(&zip_of(&with(one(""), "xl/media/drawing.svg", body.clone()))).0.is_ok(), "{body:?}");
     }
     for declared in ["<?xml version=\"1.0\" encoding=\"utf-8\"?>", "<?xml version='1.0' encoding = 'UTF-8' ?>", "<?xml version=\"1.0\"?>", "<?xml-stylesheet a?>"] {
-        assert!(tried(&zip_of(&with(base(), "xl/e.xml", declared))).1.handed_over, "{declared}");
+        let body = format!("{declared}<styleSheet></styleSheet>");
+        assert!(tried(&zip_of(&with(one(""), "xl/styles.xml", body))).0.is_ok(), "{declared}");
     }
+}
+
+#[test]
+fn two_sheets_never_read_one_part() {
+    // Sheet 2 is led to the part of sheet 1: by the same id, or by another one with a target that
+    // the library takes for the same.
+    let cells = "<row><c><v>1</v></c></row>";
+    let led = |from: &str, to: &str, part: &str| {
+        let sheets = parts(&[("A", "visible", cells), ("B", "visible", cells)], false);
+        sheets.into_iter().map(|(name, body)| {
+            let body = if name == part { String::from_utf8(body).unwrap().replace(from, to).into_bytes() } else { body };
+            (name, body)
+        }).collect::<Parts>()
+    };
+    let relations = "xl/_rels/workbook.xml.rels";
+    let cases = [
+        led("r:id=\"rId2\"", "r:id=\"rId1\"", "xl/workbook.xml"),
+        led("worksheets/sheet2.xml", "worksheets/sheet1.xml", relations),
+        led("worksheets/sheet2.xml", "Worksheets\\SHEET1.xml", relations),
+        led("worksheets/sheet2.xml", "/xl/worksheets/sheet1.xml", relations),
+    ];
+    for case in cases {
+        let (result, work) = tried(&zip_of(&case));
+        assert_eq!((result.err(), work.cells), (Some(BookError::Damaged), 0));
+    }
+    // Sixty sheets naming one long part of empty rows: no row of it is ever read.
+    let names: Vec<_> = (0..60).map(|i| format!("S{i}")).collect();
+    let listed: Vec<_> = names.iter().map(|n| (n.as_str(), "visible", "")).collect();
+    let many: Parts = parts(&listed, false).into_iter().map(|(name, body)| {
+        let body = match name.as_str() {
+            "xl/workbook.xml" => {
+                let text = String::from_utf8(body).unwrap();
+                (2..=60).fold(text, |t, i| t.replace(&format!("r:id=\"rId{i}\""), "r:id=\"rId1\"")).into_bytes()
+            }
+            "xl/worksheets/sheet1.xml" => worksheet(&"<row/>".repeat(1_000_000)).into_bytes(),
+            _ => body,
+        };
+        (name, body)
+    }).collect();
+    assert_eq!(tried(&zip_of(&many)).0.err(), Some(BookError::Damaged));
+    // A chart's part is not read, so two charts may name one.
+    assert_eq!(grids(&zip_of(&led("worksheets/sheet2.xml", "worksheets/sheet1.xml", "nothing"))).len(), 2);
 }
 
 #[test]
@@ -483,7 +647,8 @@ fn no_bytes_panic() {
             let which = i / 2 % broken.len();
             let others = parts[i / 7 % parts.len()].1.clone();
             damage(&mut broken[which].1, &others);
-            zip_of(&broken)
+            // Packing them again without compression keeps this quick unoptimised.
+            zipped(&broken, CompressionMethod::Stored)
         };
         reached += usize::from(tried(&bytes).1.handed_over);
     }

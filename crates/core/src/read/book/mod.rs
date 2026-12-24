@@ -124,8 +124,8 @@ pub struct Work {
     /// Cells with content.
     pub content: usize,
     pub text_chars: usize,
-    /// Characters of the written-out texts of shared formulas.
-    pub shared_chars: usize,
+    /// Characters of the formula texts kept, those written out for shared formulas too.
+    pub formula_chars: usize,
 }
 
 /// `outcome` is `Past`, `Blank` or `Other`.

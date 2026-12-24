@@ -20,8 +20,8 @@ shacl-rust = "=0.2.12"
 sha2 = "0.10"
 thiserror = "2"
 zeroize = "1"
-# The version calamine 0.40.0 uses, so that the walk and the reader see one and the same archive.
-zip = { version = "9", default-features = false, features = ["deflate"] }
+# Exact: the walk must see the archive as the reader does, and a lying size is told by this version's words.
+zip = { version = "=9.10.1", default-features = false, features = ["deflate"] }
 # Compressed journal rows. Exact: 0.13.6 changes the licence.
 zstd = { version = "=0.13.3", default-features = false }
 
