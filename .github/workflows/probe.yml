@@ -1,0 +1,19 @@
+name: probe
+on:
+  push: { branches: ["probe/**"] }
+permissions: { contents: read }
+concurrency: { group: "probe-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  fault:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { fault: [none, M3, M5, M7, M8, M12] }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - if: matrix.fault != 'none'
+        run: python3 tools/probe_faults.py ${{ matrix.fault }}
+      - run: cargo build --locked -p harvest-core --tests
+      - name: tests
+        run: cargo test --locked --no-fail-fast -p harvest-core --test model_exports --test model_random --test model_review --test model --test exports --lib 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
