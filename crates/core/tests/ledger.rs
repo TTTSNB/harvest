@@ -535,7 +535,7 @@ fn a_bank_row_across_the_year_is_asked_with_the_app_row_of_its_own_year() {
     assert_eq!(both(freed(&c, 2024)), both(vec![december.clone(), bank.clone()]));
     assert_eq!(freed(&c, 2025), []);
     let january = c.app_paid((2025, 1, 1), 5_000);
-    assert_eq!(freed(&c, 2024), [december.clone()], "January asks about it");
+    assert_eq!(freed(&c, 2024), std::slice::from_ref(&december), "January asks about it");
     assert_eq!(both(freed(&c, 2025)), both(vec![january.clone(), bank.clone()]));
     // Ruled out; another bank row keeps the two in one cluster, which still names the pair.
     let second = c.row(CHECK, (2025, 1, 3), 5_000, Kind::Paid, "PAYPAL *SHOP BIRCH");
