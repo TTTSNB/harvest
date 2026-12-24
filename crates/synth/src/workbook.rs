@@ -133,6 +133,8 @@ pub enum BookFlaw {
     LongCell,
     /// Many sums over a long column.
     WideSums,
+    /// One long shared formula over many cells.
+    WideShared,
     Password,
     OldForm,
     /// An export of an account, saved as a workbook.
@@ -761,6 +763,20 @@ fn flaw_sheet(flaw: BookFlaw) -> Option<(&'static str, String)> {
                 rows += &format!("<row r=\"{row}\"><c><v>1</v></c>{sum}</row>");
             }
             "Wide"
+        }
+        BookFlaw::WideShared => {
+            // A text of 8,000 characters written out for 7,000 cells: 56,000,000 characters. The
+            // long part stands between quotes, so that writing it out is quick.
+            let text = format!("LEN(\"{}\")+A1", "a".repeat(7_990));
+            for row in 1..=7_000 {
+                let formula = if row == 1 {
+                    format!("<f t=\"shared\" ref=\"B1:B7000\" si=\"0\">{}</f>", escaped(&text))
+                } else {
+                    "<f t=\"shared\" si=\"0\"/>".to_owned()
+                };
+                rows += &format!("<row r=\"{row}\"><c><v>1</v></c><c>{formula}<v>1</v></c></row>");
+            }
+            "Shared"
         }
         _ => return None,
     };
@@ -1706,7 +1722,10 @@ mod tests {
         assert!(unpacked(&long.bytes, "xl/worksheets/sheet2.xml").contains(&"a".repeat(32_768)));
         let wide = made(F::WideSums);
         assert_eq!(unpacked(&wide.bytes, "xl/worksheets/sheet2.xml").matches("SUM(A1:A10000)").count(), 600);
-        for large in [many, long, wide] {
+        let shared = made(F::WideShared);
+        let xml = unpacked(&shared.bytes, "xl/worksheets/sheet2.xml");
+        assert_eq!((xml.matches("si=\"0\"").count(), xml.matches("LEN(").count()), (7_000, 1));
+        for large in [many, long, wide, shared] {
             assert_eq!(large.outcome, Outcome::TooLarge);
         }
         let export = made(F::ResavedExport);
