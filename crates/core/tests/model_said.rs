@@ -93,7 +93,7 @@ fn said(w: &World) -> Answers {
 }
 
 /// What a rule's charge shows.
-fn on(w: &World, charge: &TransactionId) -> OnCharge {
+fn on_charge(w: &World, charge: &TransactionId) -> OnCharge {
     w.model.on_charge(charge).expect("reads").expect("a paper showed it")
 }
 
@@ -289,13 +289,13 @@ fn a_rule_stays_with_the_merchant_and_not_with_the_year() {
     assert!(graph_of(&t.w, &undone) == ["shared"]);
     let rules = said(&t.w).rules;
     assert!(rules.len() == 1 && rules[0].always == business);
-    assert_eq!(on(&t.w, &rules[0].on).texts, ["RIVER HARDWARE #0412 DOVER NH"]);
-    assert_eq!(on(&t.w, &rules[0].on).printed, money(1_250));
+    assert_eq!(on_charge(&t.w, &rules[0].on).texts, ["RIVER HARDWARE #0412 DOVER NH"]);
+    assert_eq!(on_charge(&t.w, &rules[0].on).printed, money(1_250));
     // The paper of the charge it points to taken out: the rule still holds.
     t.w.remove(1);
     let rules = said(&t.w).rules;
     assert!(rules.len() == 1 && rules[0].on == shop);
-    assert_eq!(on(&t.w, &rules[0].on).texts, ["RIVER HARDWARE #0412 DOVER NH"]);
+    assert_eq!(on_charge(&t.w, &rules[0].on).texts, ["RIVER HARDWARE #0412 DOVER NH"]);
     t.w.settle();
 }
 
@@ -314,7 +314,7 @@ fn a_rule_outlives_a_charge_that_was_put_on_another() {
     t.w.answer(Decision::Pair(line, Pair::With(june)));
     let rules = said(&t.w).rules;
     assert!(rules.len() == 1 && rules[0].on == theirs);
-    assert_eq!(on(&t.w, &rules[0].on).texts, ["RIVER HARDWARE SALEM"]);
+    assert_eq!(on_charge(&t.w, &rules[0].on).texts, ["RIVER HARDWARE SALEM"]);
     t.w.settle();
 }
 
