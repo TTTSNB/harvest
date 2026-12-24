@@ -119,6 +119,20 @@
             "name": "Supplies"
           },
           "year": 2024
+        },
+        {
+          "after": {
+            "amount": "1210.00",
+            "count": 0
+          },
+          "before": {
+            "amount": "0.00",
+            "count": 0
+          },
+          "place": {
+            "kind": "expenses"
+          },
+          "year": 2024
         }
       ],
       "code": "also_changes",

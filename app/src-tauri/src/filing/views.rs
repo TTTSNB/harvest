@@ -4,7 +4,7 @@ use harvest_core::{
     file::{
         days::{Missing, Month},
         history::{Side, Suggestion, Way},
-        ledger::{Ledger, Note, Open, Place, Step, Why},
+        ledger::{Ledger, Note, Open, Place, Step, Totals, Why},
         todo::{AppText, Asking, Group, Todo},
     },
     model::{ids::{DocumentId, TransactionId}, Always, AlwaysUse, CategoryKind, Filing, Held, Row, Standing, State, Use, UsedFor, Whose},
@@ -209,6 +209,20 @@ pub(super) fn open_ref(open: &Open, names: &Names) -> OpenRef {
     }
 }
 
+/// The headline figures of a year, by the kinds of these categories.
+///
+/// # Errors
+/// `io`: money of the year is in a category that is not among them. It would leave every figure,
+/// or land in another, without a word.
+pub(super) fn headline(ledger: &Ledger, year: i32, categories: &[(CategoryId, String, CategoryKind)]) -> Result<Totals, Code> {
+    let of = |c: &CategoryId| categories.iter().find(|x| x.0 == *c);
+    let places = ledger.year(year).map_err(|_| Code::OutOfRange)?.places;
+    if places.keys().any(|p| matches!(p, Place::Business(c) if of(c).is_none())) {
+        return Err(Code::Io);
+    }
+    ledger.totals(year, |c| of(c).map_or(CategoryKind::NotCounted, |x| x.2)).map_err(|_| Code::OutOfRange)
+}
+
 /// # Errors
 /// `empty_year`: nothing is of this year.
 pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
@@ -234,8 +248,7 @@ pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
         layout: papers.map(|p| p.kind),
     };
     let place = |(p, sum): (&Place, &(u32, Money))| PlaceSum { place: place_ref(p, &names), count: sum.0, amount: sum.1.to_string() };
-    let kind_of = |c: &CategoryId| categories.iter().find(|x| x.0 == *c).map_or(CategoryKind::NotCounted, |x| x.2);
-    let totals = ledger.totals(year, kind_of).map_err(|_| Code::OutOfRange)?;
+    let totals = headline(ledger, year, &categories)?;
     let apart = |o: harvest_core::file::ledger::OutIn| OutIn { count: o.count, out: o.out.to_string(), into: o.into.to_string() };
     Ok(YearView {
         year,
@@ -765,8 +778,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     for row in rows[0].iter().chain(&rows[2]) {
         let id = row.id.as_str();
         if asked_in_year.get(id) == Some(&year) && !in_sight.contains(id) && asked.insert(id.to_owned()) {
-            let alone = || Item { charges: vec![shown(row)], ..Item::new(Code::Held) };
-            then.push(held_item(&look, &row.id).unwrap_or_else(alone));
+            then.push(alone(&look, row));
         }
     }
     then.extend(left_over(&look, year, &asked));
@@ -819,24 +831,28 @@ fn once_each(look: &Look, asked: &mut BTreeSet<String>, items: Vec<Item>) -> Vec
     out
 }
 
+/// The question of a payment that no other question kept: its own where it is held for one, else
+/// one that says why it is held, or that the bank gives it no name.
+fn alone(look: &Look, row: &Row) -> Item {
+    held_item(look, &row.id).unwrap_or_else(|| {
+        let why = look.ledger.why(&row.id).into_iter().find_map(|p| match p.0 {
+            Place::Held(why) => Some(why),
+            _ => None,
+        });
+        // Held without a question of its own: the papers say which.
+        let code = if why.is_some() { Code::Held } else { Code::NoName };
+        Item { why: why.as_ref().and_then(why_word), charges: vec![shown(row)], ..Item::new(code) }
+    })
+}
+
 /// Nothing that is not counted may be out of sight: what no question above holds is asked alone.
 fn left_over(look: &Look, year: i32, asked: &BTreeSet<String>) -> Vec<Item> {
     let ledger = look.ledger;
     let mut out = Vec::new();
     for row in ledger.rows(year).into_iter().filter(|r| !asked.contains(r.id.as_str())) {
-        let places = ledger.why(&row.id);
-        let why = places.iter().find_map(|p| match &p.0 {
-            Place::Held(why) => Some(why),
-            _ => None,
-        });
-        let held = why.is_some();
-        if !held && !places.iter().any(|p| p.0 == Place::NotFiled) {
-            continue;
+        if ledger.why(&row.id).iter().any(|p| matches!(p.0, Place::Held(_) | Place::NotFiled)) {
+            out.push(alone(look, row));
         }
-        // Held without a question of its own: the papers say which.
-        let code = if held { Code::Held } else { Code::NoName };
-        let alone = || Item { why: why.and_then(why_word), charges: vec![shown(row)], ..Item::new(code) };
-        out.push(held_item(look, &row.id).unwrap_or_else(alone));
     }
     out
 }

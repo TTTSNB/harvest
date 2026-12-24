@@ -15,6 +15,8 @@ use harvest_core::{
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use super::views::headline;
 
 /// What he says of one account, or one card on it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -356,20 +358,31 @@ fn that_payment(books: &Books, charge: &str, with: &str) -> Result<Vec<Answer>, 
     Ok(out)
 }
 
-/// The suggestions he accepts. One that has changed refuses all, and is named.
+/// The suggestions he accepts. One that has changed, or whose payment is no longer open, refuses
+/// all and is named.
 fn accepted(books: &Books, groups: &[Accepted]) -> Result<Vec<Answer>, Done> {
     let mut out = Vec::new();
+    let mut taken = BTreeSet::new();
     for Accepted { charges, used } in groups {
         // A suggestion is a category or "personal": accepting sends nothing back and moves nothing.
         if used.used == "review" || !used.to.is_empty() {
             return Err(refused(Code::NotPossible));
         }
         for charge in charges {
-            let in_the_way = |done| match done {
-                Done::Refused { code, charge: None } => Done::Refused { code, charge: Some(charge.clone()) },
+            let named = |code| Done::Refused { code, charge: Some(charge.clone()) };
+            if !taken.insert(charge) {
+                return Err(named(Code::SameOne));
+            }
+            // The list he ticked may be older than the records: a rule, his own hand or a question
+            // may have taken the payment since, and what its shop suggests says nothing of that.
+            let open = books.ledger().why(&row(books, charge)?.id).iter().all(|piece| piece.0 == Place::NotFiled);
+            if !open {
+                return Err(named(Code::SuggestionChanged));
+            }
+            out.push(filing(books, charge, used, None, true).map_err(|done| match done {
+                Done::Refused { code, charge: None } => named(code),
                 done => done,
-            };
-            out.push(filing(books, charge, used, None, true).map_err(in_the_way)?);
+            })?);
         }
     }
     Ok(out)
@@ -384,24 +397,29 @@ fn kind_named(kind: &str) -> Result<CategoryKind, Done> {
     }
 }
 
-/// A category of another kind moves its sum to another total in every year, though it stays in its
-/// own place. The ledger sees nothing of that, so the category's sum in each year stands for the
-/// change, the same before and after: what 5.1 asks about and the note tells.
+/// A category of another kind moves its money to another headline figure in every year, though no
+/// figure of the ledger moves. So the headline figures that differ stand for the change, as what
+/// 5.1 asks about and the note tells; of the categories of his own, the count and the net amount.
 fn moved_by_kind(books: &Books, ask: &Ask) -> Result<Vec<Change>, Done> {
     let Ask::CategoryKind { category, kind } = ask else { return Ok(Vec::new()) };
     let kind = kind_named(kind)?;
     let id = CategoryId::parse(category).ok_or_else(|| refused(Code::NotThere))?;
-    if books.categories().map_err(|_| refused(Code::Io))?.iter().any(|c| c.0 == id && c.2 == kind) {
-        return Ok(Vec::new());
-    }
-    let names = Names::of(books).map_err(refused)?;
-    let place = Place::Business(id);
+    let before = books.categories().map_err(|_| refused(Code::Io))?;
+    let mut after = before.clone();
+    after.iter_mut().filter(|c| c.0 == id).for_each(|c| c.2 = kind);
+    let figures = |year, categories: &[(CategoryId, String, CategoryKind)]| {
+        let totals = headline(books.ledger(), year, categories).map_err(refused)?;
+        let sum = |count, amount: Money| Sum { count, amount: amount.to_string() };
+        let own = totals.own_only;
+        let net = Money::from_cents(own.out.cents().saturating_sub(own.into.cents()));
+        Ok::<_, Done>([("income", sum(0, totals.income)), ("expenses", sum(0, totals.expenses)), ("own_only", sum(own.count, net))])
+    };
     let mut out = Vec::new();
     for year in books.ledger().years() {
-        let sums = books.ledger().year(year).map_err(|_| refused(Code::OutOfRange))?;
-        if let Some(sum) = sums.places.get(&place) {
-            let sum = Sum::of(*sum);
-            out.push(Change { year, place: place_ref(&place, &names), before: sum.clone(), after: sum });
+        for ((kind, before), (_, after)) in figures(year, &before)?.into_iter().zip(figures(year, &after)?) {
+            if before != after {
+                out.push(Change { year, place: PlaceRef { kind, ..PlaceRef::default() }, before, after });
+            }
         }
     }
     Ok(out)
