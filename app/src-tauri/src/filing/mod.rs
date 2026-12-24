@@ -3,6 +3,7 @@
 //! log or an error.
 mod call;
 mod change;
+mod detail;
 mod views;
 #[cfg(test)]
 mod contract;
@@ -16,9 +17,12 @@ mod todo_tests;
 mod sorting_tests;
 #[cfg(test)]
 mod speed_tests;
+#[cfg(test)]
+mod detail_tests;
 
 pub use call::*;
 pub use change::*;
+pub use detail::*;
 pub use views::*;
 
 use harvest_core::{file::ledger::Books, model::ids::{AccountId, CategoryId}, money::Money, read::Date};

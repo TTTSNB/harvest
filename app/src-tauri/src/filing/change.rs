@@ -71,6 +71,8 @@ pub enum Ask {
     NoStatement { account: String, from: String, to: Option<String> },
     Rename { id: String, name: String },
     Category { name: String, kind: String },
+    /// A value that was read wrongly: the amount, signed as the records have it, or the day.
+    Correct { charge: String, amount: Option<String>, date: Option<String>, reason: String },
     Undo { click: String },
     Remove { document: String },
     /// "This is that payment": a row only one of two joined lists shows.
@@ -99,7 +101,7 @@ fn lengths(ask: &Ask) -> Result<(), Code> {
         Ask::Rename { name: n, .. } | Ask::Category { name: n, .. } => name(n),
         Ask::Own { accounts } => accounts.iter().filter(|o| o.choice == "other").try_for_each(|o| name(o.name.as_deref().unwrap_or_default())),
         Ask::File { payee: Some(payee), .. } => text_fits(payee, PAYEE, Code::Payee, Code::PayeeLong),
-        Ask::Split { reason, .. } => text_fits(reason, REASON, Code::ReasonNeeded, Code::ReasonLong),
+        Ask::Split { reason, .. } | Ask::Correct { reason, .. } => text_fits(reason, REASON, Code::ReasonNeeded, Code::ReasonLong),
         _ => Ok(()),
     }
 }
@@ -485,6 +487,14 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
         Ask::Remove { document } => {
             let document = DocumentId::parse(document).ok_or_else(|| refused(Code::NotThere))?;
             return Ok((model::remove_change(books, &document, None, cx).map_err(bad)?, None));
+        }
+        Ask::Correct { charge, amount, date: day, reason } => {
+            let t = row(books, charge)?.id.clone();
+            let said = |decision| Answer { decision, reason: Some(reason.clone()) };
+            let amount = amount.as_deref().map(|a| a.parse::<Money>().map_err(|_| refused(Code::OutOfRange))).transpose()?;
+            let amount = amount.map(|a| said(Decision::Amount(t.clone(), a)));
+            let day = day.as_deref().map(date).transpose()?.map(|d| said(Decision::Date(t.clone(), d)));
+            amount.into_iter().chain(day).collect()
         }
         Ask::ThatPayment { charge, with } => that_payment(books, charge, with)?,
         Ask::TakeBack { answers } => {

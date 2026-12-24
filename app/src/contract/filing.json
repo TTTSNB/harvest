@@ -75,6 +75,122 @@
     ],
     "year": 2025
   },
+  "detail": {
+    "account": "urn:harvest:account/1",
+    "amount": "12.50",
+    "date": "2025-03-04",
+    "files": [
+      {
+        "amount": "12.50",
+        "amount_at": {
+          "box": [
+            52000,
+            20000,
+            57000,
+            21000
+          ],
+          "page": 2
+        },
+        "date": "2025-03-04",
+        "date_at": {
+          "box": [
+            3600,
+            20000,
+            7200,
+            21000
+          ],
+          "page": 2
+        },
+        "document": "urn:harvest:document/01",
+        "name": "march.pdf",
+        "pages": 3,
+        "read": 86400,
+        "there": true,
+        "whole": {
+          "box": [
+            3600,
+            20000,
+            57000,
+            21000
+          ],
+          "page": 2
+        }
+      },
+      {
+        "amount": "12.50",
+        "amount_at": {
+          "column": 3,
+          "row": 88
+        },
+        "document": "urn:harvest:document/02",
+        "name": "list.csv",
+        "read": 172800,
+        "there": false,
+        "whole": {
+          "column": 1,
+          "row": 88
+        }
+      }
+    ],
+    "history": [
+      {
+        "amount": "12.50",
+        "answer": "urn:harvest:answer/2",
+        "at": 259200,
+        "kind": "amount",
+        "reason": "misread"
+      },
+      {
+        "answer": "urn:harvest:answer/1",
+        "at": 216000,
+        "filed": {
+          "used": "personal"
+        },
+        "gone": 230400,
+        "kind": "filed"
+      },
+      {
+        "answer": "urn:harvest:answer/3",
+        "at": 172800,
+        "date": "2025-03-05",
+        "kind": "same_money",
+        "other": {
+          "account": "urn:harvest:account/1",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/2",
+          "text": "INVENTED SHOP"
+        }
+      }
+    ],
+    "id": "urn:harvest:txn/1",
+    "notes": [],
+    "offers_always": true,
+    "payee": "Invented Person",
+    "pieces": [
+      {
+        "amount": "12.50",
+        "answer": "urn:harvest:answer/1",
+        "place": {
+          "id": "urn:harvest:category/1",
+          "kind": "business",
+          "name": "Supplies"
+        },
+        "step": "always"
+      }
+    ],
+    "printed": {
+      "amount": "12.50",
+      "date": "2025-03-04"
+    },
+    "suggestion": {
+      "category": "urn:harvest:category/1",
+      "kind": "usual",
+      "times": 3,
+      "used": "business"
+    },
+    "text": "INVENTED SHOP"
+  },
   "done": [
     {
       "changed": [

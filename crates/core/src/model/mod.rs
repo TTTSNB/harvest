@@ -28,7 +28,7 @@ pub use files::*;
 pub use said::{
     account_change, always_change, categories_change, party_change, history_change, history_stop, kind_change, rename_change, Always, AlwaysUse, Answers, Party, FilesFromHistory, OnCharge, Owned, Owner, PaidFrom, Role, Rule as AlwaysRule, Standing, UsedFor, Whose,
 };
-pub use query::{Current, Fact, Held, QueryError, Row, Slot, Source, State};
+pub use query::{Current, Did, Fact, Held, OnPaper, Other, Past, QueryError, Row, Slot, Source, Spot, State};
 pub use same::{LookAlike, Scan, Twin};
 
 use crate::{graph::{Change, CommitError, Records}, journal, read};

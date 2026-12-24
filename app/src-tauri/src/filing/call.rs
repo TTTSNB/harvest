@@ -46,6 +46,15 @@ pub enum Call {
     Category { name: String, kind: String, on: Sorting },
     TakeBack { answers: Vec<String>, on: Sorting },
     /// The Documents screen sorts no year.
+    Correct {
+        charge: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        amount: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        date: Option<String>,
+        reason: String,
+        on: Sorting,
+    },
     ThatPayment {
         charge: String,
         with: String,
@@ -78,6 +87,7 @@ impl Call {
             Call::Rename { id, name, on } => sorted(Ask::Rename { id, name }, on),
             Call::Category { name, kind, on } => sorted(Ask::Category { name, kind }, on),
             Call::TakeBack { answers, on } => sorted(Ask::TakeBack { answers }, on),
+            Call::Correct { charge, amount, date, reason, on } => sorted(Ask::Correct { charge, amount, date, reason }, on),
             Call::ThatPayment { charge, with, year, seen } => (Ask::ThatPayment { charge, with }, year, seen),
         }
     }
@@ -95,4 +105,5 @@ pub enum Look {
     Would { charge: String, used: Used, year: i32 },
     Answers {},
     Years {},
+    Detail { charge: String },
 }

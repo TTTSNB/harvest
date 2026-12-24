@@ -104,7 +104,7 @@ pub fn filed_as(filing: &Filing) -> FiledAs {
     }
 }
 
-fn shown(r: &Row) -> Shown {
+pub(super) fn shown(r: &Row) -> Shown {
     Shown {
         id: r.id.as_str().to_owned(),
         date: day_text(r.date),
@@ -950,22 +950,27 @@ pub(super) fn note(note: Note) -> NoteRef {
     }
 }
 
+/// One payment as Transactions and its own page show it.
+pub(super) fn tx_view(books: &Books, names: &Names, row: &Row) -> TxView {
+    let ledger = books.ledger();
+    TxView {
+        charge: shown(row),
+        card: row.card.clone(),
+        payee: row.payee.clone(),
+        pieces: ledger.why(&row.id).into_iter().map(|p| piece(books, names, p)).collect(),
+        notes: ledger.notes(&row.id).into_iter().map(note).collect(),
+        suggestion: suggest(&ledger.suggestion(&row.id)),
+        offers_always: ledger.offers_always(&row.id),
+    }
+}
+
 /// # Errors
 /// `empty_year`: nothing is of this year.
 pub fn transactions(books: &Books, year: i32) -> Result<Vec<TxView>, Code> {
     known_year(books, year)?;
     let names = Names::of(books)?;
     let ledger = books.ledger();
-    let view = |row: &Row| TxView {
-        charge: shown(row),
-        card: row.card.clone(),
-        payee: row.payee.clone(),
-        pieces: ledger.why(&row.id).into_iter().map(|p| piece(books, &names, p)).collect(),
-        notes: ledger.notes(&row.id).into_iter().map(note).collect(),
-        suggestion: suggest(&ledger.suggestion(&row.id)),
-        offers_always: ledger.offers_always(&row.id),
-    };
-    Ok(ledger.rows(year).into_iter().map(view).collect())
+    Ok(ledger.rows(year).into_iter().map(|row| tx_view(books, &names, row)).collect())
 }
 
 // ---- coverage ----

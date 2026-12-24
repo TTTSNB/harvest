@@ -160,6 +160,8 @@ fn main() {
         filing_commands::that_payment,
         filing_commands::accept,
         filing_commands::category_kind,
+        filing_commands::detail,
+        filing_commands::correct,
         updates_app::update_state,
         updates_app::update_check,
         updates_app::update_install,
