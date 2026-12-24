@@ -665,12 +665,12 @@ impl Intake {
         build: impl Fn(&Model, &mut model::Context) -> Result<Option<model::Built>, BuildError> + Send + 'static,
     ) -> Result<Option<ClickId>, Failure> {
         let (commit, now) = (self.shared.commit, self.shared.now());
-        let done = self.shared.desk.his(move |m| write(m, now, commit, build)).unwrap_or_else(|| Err(self.not_taken()))?;
+        let done = self.shared.desk.his(move |m| write(m, now, commit, build)).unwrap_or_else(|| Err(self.why_not_run()))?;
         self.after_his_change();
         Ok(done.flatten())
     }
     /// Why a job of his was not run.
-    fn not_taken(&self) -> Failure {
+    fn why_not_run(&self) -> Failure {
         // Closed for an update: refused, and read as `wrong_state`.
         if self.shared.desk.shut() { Failure::Asked(BuildError::NotIn) } else { Failure::Broken }
     }
@@ -853,7 +853,7 @@ impl Intake {
         }
         let (commit, now) = (self.shared.commit, self.shared.now());
         let Some(filed) = self.shared.desk.his(move |m| file_all(m, now, commit, account, jobs)) else {
-            return self.finished(Err(self.not_taken()));
+            return self.finished(Err(self.why_not_run()));
         };
         // Only what is in, or left out, is done with: what was not reached keeps what he said.
         for sha256 in &filed.done { self.forget(sha256); }

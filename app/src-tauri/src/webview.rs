@@ -85,7 +85,7 @@ mod windows_only {
     const STILL_ACTIVE: u32 = 259;
 
     /// When the process `pid` started, if it still runs. An error: it cannot be told.
-    pub fn process_started(pid: u32) -> Result<Option<u64>, ()> {
+    pub fn process_started(pid: u32) -> std::result::Result<Option<u64>, ()> {
         // SAFETY: no pointer is passed; the handle is closed below.
         let process = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
             Ok(process) => process,
