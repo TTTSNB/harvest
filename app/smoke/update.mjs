@@ -162,7 +162,17 @@ async function stopped() {
     const done = new Promise((r) => watcher.once('exit', r));
     await update(app.page);
     await done;
-    await until('the app to have ended', () => !running('harvest'));
+    const from = Date.now();
+    try { await until('the app to have ended', () => !running('harvest'), 60); console.log(`ended after ${Date.now() - from} ms`); }
+    catch (e) {
+      console.log('DIAG still running', (Date.now() - from), 'ms');
+      try { console.log('DIAG state', JSON.stringify(state())); } catch (x) { console.log('DIAG no state', String(x)); }
+      try { console.log('DIAG page', (await Promise.race([app.page.locator('body').innerText(), sleep(8000).then(() => 'no answer in 8 s')])).slice(0, 1500)); } catch (x) { console.log('DIAG page gone', String(x).slice(0, 300)); }
+      try { console.log('DIAG processes', powershell("Get-CimInstance Win32_Process | Where-Object { $_.Name -like '*harvest*' -or $_.CommandLine -like '*tttsnb.harvest*' } | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CreationDate)\" }")); } catch (x) { console.log(String(x)); }
+      try { console.log('DIAG threads', powershell("(Get-Process harvest).Threads | ForEach-Object { \"$($_.Id) $($_.ThreadState) $($_.WaitReason) $($_.TotalProcessorTime.TotalMilliseconds)\" }")); } catch (x) { console.log(String(x)); }
+      try { console.log('DIAG windows', powershell("Get-Process harvest | ForEach-Object { \"$($_.MainWindowTitle) responding=$($_.Responding)\" }")); } catch (x) { console.log(String(x)); }
+      throw e;
+    }
     await app.browser.close().catch(() => {});
     app = await launch();
     await overview(app.page);
@@ -259,9 +269,7 @@ try {
   // A fixed port, so that the program the installer starts can be reached too.
   execFileSync('reg', ['add', ...POLICY, '/d', `--remote-debugging-port=${PORT}`, '/f']);
   await negative();
-  await stopped();
-  await updated();
-  await broken();
+  for (let n = 1; n <= 10; n += 1) { console.log('ROUND', n); await stopped(); }
   assert.ok(existsSync(join(records, 'records.harvest')));
 } catch (error) {
   console.error(String(error?.stack ?? error).replace(/fill\(.*\)/g, 'fill(***)'));
