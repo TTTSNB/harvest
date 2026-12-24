@@ -21,6 +21,16 @@ pub struct Source {
     pub charges: Vec<TransactionId>,
 }
 
+/// Who carries an app's payments at a bank is not known: one question, about the likeliest pair.
+/// His answer is "same money" or "not the same" about the two; after the second, the next pair.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppText {
+    /// The app's row and the bank's.
+    pub example: [TransactionId; 2],
+    /// The held charges it stands for, none of them in an earlier question.
+    pub frees: Vec<TransactionId>,
+}
+
 /// The payments of one merchant on one account that may have paid another account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
@@ -59,6 +69,8 @@ pub struct Todo {
     pub whose: Vec<(AccountId, Option<String>)>,
     pub own_return: bool,
     pub sources: Vec<Source>,
+    /// The most first.
+    pub apps: Vec<AppText>,
     pub routes: Vec<Route>,
     /// Those with a `Usual` suggestion: one list with one button.
     pub suggested: Vec<Group>,
@@ -117,14 +129,62 @@ impl Ledger {
         out
     }
 
+    fn behind_row(&self, t: &TransactionId) -> Option<&Row> {
+        let row = self.input.rows.get(t).map(|r| &**r);
+        row.filter(|r| r.through.is_some() || r.layout == "pay-list")
+    }
+
+    fn held_row(&self, t: &TransactionId) -> bool {
+        self.stands.get(t).is_some_and(|s| s.pieces.iter().any(|p| matches!(p.0, Place::Held(_))))
+    }
+
+    /// One question for each app, bank account and carrier that he has not told.
+    fn apps(&self, y: i32, covered: &mut BTreeSet<TransactionId>) -> Vec<AppText> {
+        let key = |app: &TransactionId, bank: &TransactionId| -> Option<(AccountId, AccountId, u32)> {
+            let (app, other) = (self.behind_row(app)?, self.input.rows.get(bank)?);
+            Some((app.account.clone(), other.account.clone(), *self.carriers.get(bank)?))
+        };
+        let same = self.input.answers.same.iter();
+        let told: BTreeSet<_> = same.flat_map(|[a, b]| [key(a, b), key(b, a)]).flatten().collect();
+        // For each: the pairs that could be asked, the likeliest first, and what an answer frees.
+        type Asked = (BTreeSet<(bool, i64, TransactionId, TransactionId)>, BTreeSet<TransactionId>);
+        let mut found: BTreeMap<(AccountId, AccountId, u32), Asked> = BTreeMap::new();
+        for (t, stand) in self.stands.iter().filter(|s| s.1.year == y && s.1.speaks) {
+            let asked = stand.pieces.iter().any(|p| p.0 == Place::Held(Why::WhichPayment));
+            let Some((r, others)) = self.behind_row(t).zip(stand.open.as_ref()).filter(|_| asked) else { continue };
+            for o in others.iter() {
+                // A cluster shows its whole other side, also a row he has said is not this one.
+                let ruled_out = self.input.answers.not_same.iter().any(|[a, b]| (a, b) == (t, o) || (a, b) == (o, t));
+                let Some(k) = key(t, o).filter(|k| !ruled_out && !told.contains(k)) else { continue };
+                let Some(other) = self.input.rows.get(o) else { continue };
+                let apart = (r.date.number() - other.date.number()).abs();
+                let entry = found.entry(k).or_default();
+                entry.0.insert((other.amount != r.amount, apart, t.clone(), o.clone()));
+                entry.1.insert(t.clone());
+                if self.held_row(o) {
+                    entry.1.insert(o.clone());
+                }
+            }
+        }
+        let mut found: Vec<Asked> = found.into_values().collect();
+        found.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.first().cmp(&b.0.first())));
+        let mut out = Vec::new();
+        for (pairs, frees) in found {
+            let frees: Vec<TransactionId> = frees.into_iter().filter(|t| !covered.contains(t)).collect();
+            let Some((_, _, app, bank)) = pairs.into_iter().next().filter(|_| !frees.is_empty()) else { continue };
+            covered.extend(frees.iter().cloned());
+            out.push(AppText { example: [app, bank], frees });
+        }
+        out
+    }
+
     /// A route is what a silent merchant pays, so the question is asked of the silent side.
     fn routes(&self, y: i32, covered: &mut BTreeSet<TransactionId>) -> Vec<Route> {
         let mut found: BTreeMap<(AccountId, u32), (Vec<TransactionId>, BTreeSet<AccountId>)> = BTreeMap::new();
         for (t, stand) in self.stands.iter().filter(|s| s.1.year == y && !s.1.speaks) {
             let Some(others) = &stand.open else { continue };
             // What a bank row is for an app payment is asked with the app's row, not as a route.
-            let behind = |o: &TransactionId| self.input.rows.get(o).is_some_and(|r| r.through.is_some() || r.layout == "pay-list");
-            if others.iter().all(behind) {
+            if covered.contains(t) || others.iter().all(|o| self.behind_row(o).is_some()) {
                 continue;
             }
             let Some((r, &m)) = self.input.rows.get(t).zip(self.merchants.get(t)) else { continue };
@@ -158,6 +218,7 @@ impl Ledger {
         let own_return = has_rows && self.input.answers.own_tax_return.is_none();
         let mut covered = BTreeSet::new();
         let sources = self.sources(y, &mut covered);
+        let apps = self.apps(y, &mut covered);
         let routes = self.routes(y, &mut covered);
         let mut merchants: BTreeMap<(u32, Option<String>), Open> = BTreeMap::new();
         let (mut held, mut checks) = (Vec::new(), Vec::new());
@@ -182,6 +243,6 @@ impl Ledger {
         // The first charge settles ties: merchant numbers are no order.
         groups.sort_by_key(|g| (Reverse(g.weight()), g.charges.first().map(|c| c.0.clone())));
         let (suggested, groups) = groups.into_iter().partition(|g| matches!(g.suggestion, Suggestion::Usual { .. }));
-        Todo { whose, own_return, sources, routes, suggested, groups, held, checks }
+        Todo { whose, own_return, sources, apps, routes, suggested, groups, held, checks }
     }
 }

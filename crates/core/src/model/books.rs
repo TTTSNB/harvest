@@ -15,14 +15,14 @@ use crate::{
     file::{
         days::PaperDays,
         ledger::Input,
-        merchant::{self, Key},
+        merchant,
     },
     money::Money,
     read::Proof,
 };
 use oxigraph::model::{NamedNode, NamedOrBlankNode, Term};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
     sync::Arc,
 };
 
@@ -139,11 +139,12 @@ fn stale(v: View<'_>) -> Result<Vec<(AnswerId, TransactionId)>, QueryError> {
     Ok(out)
 }
 
-/// One key for each distinct text, kept from one change to the next.
-fn note_keys(keys: &mut Arc<HashMap<String, Option<Key>>>, texts: &[String]) {
+/// One key and one carrier for each distinct text, kept from one change to the next.
+fn note_keys(input: &mut Input, texts: &[String]) {
     for text in texts {
-        if !keys.contains_key(text) {
-            Arc::make_mut(keys).insert(text.clone(), merchant::key(text));
+        if !input.keys.contains_key(text) {
+            Arc::make_mut(&mut input.keys).insert(text.clone(), merchant::key(text));
+            Arc::make_mut(&mut input.carriers).insert(text.clone(), merchant::carrier(text));
         }
     }
 }
@@ -158,7 +159,7 @@ fn read_rest(v: View<'_>, input: &mut Input) -> Result<(), QueryError> {
         gone.extend(said::on_charge(v, &charge.node())?);
     }
     for charge in &gone {
-        note_keys(&mut input.keys, &charge.texts);
+        note_keys(input, &charge.texts);
     }
     input.gone = gone;
     input.stale = stale(v)?;
@@ -167,7 +168,7 @@ fn read_rest(v: View<'_>, input: &mut Input) -> Result<(), QueryError> {
 
 fn read_row(v: View<'_>, tx: &NamedNode, input: &mut Input) -> Result<(), QueryError> {
     if let Some((_, row)) = query::row(v, tx)? {
-        note_keys(&mut input.keys, &row.texts);
+        note_keys(input, &row.texts);
         input.rows.insert(row.id.clone(), Arc::new(row));
     }
     Ok(())

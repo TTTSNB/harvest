@@ -59,6 +59,7 @@ fn settle_and_cover_within_budget() {
             }),
             through: r.through.clone(),
             merchant: (r.text == CARD_TEXT).then_some(0),
+            carrier: None,
             digits: vec![],
             filed: None,
             held: false,
@@ -113,6 +114,7 @@ fn equal_amounts_within_a_second() {
         speaks: None,
         through: None,
         merchant: None,
+        carrier: None,
         digits: vec![],
         filed: None,
         held: false,
@@ -146,7 +148,9 @@ fn everything_of_the_ledger_within_budget() {
     }
     // As the records hand it over: each text's merchant already read.
     let texts = input.rows.values().flat_map(|r| &r.texts).chain(input.gone.iter().flat_map(|g| &g.texts));
-    input.keys = Arc::new(texts.map(|t| (t.clone(), merchant::key(t))).collect());
+    let texts: Vec<String> = texts.cloned().collect();
+    input.keys = Arc::new(texts.iter().map(|t| (t.clone(), merchant::key(t))).collect());
+    input.carriers = Arc::new(texts.iter().map(|t| (t.clone(), merchant::carrier(t))).collect());
     // What `commit` adds to the records' own work: a copy of the input and the whole ledger again.
     let mut times: Vec<Duration> = (0..20)
         .map(|_| {

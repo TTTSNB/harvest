@@ -374,6 +374,24 @@ fn a_side_without_a_record_is_stopped_again() {
 }
 
 #[test]
+fn a_change_of_day_or_of_what_is_asked_tells_what_it_altered() {
+    let (_dir, mut run) = Run::new(9);
+    for _ in 0..40 {
+        let built = run.next();
+        run.books.commit(built).expect("commits");
+    }
+    let before = run.figures();
+    let changed = run.books.set_today(date((2027, 1, 5))).expect("a new day");
+    assert_eq!(differences(&before, &run.figures()), changed);
+    let before = run.figures();
+    let asked = run.rows().iter().map(|r| r.account.clone()).collect();
+    let changed = run.books.set_asked(asked).expect("asks");
+    assert_eq!(differences(&before, &run.figures()), changed);
+    let model = run.books.into_model();
+    assert!(model.answers().is_ok());
+}
+
+#[test]
 fn the_ledger_never_lags() {
     let (_dir, mut run) = Run::new(11);
     for step in 0..300 {

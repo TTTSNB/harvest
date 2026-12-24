@@ -60,21 +60,63 @@ impl fmt::Debug for Key {
     }
 }
 
-/// `None` if no word without a digit is left.
-pub fn key(text: &str) -> Option<Key> {
+/// The words of a text as they are compared: capitals without accents, dates out, stars apart.
+fn normal(text: &str) -> String {
     let capitals = text.to_uppercase();
     let text: String = capitals.chars().filter(|c| !matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{2bc}')).filter_map(plain).collect();
     let text = SLASHED.replace_all(&text, " ");
-    let text = DASHED.replace_all(&text, "$1 $2").replace('*', " * ");
-    let all: Vec<&str> = text.split(|c: char| !(c.is_alphanumeric() || c == '&' || c == '*')).filter(|w| !w.is_empty()).collect();
-    let mut words = &all[..];
-    while let Some(lead) = LEADS.iter().find(|lead| words.len() >= lead.split(' ').count() && lead.split(' ').zip(words).all(|(a, b)| a == *b)) {
+    let spaced = DASHED.replace_all(&text, "$1 $2").replace('*', " * ");
+    spaced
+}
+
+fn split(text: &str) -> Vec<&str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '&' || c == '*')).filter(|w| !w.is_empty()).collect()
+}
+
+/// The words after the opening words that `leads` takes, and the codes that follow them.
+fn after<'a, 'w>(mut words: &'a [&'w str], leads: impl Fn(&str) -> bool) -> &'a [&'w str] {
+    while let Some(lead) = LEADS
+        .iter()
+        .filter(|lead| leads(lead))
+        .find(|lead| words.len() >= lead.split(' ').count() && lead.split(' ').zip(words).all(|(a, b)| a == *b))
+    {
         words = &words[lead.split(' ').count()..];
         // What follows may begin with a code.
         while words.first().is_some_and(|w| *w == "*" || has_digit(w)) {
             words = &words[1..];
         }
     }
+    words
+}
+
+/// The apps that name themselves before whom they paid.
+fn is_app(word: &str) -> bool {
+    matches!(word, "PAYPAL" | "VENMO" | "ZELLE")
+}
+
+/// Who carried the money, as a bank text begins: the app or the processor, whoever was paid. The
+/// words of an app, or those before a star; else the merchant key.
+pub fn carrier(text: &str) -> Option<Key> {
+    let normal = normal(text);
+    let all = split(&normal);
+    let words = after(&all, |lead| !lead.split(' ').next().is_some_and(is_app));
+    if let Some(app) = words.first().filter(|w| is_app(w)) {
+        return Some(Key((*app).to_owned()));
+    }
+    let star = words.iter().position(|w| *w == "*").unwrap_or(0);
+    let before: Vec<&str> = words[..star].iter().copied().filter(|w| !has_digit(w)).collect();
+    if before.is_empty() {
+        key(text)
+    } else {
+        Some(Key(before.join(" ")))
+    }
+}
+
+/// `None` if no word without a digit is left.
+pub fn key(text: &str) -> Option<Key> {
+    let text = normal(text);
+    let all = split(&text);
+    let words = after(&all, |_| true);
     let first = words.iter().position(|w| !has_digit(w) && w.chars().any(char::is_alphabetic))?;
     // Numbers after the first word are store numbers and codes; a short one directly after it stays.
     let mut kept: Vec<&str> = words
