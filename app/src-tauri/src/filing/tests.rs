@@ -256,7 +256,7 @@ fn a_paper_that_changed_another_year_is_on_the_list_of_work() {
         assert!(crate::intake::other_years(books, &common::doc(1), click.as_ref()).is_none(), "its own year");
         let told = crate::intake::other_years(books, &common::doc(3), click.as_ref()).expect("2025 is not its year");
         assert!(told.changes.iter().all(|c| c.year == 2025));
-        let gone = Told { document: common::doc(9).as_str().to_owned(), ..told.clone() };
+        let gone = Told { document: Some(common::doc(9).as_str().to_owned()), ..told.clone() };
         let view = todo(books, 2025).expect("a list");
         assert_eq!(with_told(books, view, vec![told.clone(), gone]).also_changed, [told]);
     });

@@ -309,3 +309,63 @@ fn a3_answers_during_the_plain_copy_are_in_it_or_refused() {
 fn a3_the_same_with_a_wal_beside_the_records() {
     copy_while_answering(true);
 }
+
+/// W3 A9. Would fail if the page's text were refused in a step of an update, or if writing it then
+/// touched the records, their copy or a backup.
+#[test]
+fn what_the_page_keeps_is_taken_in_every_step_of_an_update() {
+    let real = Real::new();
+    let stick = tempfile::tempdir().expect("a folder");
+    real.worker.release();
+    real.statements(2);
+    real.intake().choose(Which::Backup, stick.path()).expect("a place");
+    let journal = real.journal();
+    let records = real.dir.path().join("records");
+    let to = real.dir.path().join("internal").join("before 0.1.1");
+    let app = real.app();
+    let keep = |step: &str| {
+        let text = format!("typed at: {step}");
+        assert_eq!(real.intake().remember_page(&text), Ok(()), "{step}");
+        assert_eq!(real.intake().remembered_page(), Some(text), "{step}");
+    };
+    assert!(app.rest());
+    keep("rest");
+    app.backup().expect("backs up");
+    keep("backup");
+    // And while the records are copied.
+    let typing = std::sync::atomic::AtomicBool::new(true);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while typing.load(Ordering::SeqCst) {
+                keep("during the copy");
+            }
+        });
+        let copied = app.copy_records(&to);
+        typing.store(false, Ordering::SeqCst);
+        copied.expect("copies");
+    });
+    keep("copied");
+    app.close();
+    keep("closed");
+    let names = |folder: &Path| {
+        let mut names: Vec<String> = fs::read_dir(folder).expect("lists").map(|e| e.expect("an entry").file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    };
+    assert!(names(&to).iter().all(|n| n.starts_with("records.harvest")), "{:?}", names(&to));
+    app.reopen();
+    keep("reopened");
+    assert_eq!(real.journal(), journal, "the records are as they were");
+    let mut backed = vec![stick.path().to_path_buf()];
+    while let Some(path) = backed.pop() {
+        if path.is_dir() {
+            backed.extend(fs::read_dir(&path).expect("lists").map(|e| e.expect("an entry").path()));
+        }
+        assert!(!path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("page")), "{path:?}");
+    }
+    assert!(names(&records).iter().all(|n| !n.ends_with(".new")), "{:?}", names(&records));
+    // The copy opens, and holds what the records held.
+    let vault = Vault::acquire(&to).expect("locks");
+    let Ok(Start::Open(opened)) = vault.start(&real.store) else { panic!("the copy opens") };
+    assert_eq!(Model::open(opened.records).expect("a model").records().len(), journal.0);
+}

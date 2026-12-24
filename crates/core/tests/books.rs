@@ -404,3 +404,28 @@ fn the_ledger_never_lags() {
         assert!(run.drawn.contains(&kind), "no change of kind {kind}");
     }
 }
+
+/// Why W3 A8 has no line for a new day. Would fail if where a payment stands came to rest on the
+/// day: then the owner has to be told when a day alone moves a figure.
+#[test]
+fn a_new_day_alone_moves_no_figure() {
+    let mut completeness = 0;
+    for seed in [3, 9, 17] {
+        let (_dir, mut run) = Run::new(seed);
+        for _ in 0..60 {
+            let built = run.next();
+            run.books.commit(built).expect("commits");
+        }
+        for year in 2024..=2027 {
+            for month in 1..=12 {
+                for day in [1, 11, 21] {
+                    for changed in run.books.set_today(date((year, month, day))).expect("a new day") {
+                        assert!(matches!(changed.what, What::Complete(..)), "{seed} {year}-{month}-{day}: {changed:?}");
+                        completeness += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(completeness > 0, "the days went by unnoticed");
+}

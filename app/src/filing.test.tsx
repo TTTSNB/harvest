@@ -30,7 +30,8 @@ describe('the filing answers', () => {
   it('are typed as the page reads them', () => expect(read).toBe(filing));
 
   it('hold each code of the table once', () => {
-    for (const code of TABLE) expect(found.filter((c) => c === code), code).toHaveLength(1);
+    // A line of what also changed is there once for each cause the app sends.
+    for (const code of TABLE) expect(found.filter((c) => c === code), code).toHaveLength(code === 'also_changed' ? 2 : 1);
   });
 
   it('have words for every code they hold', () => {

@@ -60,14 +60,15 @@ pub struct Look {
 }
 
 /// The small sealed files of the records folder.
+/// `Page`: what the page keeps over a restart, as it gave it (W3 section 11, A9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Small { Settings, Seen, Reading }
+pub enum Small { Settings, Seen, Reading, Page }
 impl Small {
     fn file(self) -> &'static str {
-        match self { Small::Settings => "settings.sealed", Small::Seen => "seen.sealed", Small::Reading => "reading.sealed" }
+        match self { Small::Settings => "settings.sealed", Small::Seen => "seen.sealed", Small::Reading => "reading.sealed", Small::Page => "page.sealed" }
     }
     fn aad(self) -> &'static [u8] {
-        match self { Small::Settings => b"harvest-settings-1", Small::Seen => b"harvest-seen-1", Small::Reading => b"harvest-reading-1" }
+        match self { Small::Settings => b"harvest-settings-1", Small::Seen => b"harvest-seen-1", Small::Reading => b"harvest-reading-1", Small::Page => b"harvest-page-1" }
     }
 }
 
@@ -696,7 +697,7 @@ mod tests {
     fn the_small_files_are_sealed_each_for_its_own_use() {
         let dir = tempfile::tempdir().unwrap();
         let d = store(dir.path());
-        let all = BTreeMap::from([("settings.sealed", Small::Settings), ("seen.sealed", Small::Seen), ("reading.sealed", Small::Reading)]);
+        let all = BTreeMap::from([("settings.sealed", Small::Settings), ("seen.sealed", Small::Seen), ("reading.sealed", Small::Reading), ("page.sealed", Small::Page)]);
         for (file, what) in &all {
             assert_eq!(d.kept(*what).unwrap(), None);
             d.keep(*what, b"invented old").unwrap();

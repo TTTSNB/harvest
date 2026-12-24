@@ -17,6 +17,8 @@ mod filing_calls_tests;
 #[cfg(test)]
 mod pictures_tests;
 #[cfg(test)]
+mod kept_tests;
+#[cfg(test)]
 #[path = "../../../../crates/core/tests/common/mod.rs"]
 pub(crate) mod common;
 mod backups;
@@ -34,7 +36,7 @@ mod settings;
 mod take;
 
 use harvest_core::{
-    docs::Docs,
+    docs::{DocError, Docs, Small},
     file::ledger,
     model::{self, ids::{ClickId, DocumentId}, BuildError, Built, Context, Model, Rule, WriteError},
 };
@@ -157,8 +159,10 @@ pub struct Shared {
     pub reading: Mutex<Option<read::InHand>>,
     /// `ledger::Books::commit`; tests make it fail.
     pub commit: Commit,
-    /// Papers that changed a year they are not of, for him to be told. Kept until the app closes.
+    /// What moved without a click of his, for him to be told. Kept until the app closes.
     pub told: Mutex<Vec<filing::Told>>,
+    /// Held while the page's text is written.
+    pub page: Mutex<()>,
 }
 impl Shared {
     pub fn new(docs: Arc<Docs>, desk: Desk, clock: Box<dyn Fn() -> i64 + Send + Sync>) -> Shared {
@@ -168,15 +172,17 @@ impl Shared {
             Err(settings::Kept::Damaged) => (Seen::default(), false, true),
         };
         let (seen, seen_unread, seen_lost) = (Mutex::new(seen), AtomicBool::new(unread), AtomicBool::new(lost));
-        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit, told: Mutex::default() }
+        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit, told: Mutex::default(), page: Mutex::default() }
     }
     pub fn now(&self) -> i64 { (self.clock)() }
-    /// Notes what a paper changed of the years it is not of. A paper is filed in the background,
-    /// so he is told after, with what takes it back.
+    /// Notes what moved in the background, to be told after: what a paper changed of the years it
+    /// is not of, with what takes it back, or what waits since two accounts are asked about.
     pub fn tell(&self, told: Option<filing::Told>) {
         if let Some(told) = told {
             let mut all = locked(&self.told);
-            all.retain(|t| t.document != told.document);
+            // One line for each paper, and one for each two accounts.
+            let of = |t: &filing::Told| (t.document.clone(), t.because.as_ref().map(|b| (b.account.clone(), b.other.clone())));
+            all.retain(|t| of(t) != of(&told));
             all.push(told);
         }
     }
@@ -220,6 +226,34 @@ impl Shared {
     }
 }
 
+/// The most the page may have kept (W3 section 11, A9).
+pub const PAGE_LIMIT: usize = 256 * 1024;
+
+/// What a text that was not kept answers. A full disk here stops nothing else.
+fn not_kept(e: DocError) -> Code {
+    if e == DocError::Full { Code::DiskFull } else { Code::Io }
+}
+
+impl engine::Intake {
+    /// Keeps what the page holds of where he was, sealed beside the settings. It does not go
+    /// through the worker, so it is taken while the records are closed for an update.
+    ///
+    /// # Errors
+    /// `too_big` over 256 KB; `disk_full` or `io`. The text kept before stands.
+    pub fn remember_page(&self, text: &str) -> Result<(), Code> {
+        if text.len() > PAGE_LIMIT {
+            return Err(Code::TooBig);
+        }
+        // One after the other, so that the later call is the one that stands.
+        let _one = locked(&self.shared.page);
+        self.shared.docs.keep(Small::Page, text.as_bytes()).map_err(not_kept)
+    }
+    /// What was kept last; nothing if there is none, or it is not what was sealed.
+    pub fn remembered_page(&self) -> Option<String> {
+        String::from_utf8(self.shared.docs.kept(Small::Page).ok()??).ok()
+    }
+}
+
 /// Why a change was not written.
 #[derive(Debug, PartialEq)]
 pub enum Failure {
@@ -249,7 +283,7 @@ pub(crate) fn other_years(books: &ledger::Books, document: &DocumentId, click: O
     let mut changes = filing::figures(books.last_changed(), &names);
     changes.retain(|c| c.year < from.year || c.year > to.year);
     let click = click.map(|c| c.as_str().to_owned());
-    (!changes.is_empty()).then(|| filing::Told { code: filing::Code::AlsoChanged, document: document.as_str().to_owned(), click, changes })
+    (!changes.is_empty()).then(|| filing::Told { code: filing::Code::AlsoChanged, why: filing::Cause::File, document: Some(document.as_str().to_owned()), click, changes, because: None })
 }
 
 /// Builds one change and commits it; `None`: there was nothing new. Else the click to undo, if the

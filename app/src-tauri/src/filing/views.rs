@@ -382,14 +382,35 @@ fn group(ledger: &Ledger, g: &Group) -> GroupView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Change { pub year: i32, pub place: PlaceRef, pub before: Sum, pub after: Sum }
 
-/// A paper filed in the background changed a year it is not of.
+/// Why figures moved without a click of his. A new day is not among them: where a payment stands
+/// does not rest on the day, only which statements count as missing does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause { File, Account }
+
+/// The two accounts asked about, and how many of their payments wait for his answer.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Because {
+    pub account: String,
+    pub other: String,
+    pub count: u32,
+}
+
+/// Figures that moved without a click of his: a paper filed in the background changed a year it is
+/// not of, or HARVEST came to ask whether two accounts are the same.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Told {
     pub code: Code,
-    pub document: String,
+    pub why: Cause,
+    /// The paper, for `file`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<String>,
     /// What to undo; without one, the paper is taken out.
     pub click: Option<String>,
     pub changes: Vec<Change>,
+    /// For `account`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub because: Option<Because>,
 }
 
 /// "Is this how payments from {app} are called at {account}?", asked once for each app, bank
@@ -827,11 +848,11 @@ pub(super) fn all_left_over(ledger: &Ledger, year: i32) -> Vec<Item> {
 }
 
 
-/// The list of work with the papers to be told of that are still counted and of this records.
+/// The list of work with what he is to be told: of papers, those still counted and of these records.
 pub fn with_told(books: &Books, mut view: TodoView, told: Vec<Told>) -> TodoView {
     let counted = |t: &Told| {
-        let document = DocumentId::parse(&t.document);
-        document.is_some_and(|d| matches!(books.document(&d), Ok(State::In(_))))
+        let counts = |d: &String| DocumentId::parse(d).is_some_and(|d| matches!(books.document(&d), Ok(State::In(_))));
+        t.document.as_ref().is_none_or(counts)
     };
     view.also_changed = told.into_iter().filter(counted).collect();
     view

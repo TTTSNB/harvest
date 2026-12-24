@@ -247,7 +247,12 @@ export type Suggest = {
 };
 export type Group = { charges: Shown[]; card?: string; suggestion: Suggest };
 export type Change = { year: number; place: PlaceRef; before: Sum; after: Sum };
-export type Told = { code: 'also_changed'; document: string; click: string | null; changes: Change[] };
+/** Figures that moved without a click of his. `document` is there for `file`, `because` for
+    `account`: the two accounts he is asked about, and how many payments wait. */
+export type Told = {
+  code: 'also_changed'; why: 'file' | 'account'; document?: string; click: string | null; changes: Change[];
+  because?: { account: string; other: string; count: number };
+};
 /** `frees`: at most so many; a payment near the end of the papers waits for the next one. */
 export type AppName = { code: 'app_name'; app: string; account: string; carrier: string; example: Shown[]; pairs: Shown[][]; frees: number };
 export type TodoView = { year: number; app_names: AppName[]; first: Item[]; suggested: Group[]; groups: Group[]; then: Item[]; also_changed: Told[] };

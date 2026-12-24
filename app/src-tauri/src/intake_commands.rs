@@ -148,6 +148,15 @@ pub async fn table_rows(open: State<'_, Open>, document: String, row: u32) -> Re
     with(&open, move |intake| pictures::rows_answer(intake.table_rows(&document, row))).await
 }
 
+// Not `async`: such a command runs on the window's thread, in the order the page sent them and
+// before the window can close, so the last text is the one that stands (W3 A9).
+#[tauri::command]
+pub fn remember(open: State<'_, Open>, text: String) -> Result<Or<()>, ()> {
+    Ok(open.get().ok_or(())?.remember_page(&text).into())
+}
+#[tauri::command]
+pub async fn remembered(open: State<'_, Open>) -> Result<Option<String>, ()> { with(&open, Intake::remembered_page).await }
+
 #[tauri::command]
 pub async fn backup_now(open: State<'_, Open>) -> Result<Status, ()> {
     with(&open, |intake| {

@@ -134,6 +134,8 @@ fn main() {
         intake_commands::check_backup,
         intake_commands::page_image,
         intake_commands::table_rows,
+        intake_commands::remember,
+        intake_commands::remembered,
         filing_commands::year,
         filing_commands::todo,
         filing_commands::transactions,

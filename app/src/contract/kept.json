@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "year": 2025,
+  "screen": "review",
+  "row": { "code": "which_shop", "first": "urn:harvest:txn/1" },
+  "filter": { "type": "all", "words": "prairie" },
+  "drafts": [
+    {
+      "code": "which_shop",
+      "first": "urn:harvest:txn/1",
+      "typed": { "payee": "Invented Person", "reason": "half a reas" },
+      "chose": { "used": "business", "category": "urn:harvest:category/1" },
+      "unticked": ["urn:harvest:txn/2"],
+      "gone": 1900000000
+    }
+  ],
+  "later": [{ "code": "waiting_paper", "first": "urn:harvest:txn/3" }],
+  "shares": { "2025": 72 },
+  "lines": [
+    {
+      "code": "also_changed",
+      "why": "file",
+      "document": "urn:harvest:document/01",
+      "click": null,
+      "changes": [
+        {
+          "year": 2024,
+          "place": { "kind": "business", "category": "urn:harvest:category/1", "name": "Supplies" },
+          "before": { "count": 1, "amount": "12.50" },
+          "after": { "count": 1, "amount": "14.00" }
+        }
+      ]
+    }
+  ],
+  "dismissed": [
+    {
+      "code": "also_changed",
+      "why": "account",
+      "click": null,
+      "changes": [],
+      "because": { "account": "urn:harvest:account/1", "other": "urn:harvest:account/2", "count": 12 }
+    }
+  ],
+  "clicks": [{ "id": "urn:harvest:click/1", "at": 1900000000, "line": "Filed 3 payments, $12.50, as Supplies." }]
+}

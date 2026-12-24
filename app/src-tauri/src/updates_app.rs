@@ -276,6 +276,8 @@ mod tests {
         "only_here",
         "page_image",
         "table_rows",
+        "remember",
+        "remembered",
         "year",
         "todo",
         "transactions",
@@ -332,7 +334,7 @@ mod tests {
             assert_eq!(refuse(true, change), Some(true), "{change}");
         }
         assert_eq!(refuse(true, "backup_now"), Some(false));
-        for look in ["app_state", "intake_status", "documents", "questions", "settings", "update_state", "app_drawn", "page_image", "table_rows"] {
+        for look in ["app_state", "intake_status", "documents", "questions", "settings", "update_state", "app_drawn", "page_image", "table_rows", "remember", "remembered"] {
             assert_eq!(refuse(true, look), None, "{look}");
         }
     }
