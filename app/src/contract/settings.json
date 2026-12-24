@@ -1,0 +1,34 @@
+{
+  "refused": [
+    {
+      "code": "place_overlap"
+    },
+    {
+      "code": "place_unusable"
+    },
+    {
+      "code": "nothing_chosen"
+    },
+    {
+      "code": "started"
+    }
+  ],
+  "settings": [
+    {
+      "backup": null,
+      "code": null,
+      "empty_inbox": true,
+      "inbox": "Documents › HARVEST Inbox",
+      "paused": false,
+      "watched": null
+    },
+    {
+      "backup": "Backups › Stick",
+      "code": "settings_lost",
+      "empty_inbox": true,
+      "inbox": "Documents › HARVEST Inbox",
+      "paused": true,
+      "watched": "My Drive › HARVEST"
+    }
+  ]
+}

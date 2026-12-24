@@ -4,9 +4,15 @@ import * as ipc from '../ipc';
 import type { AppState } from '../ipc';
 import { TEXT, codeText } from '../messages';
 import { Frame, Heading } from '../shell/Frame';
+import { Restore } from './Restore';
+
+/** Where the records cannot be opened and a backup may bring them back. */
+const RESTORABLE = ['damaged', 'no_key_possible', 'records_gone'];
 
 export function Problem({ state, apply, lost }: { state: AppState; apply: Apply; lost: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const restorable = RESTORABLE.includes(state.code ?? '');
   const retry = () => {
     setBusy(true);
     ipc.retry().then((answer) => {
@@ -18,6 +24,14 @@ export function Problem({ state, apply, lost }: { state: AppState; apply: Apply;
       lost();
     });
   };
+  if (restoring && restorable) {
+    // Taking the same state again looks once more when the words have left the page.
+    const back = () => {
+      setRestoring(false);
+      apply(state);
+    };
+    return <Restore system={state.system} apply={apply} lost={lost} back={back} />;
+  }
   return (
     <Frame season="winter">
       <div>
@@ -27,6 +41,11 @@ export function Problem({ state, apply, lost }: { state: AppState; apply: Apply;
         </p>
       </div>
       <div className="actions">
+        {restorable && (
+          <button type="button" className="button" onClick={() => setRestoring(true)}>
+            {TEXT.restore.have}
+          </button>
+        )}
         <button type="button" className="button primary push" disabled={busy} onClick={retry}>
           {TEXT.tryAgain}
         </button>
