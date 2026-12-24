@@ -15,6 +15,8 @@ mod contract_tests;
 #[cfg(test)]
 mod filing_calls_tests;
 #[cfg(test)]
+mod detail_tests;
+#[cfg(test)]
 mod pictures_tests;
 #[cfg(test)]
 mod kept_tests;

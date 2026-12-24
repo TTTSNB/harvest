@@ -10,7 +10,12 @@ pub fn day_at(seconds: i64, ahead: i64) -> Date {
 
 pub fn today() -> Date {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    day_at(since, ahead())
+    on(since)
+}
+
+/// His day at `seconds` after 1970, for a clock that is handed in.
+pub fn on(seconds: i64) -> Date {
+    day_at(seconds, ahead())
 }
 
 /// How far the computer's clocks stand ahead of UTC now, in seconds.

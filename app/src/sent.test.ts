@@ -2,6 +2,7 @@
 // (`filing/contract.rs`), so a name spelled otherwise on either side fails one of the two.
 import { describe, expect, it, vi } from 'vitest';
 import sent from './contract/filing_sent.json';
+import { correct, detail } from './detailIpc';
 import * as ipc from './ipc';
 
 const calls: { cmd: string; args: unknown }[] = [];
@@ -45,6 +46,10 @@ describe('the filing commands', () => {
     void ipc.thatPayment(a, b);
     void ipc.accept([{ charges: [a], used: { used: 'business', category } }, { charges: [b], used: { used: 'personal' } }], on);
     void ipc.categoryKind(category, 'income', on);
+    void detail(a);
+    void correct(a, { amount: '13.00', date: '2025-06-04' }, 'misread', on);
+    void correct(a, { amount: '13.00' }, 'misread', on);
+    void correct(a, { amount: '-13.00' }, 'a refund', on, true);
     expect(calls).toEqual(sent);
   });
 });

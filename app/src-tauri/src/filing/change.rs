@@ -6,7 +6,7 @@ use harvest_core::{
         days::NoPaper,
         history::Side as Suggested,
         history::Suggestion,
-        ledger::{Changed, Place, What},
+        ledger::{Changed, Place, Step, What},
     },
     model::{
         self, ids::{AnswerId, ClickId, DocumentId, PartyId, TransactionId}, AlwaysUse, Answer, BuildError, Built, CategoryKind,
@@ -71,6 +71,8 @@ pub enum Ask {
     NoStatement { account: String, from: String, to: Option<String> },
     Rename { id: String, name: String },
     Category { name: String, kind: String },
+    /// A value that was read wrongly: the amount, signed as the records have it, or the day.
+    Correct { charge: String, amount: Option<String>, date: Option<String>, reason: String, turned: bool },
     Undo { click: String },
     Remove { document: String },
     /// "This is that payment": a row only one of two joined lists shows.
@@ -99,7 +101,7 @@ fn lengths(ask: &Ask) -> Result<(), Code> {
         Ask::Rename { name: n, .. } | Ask::Category { name: n, .. } => name(n),
         Ask::Own { accounts } => accounts.iter().filter(|o| o.choice == "other").try_for_each(|o| name(o.name.as_deref().unwrap_or_default())),
         Ask::File { payee: Some(payee), .. } => text_fits(payee, PAYEE, Code::Payee, Code::PayeeLong),
-        Ask::Split { reason, .. } => text_fits(reason, REASON, Code::ReasonNeeded, Code::ReasonLong),
+        Ask::Split { reason, .. } | Ask::Correct { reason, .. } => text_fits(reason, REASON, Code::ReasonNeeded, Code::ReasonLong),
         _ => Ok(()),
     }
 }
@@ -397,6 +399,45 @@ fn kind_named(kind: &str) -> Result<CategoryKind, Done> {
     }
 }
 
+/// The row that counts, where nothing of this one does because that row shows the same money.
+fn counted_by(books: &Books, t: &TransactionId) -> Option<TransactionId> {
+    let pieces = books.ledger().why(t);
+    let with = pieces.iter().find_map(|p| match &p.2 {
+        Step::Pair(with) => Some(with.clone()),
+        _ => None,
+    });
+    with.filter(|_| pieces.iter().all(|p| p.0 == Place::Twin))
+}
+
+/// A value read wrongly, mended: the amount and the day he gives, in one click.
+fn mended(books: &Books, ask: &Ask, now: i64) -> Result<Vec<Answer>, Done> {
+    let Ask::Correct { charge, amount, date: day, reason, turned } = ask else { return Err(refused(Code::NotPossible)) };
+    let found = row(books, charge)?;
+    let t = found.id.clone();
+    let said = |decision| Answer { decision, reason: Some(reason.clone()) };
+    let amount = amount.as_deref().map(|a| a.parse::<Money>().map_err(|_| refused(Code::OutOfRange))).transpose()?;
+    if let Some(amount) = amount {
+        // To leave a payment out he has "Not counted again".
+        if amount == Money::ZERO {
+            return Err(refused(Code::ZeroAmount));
+        }
+        // Stored here it would change no figure, and he would think it had.
+        if let Some(other) = counted_by(books, &t) {
+            return Err(Done::Refused { code: Code::CountedElsewhere, charge: Some(other.as_str().to_owned()) });
+        }
+        if !turned && amount.cents().signum() * found.amount.cents().signum() < 0 {
+            return Err(refused(Code::Turned));
+        }
+    }
+    let day = day.as_deref().map(date).transpose()?;
+    if day.is_some_and(|d| d.year < 2000 || d > crate::clock::on(now)) {
+        return Err(refused(Code::DayNotPossible));
+    }
+    let amount = amount.map(|a| said(Decision::Amount(t.clone(), a)));
+    let day = day.map(|d| said(Decision::Date(t.clone(), d)));
+    Ok(amount.into_iter().chain(day).collect())
+}
+
 /// A category of another kind moves its money to another headline figure in every year, though no
 /// figure of the ledger moves. So the headline figures that differ stand for the change, as what
 /// 5.1 asks about and the note tells; of the categories of his own, the count and the net amount.
@@ -486,6 +527,7 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
             let document = DocumentId::parse(document).ok_or_else(|| refused(Code::NotThere))?;
             return Ok((model::remove_change(books, &document, None, cx).map_err(bad)?, None));
         }
+        Ask::Correct { .. } => mended(books, ask, cx.now.0)?,
         Ask::ThatPayment { charge, with } => that_payment(books, charge, with)?,
         Ask::TakeBack { answers } => {
             let answer = |a: &String| AnswerId::parse(a).ok_or_else(|| refused(Code::NotThere));
