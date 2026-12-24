@@ -570,6 +570,18 @@ fn everything(model: &Model) -> Read<Vec<Finding>> {
     })
 }
 
+/// One set of books for the business and one for himself, or none.
+fn books(v: View<'_>, out: &mut Vec<Finding>) -> Read<()> {
+    let mut seen = HashSet::new();
+    for node in v.all_of(class::PARTY)? {
+        let role = v.text(&node, vocab::ROLE)?.unwrap_or_default();
+        if role != "other" && !seen.insert(role) {
+            out.push(Finding { what: "books", node: node.into_string() });
+        }
+    }
+    Ok(())
+}
+
 /// What the shapes cannot say.
 fn others(model: &Model) -> Read<Vec<Finding>> {
     let papers = Papers::default();
@@ -590,6 +602,7 @@ fn others(model: &Model) -> Read<Vec<Finding>> {
         out.push(Finding { what: conflict.what, node: conflict.document });
     }
     texts(v, &mut out)?;
+    books(v, &mut out)?;
     Ok(out)
 }
 

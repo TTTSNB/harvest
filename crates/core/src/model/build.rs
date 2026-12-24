@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
     graph::Change,
+    file::days::NoPaper,
     journal,
     money::Money,
     pdf::PdfError,
@@ -187,6 +188,15 @@ impl fmt::Debug for Filing {
     }
 }
 
+/// Which suggestion he accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// He has filed the shop so before, and never otherwise.
+    Usual,
+    /// Only the last time.
+    Once,
+}
+
 #[derive(Clone)]
 pub enum Decision {
     File(TransactionId, Filing),
@@ -195,6 +205,27 @@ pub enum Decision {
     Pair(LineId, Pair),
     /// "This file is not from that account."
     NotAccount(DocumentId, AccountId),
+    Owner(AccountId, super::Owner),
+    /// Whether the business has its own tax return.
+    OwnTaxReturn(bool),
+    PaidFrom(super::PaidFrom),
+    Always(TransactionId, super::Always),
+    Join(TransactionId, TransactionId),
+    /// "Are these the same shop?" answered with no.
+    NotJoined(TransactionId, TransactionId),
+    SameMoney(TransactionId, TransactionId),
+    NotSame(TransactionId, TransactionId),
+    NoStatement(NoPaper),
+    /// 90, 95, 99, or 100 for never.
+    Certainty(u8),
+    /// A filing with who the check was written to.
+    Check(TransactionId, Filing, String),
+    /// A filing he accepted from a suggestion.
+    Offered(TransactionId, Filing, Offer),
+    /// Moved to that account.
+    Moved(TransactionId, AccountId),
+    /// A split whose moved parts say where they went.
+    SplitTo(TransactionId, Vec<(Use, Money, Option<AccountId>)>),
 }
 
 #[derive(Clone)]
@@ -260,6 +291,24 @@ pub enum BuildError {
     NoSource,
     #[error("a charge on a paper already filed can only be its own")]
     OwnOnly,
+    #[error("a check needs who it was written to")]
+    PayeeNeeded,
+    #[error("those two amounts cannot be one payment")]
+    NotEqual,
+    #[error("those are on the same account")]
+    SameAccount,
+    #[error("the first day is after the last")]
+    DatesReversed,
+    #[error("a rule for this charge from that day is already there")]
+    RuleThere,
+    #[error("a rule from an earlier day stays")]
+    RuleStays,
+    #[error("an upper amount is more than nothing")]
+    NotPositive,
+    #[error("that is not one of the choices")]
+    NotAChoice,
+    #[error("only a whole filing that was suggested can be accepted")]
+    NotOffered,
     #[error("there is nothing to undo")]
     NothingToUndo,
     #[error("the system could not supply random numbers")]
@@ -638,10 +687,7 @@ pub fn refused_change(m: &Model, f: &File, why: Refused, cx: &mut Context) -> Re
     Ok(Some(work.finish()))
 }
 
-/// # Errors
-/// The name is blank or taken.
-pub fn category_change(m: &Model, label: &str, kind: CategoryKind, cx: &mut Context) -> Result<(CategoryId, Built), BuildError> {
-    let mut work = Work::new(m)?;
+pub(super) fn add_category(work: &mut Work<'_>, cx: &mut Context, label: &str, kind: CategoryKind) -> Result<CategoryId, BuildError> {
     let plain = |s: &str| s.trim().to_lowercase();
     if label.trim().is_empty() {
         return Err(BuildError::Empty);
@@ -660,7 +706,14 @@ pub fn category_change(m: &Model, label: &str, kind: CategoryKind, cx: &mut Cont
         CategoryKind::NotCounted => "not-counted",
     };
     work.state(&node, vocab::KIND, lit::text(kind))?;
-    let id = CategoryId::parse(node.as_str()).ok_or(BuildError::Random)?;
+    CategoryId::parse(node.as_str()).ok_or(BuildError::Random)
+}
+
+/// # Errors
+/// The name is blank or taken.
+pub fn category_change(m: &Model, label: &str, kind: CategoryKind, cx: &mut Context) -> Result<(CategoryId, Built), BuildError> {
+    let mut work = Work::new(m)?;
+    let id = add_category(&mut work, cx, label, kind)?;
     Ok((id, work.finish()))
 }
 
