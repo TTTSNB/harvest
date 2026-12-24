@@ -118,14 +118,27 @@ pub fn common(keys: &[Key]) -> Vec<Vec<String>> {
     out
 }
 
+/// Words that name nobody inside a name.
+const SMALL: [&str; 10] = ["THE", "OF", "AT", "AND", "&", "A", "ON", "IN", "FOR", "*"];
+
+/// What is left of a key to compare: without the opening words of its bank, without who took the
+/// card, and without small words.
+fn name<'a>(k: &'a Key, common: &[Vec<String>]) -> Vec<&'a str> {
+    let words: Vec<&str> = k.0.split(' ').collect();
+    let opens = |lead: &&Vec<String>| lead.len() <= words.len() && lead.iter().zip(&words).all(|(a, b)| a == b);
+    let lead = common.iter().filter(opens).map(Vec::len).max().unwrap_or(0);
+    let mut rest = &words[lead..];
+    // A star before the last word: what stands before it took the card.
+    if let Some(star) = rest.iter().position(|w| *w == "*").filter(|star| star + 1 < rest.len()) {
+        rest = &rest[star + 1..];
+    }
+    rest.iter().copied().filter(|w| !SMALL.contains(w)).collect()
+}
+
 /// Whether to ask "Same shop?".
 pub fn alike(a: &Key, b: &Key, common: &[Vec<String>]) -> bool {
-    let rest = |k: &Key| {
-        let words: Vec<String> = k.0.split(' ').map(str::to_owned).collect();
-        let lead = common.iter().filter(|c| words.starts_with(c)).map(Vec::len).max().unwrap_or(0);
-        words[lead..].to_vec()
-    };
-    let (a, b) = (rest(a), rest(b));
+    let (a, b) = (name(a, common), name(b, common));
     let two = a.len() >= 2 && b.len() >= 2 && a[..2] == b[..2];
-    two || a.first().is_some_and(|w| w.chars().count() >= 6 && b.first() == Some(w))
+    let begins = |one: &[&str], other: &[&str]| matches!(one, [w] if w.chars().count() >= 6 && other.first() == Some(w));
+    two || begins(&a, &b) || begins(&b, &a)
 }

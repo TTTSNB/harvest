@@ -146,6 +146,39 @@ impl Household {
     }
 }
 
+/// What the accounts are called, by their places in [`Household::accounts`].
+pub const LABELS: [&str; 7] = ["Checking", "Card A", "Card B", "Pay app", "Savings", "Pay list", "Loan"];
+
+/// How he files a row, as the answers file says it: a way and a category. Money that a paper or
+/// he knows to have moved is moved; one shop is filed in two ways.
+fn filed_as(event: &Event, cents: i64) -> (&'static str, &'static str) {
+    if event.meaning != Meaning::Real {
+        return ("moved", "");
+    }
+    match event.payee {
+        "SHOP BIRCH" => ("business", "Repairs"),
+        "SHOP CEDAR" => ("personal", ""),
+        "SHOP MAPLE" if cents % 2 != 0 => ("personal", ""),
+        "RENT" => ("business", "Rent"),
+        LOAN_TEXT => ("business", "Interest"),
+        payee if PEOPLE.contains(&payee) || HELPERS.contains(&payee) => ("business", "Labor"),
+        _ => ("business", "Supplies"),
+    }
+}
+
+impl Household {
+    /// The answers file of the effort figures, one row of a paper a line, tabs between: day, cents
+    /// with sign, account, description, way, category.
+    pub fn answers_file(&self) -> String {
+        let line = |r: &Row| {
+            let ((year, month, day), (way, category)) = (r.day, filed_as(&self.events[r.event], r.cents));
+            let account = LABELS[r.account];
+            format!("{year:04}-{month:02}-{day:02}\t{}\t{account}\t{}\t{way}\t{category}\n", r.cents, r.text)
+        };
+        self.rows.iter().map(line).collect()
+    }
+}
+
 /// Amounts that come up again and again.
 const ROUND: [i64; 4] = [2_500, 4_000, 5_000, 10_000];
 /// Days a bank or card row may come after the row that names it.
