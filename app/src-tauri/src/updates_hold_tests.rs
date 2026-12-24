@@ -2,13 +2,18 @@
 //! same code the app uses. Only Windows' part is a stand-in.
 use super::*;
 use crate::{
-    intake::{engine::{self, Intake, Which}, read::Pdfium, Code as IntakeCode, Desk, Shared},
+    intake::{common, engine::{self, Intake, Which}, read::Pdfium, Code as IntakeCode, Desk, Shared},
     intake_commands::Open,
     updates_app::InApp,
     worker::{Answer, Build, Session, System, Worker},
 };
 use crate::intake::questions::Done;
-use harvest_core::{journal::DataKey, model::{Model, State as Doc}, slot::StoreId, vault::{SecretStore, Start, StoreError, Vault}};
+use harvest_core::{
+    journal::DataKey,
+    model::{self, lit::Time, Account, Context, Model, State as Doc},
+    slot::StoreId,
+    vault::{SecretStore, Start, StoreError, Vault},
+};
 use std::{
     io::Write,
     sync::atomic::{AtomicI64, AtomicUsize},
@@ -95,6 +100,24 @@ impl Real {
         for i in 0..n {
             fs::write(self.dir.path().join("inbox").join(format!("note {i:02}.txt")), format!("invented note {i}")).expect("writes");
         }
+    }
+    /// `n` statements in force, each of an account of its own: documents that "Stop counting"
+    /// does write about. A note that nothing has read is only in the queue.
+    fn statements(&self, n: u8) {
+        self.model(move |m| {
+            for i in 0..n {
+                let lines = [common::on(1_000 + i64::from(i), (2025, 6, 2))];
+                let reading = common::card(&format!("{}", 1000 + u32::from(i)), Some((2025, 5, 21)), (2025, 6, 20), &lines);
+                let filing = model::Intake {
+                    file: common::file(i + 1, "paper.pdf"), reading: &reading, account: Account::New,
+                    pairs: &[], accepted: None, click: None,
+                };
+                let mut mint = model::Random;
+                let mut cx = Context { now: Time(1_900_000_000), mint: &mut mint };
+                let built = model::statement_change(m, &filing, &mut cx).expect("builds").expect("something new");
+                m.commit(built).expect("files");
+            }
+        });
     }
     /// Every turn once, ten seconds later. `true`: one of them did something.
     fn turns(&self) -> bool {
@@ -192,16 +215,24 @@ fn a5_on_the_problem_screen_nothing_is_ever_taken_in() {
     up.drawn();
     assert!(!real.worker.released());
     real.an_hour_in_which_nothing_is_written(before, stick.path());
+    // The same files are written as soon as something lets them: the hour had something to stop.
+    real.worker.release();
+    real.take_in(5);
+    assert_eq!(real.model(|m| m.queue().len()), 5);
+    assert!(real.journal().0 > before.0);
 }
 
-/// The plain copy while answers keep coming: each is in the copy or refused.
+/// The plain copy while answers keep coming: each is in the copy or refused. Every document is in
+/// force, so the one thing that can refuse its removal is that the records are closed.
 fn copy_while_answering(with_wal: bool) {
     let real = Real::new();
     real.worker.release();
-    real.notes(30);
-    real.take_in(30);
+    real.statements(30);
     let ids: Vec<String> = real.intake().documents().into_iter().map(|d| d.id).collect();
     assert_eq!(ids.len(), 30);
+    let written = |done: &Done| matches!(done, Done::Click { click: Some(_) });
+    let first = real.intake().remove_document(&ids[0]);
+    assert!(written(&first), "an answer of this kind writes: {first:?}");
     let records = real.dir.path().join("records");
     // Another reader keeps the `-wal` from going when the records close.
     let reader = with_wal.then(|| {
@@ -215,35 +246,44 @@ fn copy_while_answering(with_wal: bool) {
     let (intake, count, sent) = (Arc::clone(real.intake()), Arc::clone(&answered), ids.clone());
     // The last one is kept back, to be sent once the records are closed.
     let answering = std::thread::spawn(move || {
-        sent[..29].iter().map(|id| {
+        sent[1..29].iter().map(|id| {
             let done = intake.remove_document(id);
             count.fetch_add(1, Ordering::SeqCst);
             done
         }).collect::<Vec<_>>()
     });
-    while answered.load(Ordering::SeqCst) < 5 {
+    while answered.load(Ordering::SeqCst) < 4 {
         std::thread::yield_now();
     }
     assert!(app.rest());
     app.copy_records(&to).expect("copies");
-    let mut done = answering.join().expect("answers");
+    let mut done = vec![first];
+    done.extend(answering.join().expect("answers"));
     done.push(real.intake().remove_document(&ids[29]));
     let refused = Done::Refused { code: IntakeCode::WrongState };
-    assert_eq!(done.last(), Some(&refused));
-    let clicked = done.iter().filter(|d| matches!(d, Done::Click { click: Some(_) })).count();
-    assert!(clicked >= 5);
-    assert!(done.iter().all(|d| *d == refused || matches!(d, Done::Click { click: Some(_) })), "{done:?}");
+    assert_eq!(done.last(), Some(&refused), "{done:?}");
+    assert!(done.iter().filter(|d| written(d)).count() >= 5, "{done:?}");
+    assert!(done.iter().all(|d| *d == refused || written(d)), "{done:?}");
     assert_eq!(to.join("records.harvest-wal").exists(), with_wal);
 
     let vault = Vault::acquire(&to).expect("locks");
     let Ok(Start::Open(opened)) = vault.start(&real.store) else { panic!("the copy opens") };
     let copy = Model::open(opened.records).expect("a model");
-    assert_eq!(copy.queue().iter().filter(|d| matches!(d.state, Doc::Out(_))).count(), clicked);
+    let queue = copy.queue();
+    for (id, answer) in ids.iter().zip(&done) {
+        let row = queue.iter().find(|d| d.id.as_str() == id).expect("in the copy");
+        assert_eq!(matches!(row.state, Doc::Out(_)), written(answer), "{id}: {done:?}");
+    }
     let length = copy.records().len();
     app.reopen();
     // The same journal, so the same graph; and nothing was taken to be broken.
     assert_eq!(real.journal(), (length, copy.head_at(length)));
     assert_eq!(real.intake().status().pause, None);
+    // What was refused is taken now: it was the closing that refused it, not the document.
+    for (id, _) in ids.iter().zip(&done).filter(|(_, d)| !written(d)) {
+        let again = real.intake().remove_document(id);
+        assert!(written(&again), "{id}: {again:?}");
+    }
     drop(reader);
 }
 

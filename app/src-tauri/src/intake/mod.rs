@@ -14,7 +14,7 @@ mod exports_tests;
 mod contract_tests;
 #[cfg(test)]
 #[path = "../../../../crates/core/tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 mod backups;
 #[cfg(test)]
 mod before_update_tests;
