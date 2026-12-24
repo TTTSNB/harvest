@@ -46,8 +46,8 @@ Files arrive as in `W1-intake`: known by their hash, stored unchanged. In `kind:
 **Crate: `calamine` `=0.40.0`, `default-features = false`** (MIT, reader only). Chosen over `umya-spreadsheet` 3.1.1, which loads whole workbooks and brings encryption and images, and over a reader of our own, where dates would be ours to get wrong. It streams cells, has no `unsafe` in its own source, runs no macro, opens no link and calls no network. These rules hold in `read/book/open.rs`, the only file that names the crate:
 
 1. **Before the crate sees the file**, walk the container with the same `zip` version: at most 1,000 parts, no part named twice, and at most 50,000,000 bytes in all **as really unpacked**, counted while unpacking into nothing. Sizes written in the file are not believed.
-2. **Only `Xlsx`, only the streaming reader** (`next_cell_with_formula_metadata`), one pass a sheet. Never `worksheet_range`: two cells at opposite corners would make it take memory for all between. Never the crate's own detection of the form.
-3. At most 60 sheets, 1,048,576 rows, 16,384 columns, 2,000,000 cells visited, 300,000 cells with content, 32,767 characters a cell and 8,192 a formula. For all sum checks of a workbook together (section 4) at most 5,000,000 cells added. Over a limit: `TooLarge`, nothing kept.
+2. **Only `Xlsx`, only the streaming reader** (`next_cell_with_formula_metadata`), one pass a sheet. Never `worksheet_range`: two cells at opposite corners would make it take memory for all between. Never the crate's own detection of the form. **A shared formula** has its text only in its first cell; the others come as `SharedDerived { shared_index }`. Keep the first cell and its text for each index of the sheet, and get the text of the others with the crate's `expand_shared_formula(text, first, this)`, counted from 0. An index without a first cell before it is no formula. Never `next_cell_with_formula`, which also spreads array formulas.
+3. At most 60 sheets, 1,048,576 rows, 16,384 columns, 2,000,000 cells visited, 300,000 cells with content, 32,767 characters a cell and 8,192 a formula; 50,000,000 characters in all for the expanded texts of shared formulas, counted before each is made. For all sum checks of a workbook together (section 4) at most 5,000,000 cells added. Over a limit: `TooLarge`, nothing kept.
 4. Every read, also at start, runs in the reader thread of `W1-intake` section 8, under its started-mark, `catch_unwind` and the 60 seconds.
 
 **A cell** is a place, its text, and one of `Money`, day, words, nothing.
@@ -236,7 +236,7 @@ harvest-cli past-check --year YEAR --papers DIR --books FILE --out DIR
 | Shape | `Columns` with the total above or below, 5 to 16 categories, one or several such sheets, some with one amount only; `Lines`; `Summary` by links, by sums along rows, or as a **typed copy of the other sheets' totals**; `Blocks` (months side by side, no sheet the reader knows); mixed in one workbook |
 | Rows | bank text, own words, a name carried down over a block of 8, no name, names to the right of the amounts; days real, as text, as words, none, of the year before, **of the next year**; how often 1 to 12, and 2.5; refunds; shared bills; two categories; a number outside the sums |
 | Traits | signs turned; 1904 dates; formulas shared down and to the right; a grand total along a row; a hidden sheet; merged titles; rows with a style and no content; two sheets with one title; one payment on two sheets; headings that change from year to year; begun as a copy of the year before; a year in the file name, right, wrong or none |
-| Flaws | `CutFile`, `PartTwice`, `NoWorkbookPart`; `SizesLie`, `UnpacksTooLarge`, `TooManyCells`, `LongCell`, `WideSums` (many sums over whole columns); `Password`, `OldForm`; `ResavedExport`; and, no error: `FarCorner` (cells at A1 and the last corner), `TotalWrong`, `NoResults`, `ErrorCells` |
+| Flaws | `CutFile`, `PartTwice`, `NoWorkbookPart`; `SizesLie`, `UnpacksTooLarge`, `TooManyCells`, `LongCell`, `WideSums` (many sums over whole columns), `WideShared` (one long shared formula over many cells); `Password`, `OldForm`; `ResavedExport`; and, no error: `FarCorner` (cells at A1 and the last corner), `TotalWrong`, `NoResults`, `ErrorCells` |
 | Family | `years`: 3 workbooks and the papers of `household` for the last two, with some papers left out, **shops that share a word of 5 letters, a shop the bank writes in two ways**, and the truth of every join |
 
 ## 10. Tasks
@@ -244,7 +244,7 @@ Each is one builder, one sitting, one branch, one pull request with an independe
 
 | Task | Files | Waits for |
 |---|---|---|
-| **1. Generator** | `crates/synth/src/{workbook,lib}.rs`, its `Cargo.toml`, two files in `fixtures/synthetic/` | nothing |
+| **1. Generator** | `crates/synth/src/{workbook,lib}.rs`, its `Cargo.toml`, two files in `fixtures/synthetic/`, `crates/cli/tests/read.rs` (it counts them) | nothing |
 | **2. Open safely**, and all types of `read/book/` | `crates/core/src/read/book/{mod,open}.rs`, `read/mod.rs`, `Cargo.toml`, `THIRD-PARTY.md`, `tests/book_open.rs` | 1 |
 | **3. Shapes** | `read/book/{mod,sums,shape}.rs`, `tests/{book,private_book}.rs` | 2 |
 | **4. Join** | `file/{past,mod}.rs` (`join`, `Labels`), `tests/past_join.rs` | 1, 2 |
@@ -256,7 +256,7 @@ Each is one builder, one sitting, one branch, one pull request with an independe
 
 3, 4 and 5 can be built side by side. 7 and 8 share no file, but 8 is merged only after the figures of 7 are accepted. The screens are drawn in W3.
 
-**Task 2 begins with a spike of about 30 lines**, before any test: a small `.xlsx` made by hand with a sum shared across a row and a product shared down a column, read with the crate as pinned. It prints the formula text of every cell, and shows that `default-features = false` reads `.xlsx`, that hidden sheets are named and that 1904 dates come out right. **If a dependent cell of a shared formula gives no text, or one of the others fails: stop and report, and build nothing.**
+**The spike of Task 2 is done** (2026-12-24, calamine 0.40.0 without default features, on Windows): `.xlsx` is read, hidden and very hidden sheets are named, 1900 and 1904 dates are right. A dependent cell of a shared formula gives no text of its own; `expand_shared_formula` gives it, for a sum shared across a row and a product shared down a column. Section 3 rule 2 says how. Task 2 holds each of these in a test.
 
 **Tests**
 
@@ -264,7 +264,7 @@ Each is one builder, one sitting, one branch, one pull request with an independe
 |---|---|---|---|
 | K1 | 1 | `the_generator_is_seeded` | one seed, the same bytes on both systems; the truth of a plan written by hand equals the expected rows |
 | K2 | 2 | `cells_by_hand` | one cell of each type: exact place, money, day. 64.069999999999993 is 64.07 and not rough; 7.345 is 7.35, rough; -7.345 is -7.35; both calendars give one day; `3/4/25` is 4 March; "monthly" is words; a formula without result is nothing |
-| K3 | 2, 3 | `each_flaw_has_its_error` | `Old`: `OldForm`, `Password`. `Damaged`: `CutFile`, `PartTwice`, `NoWorkbookPart`. `TooLarge`: `SizesLie`, `UnpacksTooLarge`, `TooManyCells`, `LongCell`, and in Task 3 `WideSums`. `Resaved`: `ResavedExport`. It asserts **work, not time**: a counter shows that unpacking stopped within one buffer of the limit, and that `FarCorner` visited two cells and reads well |
+| K3 | 2, 3 | `each_flaw_has_its_error` | `Old`: `OldForm`, `Password`. `Damaged`: `CutFile`, `PartTwice`, `NoWorkbookPart`. `TooLarge`: `SizesLie`, `UnpacksTooLarge`, `TooManyCells`, `LongCell`, `WideShared`, and in Task 3 `WideSums`. `Resaved`: `ResavedExport`. It asserts **work, not time**: a counter shows that unpacking stopped within one buffer of the limit, and that `FarCorner` visited two cells and reads well |
 | K4 | 2 | `no_bytes_panic`, property | 20,000 cut, bit-flipped and spliced files: an answer or an error, no panic |
 | K5 | 3 | `formulas_by_hand` | `SUM(C3:C9)`, `sum(C1,C4)`, `C1+C4`, `$C$1`, `=B3*C3`, `PRODUCT(B3,C3)`; an unknown function of two cells is a product if the result fits, else other; `SUM(X!A1)`, `SUM(C1*2)`, `IF(..)`, 5,000 brackets: other, no stack used up. A sum shared and shifted right, a product shared and shifted down: each cell its own cells |
 | K6 | 3 | `each_shape_reads_whole` | every shape, trait and row of section 9: rows, sorts, headings, totals and cells equal the truth; `book::cell` gives back the text at each place. Among them: the typed copy of totals is a summary; a grand total along a row leaves *Columns*; a sheet with one amount is *Columns* beside a full one and *no totals that fit* alone; a block of 8 without names carries the name down, and not past the next name; names to the right; a number outside the sums is in `outside` |
@@ -330,7 +330,7 @@ Each is one builder, one sitting, one branch, one pull request with an independe
 **For W3:** the export passes the exported years to `past_due` and adds them to `Ledger::begun`, and tests that no workbook moves a place in one.
 **Out of scope:** amounts, income or mileage from a workbook as entries; months side by side and any sheet without sums; layouts he would explain by hand; `.xlsb`, `.ods`, Numbers; notes on cells and colours; writing workbooks (W3).
 
-**Verified 2026-12-24** by reading source and with a draft in Python: what section 3 says of the crates; that the streaming reader has value and formula in one pass, and that opening a file reads all shared texts without a limit of its own, hence rule 1; that the shapes of section 4 can be found by sums alone. **Not verified:** nothing was compiled; how the crate gives the text of shared formulas (the spike of Task 2); no hostile file was tried; the size in the installer; all speeds; every threshold is chosen.
+**Verified 2026-12-24** by reading source and with a draft in Python: what section 3 says of the crates; that the streaming reader has value and formula in one pass, and that opening a file reads all shared texts without a limit of its own, hence rule 1; that the shapes of section 4 can be found by sums alone. The spike of Task 2 compiled and ran what section 10 says of it. **Not verified:** no hostile file was tried; the size in the installer; all speeds; every threshold is chosen.
 
 **Risks**
 - *A wrong join teaches a wrong label.* Names must agree by the strict rule, nothing files from it, and he sees each shop before he accepts. K11 and the reading of all pairs of a year are the guard.
