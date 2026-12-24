@@ -128,7 +128,7 @@ describe('payments that only one of two joined lists shows', () => {
     expect(said).toHaveTextContent('it is counted twice for now. You will find it again in the details of the file.');
     const toast = said.closest('[role="status"]')!;
     expect(toast).toHaveTextContent('Mar 4, 2025, INVENTED SHOP, $13.00, in invented.csv');
-    expect(toast).toHaveTextContent('Mar 4, 2025, -$12.50 received, in invented.pdf');
+    expect(toast).toHaveTextContent('Mar 4, 2025, $12.50 received, in invented.pdf');
     expect(toast).toHaveTextContent('And 5 more.');
     expect(button('Undo')).toBeInTheDocument();
   });

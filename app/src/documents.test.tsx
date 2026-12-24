@@ -99,7 +99,7 @@ describe('the table', () => {
     expect(within(panel()).getByText('Mar 4, 2025, INVENTED SHOP 1, $1.00')).toBeInTheDocument();
     expect(panel()).not.toHaveTextContent('INVENTED SHOP 9');
     await userEvent.click(within(panel()).getByRole('button', { name: 'Show all 9' }));
-    expect(within(panel()).getByText('Mar 4, 2025, INVENTED SHOP 9, -$5.00 received')).toBeInTheDocument();
+    expect(within(panel()).getByText('Mar 4, 2025, INVENTED SHOP 9, $5.00 received')).toBeInTheDocument();
     await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     await vi.waitFor(() => expect(screen.queryByText(line)).not.toBeInTheDocument());

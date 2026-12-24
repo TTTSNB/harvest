@@ -29,7 +29,8 @@ export function periodText([from, to]: [string, string]): string {
 /** An amount as the records give it, `-1234.50`. */
 export function money(amount: string): string {
   const [whole, cents = '00'] = amount.replace('-', '').split('.');
-  return `${amount.startsWith('-') ? '-' : ''}$${whole.replace(/\B(?=(\d{3})+$)/g, ',')}.${cents}`;
+  // Never minus nothing.
+  return `${amount.startsWith('-') && /[1-9]/.test(amount) ? '-' : ''}$${whole.replace(/\B(?=(\d{3})+$)/g, ',')}.${cents}`;
 }
 
 // Sums are made in whole cents: a fraction of a dollar has no exact binary number.

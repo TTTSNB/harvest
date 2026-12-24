@@ -256,6 +256,8 @@ progress { display: block; width: 100%; height: 6px; margin: 2px 0 4px; accent-c
 .also { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; border: 1px solid var(--gold); border-radius: 4px; background: var(--card); }
 .also h3 { margin: 0; font-size: 13px; line-height: 20px; }
 .also p { margin: 0; }
+.also-what { color: var(--ink-2); font-weight: 600; }
+.notice.arrived { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
 .moved { list-style: none; margin: 12px 20px 0; padding: 0; border-color: var(--gold); }
 .moved .buttons { align-items: center; margin-top: 4px; }
 

@@ -1,7 +1,7 @@
 // Every file he added, what became of it, and what he is asked to do.
 import { useEffect, useRef, useState } from 'react';
 import { dateOf, daysSince, isoDate, money, periodText } from '../format';
-import { Outcome, useClick, type Answered } from '../Click';
+import { Outcome, useClick, type Answered, type Line } from '../Click';
 import * as ipc from '../ipc';
 import type { Code, DocumentRow, Question, Status, System, Which } from '../ipc';
 import { TEXT, codeText, listed, refusalText } from '../messages';
@@ -102,8 +102,6 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
   // Every change of his goes through `Click`: one at a time, and a year he has begun is asked about.
   const click = useClick();
   const busy = click.busy;
-  // "Nothing was changed": said without anything having been sent.
-  const [unchanged, setUnchanged] = useState(false);
   const opener = useRef<string | null>(null);
   const names = useRef(new Map<string, HTMLButtonElement>());
 
@@ -141,16 +139,17 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
   }, [asked]);
 
   /** A change of his: what was refused stays on the screen, what was done can be undone. */
-  const act = (call: (on: ipc.Sorting) => Promise<object>, done: string, question?: string) => {
+  const act = (what: string, saved: () => Promise<boolean>, call: (on: ipc.Sorting) => Promise<object>, done: string, question?: string) => {
     if (busy) return;
     setRefused(null);
-    setUnchanged(false);
     const read = () => {
       reload();
       refresh();
     };
     void click.send({
       form: 'documents',
+      what,
+      saved,
       send: call,
       effect: false,
       // Some of it may be done and the rest not: both are said, and Undo takes back what was.
@@ -228,7 +227,9 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
         busy={busy}
         refused={open ? refused : null}
         named={named}
-        reply={(question, reply) => act(() => ipc.answer(question.id, question.ask, reply), T.answered, question.id)}
+        reply={(question, reply) =>
+          act(TEXT.click.answerAbout(question.name), async () => !(await ipc.questions()).some((q) => q.id === question.id), () => ipc.answer(question.id, question.ask, reply), T.answered, question.id)
+        }
         solve={solve}
         failed={failed}
         dismiss={(token) => {
@@ -294,14 +295,21 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
               setOpen(id);
               setSelected(null);
             }}
-            remove={() => act((on) => ipc.removeDocument(row.id, on), T.removed(row.name))}
-            countAgain={() => act((on) => ipc.countAgain(row.id, undefined, on), T.countsAgain(row.name))}
-            onePayment={(charge, other) => act((on) => ipc.thatPayment(charge, other.id, on), T.countedOnce(money(other.amount)))}
+            remove={() => act(TEXT.click.stopCounting(row.name), () => counts(row.id, false), (on) => ipc.removeDocument(row.id, on), T.removed(row.name))}
+            countAgain={() => act(TEXT.click.countAgain(row.name), () => counts(row.id, true), (on) => ipc.countAgain(row.id, undefined, on), T.countsAgain(row.name))}
+            onePayment={(charge, other) =>
+              act(
+                TEXT.click.onePayment(money(other.amount)),
+                async () => !(await ipc.onlyHere(row.id))?.only.some((o) => o.charge === charge),
+                (on) => ipc.thatPayment(charge, other.id, on),
+                T.countedOnce(money(other.amount)),
+              )
+            }
             rival={rival?.id === row.id ? rival : null}
             choose={(one) => {
-              if (one) return act((on) => ipc.countAgain(row.id, rival!.ask, on), T.countsAgain(row.name));
+              if (one) return act(TEXT.click.countAgain(row.name), () => counts(row.id, true), (on) => ipc.countAgain(row.id, rival!.ask, on), T.countsAgain(row.name));
               setRival(null);
-              setUnchanged(true);
+              click.say(T.unchanged);
             }}
             refused={open ? null : refused}
             busy={busy}
@@ -309,14 +317,6 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
           />
         )}
       </div>
-      {unchanged && (
-        <div className="toast" role="status">
-          <span>{T.unchanged}</span>
-          <button type="button" className="button small" onClick={() => setUnchanged(false)}>
-            {T.dismiss}
-          </button>
-        </div>
-      )}
     </div>
   );
 }
@@ -382,21 +382,16 @@ function title(system: System, q: Question): string {
 /** More than this and the rest waits behind a button. */
 const SHOWN = 8;
 
-/** What a removal, an undo or "this is that payment" changed, a line for each figure of a year. */
-function changes(answer: Answered): string[] | undefined {
-  return answer.changed?.map(({ year, place, before, after }) => {
-    const word = T.places[place.kind];
-    const name = place.kind === 'business' ? (place.name ?? word) : [word, place.name].filter(Boolean).join(', ');
-    return T.changed(year, name, money(before.amount), money(after.amount));
-  });
-}
+/** Whether a file counts, or is left out, as the click was to have it. */
+const counts = async (id: string, wanted: boolean) => (await ipc.documents()).some((row) => row.id === id && (row.code !== 'out') === wanted);
+
 /** A payment's name and amount. */
 const said = (o: Pick<ipc.OnlyOne, 'text' | 'amount'>) => [o.text, TEXT.documents.moved(money(o.amount))].filter(Boolean).join(', ');
 
-/** The payments only one of two joined lists shows, else what changed. */
-function joinedRows(answer: Answered): string[] | undefined {
+/** The payments only one of two joined lists shows, else what changed, a line for each figure. */
+function joinedRows(answer: Answered, line: Line): string[] | undefined {
   const only = answer.only as ipc.OnlyOne[] | undefined;
-  if (!only) return changes(answer);
+  if (!only) return answer.changed?.map(line);
   const rows = only.map((o) => TEXT.documents.onlyOne(isoDate(o.date), said(o), o.file));
   const count = answer.count as number;
   if (count > rows.length) rows.push(TEXT.documents.andMore(count - rows.length));

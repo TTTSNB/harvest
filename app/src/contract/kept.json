@@ -11,10 +11,12 @@
       "typed": { "payee": "Invented Person", "reason": "half a reas" },
       "chose": { "used": "business", "category": "urn:harvest:category/1" },
       "unticked": ["urn:harvest:txn/2"],
-      "gone": 1900000000
+      "gone": 1900000000,
+      "year": 2025,
+      "seen": ["urn:harvest:txn/1", "urn:harvest:txn/2"]
     }
   ],
-  "later": [{ "code": "waiting_paper", "first": "urn:harvest:txn/3" }],
+  "later": [{ "code": "waiting_paper", "first": "urn:harvest:txn/3", "seen": ["urn:harvest:txn/3"] }],
   "shares": { "2025": 72 },
   "lines": [
     {

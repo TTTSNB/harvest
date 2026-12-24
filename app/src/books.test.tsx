@@ -1,7 +1,7 @@
 // W3 6a and 6c: the lists as the app has them, never an older one over a newer, and the year.
 import { act, render } from '@testing-library/react';
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BooksProvider, leftOf, questionsOf, useBook, useBooks, useHold } from './books';
 import { Clock } from './clock';
 import filing from './contract/filing.json';
@@ -24,7 +24,9 @@ function held<T>() {
 
 type Seen = { books: ReturnType<typeof useBooks>; todo: ReturnType<typeof useBook<'todo'>>; year: ReturnType<typeof useBook<'year'>>; keeper: Keeper };
 
-async function open(handlers: Record<string, (args: Args) => unknown>, { kept = null as string | null, today = 2031, broken = () => {} } = {}) {
+afterEach(() => vi.useRealTimers());
+
+async function open(handlers: Record<string, (args: Args) => unknown>, { kept = null as string | null, today = 2031, broken = () => {}, also = '' } = {}) {
   const calls = backend({
     remembered: () => kept,
     remember: () => null,
@@ -43,6 +45,7 @@ async function open(handlers: Record<string, (args: Args) => unknown>, { kept = 
     seen.todo = useBook('todo');
     seen.year = useBook('year');
     seen.keeper = useKeeper();
+    useBook(also === 'transactions' ? 'transactions' : 'year');
     return null;
   }
   render(
@@ -178,6 +181,114 @@ describe('reading', () => {
     const { seen } = await open({ todo: () => TODO }, { kept: text });
     expect(seen.keeper.get().lines).toEqual(TODO.also_changed);
     expect(seen.keeper.get().drafts[0].gone).toBeDefined();
+  });
+});
+
+describe('a look that does not come back', () => {
+  /** The first look is answered; what comes afterwards is held. */
+  async function held_after() {
+    const todo = held<TodoView>();
+    let slow = false;
+    const opened = await open({ todo: () => (slow ? todo.ask() : empty(2031)) });
+    slow = true;
+    vi.useFakeTimers();
+    return { ...opened, todo };
+  }
+
+  it('is given up after 8 s, can be asked again, and its late answer is dropped', async () => {
+    const { seen, calls, todo } = await held_after();
+    await act(async () => seen.todo.again());
+    await act(() => vi.advanceTimersByTimeAsync(7900));
+    expect(seen.todo.code).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(seen.todo.code).toBe('fault');
+    const before = count(calls, 'todo');
+    await act(async () => seen.todo.again());
+    expect(count(calls, 'todo')).toBe(before + 1);
+    await act(async () => todo.waiting[1](empty(2030)));
+    await act(async () => todo.waiting[0](TODO));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(seen.todo.data).toEqual(empty(2030));
+    expect(seen.todo.code).toBeNull();
+  });
+
+  it('holds up no click for longer than that, also behind a look that was already out', async () => {
+    const { seen } = await held_after();
+    await act(async () => seen.todo.again());
+    let read = false;
+    await act(async () => void seen.books.changed().then(() => (read = true)));
+    await act(() => vi.advanceTimersByTimeAsync(7900));
+    expect(read).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(read).toBe(true);
+  });
+});
+
+describe('what a click waits for', () => {
+  it('is every list on the screen', async () => {
+    const rules = held<unknown>();
+    let slow = false;
+    const { seen } = await open({ transactions: () => (slow ? rules.ask() : []) }, { also: 'transactions' });
+    slow = true;
+    let read = false;
+    await act(async () => void seen.books.changed().then(() => (read = true)));
+    await flush();
+    expect(read).toBe(false);
+    await act(async () => rules.waiting[0]([]));
+    await flush();
+    expect(read).toBe(true);
+  });
+});
+
+describe('the list of years', () => {
+  it('is not put back by an older answer', async () => {
+    const years = held<number[]>();
+    const { seen } = await open({ years: years.ask });
+    await act(async () => years.waiting[0]([2030]));
+    await flush();
+    await act(async () => {
+      void seen.books.changed();
+    });
+    await act(async () => {
+      void seen.books.changed();
+    });
+    await act(async () => years.waiting[2]([2029, 2030]));
+    await act(async () => years.waiting[1]([2030]));
+    await flush();
+    expect(seen.books.years).toEqual([2031, 2030, 2029]);
+  });
+
+  it('is had before anything is read for a year', async () => {
+    const years = held<number[]>();
+    const { seen, calls } = await open({ years: years.ask });
+    expect(calls.filter(([c]) => c === 'todo' || c === 'year')).toEqual([]);
+    await act(async () => years.waiting[0]([2030]));
+    await flush();
+    expect(calls.filter(([c]) => c === 'todo').map(([, a]) => a)).toEqual([{ year: 2030 }]);
+    expect(seen.todo.data?.year).toBe(2030);
+  });
+
+  it('tells which years arrived, until he sees it or chooses one', async () => {
+    let list = [2030];
+    const { seen } = await open({ years: () => list });
+    expect(seen.books.arrived).toEqual([]);
+    list = [2028, 2029, 2030];
+    await act(() => seen.books.changed());
+    await flush();
+    expect(seen.books.arrived).toEqual([2028, 2029]);
+    await act(async () => seen.books.choose(2028));
+    expect(seen.books.arrived).toEqual([2029]);
+    await act(async () => seen.books.dismissArrived());
+    expect(seen.books.arrived).toEqual([]);
+    await act(() => seen.books.changed());
+    await flush();
+    expect(seen.books.arrived).toEqual([]);
+  });
+
+  it('gives each question of the queue its own key', () => {
+    const rows = questionsOf(TODO);
+    expect(new Set(rows.map((r) => `${r.code} ${r.first}`)).size).toBe(rows.length);
+    for (const row of rows.filter((r) => r.section !== 1 && r.section !== 5)) expect(row.first, row.code).not.toBe('');
   });
 });
 

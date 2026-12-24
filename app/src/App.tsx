@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as ipc from './ipc';
 import { BooksProvider, leftOf, useBook, useBooks } from './books';
-import { ClickProvider, Note } from './Click';
+import { ClickProvider, createFlight, Note, type Flight } from './Click';
 import { KeptProvider, useKeeper, useKept } from './kept';
 import { useAsk, usePoll } from './poll';
 import type { AppState, Refusal } from './ipc';
@@ -31,6 +31,8 @@ export default function App() {
   const [state, setState] = useState<AppState | null>(null);
   // Since the page loaded: only then is it fair to ask for a single pair of the printed sheet.
   const [printed, setPrinted] = useState(false);
+  // Above the screens: a command that is still out holds back the next one, also over a problem.
+  const [flight] = useState(createFlight);
 
   // A call that does not come back at all shows the same screen as a failed read or write.
   const lost = useCallback(() => {
@@ -89,17 +91,19 @@ export default function App() {
         // Once, and only while the records are open: the app gives what was kept only then.
         return (
           <KeptProvider>
-            <Records state={state} recheck={load} />
+            <Records state={state} recheck={load} flight={flight} />
           </KeptProvider>
         );
     }
   }
 }
 
-function Records({ state, recheck }: { state: AppState; recheck: () => void }) {
+type RecordsProps = { state: AppState; recheck: () => void; flight: Flight };
+
+function Records(props: RecordsProps) {
   return (
-    <BooksProvider broken={recheck}>
-      <Open state={state} recheck={recheck} />
+    <BooksProvider broken={props.recheck}>
+      <Open {...props} />
     </BooksProvider>
   );
 }
@@ -107,7 +111,7 @@ function Records({ state, recheck }: { state: AppState; recheck: () => void }) {
 /** Where he can be and go back to (W3 section 3.5). */
 const WORKING: ScreenId[] = ['review', 'transactions'];
 
-function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
+function Open({ state, recheck, flight }: RecordsProps) {
   // The app opens on Overview; where he stopped is one button further.
   const [screen, setScreen] = useState<ScreenId>('overview');
   const [detail, setDetail] = useState<string | null>(null);
@@ -195,7 +199,7 @@ function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
   };
   const props: ScreenProps = { system: state.system, status, go, open, add };
   return (
-    <ClickProvider screen={place} system={state.system} recheck={recheck} onStored={stored} go={go} files={rows}>
+    <ClickProvider flight={flight} screen={place} system={state.system} recheck={recheck} onStored={stored} go={go} files={rows}>
     <div className="app">
       <AppBar add={add} years={books.years} year={books.year} choose={books.choose} words={words} search={search} />
       <Rail screen={screen} go={go} waiting={waiting} questions={todo ? leftOf(todo, later).left : 0} />
@@ -207,6 +211,14 @@ function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
         ))}
         {state.restored && <Restored report={state.restored} system={state.system} />}
         {screen === 'overview' && <UpdateNote />}
+        {books.arrived.length > 0 && (
+          <p className="notice arrived" role="status">
+            {TEXT.click.arrived(books.arrived)}
+            <button type="button" className="link" onClick={books.dismissArrived}>
+              {TEXT.click.dismiss}
+            </button>
+          </p>
+        )}
         <ShareNote shown={detail === null && (screen === 'overview' || screen === 'review')} />
         {detail !== null ? (
           <Detail {...props} charge={detail} from={screen} back={() => (leave(), setDetail(null))} />

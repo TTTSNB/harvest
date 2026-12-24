@@ -1,6 +1,6 @@
 // W3 6c: the frame around the screens: the year, the search, what is kept over a restart, the share
 // that fell, and how the screens reach each other.
-import { act, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import filing from './contract/filing.json';
@@ -129,7 +129,9 @@ describe('a restart', () => {
     expect(yearBox().value).toBe('2029');
     await go(/^Documents/);
     const kept = await saved();
-    expect([kept.year, kept.screen, kept.row, kept.drafts]).toEqual([2029, 'review', { code: 'shop', first: 'urn:harvest:txn/1' }, [draft]]);
+    // With the payments of its shop, by which it is found again.
+    const seen = ['urn:harvest:txn/1'];
+    expect([kept.year, kept.screen, kept.row, kept.drafts]).toEqual([2029, 'review', { code: 'shop', first: 'urn:harvest:txn/1' }, [{ ...draft, seen }]]);
   });
 
   it('remembers where he works', async () => {
@@ -193,6 +195,40 @@ describe('the number beside Needs review', () => {
   it('is the number of questions', async () => {
     await open({ todo: () => filing.todo });
     expect(rail(/^Needs review/)).toHaveAccessibleName(`Needs review, ${7 + filing.todo.then.length} need you`);
+  });
+});
+
+describe('papers of another year', () => {
+  const LINE = 'New: papers of 2023. Choose the year at the top to see them.';
+  const arrive = async () => {
+    vi.useFakeTimers();
+    let read = 0;
+    let years = [2030];
+    backend(opened({ remembered: () => null, remember: () => null, years: () => years, year: () => year(72), todo, intake_status: () => quiet({ read, found: read, stored: read }) }));
+    start();
+    const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await tick(100);
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+    read = 90;
+    years = [2023, 2030];
+    await tick(1100);
+    await tick(100);
+    expect(screen.getByText(LINE).closest('[role="status"]')).not.toBeNull();
+    return tick;
+  };
+
+  it('are told in one line, which a click dismisses', async () => {
+    const tick = await arrive();
+    act(() => screen.getByRole('button', { name: 'Dismiss' }).click());
+    await tick(10);
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+  });
+
+  it('or choosing that year', async () => {
+    const tick = await arrive();
+    fireEvent.change(yearBox(), { target: { value: '2023' } });
+    await tick(10);
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
   });
 });
 
@@ -263,7 +299,7 @@ describe('between the screens', () => {
     await settle();
     expect(screen.getByRole('heading', { name: 'This also changes 2029, which you have worked on' })).toHaveFocus();
     expect(screen.queryByText(/another heading/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Go on' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, change 2029 too' }));
     await settle();
     expect(calls.filter(([c]) => c === 'remove_document').map(([, a]) => a)).toEqual([
       { id: row.id, year: 2030 },
@@ -271,5 +307,34 @@ describe('between the screens', () => {
     ]);
     expect(screen.getByText('invented.pdf is no longer counted. HARVEST keeps the stored copy.')).toBeInTheDocument();
     expect(screen.getByText('This changed 2029: Personal was $10.00, now $0.00.')).toBeInTheDocument();
+  });
+});
+
+describe('Documents', () => {
+  const row = { id: 'urn:harvest:document/01', name: 'invented.pdf', added: 1_900_000_000, kind: 'application/pdf', code: 'filed', period: null, lines: 2, account: null, put_back: false, copy: false };
+  const income = () => ({ ...year(72), categories: [{ id: 'urn:harvest:category/1', name: 'Rent', kind: 'income' }] });
+  const changes = [{ year: 2029, place: { kind: 'business', id: 'urn:harvest:category/1', name: 'Rent' }, before: { count: 1, amount: '-500.00' }, after: { count: 0, amount: '0.00' } }];
+  const stop = async () => {
+    await go(/^Documents/);
+    await userEvent.click(screen.getByRole('button', { name: 'invented.pdf' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Stop counting' }));
+    await settle();
+  };
+
+  it('words a changed figure as the question did', async () => {
+    await open({ year: income, documents: () => [row], remove_document: ({ seen }) => (seen ? { click: 'urn:harvest:click/1', changed: changes } : { code: 'also_changes', changes, seen: 's1' }) });
+    await stop();
+    expect(screen.getByText('2029: Rent was $500.00, will be $0.00.')).toBeInTheDocument();
+    expect(document.querySelector('.also')!.firstElementChild).toHaveTextContent('Stop counting invented.pdf, tax year 2030');
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, change 2029 too' }));
+    await settle();
+    expect(screen.getByText('This changed 2029: Rent was $500.00, now $0.00.')).toBeInTheDocument();
+  });
+
+  it('looks whether the file still counts when a removal ends in a fault', async () => {
+    let code = 'filed';
+    await open({ documents: () => [{ ...row, code }], remove_document: () => ((code = 'out'), { code: 'fault' }) });
+    await stop();
+    expect(document.body).toHaveTextContent('It was saved.');
   });
 });

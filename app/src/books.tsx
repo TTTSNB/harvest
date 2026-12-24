@@ -65,22 +65,42 @@ type Slot = {
   next: Promise<void> | null;
   watchers: number;
 };
-type State = { year: number; years: number[]; waiting: boolean; cause: 'click' | 'files' };
+/** `arrived`: years that new papers brought since the screens were opened, until he has seen it. */
+type State = { year: number; years: number[]; waiting: boolean; cause: 'click' | 'files'; arrived: number[] };
+
+/** How long a look is waited for. A click must not stay without its note because a list hangs. */
+const LIMIT = 8000;
+
+/** The answer, or after `LIMIT` `else`; an answer that comes later has nowhere to go. */
+function bounded<T>(answer: Promise<T>, or: T): Promise<T> {
+  return new Promise((done) => {
+    const limit = setTimeout(() => done(or), LIMIT);
+    void answer.then((value) => {
+      clearTimeout(limit);
+      done(value);
+    });
+  });
+}
 
 function createBooks(keeper: Keeper, today: number, broken: () => void) {
   const slots = new Map<string, Slot>();
   const listeners = new Set<() => void>();
-  let known: number[] = [];
+  let known: number[] | null = null;
+  /** The looks for the years that have been sent: only the last one counts. */
+  let asked = 0;
   let chosen = false;
   let holds = 0;
   let started = false;
-  let state: State = { year: keeper.get().year || today, years: [], waiting: false, cause: 'click' };
+  /** The year at the top is settled: before that nothing is read for it. */
+  let ready = !!keeper.get().year;
+  let state: State = { year: keeper.get().year || today, years: [], waiting: false, cause: 'click', arrived: [] };
 
   const emit = () => listeners.forEach((listener) => listener());
   function set(part: Partial<State>) {
     const next = { ...state, ...part };
-    const years = [...new Set([...known, today, next.year])].sort((a, b) => b - a);
+    const years = [...new Set([...(known ?? []), today, next.year])].sort((a, b) => b - a);
     state = { ...next, years: years.join() === state.years.join() ? state.years : years };
+    keeper.at(state.year);
     emit();
   }
   set({});
@@ -103,13 +123,13 @@ function createBooks(keeper: Keeper, today: number, broken: () => void) {
       if (of.name === 'todo') {
         const todo = answer as TodoView;
         keeper.heard(todo.also_changed);
-        keeper.queue(of.year, questionsOf(todo).map(({ code, first }) => ({ code, first })));
+        keeper.queue(of.year, questionsOf(todo));
       }
     }
     emit();
   }
 
-  /** Ends once an answer is here that was asked for after this call. */
+  /** Ends once an answer is here that was asked for after this call, or none came in time. */
   function read(of: Slot): Promise<void> {
     if (of.running) {
       return (of.next ??= of.running.then(() => {
@@ -118,41 +138,47 @@ function createBooks(keeper: Keeper, today: number, broken: () => void) {
       }));
     }
     of.fresh = true;
-    return (of.running = ASK[of.name](of.year)
-      .then(
-        (answer) => take(of, answer),
-        () => take(of, { code: 'fault' }),
-      )
-      .then(() => {
-        of.running = null;
-      }));
+    const answer: Promise<unknown> = ASK[of.name](of.year).catch(() => ({ code: 'fault' }));
+    return (of.running = bounded(answer, { code: 'fault' }).then((got) => {
+      of.running = null;
+      take(of, got);
+    }));
   }
+
+  const watched = () => [...slots.values()].filter((of) => of.watchers && (TIMELESS.includes(of.name) || of.year === state.year));
 
   async function years() {
-    const answer = await ipc.years().catch(() => null);
-    if (!Array.isArray(answer)) return;
-    known = answer;
-    // Once: afterwards the year does not move by itself.
-    if (!chosen && !keeper.get().year) {
-      const newest = [...answer].sort((a, b) => b - a);
-      set({ year: newest.find((y) => y < today) ?? newest[0] ?? today });
-    } else set({});
-    chosen = true;
+    const mine = (asked += 1);
+    const answer = await bounded(ipc.years().catch(() => null), null);
+    if (mine !== asked) return;
+    if (Array.isArray(answer)) {
+      const before = known;
+      known = answer;
+      // Once: afterwards the year does not move by itself.
+      if (!chosen && !keeper.get().year) {
+        const newest = [...answer].sort((a, b) => b - a);
+        set({ year: newest.find((y) => y < today) ?? newest[0] ?? today });
+      }
+      chosen = true;
+      const come = before ? answer.filter((y) => !before.includes(y) && y !== state.year) : [];
+      set(come.length ? { arrived: [...new Set([...state.arrived, ...come])].sort((a, b) => a - b) } : {});
+    }
+    if (ready) return;
+    ready = true;
+    for (const of of watched()) if (!of.fresh) void read(of);
   }
 
-  /** Reads again what is on the screen; the rest when it is next shown. Ends with the year and the
-      list of work, which a click waits for. */
+  /** Reads again what is on the screen; the rest when it is next shown. Ends once all of it has
+      come, which a click waits for, and at the latest after `LIMIT`. */
   function reread(cause: State['cause']): Promise<unknown> {
     set({ cause, waiting: false });
     void years();
     const awaited: Promise<void>[] = [];
     for (const of of slots.values()) {
       of.fresh = false;
-      if (!of.watchers) continue;
-      const done = read(of);
-      if (of.name === 'year' || of.name === 'todo' || of.name === 'answers') awaited.push(done);
+      if (of.watchers && ready) awaited.push(read(of));
     }
-    return Promise.all(awaited);
+    return bounded<unknown>(Promise.all(awaited), null);
   }
 
   return {
@@ -170,15 +196,17 @@ function createBooks(keeper: Keeper, today: number, broken: () => void) {
     watch(name: Look, year: number) {
       const of = slot(name, year);
       of.watchers += 1;
-      if (!of.fresh) void read(of);
+      if (!of.fresh && ready) void read(of);
       return () => void (of.watchers -= 1);
     },
     again: (name: Look, year: number) => void read(slot(name, year)),
     choose(year: number) {
       chosen = true;
+      ready = true;
       keeper.go({ year });
-      set({ year });
+      set({ year, arrived: state.arrived.filter((y) => y !== year) });
     },
+    dismissArrived: () => set({ arrived: [] }),
     /** After a click of his. */
     changed: () => reread('click').then(() => {}),
     /** After a file was read: not under an open form or a tick of his. */
@@ -213,7 +241,7 @@ function useStore(): Store {
 export function useBooks() {
   const store = useStore();
   const state = useSyncExternalStore(store.subscribe, store.get);
-  return { ...state, choose: store.choose, changed: store.changed, filesChanged: store.filesChanged, show: store.show };
+  return { ...state, dismissArrived: store.dismissArrived, choose: store.choose, changed: store.changed, filesChanged: store.filesChanged, show: store.show };
 }
 
 /** One list of the year at the top, read when a screen first wants it and after each change. */

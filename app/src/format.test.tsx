@@ -1,6 +1,6 @@
 // W3 6a: money as he reads it, sums in whole cents, the preview of a split, and days and times.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cents, dateOf, dollars, moment, printed, share, shownAmount, sum } from './format';
+import { cents, dateOf, dollars, money, moment, printed, share, shownAmount, sum } from './format';
 
 describe('money', () => {
   it('is added in whole cents only', () => {
@@ -9,6 +9,10 @@ describe('money', () => {
     expect(sum(Array(1000).fill('0.01'))).toBe(1000);
     expect(sum([])).toBe(0);
     expect([dollars(123456789), dollars(-5), dollars(0)]).toEqual(['$1,234,567.89', '-$0.05', '$0.00']);
+  });
+
+  it('is never minus nothing', () => {
+    expect([money('-0.00'), money('-0'), money('-0.05')]).toEqual(['$0.00', '$0.00', '-$0.05']);
   });
 
   it('is shown paid out plain and received with a plus, the other way round than the records', () => {

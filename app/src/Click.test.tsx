@@ -1,9 +1,10 @@
 // W3 6a: the one way a click reaches the records.
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BooksProvider, useBook, useBooks } from './books';
-import { AlsoChanged, ClickProvider, Note, Outcome, PaneHeading, useClick, type Request } from './Click';
+import { AlsoChanged, ClickProvider, createFlight, formOf, Note, Outcome, PaneHeading, useClick, useStored, type Flight, type Request } from './Click';
 import { Clock } from './clock';
 import filing from './contract/filing.json';
 import * as ipc from './ipc';
@@ -34,9 +35,9 @@ const press = async (name: string) => {
   await flush();
 };
 
-type Options = { request?: Partial<Request>; handlers?: Record<string, (args: Args) => unknown> };
+type Options = { request?: Partial<Request>; handlers?: Record<string, (args: Args) => unknown>; flight?: Flight; extra?: ReactNode };
 
-async function open({ request = {}, handlers = {} }: Options = {}) {
+async function open({ request = {}, handlers = {}, flight, extra }: Options = {}) {
   let todos = 1;
   const calls = backend({
     remembered: () => null,
@@ -53,15 +54,19 @@ async function open({ request = {}, handlers = {} }: Options = {}) {
   const go = vi.fn();
   const then = vi.fn();
   let keeper!: Keeper;
-  const full: Request = {
-    form: 'pane', line: 'Filed 1 payment.', then,
-    send: (on) => ipc.file(['t0'], { used: 'personal' }, on),
+  const full = {
+    form: 'pane', what: 'File 1 payment as Personal', keys: [], line: 'Filed 1 payment.', then,
+    send: (on: ipc.Sorting) => ipc.file(['t0'], { used: 'personal' }, on),
     ...request,
-  };
+  } as Request;
+  let counted!: number;
+  let say!: (text: string) => void;
   let choose!: (year: number) => void;
   function Pane() {
     choose = useBooks().choose;
     const click = useClick();
+    counted = useStored();
+    say = click.say;
     const todo = useBook('todo');
     keeper = useKeeper();
     return (
@@ -80,9 +85,10 @@ async function open({ request = {}, handlers = {} }: Options = {}) {
     <Clock.Provider value={() => ({ year: 2031, month: 3, day: 9 })}>
       <KeptProvider>
         <BooksProvider>
-          <ClickProvider screen={screenId} system="windows" recheck={recheck} onStored={onStored} go={go} files={[{ id: 'urn:harvest:document/01', name: 'invented.pdf', code: 'filed' }]}>
+          <ClickProvider flight={flight} screen={screenId} system="windows" recheck={recheck} onStored={onStored} go={go} files={[{ id: 'urn:harvest:document/01', name: 'invented.pdf', code: 'filed' }]}>
             {shown && <Pane />}
             <AlsoChanged />
+            {extra}
             <Note />
           </ClickProvider>
         </BooksProvider>
@@ -91,11 +97,19 @@ async function open({ request = {}, handlers = {} }: Options = {}) {
   );
   const view = render(app(true, 'review'));
   await flush();
+  const come = async () => {
+    view.rerender(app(true, 'review'));
+    await flush();
+  };
   const leave = async () => {
     view.rerender(app(false, 'settings'));
     await flush();
   };
-  return { calls, recheck, onStored, go, moved: then, leave, keeper: () => keeper, choose: (year: number) => act(async () => choose(year)) };
+  const hide = async () => {
+    view.rerender(app(false, 'review'));
+    await flush();
+  };
+  return { calls, recheck, onStored, go, moved: then, leave, come, hide, view, stored: () => counted, say: (text: string) => act(async () => say(text)), keeper: () => keeper, choose: (year: number) => act(async () => choose(year)) };
 }
 
 const typed = () => screen.getByRole('textbox', { name: 'Typed' });
@@ -243,7 +257,7 @@ describe('one at a time', () => {
     await act(async () => file(asks([change(2024)])));
     await flush();
     expect(screen.getByRole('heading', { name: 'This also changes 2024, which you have worked on' })).toBeInTheDocument();
-    await press('Go on');
+    await press('Yes, change 2024 too');
     expect(sent(calls, 'file')[1].on).toEqual({ year: 2031, seen: '0123456789abcdef' });
     await act(async () => file({ code: 'disk_full' }));
     await flush();
@@ -277,7 +291,7 @@ describe('another year he has begun', () => {
     expect(sent(calls, 'file')).toHaveLength(1);
     expect(note()).toBeNull();
     expect(moved).not.toHaveBeenCalled();
-    await press('Go on');
+    await press('Yes, change 2024 too');
     expect(sent(calls, 'file')[1].on).toEqual({ year: 2031, seen: '0123456789abcdef' });
     expect(screen.queryByRole('heading', { name: /^This also changes/ })).not.toBeInTheDocument();
     // What he was asked about is not told again; the others are.
@@ -290,7 +304,7 @@ describe('another year he has begun', () => {
     await userEvent.type(typed(), 'half a reason');
     keeper().setDraft({ code: 'no_name', first: 't0' }, { typed: { reason: 'half' } });
     await press('File');
-    await press('Stop');
+    await press('No, change nothing');
     expect(screen.queryByRole('heading', { name: /^This also changes/ })).not.toBeInTheDocument();
     expect(typed()).toHaveValue('half a reason');
     expect(keeper().get().drafts).toHaveLength(1);
@@ -302,7 +316,7 @@ describe('another year he has begun', () => {
     await open({ handlers: { file: () => asks([change(2024)]) } });
     await press('File');
     expect(screen.queryByText('The figures have changed since you looked. Please look again.')).not.toBeInTheDocument();
-    await press('Go on');
+    await press('Yes, change 2024 too');
     expect(screen.getByText('The figures have changed since you looked. Please look again.')).toBeInTheDocument();
   });
 
@@ -327,16 +341,16 @@ describe('another year he has begun', () => {
   });
 
   it('says the first step stands alone when the second is stopped', async () => {
-    const next: Request = { form: 'pane', send: (on) => ipc.own([], on), partly: 'Your old answer is taken back. This account has no answer now.' };
+    const next: Request = { form: 'pane', what: 'Say it again', keys: [], send: (on) => ipc.own([], on), partly: 'Your old answer is taken back. This account has no answer now.' };
     const { calls } = await open({ request: { next }, handlers: { own: () => asks([change(2024)]) } });
     await press('File');
     expect(sent(calls, 'own')).toEqual([{ accounts: [], on: { year: 2031 } }]);
-    await press('Stop');
+    await press('No, change nothing');
     expect(screen.getByRole('alert')).toHaveTextContent('Your old answer is taken back. This account has no answer now.');
   });
 
   it('says it also when the second is refused', async () => {
-    const next: Request = { form: 'pane', send: (on) => ipc.own([], on), partly: 'The first step stands.' };
+    const next: Request = { form: 'pane', what: 'Say it again', keys: [], send: (on) => ipc.own([], on), partly: 'The first step stands.' };
     await open({ request: { next }, handlers: { own: () => ({ code: 'disk_full' }) } });
     await press('File');
     expect(screen.getByRole('alert')).toHaveTextContent(`${TEXT.refusedFull} The first step stands.`);
@@ -437,7 +451,7 @@ describe('Undo', () => {
     const { calls } = await open({ handlers: { undo: () => (first ? ((first = false), asks([change(2024)])) : stored([], 'c')) } });
     await press('File');
     await press('Undo');
-    await press('Go on');
+    await press('Yes, change 2024 too');
     expect(sent(calls, 'undo')[1]).toEqual({ click: 'urn:harvest:click/1', year: 2031, seen: '0123456789abcdef' });
     expect(note()).toHaveTextContent('Undone.');
   });
@@ -520,5 +534,257 @@ describe('what changed without a click of his', () => {
     expect(buttons()).toEqual(['Open it in Documents', 'Dismiss']);
     await press('Open it in Documents');
     expect(go).toHaveBeenCalledWith('documents');
+  });
+});
+
+const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const file = () => fireEvent.click(screen.getByRole('button', { name: 'File' }));
+const button = () => screen.getByRole('button', { name: 'File' });
+const TOO_LONG = 'This takes longer than it should. If nothing happens, close HARVEST and open it again; nothing you typed is lost.';
+
+describe('a command or a list that does not come back', () => {
+  it('gives a stored click its note and Undo, and frees the buttons, when the list hangs', async () => {
+    let hang = false;
+    const { moved } = await open({ handlers: { todo: () => (hang ? new Promise(() => {}) : empty()), file: () => ((hang = true), stored()) } });
+    vi.useFakeTimers();
+    file();
+    await later(7900);
+    expect(button()).toBeDisabled();
+    await later(200);
+    expect(button()).toBeEnabled();
+    expect(note()).toHaveTextContent('Filed 1 payment.');
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(moved).toHaveBeenCalled();
+  });
+
+  it('keeps the buttons off while the command is out, and after 15 s says what to do', async () => {
+    let done!: (value: unknown) => void;
+    const { calls, leave } = await open({ handlers: { file: () => new Promise((d) => (done = d)) } });
+    vi.useFakeTimers();
+    file();
+    await later(14_000);
+    expect(screen.getByText('Saving')).toBeInTheDocument();
+    expect(screen.queryByText(TOO_LONG)).not.toBeInTheDocument();
+    await later(1000);
+    expect(screen.queryByText('Saving')).not.toBeInTheDocument();
+    expect(screen.getByText(TOO_LONG)).toBeInTheDocument();
+    await later(120_000);
+    expect(button()).toBeDisabled();
+    expect(sent(calls, 'file')).toHaveLength(1);
+    vi.useRealTimers();
+    await leave();
+    expect(screen.getByText(TOO_LONG)).toBeInTheDocument();
+    await act(async () => done(stored()));
+    await flush();
+    expect(screen.queryByText(TOO_LONG)).not.toBeInTheDocument();
+    expect(note()).toHaveTextContent('Filed 1 payment.');
+  });
+
+  it('is still out after the screens were taken down and put up again', async () => {
+    let done!: (value: unknown) => void;
+    const flight = createFlight();
+    const first = await open({ flight, handlers: { file: () => new Promise((d) => (done = d)) } });
+    await press('File');
+    first.view.unmount();
+    const { calls } = await open({ flight });
+    expect(button()).toBeDisabled();
+    file();
+    expect(sent(calls, 'file')).toEqual([]);
+    await act(async () => done(stored()));
+    await flush();
+    expect(button()).toBeEnabled();
+    expect(note()).toHaveTextContent('Filed 1 payment.');
+  });
+});
+
+describe('the question about another year says what would be done', () => {
+  const ask = () => asks([change(2024)]);
+  const block = () => document.querySelector('.also') as HTMLElement;
+
+  it('on its first line, with the year, and names the year on its buttons', async () => {
+    await open({ handlers: { file: ask } });
+    await press('File');
+    expect(block().firstElementChild).toHaveTextContent('File 1 payment as Personal, tax year 2031');
+    expect(within(block()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Yes, change 2024 too', 'No, change nothing']);
+  });
+
+  it('asks of several years in one', async () => {
+    await open({ handlers: { file: () => asks([change(2024), change(2025)]) } });
+    await press('File');
+    expect(within(block()).getAllByRole('button')[0]).toHaveTextContent('Yes, change those years too');
+  });
+
+  it('says after "No" that nothing was changed', async () => {
+    await open({ handlers: { file: ask } });
+    await press('File');
+    await press('No, change nothing');
+    expect(screen.getByText('Nothing was changed.').closest('[role="status"]')).not.toBeNull();
+  });
+
+  it('is stopped, not wiped, when he turns the year', async () => {
+    const stopped = vi.fn();
+    const next: Request = { form: 'pane', what: 'Say it again', keys: [], send: (on) => ipc.own([], on), partly: 'Your old answer is taken back.', stopped };
+    const { choose } = await open({ request: { next }, handlers: { years: () => [2030, 2031], own: ask } });
+    await press('File');
+    await choose(2031);
+    await flush();
+    expect(block()).toBeNull();
+    expect(stopped).toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Your old answer is taken back.');
+    await choose(2030);
+    expect(screen.getByRole('alert')).toHaveTextContent('Your old answer is taken back.');
+  });
+
+  it('is stopped with a word when it arrives after he has turned the year', async () => {
+    let done!: (value: unknown) => void;
+    const { choose } = await open({ handlers: { years: () => [2030, 2031], file: () => new Promise((d) => (done = d)) } });
+    await press('File');
+    await choose(2031);
+    await act(async () => done(ask()));
+    await flush();
+    expect(block()).toBeNull();
+    expect(document.body).toHaveTextContent('File 1 payment as Personal, tax year 2030. Nothing was changed.');
+  });
+
+  it('takes the focus when an Undo from the keys or the list meets it', async () => {
+    await open({ handlers: { undo: () => asks([change(2024)]) } });
+    await press('File');
+    await userEvent.keyboard('{Control>}z{/Control}');
+    await flush();
+    expect(screen.getByRole('heading', { name: /^This also changes 2024/ })).toHaveFocus();
+    expect(block().firstElementChild).toHaveTextContent('Undo: File 1 payment as Personal, tax year 2031');
+  });
+});
+
+describe('two steps', () => {
+  const next: Request = { form: 'pane', what: 'Say it again', keys: [], send: (on) => ipc.own([], on) };
+
+  it('answers with what became of the last, and lets nothing in between', async () => {
+    let done!: (value: unknown) => void;
+    let send!: ReturnType<typeof useClick>['send'];
+    const Spy = () => ((send = useClick().send), null);
+    const { calls } = await open({ extra: <Spy />, handlers: { own: () => new Promise((d) => (done = d)) } });
+    const result = vi.fn();
+    act(() => void send({ form: 'x', what: 'Both steps', keys: [], send: (on) => ipc.file(['t0'], { used: 'personal' }, on), next }).then(result));
+    await flush();
+    expect(result).not.toHaveBeenCalled();
+    expect(button()).toBeDisabled();
+    file();
+    expect(sent(calls, 'file')).toHaveLength(1);
+    await act(async () => done({ code: 'disk_full' }));
+    await flush();
+    expect(result).toHaveBeenCalledWith('refused');
+  });
+
+  it('does not send the second when the first was only partly done', async () => {
+    const key = { code: 'no_name', first: 't0' };
+    const { calls, keeper } = await open({ request: { next, keys: [key] }, handlers: { file: () => ({ click: 'urn:harvest:click/1', code: 'disk_full' }), own: () => stored() } });
+    keeper().setDraft(key, { typed: { reason: 'x' } });
+    await press('File');
+    expect(sent(calls, 'own')).toEqual([]);
+    expect(keeper().get().drafts).toHaveLength(1);
+    expect(note()).toHaveTextContent(TEXT.refusedFull);
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+});
+
+describe('small guards', () => {
+  it('looks after a fault by the questions the click was to settle', async () => {
+    for (const [left, words] of [[0, 'It was saved.'], [1, 'It was not saved. Please try again.']] as const) {
+      let n = 1;
+      const { view } = await open({ request: { keys: [{ code: 'no_name', first: 't0' }] }, handlers: { todo: () => empty(n), file: () => ((n = left), { code: 'fault' }) } });
+      await press('File');
+      expect(document.body).toHaveTextContent(words);
+      view.unmount();
+    }
+  });
+
+  it('asks the form itself where only it can tell', async () => {
+    await open({ request: { saved: async () => true }, handlers: { file: () => ({ code: 'fault' }) } });
+    await press('File');
+    expect(document.body).toHaveTextContent('It was saved.');
+  });
+
+  it('takes an answer of nothing for a fault', async () => {
+    await open({ handlers: { file: () => null } });
+    await press('File');
+    expect(screen.getByRole('alert')).toHaveTextContent(CODES.fault);
+  });
+
+  it('says what was done although the screen’s own step fails', async () => {
+    const fails = () => {
+      throw new Error('a screen');
+    };
+    await open({ request: { then: fails, after: fails, line: fails, buttons: fails, rows: fails } });
+    await press('File');
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(button()).toBeEnabled();
+  });
+
+  it('does not keep the focus for a heading that comes later', async () => {
+    let done!: (value: unknown) => void;
+    const { hide, come } = await open({ handlers: { file: () => new Promise((d) => (done = d)) } });
+    await press('File');
+    // Still on the screen, but with no question on it.
+    await hide();
+    await act(async () => done(stored()));
+    await flush();
+    await come();
+    expect(heading()).not.toHaveFocus();
+  });
+
+  it('counts what was stored, for a look outside the books', async () => {
+    const { stored: count } = await open();
+    const before = count();
+    await press('File');
+    expect(count()).toBe(before + 1);
+  });
+
+  it('puts a word of a screen into the one note', async () => {
+    const { say } = await open();
+    await say('Nothing was changed.');
+    expect(note()).toHaveTextContent('Nothing was changed.');
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+
+  it('names a form by its question', () => {
+    expect(formOf({ code: 'shop', first: 't1' })).not.toBe(formOf({ code: 'suggested', first: 't1' }));
+  });
+
+  it('undoes, after a restart, a click made in another year than the one at the top', async () => {
+    let undo!: ReturnType<typeof useClick>['undo'];
+    const Spy = () => ((undo = useClick().undo), null);
+    const { calls, choose } = await open({ extra: <Spy />, handlers: { years: () => [2030, 2031] } });
+    await choose(2031);
+    await act(() => undo('urn:harvest:click/77'));
+    await flush();
+    expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/77', year: 2031 }]);
+    expect(note()).toHaveTextContent('Undone.');
+  });
+});
+
+describe('a figure that changed', () => {
+  const income = () => ({ ...filing.year, categories: [{ id: 'urn:harvest:category/1', name: 'Rent', kind: 'income' }] });
+
+  it('of income is read without the sign of the records, and never as minus nothing', async () => {
+    await open({ handlers: { year: income, file: () => asks([change(2024, '0.00', '-1200.00', 'Rent')]) } });
+    await press('File');
+    expect(screen.getByText('2024: Rent was $0.00, will be $1,200.00.')).toBeInTheDocument();
+  });
+
+  it('of money received says so without a minus', async () => {
+    await open({ handlers: { file: () => asks([change(2024, '-0.00', '-5.00')]) } });
+    await press('File');
+    expect(screen.getByText('2024: Supplies was $0.00, will be $5.00 received.')).toBeInTheDocument();
+  });
+});
+
+describe('the lines of two accounts that share one', () => {
+  it('keep a refusal to their own line', async () => {
+    const told = (other: string) => ({ code: 'also_changed', why: 'file', click: 'urn:harvest:click/9', because: { account: 'a', other, count: 1 }, changes: [change(2024)] });
+    await open({ handlers: { todo: () => ({ ...empty(), also_changed: [{ ...told('b'), why: 'account', click: 'c1' }, { ...told('c'), why: 'account', click: 'c2' }] }), undo: () => ({ code: 'disk_full' }) } });
+    await userEvent.click(screen.getAllByRole('button', { name: 'Undo' })[0]);
+    await flush();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 });

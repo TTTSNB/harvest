@@ -237,8 +237,19 @@ const CLICK = {
   figures: (year: number, n: number) => `${year}: ${n} figures change`,
   will: (year: number, place: string, before: string, after: string) => `${year}: ${place} was ${before}, will be ${after}.`,
   became: (year: number, place: string, before: string, after: string) => `${year}: ${place} was ${before}, became ${after}.`,
-  go: 'Go on',
-  stop: 'Stop',
+  /** With one year it is named; with several, the words of `filing.answers.also_changes`. */
+  yes: (years: number[]) => `Yes, change ${years[0]} too`,
+  nothing: 'Nothing was changed.',
+  nothingOf: (what: string, year: number) => `${what}, tax year ${year}. Nothing was changed.`,
+  what: (what: string, year: number) => `${what}, tax year ${year}`,
+  tooLong: 'This takes longer than it should. If nothing happens, close HARVEST and open it again; nothing you typed is lost.',
+  undoOf: (what: string) => (what ? `Undo: ${what}` : 'Undo your answer'),
+  undoFile: (file: string) => `Undo what ${file} changed`,
+  stopCounting: (file: string) => `Stop counting ${file}`,
+  countAgain: (file: string) => `Count ${file} again`,
+  answerAbout: (file: string) => `Your answer about ${file}`,
+  onePayment: (amount: string) => `Count as one payment of ${amount}`,
+  arrived: (years: number[]) => `New: papers of ${joined(years)}. Choose the year at the top to see them.`,
   lines: 'Changed without a click of yours',
   fileChanged: (file: string, year: number, place: string, before: string, after: string) =>
     `${file} also changed ${year}: ${place} was ${before}, became ${after}.`,
@@ -550,7 +561,7 @@ export const TEXT = {
       no_paper: { moved: 'Money moved between my accounts', split: 'Part cost, part moved', later: 'Decide later' },
       same_shop: { yes: 'Yes, treat them as one', no: 'No' },
       list_ends: { nothing: 'No, nothing more', add: 'Yes: add a newer list' },
-      also_changes: { go: 'Go on', stop: 'Stop' },
+      also_changes: { go: 'Yes, change those years too', stop: 'No, change nothing' },
       also_changed: { undo: 'Undo', remove: 'Do not count this statement' },
       app_name: { yes: 'Yes, the same payment', no: 'No, two different payments', none: 'None of these' },
     },
@@ -755,8 +766,8 @@ export const TEXT = {
         : `Joined. ${n} payments are only on one of the two lists. If one of them is the same payment with another amount, it is counted twice for now. You will find it again in the details of the file.`,
     onlyOne: (day: string, what: string, file: string) => `${day}, ${what}, in ${file}`,
     andMore: (n: number) => `And ${n} more. Each file's details under Documents list them.`,
-    /** Money that came in keeps its minus and is named so. */
-    moved: (amount: string) => (amount.startsWith('$') ? amount : `${amount} received`),
+    /** Money that came in is named so, without the minus of the records. */
+    moved: (amount: string) => (amount.startsWith('-') ? `${amount.slice(1)} received` : amount),
     twinSides: (from: string, to: string, files: string[], others: string[]) =>
       from === to ? [`In ${listed(files)}`, `In ${listed(others)}`] : [`On ${from}`, `On ${to}`],
     twinYes: 'Yes, it is one account. I downloaded it two ways.',
