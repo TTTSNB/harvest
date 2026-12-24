@@ -326,7 +326,7 @@ fn what_the_page_keeps_is_taken_in_every_step_of_an_update() {
     let keep = |step: &str| {
         let text = format!("typed at: {step}");
         assert_eq!(real.intake().remember_page(&text), Ok(()), "{step}");
-        assert_eq!(real.intake().remembered_page(), Some(text), "{step}");
+        assert_eq!(real.intake().remembered_page(), Ok(Some(text)), "{step}");
     };
     assert!(app.rest());
     keep("rest");
@@ -345,8 +345,13 @@ fn what_the_page_keeps_is_taken_in_every_step_of_an_update() {
         copied.expect("copies");
     });
     keep("copied");
+    assert_eq!(real.intake().remember_page("typed just before the records close"), Ok(()));
     app.close();
+    let sealed = || fs::read(records.join("page.sealed")).expect("written before the records were given up");
+    let last = sealed();
     keep("closed");
+    assert!(!real.intake().shared_page_is_written(), "written after the records were given up");
+    assert_eq!(sealed(), last);
     let names = |folder: &Path| {
         let mut names: Vec<String> = fs::read_dir(folder).expect("lists").map(|e| e.expect("an entry").file_name().to_string_lossy().into_owned()).collect();
         names.sort();
@@ -354,7 +359,10 @@ fn what_the_page_keeps_is_taken_in_every_step_of_an_update() {
     };
     assert!(names(&to).iter().all(|n| n.starts_with("records.harvest")), "{:?}", names(&to));
     app.reopen();
+    assert!(real.intake().shared_page_is_written(), "what was typed while closed is written now");
+    assert_ne!(sealed(), last);
     keep("reopened");
+    assert!(real.intake().shared_page_is_written());
     assert_eq!(real.journal(), journal, "the records are as they were");
     let mut backed = vec![stick.path().to_path_buf()];
     while let Some(path) = backed.pop() {

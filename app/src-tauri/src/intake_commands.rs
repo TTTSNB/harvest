@@ -149,13 +149,14 @@ pub async fn table_rows(open: State<'_, Open>, document: String, row: u32) -> Re
 }
 
 // Not `async`: such a command runs on the window's thread, in the order the page sent them and
-// before the window can close, so the last text is the one that stands (W3 A9).
+// before the window can close, so the last text is the one that stands (W3 A9). It only puts the
+// text in a box; another thread writes it, so the window never waits for the disk.
 #[tauri::command]
 pub fn remember(open: State<'_, Open>, text: String) -> Result<Or<()>, ()> {
     Ok(open.get().ok_or(())?.remember_page(&text).into())
 }
 #[tauri::command]
-pub async fn remembered(open: State<'_, Open>) -> Result<Option<String>, ()> { with(&open, Intake::remembered_page).await }
+pub async fn remembered(open: State<'_, Open>) -> Result<Or<Option<String>>, ()> { with(&open, |intake| intake.remembered_page().into()).await }
 
 #[tauri::command]
 pub async fn backup_now(open: State<'_, Open>) -> Result<Status, ()> {
