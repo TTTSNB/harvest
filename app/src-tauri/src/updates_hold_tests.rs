@@ -2,6 +2,7 @@
 //! same code the app uses. Only Windows' part is a stand-in.
 use super::*;
 use crate::{
+    filing::{self, Call, Code as FilingCode, Sorting, Used},
     intake::{common, engine::{self, Intake, Which}, read::Pdfium, Code as IntakeCode, Desk, Shared},
     intake_commands::Open,
     updates_app::InApp,
@@ -263,6 +264,14 @@ fn copy_while_answering(with_wal: bool) {
     let mut done = vec![first];
     done.extend(answering.join().expect("answers"));
     done.push(real.intake().remove_document(&ids[29]));
+    // A filing click neither: he is told that nothing was done, not that HARVEST is at fault. Were
+    // the records open, the answer would be that there is no such charge.
+    let click = || {
+        let used = Used { used: "personal".to_owned(), category: None, to: Vec::new() };
+        let on = Sorting { year: 2025, seen: None };
+        Call::File { charges: vec!["nothing".to_owned()], used, payee: None, offered: false, on }
+    };
+    assert_eq!(real.intake().call(click()), filing::refused(FilingCode::WrongState));
     let refused = Done::Refused { code: IntakeCode::WrongState };
     assert_eq!(done.last(), Some(&refused), "{done:?}");
     assert!(done.iter().filter(|d| written(d)).count() >= 5, "{done:?}");
@@ -282,6 +291,7 @@ fn copy_while_answering(with_wal: bool) {
     // The same journal, so the same graph; and nothing was taken to be broken.
     assert_eq!(real.journal(), (length, copy.head_at(length)));
     assert_eq!(real.intake().status().pause, pause);
+    assert_eq!(real.intake().call(click()), filing::refused(FilingCode::NotThere));
     // What was refused is taken now: it was the closing that refused it, not the document.
     for (id, _) in ids.iter().zip(&done).filter(|(_, d)| !written(d)) {
         let again = real.intake().remove_document(id);
