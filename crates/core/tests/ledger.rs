@@ -434,10 +434,17 @@ fn the_first_hour_walks_the_list_of_work() {
                     _ => vec![],
                 };
                 if input.answers.rules.iter().any(|r| r.on == route.charges[0]) || to.is_empty() {
+                    // It is no payment there: the pair he knows of, else none of these.
                     for t in &route.charges {
-                        let cents = h.rows[of(t)].cents.abs();
-                        let others = (0..h.rows.len()).filter(|&m| h.rows[m].speaks.is_some() && h.rows[m].cents.abs() == cents);
-                        input.answers.not_same.extend(others.map(|m| [t.clone(), id_of(m, 0)]));
+                        let n = of(t);
+                        let known = pairs.iter().find(|p| p.0 == n || p.1 == n).map(|&(a, b)| [id_of(a, 0), id_of(b, 0)]);
+                        match known.filter(|k| !input.answers.same.contains(k)) {
+                            Some(pair) => input.answers.same.push(pair),
+                            None => {
+                                let others = (0..h.rows.len()).filter(|&m| h.rows[m].speaks.is_some());
+                                input.answers.not_same.extend(others.map(|m| [t.clone(), id_of(m, 0)]));
+                            }
+                        }
                     }
                 } else {
                     let number = 600 + routes;
@@ -1153,3 +1160,116 @@ fn the_list_of_work_takes_the_money_first() {
     assert_eq!(todo.checks, vec![check]);
     assert!(todo.own_return && todo.whose.is_empty() && todo.held.is_empty());
 }
+
+// ---- the list of work, each kind of question ----
+
+#[test]
+fn each_thing_not_known_has_its_own_question() {
+    let mut c = Case::new();
+    // An account and a card that nobody has said anything of.
+    let stray = c.row(4, (2025, 6, 2), 1_000, Kind::Paid, "SHOP ALDER");
+    let second = c.row(CHECK, (2025, 6, 3), 1_100, Kind::Purchase, "SHOP BIRCH");
+    edit(&mut c.input, &second, |r| r.card = Some("4444".to_owned()));
+    // An app payment through an account no paper names.
+    let unsourced = c.app_paid((2025, 6, 5), 2_200);
+    edit(&mut c.input, &unsourced, |r| r.through = Some("Nowhere Bank x-7777".to_owned()));
+    // A row that names no one.
+    let numbers = c.row(CHECK, (2025, 6, 20), 3_300, Kind::Paid, "12345");
+    let todo = ledger(&c.input).todo(2025);
+    assert_eq!(todo.whose, vec![(account(CHECK), Some("4444".to_owned())), (account(4), None)]);
+    assert_eq!(todo.sources.len(), 1);
+    assert_eq!((todo.sources[0].through.as_deref(), &todo.sources[0].charges), (Some("Nowhere Bank x-7777"), &vec![unsourced]));
+    assert_eq!(todo.held, vec![numbers]);
+    assert!(todo.groups.iter().any(|g| g.card.as_deref() == Some("4444")) && !todo.held.contains(&stray));
+}
+
+#[test]
+fn a_bank_row_that_two_cards_fit_is_a_route() {
+    let mut c = Case::new();
+    for card in [4, 5] {
+        c.owner(card, Whose::Own(UsedFor::Both), None);
+        c.statement(card, (2025, 5, 1), (2025, 7, 31));
+        c.row(card, (2025, 6, 3), -5_000, Kind::PaymentOrCredit, "PAYMENT THANK YOU");
+    }
+    let bank = c.row(CHECK, (2025, 6, 3), 5_000, Kind::Paid, "CARDCO PAYMENT");
+    let todo = ledger(&c.input).todo(2025);
+    assert_eq!(todo.routes.len(), 1);
+    assert_eq!((&todo.routes[0].charges, &todo.routes[0].to), (&vec![bank], &vec![account(4), account(5)]));
+    assert_eq!(todo.routes[0].account, account(CHECK));
+}
+
+#[test]
+fn money_to_an_account_whose_paper_is_not_there_yet_is_on_the_way() {
+    let mut c = Case::new();
+    let bank = c.row(CHECK, (2025, 7, 30), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    let before = ledger(&c.input);
+    c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
+    c.input.papers.retain(|p| p.account != account(PAYAPP));
+    c.export(PAYAPP, (2025, 5, 1), (2025, 6, 30));
+    let after = ledger(&c.input);
+    assert_eq!(places(&after, &bank), vec![Place::Waiting(account(PAYAPP))]);
+    let changed = before.differs(&after);
+    assert!(changed.iter().any(|x| matches!(x.what, What::OnTheWay(..))));
+    // What is logged of a change or a year holds no amount but a place's count.
+    for x in &changed {
+        let text = format!("{x:?}");
+        assert!(text.starts_with("Changed(2025, ") && !text.contains("5000") || matches!(x.what, What::Place(..)), "{text}");
+    }
+    assert!(format!("{:?}", after.year(2025).expect("a year")).starts_with("Year("));
+}
+
+#[test]
+fn a_rule_that_only_reaches_anothers_account_asks_what_the_money_was_for() {
+    let mut c = with_other();
+    let sent = c.row(CHECK, (2025, 6, 3), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    c.rule(&sent, AlwaysUse::Transfer(vec![account(OTHER)]), (2025, 1, 1));
+    asked(&c, &sent);
+    // The same when his word, or a card of another's, names where an app payment was paid from.
+    let mut c = with_other();
+    let told = c.app_paid((2025, 6, 9), 700);
+    edit(&mut c.input, &told, |r| r.through = Some("Nowhere Bank x-7777".to_owned()));
+    c.input.answers.paid_from.push(links::PaidFrom {
+        number: 60,
+        about: Err(told.clone()),
+        through: None,
+        to: vec![account(OTHER)],
+        not_from: vec![],
+    });
+    asked(&c, &told);
+}
+
+#[test]
+fn a_shop_he_files_for_the_business_on_a_personal_account_is_not_filed() {
+    let mut c = Case::new();
+    let old = c.shop((2025, 5, 2), 1_000);
+    c.rule(&old, business_rule(None), (2025, 1, 1));
+    c.input.answers.owned.clear();
+    c.owner(CHECK, Whose::Own(UsedFor::Personal), None);
+    let shop = c.shop((2025, 6, 3), 2_000);
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &shop), l.notes(&shop)), (vec![Place::NotFiled], vec![Note::CardIsPersonal(category())]));
+    // His own filings say the same as a rule.
+    c.input.answers.rules.clear();
+    file(&mut c.input, &old, cost());
+    let l = ledger(&c.input);
+    assert_eq!(l.notes(&shop), vec![Note::CardIsPersonal(category())]);
+}
+
+#[test]
+fn always_set_aside_and_a_row_he_sent_back() {
+    let mut c = Case::new();
+    let shop = c.shop((2025, 6, 3), 2_000);
+    c.rule(&shop, AlwaysUse::SetAside(None), (2025, 1, 1));
+    assert_eq!(places(&ledger(&c.input), &shop), vec![Place::SetAside]);
+    edit(&mut c.input, &shop, |r| r.sent_back = true);
+    assert_eq!(places(&ledger(&c.input), &shop), vec![Place::NotFiled]);
+}
+
+#[test]
+fn an_answer_about_a_charge_that_is_gone_is_told() {
+    let mut c = Case::new();
+    assert!(ledger(&c.input).stale().is_empty());
+    c.input.stale.push((answer_id(5), charge_id(9)));
+    assert_eq!(ledger(&c.input).stale(), [(answer_id(5), charge_id(9))]);
+}
+

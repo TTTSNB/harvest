@@ -49,3 +49,41 @@ fn two_merchants_are_two_decisions_after_the_two_questions() {
     assert_eq!(out, wanted);
     assert_eq!(output.stderr, b"");
 }
+
+fn effort(args: &[&std::ffi::OsStr]) -> (Option<i32>, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_harvest-cli")).arg("effort").args(args).output().unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap().replace("\r\n", "\n");
+    (output.status.code(), text(output.stdout), text(output.stderr))
+}
+
+#[test]
+fn what_cannot_be_counted_is_told_in_fixed_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let papers = dir.path().join("papers");
+    std::fs::create_dir_all(papers.join("more")).unwrap();
+    let answers = dir.path().join("answers.tsv");
+    std::fs::write(&answers, "2025-03-01\t5000\tChecking\tSHOP ALDER\tpersonal\t\n").unwrap();
+    let library = library();
+    let run = |answers: &Path| {
+        let args = [
+            "--year".as_ref(), "2025".as_ref(), "--answers".as_ref(), answers.as_os_str(),
+            "--papers".as_ref(), papers.as_os_str(), "--pdfium".as_ref(), library.as_os_str(),
+        ];
+        effort(&args)
+    };
+    let (code, _, err) = effort(&["--year".as_ref()]);
+    assert!(code == Some(2) && err.starts_with("usage:"), "{err}");
+    let (code, _, err) = run(&dir.path().join("none.tsv"));
+    assert_eq!((code, err.as_str()), (Some(2), "the answers file cannot be read\n"));
+    // A picture, and a PDF that is none: nothing to file.
+    std::fs::write(papers.join("picture.bin"), [0u8, 1, 2, 3]).unwrap();
+    std::fs::write(papers.join("more/broken.pdf"), "%PDF-1.7 nothing").unwrap();
+    let (code, out, err) = run(&answers);
+    assert_eq!((code, out.as_str(), err.as_str()), (Some(2), "", "no paper could be filed\n"));
+    // With a list beside them the figures are told, and how many papers were left.
+    let list = "Transaction Date,Transaction Description,Amount\n2025-03-01,SHOP ALDER,- $50.00\n";
+    std::fs::write(papers.join("more/list.csv"), list).unwrap();
+    let (code, out, err) = run(&answers);
+    assert!(code == Some(0) && out.starts_with("decisions "), "{err}");
+    assert_eq!(err, "papers-not-filed 1\n");
+}

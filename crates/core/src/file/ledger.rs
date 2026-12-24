@@ -1371,12 +1371,11 @@ impl Books {
         if !failing.is_empty() {
             return history_stop(&self.model, &failing, cx).map(Some);
         }
-        if LEARNED_MAY_START {
-            for business in [false, true] {
-                if passes(business) && !self.model.ever_filed_from_history(business)? {
-                    let since = Date { year, month: 1, day: 1 };
-                    return history_change(&self.model, business, since, cx).map(Some);
-                }
+        for business in [false, true] {
+            // Asked even while nothing may start, so that the records are read as they will be.
+            if !self.model.ever_filed_from_history(business)? && LEARNED_MAY_START && passes(business) {
+                let since = Date { year, month: 1, day: 1 };
+                return history_change(&self.model, business, since, cx).map(Some);
             }
         }
         Ok(None)

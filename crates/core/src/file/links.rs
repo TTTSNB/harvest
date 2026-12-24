@@ -543,7 +543,7 @@ impl<'a> Table<'a> {
             .collect();
         for s in 0..self.all.len() {
             let c = self.all[s];
-            let behind = c.speaks == Some(Relation::Behind) && self.head[s] == s;
+            let behind = c.speaks == Some(Relation::Behind) && self.head[s] == s && !matches!(found[s], Some(Found::Open(_)));
             // His word on a pair stands.
             let his = paired[s].is_some_and(|t| self.rows(s).any(|i| self.his_pair(i, t)));
             if !behind || his || !usable(c) || unknown[s] {

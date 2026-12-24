@@ -26,3 +26,11 @@ jobs:
           cargo test --release --locked -p harvest-core --test ledger_speed -- --ignored --nocapture 2>&1 | grep -E 'percentile|equal amounts|test result|panicked' | sed 's/^/SPEED /'
       - if: ${{ !cancelled() }}
         run: cargo clippy --keep-going --locked -p harvest-core -p harvest-synth -p harvest-cli --all-targets -- -D warnings
+  cover:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install && rustup component add llvm-tools-preview
+      - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - run: python3 tools/fetch_pdfium.py
+      - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli --show-missing-lines --fail-under-file-lines 95 --ignore-filename-regex 'core.src.money\.rs|crates.synth.' 2>&1 | grep -E 'FAILED|panicked|^error|\.rs|^TOTAL' | grep -vE '^ +(Running|Compiling)|^test ' | sed 's/^/COVER /'
