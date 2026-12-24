@@ -29,7 +29,7 @@ const radio = (name: string | RegExp) => within(needs()).getByRole('radio', { na
 
 async function thenUndo(calls: Call[]) {
   await click(await screen.findByRole('button', { name: 'Undo' }));
-  expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/1' }]);
+  expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/1', year: 2031 }]);
 }
 
 describe('which account', () => {

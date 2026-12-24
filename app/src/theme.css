@@ -246,6 +246,18 @@ progress { display: block; width: 100%; height: 6px; margin: 2px 0 4px; accent-c
 .toast { position: sticky; bottom: 12px; z-index: 2; align-self: flex-start; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 4px; background: var(--ink); color: var(--paper); }
 .toast .button { color: var(--ink); }
 .toast ul { flex-basis: 100%; margin: 0; padding-left: 18px; }
+/* What a click says, after the screen and at its foot. It takes no room while it says nothing. */
+/* The screen's main is a column so that the note stands at the foot also under a short screen. */
+.app > main { display: flex; flex-direction: column; }
+.app > main > * { flex: none; }
+.app > main > .click-note { margin-top: auto; position: sticky; bottom: 12px; z-index: 2; padding: 0 20px; }
+.click-note .toast { position: static; display: inline-flex; max-width: 100%; }
+.click-away { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--gold); border-radius: 4px; background: #fbe8c4; }
+.also { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; border: 1px solid var(--gold); border-radius: 4px; background: var(--card); }
+.also h3 { margin: 0; font-size: 13px; line-height: 20px; }
+.also p { margin: 0; }
+.moved { list-style: none; margin: 12px 20px 0; padding: 0; border-color: var(--gold); }
+.moved .buttons { align-items: center; margin-top: 4px; }
 
 /* Beside the panel, which says both, the list leaves out when a file came and how many lines it has. */
 .picked .files th:nth-child(4), .picked .files td:nth-child(4), .picked .files th:nth-child(5), .picked .files td:nth-child(5) { display: none; }

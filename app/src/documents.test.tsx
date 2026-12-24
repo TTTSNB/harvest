@@ -120,7 +120,7 @@ describe('the table', () => {
     });
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
     await userEvent.click(await within(panel()).findByRole('button', { name: 'Same payment as Mar 4, 2025, INVENTED SHOP, $13.00. Count $13.00' }));
-    expect(sent(calls, 'that_payment')).toEqual([{ charge: 'urn:harvest:txn/1', with: 'urn:harvest:txn/2' }]);
+    expect(sent(calls, 'that_payment')).toEqual([{ charge: 'urn:harvest:txn/1', with: 'urn:harvest:txn/2', year: 2031 }]);
     expect(await screen.findByText('Counted once, as $13.00.')).toBeInTheDocument();
     expect(screen.getByText('This changed 2024: Supplies was $1,210.00, now $1,197.00.')).toBeInTheDocument();
     expect(screen.getByText('This changed 2025: Not filed was $25.50, now $13.00.')).toBeInTheDocument();
@@ -134,10 +134,10 @@ describe('the table', () => {
     await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
     const undo = await screen.findByRole('button', { name: 'Undo' });
     expect(undo).not.toHaveFocus();
-    expect(sent(calls, 'remove_document')).toEqual([{ id: ROWS[0].id }]);
+    expect(sent(calls, 'remove_document')).toEqual([{ id: ROWS[0].id, year: 2031 }]);
     expect(count(calls, 'documents')).toBeGreaterThan(before);
     await userEvent.click(undo);
-    expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/7' }]);
+    expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/7', year: 2031 }]);
     expect(await screen.findByText('Undone.')).toBeInTheDocument();
   });
 

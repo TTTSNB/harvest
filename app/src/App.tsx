@@ -1,6 +1,9 @@
 // What the app says it is doing decides the screen.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as ipc from './ipc';
+import { BooksProvider, leftOf, useBook, useBooks } from './books';
+import { ClickProvider, Note } from './Click';
+import { KeptProvider, useKeeper, useKept } from './kept';
 import { useAsk, usePoll } from './poll';
 import type { AppState, Refusal } from './ipc';
 import { Documents, needs } from './screens/Documents';
@@ -10,6 +13,10 @@ import { NotReady } from './screens/NotReady';
 import { Problem } from './screens/Problem';
 import { Recover } from './screens/Recover';
 import { Setup } from './screens/Setup';
+import { Detail } from './screens/detail/Detail';
+import type { ScreenProps } from './screens/props';
+import { Review } from './screens/review/Review';
+import { Transactions } from './screens/transactions/Transactions';
 import { UpdateNote, UpdatesProvider, useAttention } from './screens/Updates';
 import { AppBar } from './shell/AppBar';
 import { Rail, type ScreenId } from './shell/Rail';
@@ -79,13 +86,68 @@ export default function App() {
       case 'problem':
         return <Problem state={state} apply={apply} lost={lost} />;
       case 'open':
-        return <Open state={state} recheck={load} />;
+        // Once, and only while the records are open: the app gives what was kept only then.
+        return (
+          <KeptProvider>
+            <Records state={state} recheck={load} />
+          </KeptProvider>
+        );
     }
   }
 }
 
+function Records({ state, recheck }: { state: AppState; recheck: () => void }) {
+  return (
+    <BooksProvider broken={recheck}>
+      <Open state={state} recheck={recheck} />
+    </BooksProvider>
+  );
+}
+
+/** Where he can be and go back to (W3 section 3.5). */
+const WORKING: ScreenId[] = ['review', 'transactions'];
+
 function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
+  // The app opens on Overview; where he stopped is one button further.
   const [screen, setScreen] = useState<ScreenId>('overview');
+  const [detail, setDetail] = useState<string | null>(null);
+  // The file whose question Documents is to have open.
+  const [asking, setAsking] = useState<string | undefined>(undefined);
+  const keeper = useKeeper();
+  const books = useBooks();
+  const todo = useBook('todo').data;
+  const later = useKept((k) => k.later);
+  const words = useKept((k) => k.filter.words ?? '');
+  // Each place keeps how far it was scrolled.
+  const main = useRef<HTMLElement>(null);
+  const scrolled = useRef(new Map<string, number>());
+  const place = detail === null ? screen : `detail ${screen}`;
+  const leave = () => scrolled.current.set(place, main.current!.scrollTop);
+  useLayoutEffect(() => {
+    main.current!.scrollTop = scrolled.current.get(place) ?? 0;
+  }, [place]);
+  const go = useCallback(
+    (to: ScreenId, document?: string) => {
+      if (main.current) scrolled.current.set(place, main.current.scrollTop);
+      scrolled.current.delete(`detail ${to}`);
+      setAsking(document);
+      setDetail(null);
+      setScreen(to);
+    },
+    [place],
+  );
+  useEffect(() => {
+    if (WORKING.includes(screen)) keeper.go({ screen });
+  }, [screen, keeper]);
+  // What was held back while a form was open is read once he is elsewhere: no other screen may
+  // show figures from before a file was read.
+  const { waiting: held, show } = books;
+  const was = useRef(place);
+  useEffect(() => {
+    if (was.current === place) return;
+    was.current = place;
+    if (held) show();
+  }, [place, held, show]);
   const [status, refresh] = usePoll(ipc.intakeStatus);
   const attention = useAttention();
   // The records can no longer be written: the app has the problem screen ready.
@@ -104,16 +166,40 @@ function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
   const coarse = status && [status.questions, status.backup.missing, status.not_taken.length, status.adding, status.to_read === 0, Math.floor(status.read / 40)];
   const happened = !status ? '' : screen === 'documents' ? [coarse, status.stored, status.read, status.to_read, status.repeated].join() : coarse!.join();
   useEffect(reload, [reload, happened]);
+  // A file that was read changes the year and the list of work too; the first look changes nothing.
+  const seen = useRef('');
+  const { filesChanged } = books;
+  useEffect(() => {
+    const now = coarse ? coarse.join() : '';
+    if (seen.current && now !== seen.current) filesChanged();
+    seen.current = now;
+  }, [coarse, filesChanged]);
   const waiting = needs(state.system, status, rows ?? [], asked ?? []).total;
   const add = () => {
-    setScreen('documents');
+    go('documents');
     ipc.addFiles().then(refresh, () => {});
   };
+  const stored = useCallback(() => {
+    reload();
+    refresh();
+  }, [reload, refresh]);
+  const search = (text: string) => {
+    keeper.go({ filter: { ...keeper.get().filter, words: text } });
+    go('transactions');
+  };
+  const open = (charge: string) => {
+    leave();
+    // Another payment's page starts at its top.
+    scrolled.current.delete(`detail ${screen}`);
+    setDetail(charge);
+  };
+  const props: ScreenProps = { system: state.system, status, go, open, add };
   return (
+    <ClickProvider screen={place} system={state.system} recheck={recheck} onStored={stored} go={go} files={rows}>
     <div className="app">
-      <AppBar add={add} />
-      <Rail screen={screen} go={setScreen} waiting={waiting} />
-      <main>
+      <AppBar add={add} years={books.years} year={books.year} choose={books.choose} words={words} search={search} />
+      <Rail screen={screen} go={go} waiting={waiting} questions={todo ? leftOf(todo, later).left : 0} />
+      <main ref={main}>
         {state.notices.map((code) => (
           <p key={code} className="notice" role="status">
             {codeText(code, state.system, { n: code === 'restored_missing' ? state.restored?.missing : undefined })}
@@ -121,18 +207,65 @@ function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
         ))}
         {state.restored && <Restored report={state.restored} system={state.system} />}
         {screen === 'overview' && <UpdateNote />}
-        {screen === 'overview' ? (
-          <Overview go={setScreen} update={attention} />
+        <ShareNote shown={detail === null && (screen === 'overview' || screen === 'review')} />
+        {detail !== null ? (
+          <Detail {...props} charge={detail} from={screen} back={() => (leave(), setDetail(null))} />
+        ) : screen === 'overview' ? (
+          <Overview go={go} update={attention} />
         ) : screen === 'documents' ? (
-          <Documents system={state.system} status={status} refresh={refresh} rows={rows} asked={asked} reload={reload} openSettings={() => setScreen('settings')} />
+          <Documents system={state.system} status={status} refresh={refresh} rows={rows} asked={asked} reload={reload} openSettings={() => go('settings')} wanted={asking} />
+        ) : screen === 'review' ? (
+          <Review {...props} />
+        ) : screen === 'transactions' ? (
+          <Transactions {...props} />
         ) : screen === 'settings' ? (
           <Settings system={state.system} status={status} refresh={refresh} />
         ) : (
           <NotReady screen={screen} />
         )}
+        <Note />
       </main>
-      <StatusBar state={state} status={status} openUpdates={() => setScreen('settings')} />
+      <StatusBar state={state} status={status} openUpdates={() => go('settings')} />
     </div>
+    </ClickProvider>
+  );
+}
+
+/** Says why the share is lower (W3 section 3.3): once at a start, against the one shown last time,
+    and in a session after new files. It is always told, so that the share is kept also while the
+    line is elsewhere. */
+function ShareNote({ shown }: { shown: boolean }) {
+  const keeper = useKeeper();
+  const { year, cause } = useBooks();
+  const { data } = useBook('year');
+  const [fell, setFell] = useState<{ year: number; text: string } | null>(null);
+  const looked = useRef(new Set<number>());
+  useEffect(() => {
+    if (!data || data.share === null) return;
+    const share = data.share;
+    const first = !looked.current.has(year);
+    looked.current.add(year);
+    const before = (first ? keeper.atStart() : keeper.get()).shares[year];
+    if (before !== undefined && share < before) {
+      if (first) setFell({ year, text: TEXT.review.moreSinceLast });
+      else if (cause === 'files') setFell({ year, text: TEXT.review.newFiles });
+    }
+    keeper.share(year, share);
+  }, [data, year, cause, keeper]);
+  // Said until he has been somewhere the share does not stand.
+  const [said, setSaid] = useState(false);
+  useEffect(() => {
+    if (shown && fell) setSaid(true);
+    if (!shown && said) {
+      setFell(null);
+      setSaid(false);
+    }
+  }, [shown, fell, said]);
+  if (!shown || fell?.year !== year) return null;
+  return (
+    <p className="notice" role="status">
+      {fell.text}
+    </p>
   );
 }
 
