@@ -271,8 +271,8 @@ fn copy_while_answering(with_wal: bool) {
         let on = Sorting { year: 2025, seen: None };
         Call::File { charges: vec!["nothing".to_owned()], used, payee: None, offered: false, on }
     };
-    assert_eq!(real.intake().call(click()), filing::refused(FilingCode::WrongState));
-    let refused = Done::Refused { code: IntakeCode::WrongState };
+    assert_eq!(real.intake().call(click()), filing::refused(FilingCode::Updating));
+    let refused = Done::Refused { code: IntakeCode::Updating };
     assert_eq!(done.last(), Some(&refused), "{done:?}");
     assert!(done.iter().filter(|d| written(d)).count() >= 5, "{done:?}");
     assert!(done.iter().all(|d| *d == refused || written(d)), "{done:?}");

@@ -271,7 +271,8 @@ fn listing_at_400_documents() {
         let what = format!("rows_of() part {n}");
         let reports = w.model.rows_of(part).iter().any(|row| row.lines as usize > LINES);
         let figures = timed(&what, 1, 20, |_| assert_eq!(w.model.rows_of(part).len(), part.len()));
-        limit(what, figures, if reports { 90 } else { 14 });
+        // The same code took 46 to 58 ms on the hosted machine from one run to the next.
+        limit(what, figures, if reports { 90 } else { 18 });
     }
     timed("not_answered()", 1, 20, |_| assert!(w.model.not_answered().is_empty()));
     assert!(over.is_empty(), "over budget: {over:?}");
