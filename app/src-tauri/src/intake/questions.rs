@@ -994,10 +994,13 @@ impl Intake {
         if done {
             // Compared outside the worker.
             let twins = scan.twins();
-            // No rule files anything on an account with this question open.
-            let asked: Vec<AccountId> = twins.iter().flat_map(|t| [t.from.clone(), t.to.clone()]).collect();
-            // A total too large to add up leaves the ledger as it was.
-            let _ = self.shared.desk.ask(move |m| m.set_asked(asked).is_ok());
+            let pairs: Vec<[AccountId; 2]> = twins.iter().map(|t| [t.from.clone(), t.to.clone()]).collect();
+            let asked = pairs.concat();
+            let found = self.shared.desk.ask(move |m| ask_about(m, &pairs, ledger::Books::set_asked));
+            // A line whose question has gone has nothing left to ask.
+            let open = |b: &filing::Because| asked.iter().any(|a| a.as_str() == b.account) && asked.iter().any(|a| a.as_str() == b.other);
+            locked(&self.shared.told).retain(|t| t.because.as_ref().is_none_or(open));
+            for told in found.unwrap_or_default() { self.shared.tell(Some(told)); }
             *locked(&self.questions.twins) = twins;
             self.recount();
         } else {
@@ -1234,9 +1237,77 @@ impl Intake {
     }
 }
 
+/// No rule files anything on an account while it is asked whether it is another one. What that
+/// moved is returned for him to be told, a pair at a time, so that each line names its own two.
+/// A total too large to add up leaves the ledger as it was for that pair. Nothing is stored.
+fn ask_about(
+    books: &mut ledger::Books,
+    pairs: &[[AccountId; 2]],
+    mut set: impl FnMut(&mut ledger::Books, Vec<AccountId>) -> Result<Vec<ledger::Changed>, model::QueryError>,
+) -> Vec<filing::Told> {
+    let before = books.ledger().asked().to_vec();
+    // First those that were asked about already and still are.
+    let mut asked = pairs.concat();
+    asked.retain(|a| before.contains(a));
+    // Not to be added up: the ledger stays as it was, with those asked about before.
+    if set(books, asked.clone()).is_err() {
+        asked.clone_from(&before);
+    }
+    let mut told = Vec::new();
+    for pair in pairs {
+        if pair.iter().all(|a| asked.contains(a)) { continue; }
+        let stood = standing(books.ledger(), pair);
+        let had = asked.len();
+        asked.extend(pair.iter().cloned());
+        // A pair that cannot be added up is left out, and the next is still asked about.
+        let Ok(changed) = set(books, asked.clone()) else {
+            asked.truncate(had);
+            continue;
+        };
+        let Ok(names) = filing::Names::of(books) else { continue };
+        let changes = filing::figures(&changed, &names);
+        if changes.is_empty() { continue; }
+        let waiting = standing(books.ledger(), pair).iter().zip(&stood).filter(|(now, then)| now != then).count();
+        let because = filing::Because {
+            account: pair[0].as_str().to_owned(),
+            other: pair[1].as_str().to_owned(),
+            count: u32::try_from(waiting).unwrap_or(u32::MAX),
+        };
+        told.push(filing::Told { code: filing::Code::AlsoChanged, why: filing::Cause::Account, document: None, click: None, changes, because: Some(because) });
+    }
+    told
+}
+
+/// Where each payment of the two accounts stands, in an order that does not move.
+fn standing(ledger: &ledger::Ledger, pair: &[AccountId; 2]) -> Vec<Vec<ledger::Place>> {
+    let rows = ledger.years().into_iter().flat_map(|y| ledger.rows(y));
+    let theirs = rows.filter(|r| pair.contains(&r.account));
+    theirs.map(|r| ledger.why(&r.id).into_iter().map(|p| p.0).collect()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::intake::fixture::Home;
+
+    /// Would fail if a pair that cannot be added up kept the ones after it from being asked about.
+    #[test]
+    fn a_pair_that_cannot_be_added_up_does_not_stop_the_next() {
+        let home = Home::new();
+        let account = |n: u8| AccountId::parse(&format!("https://github.com/TTTSNB/harvest/id/a/{}", format!("{n:02x}").repeat(16))).expect("an id");
+        let (bad, good) = ([account(1), account(2)], [account(3), account(4)]);
+        let asked = home.look(move |m| {
+            let fails = bad.clone();
+            let _ = ask_about(m, &[bad, good.clone()], |m, asked| {
+                if asked.contains(&fails[0]) {
+                    return Err(model::QueryError::Overflow);
+                }
+                m.set_asked(asked)
+            });
+            (m.ledger().asked().to_vec(), good)
+        });
+        assert_eq!(asked.0, asked.1);
+    }
 
     #[test]
     fn only_the_refusals_that_ask_him_are_questions() {

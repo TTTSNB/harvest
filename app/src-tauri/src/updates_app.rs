@@ -110,11 +110,17 @@ impl Around for InApp {
     }
     fn copy_records(&self, to: &Path) -> io::Result<()> {
         let to = to.to_path_buf();
+        if let Some(intake) = self.open.get() {
+            intake.write_out();
+        }
         self.worker.set_shut(true);
         self.ask(move |s| updates::plain_copy(&s.close_for_update(), &to))
             .unwrap_or_else(|| Err(io::Error::other("the worker has stopped")))
     }
     fn close(&self) {
+        if let Some(intake) = self.open.get() {
+            intake.give_up_page();
+        }
         self.worker.set_shut(true);
         let _ = self.ask(worker::Session::let_go_for_update);
     }
@@ -276,6 +282,8 @@ mod tests {
         "only_here",
         "page_image",
         "table_rows",
+        "remember",
+        "remembered",
         "year",
         "todo",
         "transactions",
@@ -332,7 +340,7 @@ mod tests {
             assert_eq!(refuse(true, change), Some(true), "{change}");
         }
         assert_eq!(refuse(true, "backup_now"), Some(false));
-        for look in ["app_state", "intake_status", "documents", "questions", "settings", "update_state", "app_drawn", "page_image", "table_rows"] {
+        for look in ["app_state", "intake_status", "documents", "questions", "settings", "update_state", "app_drawn", "page_image", "table_rows", "remember", "remembered"] {
             assert_eq!(refuse(true, look), None, "{look}");
         }
     }

@@ -1300,6 +1300,11 @@ impl Ledger {
         open.map(<[TransactionId]>::to_vec).unwrap_or_default()
     }
 
+    /// The accounts with an open "same account?" question.
+    pub fn asked(&self) -> &[AccountId] {
+        &self.input.asked
+    }
+
     /// Which days the papers cover.
     pub fn cover(&self) -> &Cover {
         &self.cover

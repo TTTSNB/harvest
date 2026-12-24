@@ -121,9 +121,9 @@ describe('when one is ready', () => {
       done = unsaved('Settings');
     });
     await userEvent.click(within(await block()).getByRole('button', { name: 'Update now' }));
-    expect(await block()).toHaveTextContent('You have not finished Settings. Finish it first, or update now: you can type it again after the update.');
+    expect(await block()).toHaveTextContent('You have not finished Settings. Finish it first, or update now: what you typed will still be there.');
     expect(sent(calls, 'update_install')).toEqual([]);
-    await userEvent.click(within(await block()).getByRole('button', { name: 'Update and type it again' }));
+    await userEvent.click(within(await block()).getByRole('button', { name: 'Update now' }));
     expect(sent(calls, 'update_install')).toHaveLength(1);
     done();
   });
@@ -188,7 +188,7 @@ describe('after an update and while it is unproved', () => {
     start();
     await userEvent.type(await screen.findByRole('textbox'), 'abandon');
     await userEvent.click(within(await block()).getByRole('button', { name: 'Update now' }));
-    expect(await block()).toHaveTextContent('You have not finished Open your records.');
+    expect(await block()).toHaveTextContent('You have not finished Open your records. Finish it first, or update now: you can type it again after the update.');
   });
 });
 
