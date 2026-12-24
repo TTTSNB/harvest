@@ -56,7 +56,16 @@ fn total(l: &Ledger, year: i32, place: &Place) -> (u32, i64) {
 
 // ---- F9 ----
 
-const HOUSES: u64 = 200;
+/// 200 households; more through the environment.
+fn households() -> u64 {
+    std::env::var("HARVEST_HOUSEHOLDS").ok().and_then(|v| v.parse().ok()).unwrap_or(200)
+}
+
+/// Fails with the number of failures and the first three, so that one run shows all of them.
+fn none_of(failures: &[String]) {
+    let first: Vec<&str> = failures.iter().take(3).map(String::as_str).collect();
+    assert!(failures.is_empty(), "{} failures, the first:\n{}", failures.len(), first.join("\n"));
+}
 
 fn home(seed: u64) -> Household {
     household(seed, 2025, 3, 1)
@@ -113,7 +122,7 @@ fn adds_up(input: &Input, l: &Ledger) {
 
 #[test]
 fn nothing_twice_nothing_lost_with_every_answer() {
-    for seed in 0..HOUSES {
+    for seed in 0..households() {
         let h = home(seed);
         let seen: std::collections::BTreeSet<usize> = h.rows.iter().map(|r| r.event).collect();
         let truth: i64 = seen.iter().map(|&e| h.events[e]).filter(|e| e.meaning == Meaning::Real).map(|e| e.cents).sum();
@@ -166,7 +175,8 @@ fn careless(input: &mut Input) -> Ledger {
 
 #[test]
 fn a_careless_owner_counts_nothing_twice() {
-    for seed in 0..HOUSES {
+    let mut failures = vec![];
+    for seed in 0..households() {
         let h = home(seed);
         for answered in [true, false] {
             let mut input = input(&h, 0);
@@ -179,19 +189,24 @@ fn a_careless_owner_counts_nothing_twice() {
                 let rows: Vec<usize> = (0..h.rows.len()).filter(|&n| h.rows[n].event == event).collect();
                 let named = rows.iter().any(|&n| h.rows[n].speaks.is_some() && counts(n));
                 let shown = rows.iter().any(|&n| h.rows[n].speaks.is_none() && counts(n));
-                match e.meaning {
-                    Meaning::Real => assert!(!(named && shown), "seed {seed}, answered {answered}: one payment twice\n{}", told(&h, &l, event)),
-                    Meaning::Moved if rows.len() > 1 => assert!(!named && !shown, "seed {seed}, answered {answered}: moved money counts\n{}", told(&h, &l, event)),
-                    Meaning::Moved | Meaning::Own => {}
+                let wrong = match e.meaning {
+                    Meaning::Real => (named && shown).then_some("one payment twice"),
+                    Meaning::Moved if rows.len() > 1 => (named || shown).then_some("moved money counts"),
+                    Meaning::Moved | Meaning::Own => None,
+                };
+                if let Some(wrong) = wrong {
+                    failures.push(format!("seed {seed}, answered {answered}: {wrong}\n{}", told(&h, &l, event)));
                 }
             }
         }
     }
+    none_of(&failures);
 }
 
 #[test]
 fn a_paper_left_out_hides_no_cost() {
-    for seed in 0..HOUSES {
+    let mut failures = vec![];
+    for seed in 0..households() {
         let whole = home(seed);
         for paper in 0..whole.papers.len() {
             let h = whole.without(paper);
@@ -203,9 +218,110 @@ fn a_paper_left_out_hides_no_cost() {
                 let hidden = |n: &usize| {
                     places(&l, &id_of(*n, 0)).iter().all(|p| matches!(p, Place::Moved | Place::Twin | Place::Waiting(_)))
                 };
-                assert!(rows.is_empty() || !rows.iter().all(hidden), "seed {seed}, paper {paper}: {} is hidden\n{}", e.payee, told(&h, &l, event));
+                if !rows.is_empty() && rows.iter().all(hidden) {
+                    failures.push(format!("seed {seed}, paper {paper}: {} is hidden\n{}", e.payee, told(&h, &l, event)));
+                }
             }
         }
+    }
+    none_of(&failures);
+}
+
+// ---- how much is asked ----
+
+fn held(l: &Ledger, n: usize) -> Option<Why> {
+    l.why(&id_of(n, 0)).into_iter().find_map(|p| match p.0 {
+        Place::Held(why) => Some(why),
+        _ => None,
+    })
+}
+
+/// He answers one question at a time from the truth, about the first held row not yet asked about
+/// (its source is one question, which row is its payment another), app rows first. The questions asked, and the rows still held after them.
+fn answers_until_nothing_is_held(h: &Household, input: &mut Input) -> (usize, usize) {
+    let pairs = true_pairs(h);
+    let mut order: Vec<usize> = (0..h.rows.len()).collect();
+    order.sort_by_key(|&n| (h.rows[n].speaks.is_none(), n));
+    let mut asked = std::collections::BTreeSet::new();
+    loop {
+        let l = ledger(input);
+        let source = |n: usize| held(&l, n) == Some(Why::WhichSource);
+        let next = order.iter().find(|&&n| held(&l, n).is_some() && !asked.contains(&(n, source(n))));
+        let Some(&n) = next else {
+            return (asked.len(), order.iter().filter(|&&n| held(&l, n).is_some()).count());
+        };
+        asked.insert((n, source(n)));
+        let r = &h.rows[n];
+        let partner = pairs.iter().find(|p| p.0 == n || p.1 == n);
+        match (held(&l, n), partner) {
+            (Some(Why::WhichSource), _) => input.answers.paid_from.push(links::PaidFrom {
+                number: 500,
+                about: Ok(account(r.account)),
+                through: r.through.clone(),
+                to: vec![account(CHECKING)],
+                not_from: vec![],
+            }),
+            (_, Some(&(a, b))) => input.answers.same.push([id_of(a, 0), id_of(b, 0)]),
+            // A bank row that is no payment of an app: "it is another payment".
+            _ if r.speaks.is_none() => {
+                for (m, other) in h.rows.iter().enumerate() {
+                    if other.speaks.is_some() && other.cents.abs() == r.cents.abs() {
+                        input.answers.not_same.push([id_of(n, 0), id_of(m, 0)]);
+                    }
+                }
+            }
+            // No paper shows its other side: it was paid another way.
+            _ => input.answers.paid_from.push(links::PaidFrom {
+                number: 501,
+                about: Err(id_of(n, 0)),
+                through: None,
+                to: vec![],
+                not_from: (0..7).map(account).collect(),
+            }),
+        }
+    }
+}
+
+/// One true pair for each text the app's payments have at a bank: what his first answers give.
+fn first_answers(h: &Household, input: &mut Input) -> usize {
+    let mut texts = std::collections::BTreeSet::new();
+    for (a, b) in true_pairs(h) {
+        let (app, bank) = (&h.rows[a], &h.rows[b]);
+        if app.speaks == Some(Speaks::Behind) && texts.insert((app.account, bank.account, bank.text.clone())) {
+            input.answers.same.push([id_of(a, 0), id_of(b, 0)]);
+        }
+    }
+    texts.len()
+}
+
+#[test]
+#[ignore = "prints figures"]
+fn how_much_is_held() {
+    for (answered, taught) in [(false, false), (true, false), (true, true)] {
+        let (mut rows, mut before, mut questions, mut left, mut given) = (0, 0, 0, 0, 0);
+        let mut stuck = String::new();
+        for seed in 0..200 {
+            let h = home(seed);
+            let mut input = input(&h, 0);
+            if answered {
+                routes_and_sources(&mut input);
+            }
+            if taught {
+                given += first_answers(&h, &mut input);
+            }
+            let l = ledger(&input);
+            rows += h.rows.len();
+            before += (0..h.rows.len()).filter(|&n| held(&l, n).is_some()).count();
+            let (q, still) = answers_until_nothing_is_held(&h, &mut input);
+            (questions, left) = (questions + q, left + still);
+            if still > 0 && stuck.is_empty() {
+                let l = ledger(&input);
+                let n = (0..h.rows.len()).find(|&n| held(&l, n).is_some()).expect("a held row");
+                stuck = format!("seed {seed}\n{}", told(&h, &l, h.rows[n].event));
+            }
+        }
+        println!("FIGURES answered {answered}, first answers {given}: {rows} rows, {before} held, {questions} questions, {left} left held");
+        println!("STUCK {stuck}");
     }
 }
 
@@ -232,6 +348,10 @@ impl Case {
         c.export(PAYAPP, (2025, 5, 1), (2025, 7, 31));
         c.input.endings.push(("1010".to_owned(), account(CHECK)));
         c.input.own_endings.push((account(CHECK), "1010".to_owned()));
+        // He has once said which bank row was a payment of the app, in an earlier year.
+        let app = c.app_paid((2024, 1, 5), 111);
+        let bank = c.row(CHECK, (2024, 1, 6), 111, Kind::Paid, "PAYAPP PURCHASE");
+        c.input.answers.same.push([app, bank]);
         c
     }
     fn owner(&mut self, on: usize, whose: Whose, since: Option<Day>) {
@@ -805,11 +925,6 @@ fn anothers_row_takes_no_partner_from_his_own() {
 #[test]
 fn a_shop_of_the_same_amount_is_not_taken_for_a_payment_paid_in_part() {
     let mut c = Case::new();
-    // Earlier payments show what the app's payments are called at the bank.
-    for (day, cents) in [(10, 3_000), (20, 4_000)] {
-        c.app_paid((2025, 5, day), cents);
-        c.row(CHECK, (2025, 5, day + 2), cents, Kind::Paid, "PAYAPP PURCHASE");
-    }
     // Half from the balance, half from the bank; and a shop of the whole amount.
     let app = c.app_paid((2025, 6, 3), 2_500);
     let half = c.row(CHECK, (2025, 6, 3), 1_250, Kind::Paid, "PAYAPP PURCHASE");
