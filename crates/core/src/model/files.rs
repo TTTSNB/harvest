@@ -282,7 +282,7 @@ impl Model {
 }
 
 /// Where the newest refusal of a file points.
-fn refused_at(v: view::View<'_>, readings: &[oxigraph::model::NamedNode]) -> Option<u32> {
+pub(super) fn refused_at(v: view::View<'_>, readings: &[oxigraph::model::NamedNode]) -> Option<u32> {
     let refused = readings.iter().filter(|r| v.text(r, vocab::REFUSAL).ok().flatten().is_some());
     let newest = refused.max_by_key(|r| v.int(r, vocab::NUMBER).ok().flatten())?;
     let region = lit::read_region(&v.object(newest, vocab::REFUSED_AT).ok()??)?;
