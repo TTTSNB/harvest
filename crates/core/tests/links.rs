@@ -104,8 +104,23 @@ fn same_shop_is_offered_only_for_likely_pairs() {
     let k = |t: &str| key(t).unwrap();
     assert!(!alike(&k("ALDER BAKERY DOVER NH"), &k("BIRCH BOOKS DOVER NH"), &[]));
     assert!(alike(&k("RIVER HARDWARE DOVER"), &k("RIVER HARDWARE SALEM"), &[]));
-    assert!(alike(&k("PRAIRIE DOVER"), &k("PRAIRIE SALEM"), &[]), "a first word of six letters or more");
-    assert!(!alike(&k("RIVER DOVER"), &k("RIVER SALEM"), &[]), "five letters are not enough");
+    assert!(alike(&k("PRAIRIE"), &k("PRAIRIE SALEM"), &[]), "one word of six letters or more");
+    assert!(alike(&k("PRAIRIE SALEM"), &k("PRAIRIE"), &[]), "either way round");
+    assert!(!alike(&k("PRAIRIE DOVER"), &k("PRAIRIE SALEM"), &[]), "both say more, and differ");
+    assert!(!alike(&k("RIVER"), &k("RIVER SALEM"), &[]), "five letters are not enough");
+    // Who took the card is not who was paid.
+    assert!(alike(&k("QX *CORNER CAFE"), &k("CORNER CAFE"), &[]));
+    assert!(alike(&k("QX *CORNER CAFE"), &k("ZB *CORNER CAFE"), &[]), "a processor before a star on both sides");
+    assert!(!alike(&k("QX *CORNER CAFE"), &k("QX *NOODLE LANTERN"), &[]));
+    // Small words name nobody, and what follows them still has to agree.
+    assert!(!alike(&k("FOOD AT NOODLE LANTERN"), &k("FOOD AT CORNER CAFE"), &[]));
+    assert!(alike(&k("THE CORNER CAFE"), &k("CORNER CAFE OF DOVER"), &[]));
+    assert!(!alike(&k("THE OF AND"), &k("A ON IN FOR"), &[]), "nothing left is no name");
+    let opened: Vec<Key> = ["ALDER", "BIRCH", "CEDAR", "MAPLE", "ASPEN", "HAZEL", "ROWAN", "LARCH", "OLIVE", "PLANE"]
+        .iter()
+        .map(|s| k(&format!("PURCHASE AUTHORIZED ON 03/04 {s}")))
+        .collect();
+    assert!(!alike(&opened[0], &opened[1], &common(&opened)), "a bank's own opening words before ten shops");
     let shops = ["ALDER", "BIRCH", "CEDAR", "MAPLE", "ASPEN", "HAZEL", "ROWAN", "LARCH", "OLIVE", "PLANE"];
     let keys: Vec<Key> = shops.iter().map(|s| k(&format!("WEB ORDER AT 03/04 {s}"))).collect();
     let lead = common(&keys);

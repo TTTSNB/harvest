@@ -223,6 +223,8 @@ A silent charge with a route that is held in step 4 leaves that place when he fi
 | `Once` | exactly 1 | "Last time: Supplies." Not ticked |
 | none | filed in different ways (a split counts as one), or nothing known | "You filed this shop as Supplies 3 times and as Personal 5 times", or "New" |
 
+- **As built.** `history::suggested` is that fallback. Money that only moved and a charge sent back are no way of filing a shop; a shop only ever set aside or split gets no suggestion.
+
 **The learned rule.** `history::fits` is the only place that says whether it fits a charge:
 - he has filed at least 3 charges of this merchant himself (accepted suggestions count here), all in one way: personal, or business in one category. One charge filed otherwise, split, not counted again or sent back, in any year, ends it. This is "never for merchants that changed sides";
 - the amount lies between half the smallest and twice the largest of those; direction, refund and second cardholder as for "always";
@@ -239,6 +241,8 @@ A silent charge with a route that is held in step 4 leaves that place when he fi
 A rule that is right 94 times in 100 passes more often than not from 200 rows, and 4 times in 5 from 300. Charges of one shop are right or wrong together, so the same bound over *shops* (wrong if one of its rows is) is always printed beside it: in P3 and above the list of learned filings. It decides nothing.
 - *Personal:* rows and shops are within reach, at the earliest when he has filed one year himself and most of a second, without the suggested list.
 - *Business:* **not in the first years, and perhaps never.** The hurdle is 40 *shops*, each filed at least 3 times in one year and bought from again in another. With ten more such shops each year it takes four years; a small rental has fewer.
+
+**As built.** `Record::passes` and `wrong_allowed` take the limit. A checked row counts only if `fits` says something of it, on the side that `fits` says. A refund must lie within the amounts too. Past 2,000 rows the share allowed at 2,000 is kept, which allows fewer than the exact sums.
 
 **Until then only "always" and "only personal" file by themselves.** One tick for each regular shop does more than any learned rule. Part C builds `fits` and `Record` as a report; nothing is filed by it.
 
