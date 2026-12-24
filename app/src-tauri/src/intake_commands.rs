@@ -46,7 +46,7 @@ impl<T> From<Result<T, Code>> for Or<T> {
 }
 
 /// Runs `job` off the window's thread. An error: the records are not open.
-async fn with<T: Send + 'static>(open: &Open, job: impl FnOnce(&Intake) -> T + Send + 'static) -> Result<T, ()> {
+pub(crate) async fn with<T: Send + 'static>(open: &Open, job: impl FnOnce(&Intake) -> T + Send + 'static) -> Result<T, ()> {
     let intake = Arc::clone(open.get().ok_or(())?);
     tauri::async_runtime::spawn_blocking(move || job(&intake)).await.map_err(|_| ())
 }

@@ -182,7 +182,12 @@ pub enum Reply {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Done {
-    Click { click: Option<String> },
+    Click {
+        click: Option<String>,
+        /// What a removal or an undo changed, for each year.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        changed: Vec<filing::Change>,
+    },
     /// Some of it was done, as one click, and then this stood in the way.
     Partly { click: String, code: Code },
     /// "Yes" was carried out, and these payments stand on one of the two lists only.
@@ -406,14 +411,15 @@ fn only_one(l: &model::Lone, names: &HashMap<DocumentId, String>) -> OnlyOne {
     }
 }
 
-/// The rows of the other file that only it shows, of money going the same way; the nearest amount
-/// first, and five at most.
+/// The rows of the other file that only it shows, of money going the same way and at most 15 days
+/// apart: the nearest amount first, then the nearest day, and eight at most.
 fn may_be_that(m: &Model, lone: &model::Lone) -> Vec<Charge> {
     let mut others = m.only_here(&lone.other).unwrap_or_default();
     let sign = |a: Money| a.cents().signum();
-    others.retain(|o| o.other == lone.file && o.charge != lone.charge && sign(o.amount) == sign(lone.amount));
-    others.sort_by_key(|o| (o.amount.cents().abs_diff(lone.amount.cents()), o.date));
-    others.iter().take(5).filter_map(|o| charge(m, &o.charge)).collect()
+    let days = |d: Date| d.number().abs_diff(lone.date.number());
+    others.retain(|o| o.other == lone.file && o.charge != lone.charge && sign(o.amount) == sign(lone.amount) && days(o.date) <= 15);
+    others.sort_by_key(|o| (o.amount.cents().abs_diff(lone.amount.cents()), days(o.date), o.date));
+    others.iter().take(8).filter_map(|o| charge(m, &o.charge)).collect()
 }
 
 fn digest(said: &[u8]) -> String {
@@ -690,14 +696,38 @@ impl Intake {
         &self,
         build: impl Fn(&Model, &mut model::Context) -> Result<Option<model::Built>, BuildError> + Send + 'static,
     ) -> Result<Option<ClickId>, Failure> {
+        self.his_change_then(build, |_, _| ()).map(|done| done.0)
+    }
+    /// The same, and `then` looks at what was committed, in the same job: no other commit can
+    /// come in between.
+    fn his_change_then<T: Send + 'static>(
+        &self,
+        build: impl Fn(&Model, &mut model::Context) -> Result<Option<model::Built>, BuildError> + Send + 'static,
+        then: impl FnOnce(&ledger::Books, Option<&ClickId>) -> T + Send + 'static,
+    ) -> Result<(Option<ClickId>, Option<T>), Failure> {
         let (commit, now) = (self.shared.commit, self.shared.now());
-        let done = self.shared.desk.his(move |m| write(m, now, commit, build)).unwrap_or(Err(Failure::Broken))?;
+        let job = move |m: &mut ledger::Books| -> Result<(Option<ClickId>, Option<T>), Failure> {
+            let made = write(m, now, commit, build)?;
+            let after = made.as_ref().map(|click| then(m, click.as_ref()));
+            Ok((made.flatten(), after))
+        };
+        let done = self.shared.desk.his(job).unwrap_or(Err(Failure::Broken))?;
         self.after_his_change();
-        Ok(done.flatten())
+        Ok(done)
+    }
+    /// A removal or an undo: the click, and what it changed of each year.
+    fn told_change(&self, build: impl Fn(&Model, &mut model::Context) -> Result<Option<model::Built>, BuildError> + Send + 'static) -> Done {
+        let figures = |books: &ledger::Books, _: Option<&ClickId>| {
+            filing::Names::of(books).map(|names| filing::figures(books.last_changed(), &names)).unwrap_or_default()
+        };
+        match self.his_change_then(build, figures) {
+            Ok((click, changed)) => Done::Click { click: click.map(|c| c.as_str().to_owned()), changed: changed.unwrap_or_default() },
+            Err(failure) => self.finished(Err(failure)),
+        }
     }
     fn finished(&self, done: Result<Option<ClickId>, Failure>) -> Done {
         match done {
-            Ok(click) => Done::Click { click: click.map(|c| c.as_str().to_owned()) },
+            Ok(click) => Done::Click { click: click.map(|c| c.as_str().to_owned()), changed: Vec::new() },
             Err(failure) => Done::Refused { code: match failure {
                 Failure::Full => Code::DiskFull,
                 Failure::Broken => {
@@ -805,7 +835,7 @@ impl Intake {
         let filed = document.clone();
         // Noted before it is tried: a full disk or a stop must not lose it.
         self.remember(sha256, (Noted::Account(chosen.clone()), accepted));
-        let done = self.his_change(move |m, cx| {
+        let build = move |m: &Model, cx: &mut model::Context| {
             // Checked again where nothing can come between.
             if m.document(&document).ok().as_ref() != Some(&was) { return Err(BuildError::Unknown); }
             let file = model::File { sha256, name: &name, bytes, media_type, pages: None };
@@ -814,12 +844,12 @@ impl Intake {
                 Some(old) => model::replace_change(m, old, &intake, None, cx).map(Some),
                 None => model::statement_change(m, &intake, cx),
             }
+        };
+        let done = self.his_change_then(build, move |books, click| other_years(books, &filed, click));
+        let done = done.map(|(click, told)| {
+            self.shared.tell(told.flatten());
+            click
         });
-        if let Ok(Some(click)) = &done {
-            let click = click.clone();
-            let told = self.shared.desk.his(move |m| other_years(m, &filed, Some(&click))).flatten();
-            self.shared.tell(told);
-        }
         match &done {
             Ok(_) => self.forget(&sha256),
             // His account stands; the file now asks something else, and the records say what.
@@ -909,7 +939,7 @@ impl Intake {
         list_file(row, reading, shown)
     }
 
-    fn after_his_change(&self) {
+    pub(super) fn after_his_change(&self) {
         self.shared.changed.store(true, Ordering::Relaxed);
         // What was compared stays shown until it has been compared again.
         self.questions.compare.store(true, Ordering::SeqCst);
@@ -1103,8 +1133,7 @@ impl Intake {
 
     pub fn remove_document(&self, id: &str) -> Done {
         let Some(document) = DocumentId::parse(id) else { return Done::Refused { code: Code::WrongState } };
-        let done = self.his_change(move |m, cx| model::remove_change(m, &document, None, cx).map(Some));
-        self.finished(done)
+        self.told_change(move |m, cx| model::remove_change(m, &document, None, cx).map(Some))
     }
     /// "Count again": takes back whatever keeps the file out. Where that would take another file
     /// out, such as a newer copy of it, he is first asked which of the two counts; `ask` is then
@@ -1147,19 +1176,11 @@ impl Intake {
     /// first, and stored once `seen` says he has read it.
     pub fn sorting(&self, ask: filing::Ask, year: i32, seen: Option<String>) -> Done {
         let now = self.shared.now();
-        let done = self.shared.desk.his(move |m| filing::change(m, &ask, Some(year), seen.as_deref(), now));
-        let done = done.unwrap_or_else(|| filing::refused(filing::Code::Io));
-        match &done {
-            filing::Done::Stored { .. } => self.after_his_change(),
-            filing::Done::Refused { code: filing::Code::Io, .. } => self.shared.set_trouble(Some(Code::Io)),
-            _ => {}
-        }
-        Done::Sorting(done)
+        Done::Sorting(self.his_filing(move |m| filing::change(m, &ask, Some(year), seen.as_deref(), now)))
     }
     pub fn undo(&self, click: &str) -> Done {
         let Some(click) = ClickId::parse(click) else { return Done::Refused { code: Code::WrongState } };
-        let done = self.his_change(move |m, cx| model::undo_change(m, Undo::Click(&click), cx).map(Some));
-        self.finished(done)
+        self.told_change(move |m, cx| model::undo_change(m, Undo::Click(&click), cx).map(Some))
     }
 }
 

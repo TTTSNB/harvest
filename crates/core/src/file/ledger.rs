@@ -1226,6 +1226,37 @@ impl Ledger {
         !self.accounts_of(year).is_empty()
     }
 
+    /// The years that a charge or a paper is of.
+    pub fn years(&self) -> BTreeSet<i32> {
+        let rows = self.input.rows.values().map(|r| r.date.year);
+        let papers = self.input.papers.iter().flat_map(|p| p.first.year..=p.last.year);
+        rows.chain(papers).collect()
+    }
+
+    /// The rows he may pick from where the paper of an account does not show a payment: those of
+    /// the same amount of any day, and up to 12 smaller ones of the same sign within 15 days, the
+    /// nearest first. A row that is paired already is none of them.
+    pub fn not_shown_rows(&self, t: &TransactionId) -> (Vec<TransactionId>, Vec<TransactionId>) {
+        let asked = self.stands.get(t).into_iter().flat_map(|s| &s.pieces).find_map(|p| match &p.0 {
+            Place::Held(Why::NotShown(a)) => Some(a),
+            _ => None,
+        });
+        let Some((account, row)) = asked.zip(self.input.rows.get(t)) else { return Default::default() };
+        let paired = |id: &TransactionId| self.stands.get(id).is_some_and(|s| s.pieces.iter().any(|p| matches!(p.2, Step::Pair(_))));
+        let mut found: Vec<(i64, &Row)> = self
+            .input
+            .rows
+            .values()
+            .filter(|r| r.account == *account && r.id != *t && !paired(&r.id))
+            .map(|r| ((r.date.number() - row.date.number()).abs(), &**r))
+            .collect();
+        found.sort_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
+        let equal = found.iter().filter(|f| f.1.amount == row.amount).map(|f| f.1.id.clone()).collect();
+        let smaller = |r: &Row| r.amount.cents().signum() == row.amount.cents().signum() && r.amount.cents().unsigned_abs() < row.amount.cents().unsigned_abs();
+        let parts = found.iter().filter(|f| f.0 <= 15 && smaller(f.1)).take(12).map(|f| f.1.id.clone()).collect();
+        (equal, parts)
+    }
+
     /// Whether "always" may be offered: the shop has one, is no check and no unknown kind, and he
     /// has not filed it in two ways.
     pub fn offers_always(&self, t: &TransactionId) -> bool {

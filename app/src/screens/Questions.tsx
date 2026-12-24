@@ -4,7 +4,7 @@ import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { isoDate, money, periodText } from '../format';
 import type * as ipc from '../ipc';
 import type { Asked, Code, Question, System } from '../ipc';
-import { TEXT, codeText } from '../messages';
+import { TEXT, refusalText } from '../messages';
 
 const T = TEXT.documents;
 /** Refusals that mean the file now asks something else. */
@@ -40,7 +40,7 @@ export function QuestionForm(props: Props) {
         <Lines {...props} />
       )}
       <p className="error" role="alert">
-        {refused && (ASKS.includes(refused) ? T.another : codeText(refused, system, named))}
+        {refused && (ASKS.includes(refused) ? T.another : refusalText(refused, system, named))}
       </p>
     </div>
   );

@@ -1,0 +1,270 @@
+//! The list of work from a ledger made by hand, one charge held for each reason there is. The
+//! words and the answers offered for each code are held on the page's side (`filing.test.tsx`).
+#[path = "../../../../crates/core/tests/common/house.rs"]
+mod house;
+
+use super::*;
+use harvest_core::{
+    file::{days::{Missing, NoPaper, PaperDays}, history::{Side, Suggestion, Way}, ledger::{Input, Ledger, Note, Open, Place, Why}},
+    model::{ids::*, Always, AlwaysRule, AlwaysUse, Filing, Held, Row, Use, UsedFor, Whose},
+    read::Kind,
+};
+use harvest_synth::household::Day;
+use house::*;
+use std::sync::Arc;
+
+const CHECK: usize = 0;
+const PAYAPP: usize = 1;
+const LENDER: usize = 7;
+
+struct Case {
+    input: Input,
+    rows: u64,
+    answers: u32,
+}
+
+impl Case {
+    /// As the core's tests of the ledger: two accounts of his own, and one app payment taught.
+    fn new() -> Case {
+        let mut c = Case { input: Input::default(), rows: 0, answers: 10 };
+        c.owner(CHECK, Whose::Own(UsedFor::Both));
+        c.owner(PAYAPP, Whose::Own(UsedFor::Both));
+        c.paper(CHECK, false, (2025, 5, 1), (2025, 7, 31));
+        c.paper(PAYAPP, true, (2025, 5, 1), (2025, 7, 31));
+        c.input.endings.push(("1010".to_owned(), account(CHECK)));
+        c.input.own_endings.push((account(CHECK), "1010".to_owned()));
+        let app = c.app_paid((2024, 1, 5), 111);
+        let bank = c.row(CHECK, (2024, 1, 6), 111, Kind::Paid, "PAYAPP PURCHASE");
+        c.input.answers.same.push([app, bank]);
+        c
+    }
+    fn owner(&mut self, on: usize, whose: Whose) {
+        self.answers += 1;
+        self.input.answers.owned.push(owned(self.answers, on, whose, None, None));
+    }
+    fn paper(&mut self, on: usize, export: bool, from: Day, to: Day) {
+        let opening = (!export).then(|| date(from));
+        self.input.papers.push(PaperDays { account: account(on), export, opening, first: date(from), last: date(to), balances: None });
+    }
+    fn row(&mut self, on: usize, day: Day, cents: i64, kind: Kind, text: &str) -> TransactionId {
+        self.rows += 1;
+        let r = row(charge_id(1_000 + self.rows), on, day, cents, kind, text);
+        let id = r.id.clone();
+        self.input.rows.insert(id.clone(), Arc::new(r));
+        id
+    }
+    fn app_paid(&mut self, day: Day, cents: i64) -> TransactionId {
+        let t = self.row(PAYAPP, day, cents, Kind::Paid, "ANN ASH");
+        self.edit(&t, |r| {
+            r.through = Some("Town Bank x-1010".to_owned());
+            r.layout = "app-list".to_owned();
+        });
+        t
+    }
+    fn edit(&mut self, t: &TransactionId, change: impl FnOnce(&mut Row)) {
+        change(Arc::make_mut(self.input.rows.get_mut(t).expect("the row")));
+    }
+    fn file(&mut self, t: &TransactionId, used: Use) {
+        self.edit(t, |r| {
+            r.filing = Some(Filing::Whole(used));
+            r.filed_by = Some(answer_id(900));
+        });
+    }
+    fn rule(&mut self, on: &TransactionId, used: AlwaysUse) {
+        self.answers += 1;
+        let always = Always { used, since: date((2025, 1, 1)) };
+        self.input.answers.rules.push(AlwaysRule { id: answer_id(self.answers), number: self.answers, on: on.clone(), always });
+    }
+    fn ledger(&self) -> Ledger {
+        Ledger::new(self.input.clone(), date((2026, 3, 1))).expect("a ledger")
+    }
+    fn todo(&self) -> TodoView {
+        todo_of(&self.ledger(), 2025)
+    }
+}
+
+/// The question that is about this charge.
+fn asked(view: &TodoView, t: &TransactionId) -> Item {
+    let of = view.first.iter().chain(&view.then).find(|i| i.charges.iter().any(|c| c.id == t.as_str()));
+    of.expect("asked").clone()
+}
+
+fn ids_of(list: &[Shown]) -> Vec<&str> {
+    list.iter().map(|s| s.id.as_str()).collect()
+}
+
+/// Would fail if every held charge were asked alike, or without the rows it is to be told from.
+#[test]
+fn each_held_charge_asks_its_own_question() {
+    let business = || Use::Business(category());
+
+    let mut c = Case::new();
+    let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    c.file(&bank, business());
+    c.file(&app, Use::Personal);
+    let item = asked(&c.todo(), &app);
+    assert_eq!(item.code, Code::FiledTwice);
+    assert_eq!(item.charges[0].filed.as_ref().map(|f| f.used), Some("personal"));
+    assert_eq!(item.others[0].filed.as_ref().map(|f| f.used), Some("business"));
+
+    let mut c = Case::new();
+    let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    c.row(PAYAPP, (2025, 6, 3), -5_000, Kind::Transfer, "Moved");
+    c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]));
+    c.file(&bank, business());
+    assert_eq!(asked(&c.todo(), &bank).code, Code::FiledButMoved);
+
+    let mut c = Case::new();
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    let bank = c.row(CHECK, (2025, 6, 10), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    let item = asked(&c.todo(), &app);
+    assert_eq!((item.code, ids_of(&item.others)), (Code::WhichPayment, vec![bank.as_str()]));
+
+    let mut c = Case::new();
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    let same = c.row(CHECK, (2025, 6, 22), 5_000, Kind::Paid, "SHOP BIRCH");
+    let smaller = c.row(CHECK, (2025, 6, 3), 1_200, Kind::Paid, "SHOP CEDAR");
+    let item = asked(&c.todo(), &app);
+    assert_eq!((item.code, item.account.as_deref()), (Code::NotShown, Some(account(CHECK).as_str())));
+    assert_eq!((ids_of(&item.others), ids_of(&item.parts)), (vec![same.as_str()], vec![smaller.as_str()]));
+
+    let mut c = Case::new();
+    let party = PartyId::parse(&format!("https://github.com/TTTSNB/harvest/id/e/{:032x}", 9)).expect("an id");
+    c.owner(CHECK, Whose::Other(party));
+    let filed = c.row(CHECK, (2025, 6, 1), 1_000, Kind::Paid, "SHOP ALDER");
+    c.file(&filed, business());
+    assert_eq!(asked(&c.todo(), &filed).code, Code::NotMine);
+
+    let mut c = Case::new();
+    let held = c.row(CHECK, (2025, 6, 2), 1_000, Kind::Paid, "SHOP ALDER");
+    c.edit(&held, |r| r.held = Some(Held::SourcesDisagree));
+    assert_eq!(asked(&c.todo(), &held).code, Code::Held);
+}
+
+/// Would fail if the pairs of one shop were asked one by one, or a source not asked first.
+#[test]
+fn pay_or_moved_is_asked_once_for_a_shop_and_a_source_comes_first() {
+    let mut c = Case::new();
+    c.owner(CHECK, Whose::Business(UsedFor::Business));
+    let first = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    let second = c.row(CHECK, (2025, 6, 18), 6_000, Kind::Paid, "PAYAPP TRANSFER");
+    c.row(PAYAPP, (2025, 6, 3), -5_000, Kind::Transfer, "Moved");
+    c.row(PAYAPP, (2025, 6, 17), -6_000, Kind::Transfer, "Moved");
+    c.rule(&first, AlwaysUse::Transfer(vec![account(PAYAPP)]));
+    c.input.answers.own_tax_return = Some(true);
+    let view = c.todo();
+    let item = asked(&view, &first);
+    assert_eq!(item.code, Code::PayOrMoved);
+    assert!(ids_of(&item.charges).contains(&second.as_str()), "one question for the shop");
+
+    let mut c = Case::new();
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    c.edit(&app, |r| r.through = Some("Elsewhere x-7777".to_owned()));
+    let view = c.todo();
+    let source = view.first.iter().find(|i| i.code == Code::WhichSource).expect("asked first");
+    assert_eq!((source.ending.as_deref(), ids_of(&source.charges)), (Some("7777"), vec![app.as_str()]));
+    assert!(view.then.iter().all(|i| i.code != Code::WhichSource));
+}
+
+/// Would fail if a route, two rules that differ, a paper waited for or a check had no question of
+/// its own.
+#[test]
+fn routes_rules_papers_and_checks() {
+    let mut c = Case::new();
+    let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    c.row(PAYAPP, (2025, 6, 3), -5_000, Kind::Transfer, "Moved");
+    let item = asked(&c.todo(), &bank);
+    assert_eq!((item.code, item.accounts.as_slice()), (Code::Route, [account(PAYAPP).as_str().to_owned()].as_slice()));
+
+    let mut c = Case::new();
+    let a = c.row(CHECK, (2025, 6, 1), 1_000, Kind::Paid, "SHOP ALDER");
+    let b = c.row(CHECK, (2025, 6, 2), 1_000, Kind::Paid, "SHOP ALDER");
+    let check = c.row(CHECK, (2025, 6, 3), 2_000, Kind::Paid, "CHECK 101");
+    c.rule(&a, AlwaysUse::Business(category(), None));
+    c.rule(&b, AlwaysUse::Personal(None));
+    let view = c.todo();
+    let code_of = |code: Code| view.then.iter().find(|i| i.code == code).expect("asked");
+    assert_eq!(code_of(Code::RulesDiffer).rules.len(), 2);
+    assert_eq!(ids_of(&code_of(Code::Payee).charges), [check.as_str()]);
+
+    let mut c = Case::new();
+    c.paper(CHECK, false, (2025, 1, 1), (2025, 12, 31));
+    let loan = c.row(CHECK, (2025, 3, 4), 40_000, Kind::Paid, "LAKE LENDING LOAN");
+    c.rule(&loan, AlwaysUse::Transfer(vec![account(LENDER)]));
+    c.paper(LENDER, false, (2024, 12, 1), (2024, 12, 31));
+    let item = asked(&c.todo(), &loan);
+    assert_eq!((item.code, item.account.as_deref()), (Code::WaitingPaper, Some(account(LENDER).as_str())));
+    c.input.answers.no_paper.push(NoPaper { account: account(LENDER), from: date((2025, 1, 1)), to: None });
+    assert_eq!(asked(&c.todo(), &loan).code, Code::NoPaper);
+}
+
+/// Would fail if a place, a note, a suggestion or what keeps a year open were told as another.
+#[test]
+fn each_place_note_and_suggestion_has_its_word() {
+    let names = Names { categories: vec![(category(), "Supplies".to_owned())], accounts: vec![(account(1), Some("Card".to_owned()))] };
+    let held = Place::Held;
+    let places = [
+        (Place::Business(category()), "business", None),
+        (Place::Personal, "personal", None),
+        (Place::SetAside, "set_aside", None),
+        (Place::Moved, "moved", None),
+        (Place::Twin, "twin", None),
+        (Place::OtherBooks, "other_books", None),
+        (Place::NotFinal, "not_final", None),
+        (Place::Waiting(account(1)), "waiting", None),
+        (Place::NotFiled, "not_filed", None),
+        (held(Why::Model(Held::SourcesDisagree)), "held", Some("sources_disagree")),
+        (held(Why::Model(Held::SplitDiffers)), "held", Some("split_differs")),
+        (held(Why::Model(Held::NotAnswered)), "held", Some("not_answered")),
+        (held(Why::WhichPayment), "held", Some("which_payment")),
+        (held(Why::WhichSource), "held", Some("which_source")),
+        (held(Why::FiledTwice), "held", Some("filed_twice")),
+        (held(Why::FiledButMoved), "held", Some("filed_but_moved")),
+        (held(Why::PayOrMoved), "held", Some("pay_or_moved")),
+        (held(Why::NotMine), "held", Some("not_mine")),
+        (held(Why::NotShown(account(1))), "held", Some("not_shown")),
+    ];
+    for (place, kind, why) in places {
+        let shown = place_ref(&place, &names);
+        assert_eq!((shown.kind, shown.why), (kind, why));
+    }
+
+    let rule = answer_id(1);
+    let notes = [
+        (Note::RulesDiffer(rule.clone(), answer_id(2)), "rules_differ"),
+        (Note::AboveLimit(rule.clone()), "above_limit"),
+        (Note::RuleOnTwin(rule), "rule_on_twin"),
+        (Note::CardIsPersonal(category()), "card_is_personal"),
+        (Note::OtherParty, "other_party"),
+    ];
+    for (found, kind) in notes {
+        assert_eq!(super::views::note(found).kind, kind);
+    }
+
+    let usual = suggest(&Suggestion::Usual { side: Side::Business(category()), times: 3 });
+    assert_eq!((usual.kind, usual.used, usual.times), ("usual", Some("business"), Some(3)));
+    assert_eq!(suggest(&Suggestion::Once { side: Side::Personal }).used, Some("personal"));
+    let ways = [Way::Business(category()), Way::Personal, Way::SetAside, Way::Split].map(|w| (w, 1));
+    let mixed = suggest(&Suggestion::NoSuggestion(ways.to_vec()));
+    assert_eq!(mixed.ways.iter().map(|w| w.used).collect::<Vec<_>>(), ["business", "personal", "set_aside", "split"]);
+    assert_eq!(suggest(&Suggestion::New).kind, "new");
+
+    let document = DocumentId::parse(&format!("https://github.com/TTTSNB/harvest/id/d/{}", "0".repeat(64))).expect("an id");
+    let day = date((2025, 6, 1));
+    let open = [
+        (Open::NotOver, "not_over"),
+        (Open::Missing(Missing::Days(account(1), day, day)), "days"),
+        (Open::Missing(Missing::Break(account(1), day, day)), "break"),
+        (Open::Whose(account(1)), "whose"),
+        (Open::Document(document), "document"),
+        (Open::Place(Place::NotFiled), "place"),
+    ];
+    for (found, kind) in open {
+        assert_eq!(super::views::open_ref(&found, &names).kind, kind);
+    }
+    assert_eq!(filed_as(&Filing::Review).used, "review");
+    for (used, word) in [(Use::Transfer, "transfer"), (Use::SetAside, "set_aside"), (Use::Business(category()), "business")] {
+        assert_eq!(filed_as(&Filing::Whole(used)).used, word);
+    }
+}

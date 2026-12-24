@@ -375,20 +375,21 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 ```
 **How the ledger keeps up.** `Books` holds one plain row for each charge. After a commit it reads again only the charges whose group was touched (`place::anchor` of each changed subject), then works out everything else *in full*, so nothing can be stale. `Record` is kept as sums for each merchant and year, not tried charge against charge. When the date changes, the last step runs again. At start the rows are read by one pass over each predicate. `Model::year_totals` stays for the tests of `W0-model`; no screen and no export uses it.
 
-**Commands** (Part D), as in `W1-intake` section 10: `year`, `todo`, `transactions`, `coverage` with `{ year }`; `rules()`; `would({ always })`; and with `{ click, changed }` or `{ code }` as answer: `file`, `split`, `own`, `own_return`, `paid_from`, `always`, `join`, `same_money`, `not_same`, `no_statement`, `rename`, and the existing `undo` and `remove_document`. Each of these takes `seen`: without it, a change of another year gives `{ code: "also_changes", changes }` and stores nothing. "Later" is kept by the screen, not in the records; "The paper is not complete" also leaves the charge held. No text gives tax advice.
+**Commands** (Part D), as in `W1-intake` section 10: `year`, `todo`, `transactions`, `coverage` with `{ year }`; `rules()`; `would({ always })`; and with `{ click, changed }` or `{ code }` as answer: `file`, `split`, `own`, `own_return`, `paid_from`, `always`, `join`, `same_money`, `not_same`, `no_statement`, `rename`, and the existing `undo` and `remove_document`. Each of these takes `seen`: without it, a change of another year gives `{ code: "also_changes", changes }` and stores nothing. "Later" is kept by the screen, not in the records; "Part was paid from the app's balance" is `same_money` with a smaller row. No text gives tax advice.
 
 | Code | He reads; his answers |
 |---|---|
-| `whose_account`; `whose_card` | What is this account used for? / Someone buys with card {ending} on this account. What is it used for? *The four of section 3* |
-| `own_return`; `pay_or_moved` | the owner's question. *In my own name; its own* / Was this pay or rent to you, or did it only move? *Pay or rent; it only moved* |
-| `which_source` | {app} paid with an account ending {ending}. Which of yours is it? *The accounts; none of these* |
-| `route`; `which_payment` | the text of section 10. *Yes; none of these* / {other} shows a payment of {amount}. Which of these is it? *The rows; none of them* |
-| `filed_twice`; `filed_but_moved`; `not_mine` | the texts of sections 5 and 6, with their answers |
-| `not_shown` | {account} should show this payment, but does not. *It is this row; it was paid another way; the paper is not complete; later* |
-| `waiting_paper`; `no_paper` | This went to {account}. Its paper is not here yet. *Add the paper; there is no paper* / No paper will show this. What was it? *It only moved; split it; later* |
-| `rules_differ`; `same_shop`; `payee`; `split_zero` | Two of your rules fit this shop. Which one holds? / Are these the same shop? *Yes, treat them as one; no* / Who was this check written to? / {charge} is too small to split like this. |
-| `list_ends`; `no_more_papers`; `closed` | The list ends on {day}. *Nothing more happened; add a newer list* / There is no paper for these days. / This account is closed. |
-| `also_changes`; `also_changed` | This also changes {year}: {place} was {before}, will be {after}. *Go on; stop* / This also changed {year}: {place} was {before}, is now {after}. *Undo* |
+| `whose_account`; `whose_card` | What is this account used for? / Another card, ending {ending}, is also used on this account. What is that card used for? *The four of section 3* |
+| `own_return`; `pay_or_moved` | the owner's question. *In my own name; it has its own company* / Did the business pay you this as wages or rent, or was the money only moved from one account to another? *It paid me: wages or rent; only moved between accounts* |
+| `which_source` | {app} took this money from an account or card ending {ending}. Which of yours is that? *The accounts; none of these* |
+| `route`; `which_payment` | On {account}, payments named “{text}”: do they pay {other}? *Yes, always; no* / {other} shows a payment of {amount}. Which of these is it? *The rows; none of them* |
+| `filed_twice`; `filed_but_moved`; `not_mine` | {app} and {other} both show this payment, and you filed it differently on each. Which is right? *Keep the first filing; the second* / You filed this {amount} under {place}. But it was not spent: it was put into {app}. What {app} paid for is on {app}'s own list and is counted there, so counting this too would count it twice. *Right, do not count it here; no, a separate payment* / You filed this charge, and later said this account belongs to another company or person. Which is right? *Take my filing back; keep my filing* |
+| `not_shown` | {app} says this was paid from {account}, but the statement of {account} for those days does not show it. *It is this row; part was paid from the app's balance; it was paid another way; later* |
+| `waiting_paper`; `no_paper` | This went to {account}. HARVEST has no statement of {account} for that day yet. *Add the statement; there is none* / This went to an account HARVEST will get no statement for. What was it? *Money moved between my accounts; part cost, part moved; later* |
+| `rules_differ`; `same_shop`; `payee`; `split_zero` | Two of your rules fit this shop. Which one should be used? / Are these the same shop? *Yes, treat them as one; no* / Who was this check written to? / {charge} is too small to split like this. |
+| `list_ends`; `no_more_papers`; `closed` | This list ends on {day}. Was the account used after that day? *No, nothing more; yes: add a newer list* / There is no statement for these days. / This account is closed. |
+| `app_name` | Is this how payments from {app} are called at {account}? *Yes, the same payment; no* (`same_money` or `not_same` of the two rows shown) |
+| `also_changes`; `also_changed` | This also changes {year}: {place} was {before}, will be {after}. *Go on; stop* / This also changed {year}: {place} was {before}, became {after}. *Undo* |
 
 **As built (Part C, the ledger).**
 - `would(on, always)` also takes the charge: an `Always` alone names no shop.
@@ -412,7 +413,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 **As built (Part D).**
 - The worker holds `Books`, which reads as a `Model`; only `Books::commit` writes. The day is the one on his computer's clock (`clock.rs`); a development build not on Windows counts in UTC.
 - Each changing command takes `on: { year, seen }`. `seen` is the token that came with `also_changes`, so a yes to other figures is none. Figures are places, "between you and the business" and "on the way"; a year that only becomes complete is not one.
-- `undo`, `remove_document` and `that_payment` without a year are stored as before: the Documents screen sorts none. W3 passes the year.
+- `undo`, `remove_document` and `that_payment` without a year are stored at once, and Documents then shows each figure of each year that changed, with Undo. W3 passes the year, and then he is asked first.
 - `also_changed` comes with `todo`, for the papers filed since the app was opened. It is not kept over a restart, and a "Yes" to "same account?" is not told. What he loses when the app closes first: the notice that a paper changed a year it is not of, and its Undo or "Take the paper out" button. The figures are right and are not marked; he can still take the paper out under Documents.
 - A `category` command is added, since `file` needs one; `rename` takes an account or a category and is no answer, so it has no click.
 - "Another company" is stored by its name in a change of its own, before the rest is shown or stored; it changes no figure.
@@ -428,6 +429,11 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 | One answer, undo or "always", with preview, checks and ledger | 150 ms |
 | A group of 300; a 60-line statement | 1.5 s; 300 ms |
 | Reading all rows at start | 1.5 s, inside the 5 s of S1 |
+- Every filing command goes through intake (`intake/filing_calls.rs`): one job, after a change the same follow-up as an answer to intake, and a panic is one refused step (`fault`).
+- Names are at most 80 characters, a payee 120, a reason 500.
+- `take_back` undoes answers by their own ids; `answers` lists what holds; `years` the years with anything in them. An item shows how a held charge was filed, and `not_shown` carries the rows of the same amount (`others`) and the smaller ones within 15 days (`parts`, at most 12).
+- "This is that payment" offers rows at most 15 days apart, the nearest amount first, eight at most; the one he picks keeps its amount, named on the button and in the note.
+- `todo.app_names` is left for the ledger's question of what an app's payments are called at a bank; it is empty until that list exists.
 
 ## 12. Tests
 `household`: seeded; a checking account, two cards paid under one text, one with a second cardholder, an app with and without `through`, a debit card whose number is not its account's, an account with exports only, a `pay-list`, a loan. Bank rows come up to 8 days late. It writes real papers, the truth (which rows are one payment, which are costs, what is missing) and the answers file. All model tests end with the shared check of `W0-model`.

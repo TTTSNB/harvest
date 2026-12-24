@@ -104,41 +104,50 @@ export const CODES: Record<Code, string> = {
   documents_missing: '{n} stored documents are missing. They are marked in Documents. Everything else is backed up.',
 
   whose_account: 'What is this account used for?',
-  whose_card: 'Someone buys with card {ending} on this account. What is it used for?',
+  whose_card: 'Another card, ending {ending}, is also used on this account. What is that card used for?',
   own_return: 'Is the rental run in your own name, or does it have its own company and its own tax return?',
-  pay_or_moved: 'Was this pay or rent to you, or did it only move?',
-  which_source: '{app} paid with an account ending {ending}. Which of yours is it?',
-  route: 'Are payments on {account} under “{text}” payments to {other}?',
+  pay_or_moved: 'Did the business pay you this as wages or rent, or was the money only moved from one account to another?',
+  which_source: '{app} took this money from an account or card ending {ending}. Which of yours is that?',
+  route: 'On {account}, payments named “{text}”: do they pay {other}?',
   which_payment: '{other} shows a payment of {amount}. Which of these is it?',
-  filed_twice: 'This is one payment, filed twice. Which one is right?',
-  filed_but_moved: 'You filed this {amount} under {place}. It went into {app}, and what {app} paid is listed there.',
-  not_mine: 'You filed this, and now the account is another company’s. Which holds?',
-  not_shown: '{account} should show this payment, but does not.',
-  waiting_paper: 'This went to {account}. Its paper is not here yet.',
-  no_paper: 'No paper will show this. What was it?',
-  rules_differ: 'Two of your rules fit this shop. Which one holds?',
+  filed_twice: '{app} and {other} both show this payment, and you filed it differently on each. Which is right?',
+  filed_but_moved: 'You filed this {amount} under {place}. But it was not spent: it was put into {app}. What {app} paid for is on {app}’s own list and is counted there, so counting this too would count it twice.',
+  not_mine: 'You filed this charge, and later said this account belongs to another company or person. Which is right?',
+  not_shown: '{app} says this was paid from {account}, but the statement of {account} for those days does not show it.',
+  waiting_paper: 'This went to {account}. HARVEST has no statement of {account} for that day yet.',
+  no_paper: 'This went to an account HARVEST will get no statement for. What was it?',
+  rules_differ: 'Two of your rules fit this shop. Which one should be used?',
   same_shop: 'Are these the same shop?',
   payee: 'Who was this check written to?',
   split_zero: '{charge} is too small to split like this.',
-  list_ends: 'The list ends on {day}.',
-  no_more_papers: 'There is no paper for these days.',
+  list_ends: 'This list ends on {day}. Was the account used after that day?',
+  no_more_papers: 'There is no statement for these days.',
   closed: 'This account is closed.',
   also_changes: 'This also changes {year}: {place} was {before}, will be {after}.',
-  also_changed: 'This also changed {year}: {place} was {before}, is now {after}.',
-  held: 'HARVEST cannot count this charge yet, because the amounts said of it do not agree.',
+  also_changed: 'This also changed {year}: {place} was {before}, became {after}.',
+  held: 'HARVEST is not counting this charge yet: two of your files do not agree on it. Open it under Documents and say which is right.',
   not_there: 'That is no longer there. Please look again.',
   name_taken: 'There is already one with that name.',
-  not_equal: 'These two amounts cannot be one payment.',
+  not_equal: 'These amounts differ, so this cannot be one payment.',
   same_one: 'Please choose two different ones.',
   two_payments: 'The statements show these as two separate payments, so they cannot be one.',
   days_reversed: 'The first day is after the last.',
   reason_needed: 'Please say why, in a few words.',
   split_sum: 'The parts do not add up to the whole.',
-  out_of_range: 'That amount or day is not possible.',
+  out_of_range: 'That amount, share or day is not possible.',
   not_offered: 'HARVEST cannot do this for every charge of this shop. Please file them one by one.',
-  rule_there: 'There is already a rule for this shop from that day.',
+  rule_there: 'There is already a rule for this shop from that day. Nothing was changed.',
   empty_year: 'Nothing is recorded for {year} yet.',
   not_stored: 'HARVEST could not store this, because of a fault of its own. Nothing was changed. Please tell the person who looks after HARVEST.',
+  name_blank: 'Please give it a name.',
+  name_long: 'That name is too long. Please use 80 characters or fewer.',
+  payee_long: 'That name is too long. Please use 120 characters or fewer.',
+  reason_long: 'That reason is too long. Please use 500 characters or fewer.',
+  not_one_payment: 'These two rows cannot be the same payment. Please look at their accounts and files.',
+  suggestion_changed: 'The suggestion has changed. Nothing was changed. Please look again.',
+  not_possible: 'HARVEST cannot do that. Nothing was changed. Please look again.',
+  fault: 'HARVEST could not do this, because of a fault of its own. Please close it and open it again, then look whether it was done.',
+  app_name: 'Is this how payments from {app} are called at {account}?',
 };
 
 /** What stands in a filing question where the answer brought no name. */
@@ -148,13 +157,13 @@ const UNNAMED = {
   text: 'this name', ending: '',
 };
 const NAMED = new Set<Code>([
-  'whose_card', 'which_source', 'route', 'which_payment', 'filed_but_moved', 'not_shown', 'waiting_paper', 'split_zero',
-  'list_ends', 'also_changes', 'also_changed', 'empty_year',
+  'whose_card', 'which_source', 'route', 'which_payment', 'filed_twice', 'filed_but_moved', 'not_shown', 'waiting_paper', 'split_zero',
+  'app_name', 'list_ends', 'also_changes', 'also_changed', 'empty_year',
 ]);
 /** The two questions that read otherwise without a number. */
 const NO_ENDING: Partial<Record<Code, string>> = {
-  whose_card: 'Someone buys with another card on this account. What is it used for?',
-  which_source: '{app} paid with an account of yours. Which one is it?',
+  whose_card: 'Another card is also used on this account. What is that card used for?',
+  which_source: '{app} took this money from an account or card of yours. Which one is it?',
 };
 
 export function say(text: string, system: System): string {
@@ -165,6 +174,10 @@ export type Values = {
   at?: number | null; file?: string; sheet?: string; n?: number; ending?: string | null; other?: string | null; name?: string; when?: string; days?: number;
   app?: string; account?: string; amount?: string; place?: string; charge?: string; day?: string; year?: number; before?: string; after?: string; text?: string;
 };
+
+/** Why a click of his did nothing. */
+export const refusalText = (code: Code, system: System, values: Values = {}): string =>
+  code === 'disk_full' ? say(TEXT.refusedFull, system) : codeText(code, system, values);
 
 export function codeText(code: Code, system: System, values: Values = {}): string {
   let text = CODES[code];
@@ -204,22 +217,29 @@ export const TEXT = {
     answers: {
       whose_account: { business: 'Only for the business', personal: 'Only personal', both: 'Both', other: 'Not mine: another company’s or person’s' },
       whose_card: { business: 'Only for the business', personal: 'Only personal', both: 'Both', other: 'Not mine: another company’s or person’s' },
-      own_return: { no: 'In my own name', yes: 'It has its own' },
-      pay_or_moved: { pay: 'Pay or rent', moved: 'It only moved' },
+      own_return: { no: 'In my own name', yes: 'It has its own company' },
+      pay_or_moved: { pay: 'It paid me: wages or rent', moved: 'Only moved between accounts' },
       which_source: { none: 'None of these' },
-      route: { yes: 'Yes', none: 'None of these' },
+      route: { yes: 'Yes, always', none: 'No' },
       which_payment: { none: 'None of them' },
-      filed_twice: { first: 'The first', second: 'The second' },
-      filed_but_moved: { moved: 'It only moved', another: 'It is another payment' },
-      not_mine: { account: 'The account is not mine', filing: 'How I filed it' },
-      not_shown: { row: 'It is this row', another_way: 'It was paid another way', incomplete: 'The paper is not complete', later: 'Later' },
-      waiting_paper: { add: 'Add the paper', none: 'There is no paper' },
-      no_paper: { moved: 'It only moved', split: 'Split it', later: 'Later' },
+      filed_twice: { first: 'Keep the first filing', second: 'Keep the second filing' },
+      filed_but_moved: { moved: 'Right, do not count it here', another: 'No, this is a separate payment' },
+      not_mine: { account: 'The account is not mine: take my filing back', filing: 'The account is mine: keep my filing' },
+      not_shown: { row: 'It is this row', balance: 'Part was paid from the app’s balance', another_way: 'It was paid another way', later: 'Later' },
+      waiting_paper: { add: 'Add the statement', none: 'There is none' },
+      no_paper: { moved: 'Money moved between my accounts', split: 'Part cost, part moved', later: 'Later' },
       same_shop: { yes: 'Yes, treat them as one', no: 'No' },
-      list_ends: { nothing: 'Nothing more happened', add: 'Add a newer list' },
+      list_ends: { nothing: 'No, nothing more', add: 'Yes: add a newer list' },
       also_changes: { go: 'Go on', stop: 'Stop' },
-      also_changed: { undo: 'Undo', remove: 'Take the paper out' },
+      also_changed: { undo: 'Undo', remove: 'Take the statement out' },
+      app_name: { yes: 'Yes, the same payment', no: 'No' },
     },
+  },
+  /** A click of his that a full disk refused: it is not taken up again by itself. */
+  refusedFull: 'The disk is full, so nothing was changed. Free some space, then try again.',
+  /** What an answer does, where its button does not say it. */
+  filingHints: {
+    not_shown: 'Pick the smaller payment your bank shows. The rest counts as paid from the app’s balance, and the whole payment counts once.',
   },
   notReady: 'This screen is not ready yet.',
   tryAgain: 'Try again',
@@ -323,8 +343,14 @@ export const TEXT = {
     notFinal: (n: number) => `Not final yet: ${n}. Download a newer file to count ${n === 1 ? 'it' : 'them'}.`,
     onlyHere: (n: number, others: string, several: boolean) =>
       `${n === 1 ? '1 payment is' : `${n} payments are`} only on this list, although ${others} ${several ? 'cover' : 'covers'} the same days.`,
-    samePayment: (what: string) => `Same payment as ${what}`,
-    countedOnce: 'Counted once.',
+    samePayment: (what: string, counts: string) => `Same payment as ${what}. Count ${counts}`,
+    countedOnce: (amount: string) => `Counted once, as ${amount}.`,
+    changed: (year: number, place: string, before: string, after: string) => `This changed ${year}: ${place} was ${before}, now ${after}.`,
+    places: {
+      business: 'The business', personal: 'Personal', set_aside: 'Set aside', moved: 'Moved between accounts', twin: 'Counted once elsewhere',
+      other_books: 'Another company’s', not_final: 'Not final yet', waiting: 'Waiting for a statement', held: 'Not counted yet',
+      not_filed: 'Not filed', you_and_business: 'Between you and the business', on_the_way: 'On the way',
+    },
     checkedTitle: 'What was checked',
     checked: {
       balanced: () => 'The amounts add up to the balance this file prints.',
@@ -365,7 +391,7 @@ export const TEXT = {
     accountSame: (ending: string) => `Yes. It is the account ending ${ending}.`,
     accountPlain: 'Yes. It is the account with no printed number.',
     accountNew: 'No. It is a different account. HARVEST starts a new one for it.',
-    accountPapers: (from: string) => `Papers from ${from}`,
+    accountPapers: (from: string) => `Files from ${from}`,
     accountEnds: (ending: string) => `number ending ${ending}`,
     save: 'Save answer',
     chooseFirst: 'Choose one first.',

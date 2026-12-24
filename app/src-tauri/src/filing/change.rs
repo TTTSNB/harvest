@@ -9,7 +9,7 @@ use harvest_core::{
         ledger::{Changed, What},
     },
     model::{
-        self, ids::{ClickId, DocumentId, PartyId, TransactionId}, AlwaysUse, Answer, BuildError, Built, CategoryKind,
+        self, ids::{AnswerId, ClickId, DocumentId, PartyId, TransactionId}, AlwaysUse, Answer, BuildError, Built, CategoryKind,
         Context, Decision, Filing, Owner, PaidFrom, Role, Undo, Use, UsedFor, Whose, WriteError,
     },
 };
@@ -17,17 +17,19 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 /// What he says of one account, or one card on it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Owns {
     pub account: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<String>,
     /// `business`, `personal`, `both` or `other`.
     pub choice: String,
     /// Of the other company or person.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PartOf {
     #[serde(flatten)]
     pub used: Used,
@@ -35,7 +37,7 @@ pub struct PartOf {
 }
 
 /// A split in percent of one or more charges, or in amounts of one.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Split {
     /// The business part, in hundredths of a percent: 1 to 9999.
@@ -61,6 +63,33 @@ pub enum Ask {
     Remove { document: String },
     /// "This is that payment": a row only one of two joined lists shows.
     ThatPayment { charge: String, with: String },
+    /// Takes back answers by their own ids, in a later session too.
+    TakeBack { answers: Vec<String> },
+}
+
+/// The longest name, payee and reason, in characters. The journal keeps what is written for good.
+pub const NAME: usize = 80;
+pub const PAYEE: usize = 120;
+pub const REASON: usize = 500;
+
+fn text_fits(text: &str, most: usize, blank: Code, long: Code) -> Result<(), Code> {
+    match text.trim().chars().count() {
+        0 => Err(blank),
+        n if n > most => Err(long),
+        _ => Ok(()),
+    }
+}
+
+/// What he typed, looked at before anything is built or stored.
+fn lengths(ask: &Ask) -> Result<(), Code> {
+    let name = |text: &str| text_fits(text, NAME, Code::NameBlank, Code::NameLong);
+    match ask {
+        Ask::Rename { name: n, .. } | Ask::Category { name: n, .. } => name(n),
+        Ask::Own { accounts } => accounts.iter().filter(|o| o.choice == "other").try_for_each(|o| name(o.name.as_deref().unwrap_or_default())),
+        Ask::File { payee: Some(payee), .. } => text_fits(payee, PAYEE, Code::Payee, Code::PayeeLong),
+        Ask::Split { reason, .. } => text_fits(reason, REASON, Code::ReasonNeeded, Code::ReasonLong),
+        _ => Ok(()),
+    }
 }
 
 /// What a changing command answers.
@@ -114,7 +143,8 @@ fn built_code(e: &BuildError) -> Code {
         E::Unknown | E::NoSource => Code::NotThere,
         E::LabelTaken => Code::NameTaken,
         E::NotEqual => Code::NotEqual,
-        E::SameAccount | E::SameFactTwice | E::OtherAccount | E::SameDocument => Code::SameOne,
+        E::SameFactTwice => Code::SameOne,
+        E::SameAccount | E::OtherAccount | E::SameDocument => Code::NotOnePayment,
         E::DatesReversed => Code::DaysReversed,
         E::ReasonNeeded => Code::ReasonNeeded,
         E::SplitSum { .. } | E::SplitSign | E::SplitTooFew => Code::SplitSum,
@@ -123,7 +153,8 @@ fn built_code(e: &BuildError) -> Code {
         E::RuleThere | E::RuleStays => Code::RuleThere,
         E::NotPositive | E::TooLarge => Code::OutOfRange,
         E::NotOffered => Code::NotOffered,
-        _ => Code::WrongState,
+        E::NothingToUndo => Code::WrongState,
+        _ => Code::NotPossible,
     }
 }
 
@@ -158,7 +189,7 @@ fn use_of(used: &Used) -> Result<Use, Done> {
         "personal" => Use::Personal,
         "set_aside" => Use::SetAside,
         "transfer" => Use::Transfer,
-        _ => return Err(refused(Code::WrongState)),
+        _ => return Err(refused(Code::NotPossible)),
     })
 }
 
@@ -186,7 +217,7 @@ fn filing(books: &Books, charge: &str, used: &Used, payee: Option<&str>, offered
                 }),
                 _ => None,
             };
-            let offer = found.offer().filter(|_| side == Some(filed)).ok_or_else(|| refused(Code::NotOffered))?;
+            let offer = found.offer().filter(|_| side == Some(filed)).ok_or_else(|| refused(Code::SuggestionChanged))?;
             Decision::Offered(t, filing, offer)
         } else {
             Decision::File(t, filing)
@@ -250,7 +281,7 @@ fn owners(books: &mut Books, accounts: &[Owns], year: Option<i32>, cx: &mut Cont
             "personal" => Whose::Own(UsedFor::Personal),
             "both" => Whose::Own(UsedFor::Both),
             "other" => Whose::Other(party(books, owns.name.as_deref().unwrap_or_default(), cx)?),
-            _ => return Err(refused(Code::WrongState)),
+            _ => return Err(refused(Code::NotPossible)),
         };
         // A later change holds from 1 January of the year he is sorting; the first for all days.
         let answered = books.ledger().answers().owned.iter().any(|o| o.account == account && o.owner.card == owns.card);
@@ -316,14 +347,14 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
         (Ask::ThatPayment { .. }, BuildError::WouldConflict(_)) => refused(Code::TwoPayments),
         _ => refused(built_code(&e)),
     };
-    let sorting = || year.ok_or_else(|| refused(Code::WrongState));
+    let sorting = || year.ok_or_else(|| refused(Code::NotPossible));
     let answers: Vec<Answer> = match ask {
         Ask::File { charges, used, payee, offered } => {
             charges.iter().map(|c| filing(books, c, used, payee.as_deref(), *offered)).collect::<Result<_, _>>()?
         }
         Ask::Split { charges, split, reason } => {
             if matches!(split, Split::Parts(_)) && charges.len() != 1 {
-                return Err(refused(Code::WrongState));
+                return Err(refused(Code::NotPossible));
             }
             charges.iter().map(|c| split_of(books, c, split, reason)).collect::<Result<_, _>>()?
         }
@@ -359,7 +390,7 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
                 "income" => CategoryKind::Income,
                 "expense" => CategoryKind::Expense,
                 "not_counted" => CategoryKind::NotCounted,
-                _ => return Err(refused(Code::WrongState)),
+                _ => return Err(refused(Code::NotPossible)),
             };
             let (id, built) = model::category_change(books, name, kind, cx).map_err(bad)?;
             return Ok((built, Some(id.as_str().to_owned())));
@@ -373,9 +404,14 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
             return Ok((model::remove_change(books, &document, None, cx).map_err(bad)?, None));
         }
         Ask::ThatPayment { charge, with } => that_payment(books, charge, with)?,
+        Ask::TakeBack { answers } => {
+            let answer = |a: &String| AnswerId::parse(a).ok_or_else(|| refused(Code::NotThere));
+            let found: Vec<AnswerId> = answers.iter().map(answer).collect::<Result<_, _>>()?;
+            return Ok((model::undo_change(books, Undo::Answers(&found), cx).map_err(bad)?, None));
+        }
     };
     if answers.is_empty() {
-        return Err(refused(Code::WrongState));
+        return Err(refused(Code::NotPossible));
     }
     Ok((model::answer_change(books, &answers, cx).map_err(bad)?, None))
 }
@@ -391,6 +427,7 @@ pub fn change(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str
 }
 
 fn carry_out(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>, cx: &mut Context) -> Result<Done, Done> {
+    lengths(ask).map_err(refused)?;
     let (built, id) = build(books, ask, year, cx)?;
     let click = built.click().map(|c| c.as_str().to_owned());
     if let Some(year) = year {

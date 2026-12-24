@@ -142,8 +142,8 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         ..question(Code::SameAccount, None)
     });
     let done = [
-        Done::Click { click: Some("urn:harvest:click/1".to_owned()) },
-        Done::Click { click: None },
+        Done::Click { click: Some("urn:harvest:click/1".to_owned()), changed: vec![] },
+        Done::Click { click: None, changed: vec![] },
         Done::Refused { code: Code::WrongState },
         Done::Refused { code: Code::ReaderStuck },
         Done::Refused { code: Code::StillReading },

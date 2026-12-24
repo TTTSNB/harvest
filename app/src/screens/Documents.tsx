@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { dateOf, daysSince, isoDate, money, periodText } from '../format';
 import * as ipc from '../ipc';
 import type { Code, DocumentRow, Done, Question, Status, System, Which } from '../ipc';
-import { TEXT, codeText, listed } from '../messages';
+import { TEXT, codeText, listed, refusalText } from '../messages';
 import { Icon } from '../shell/Emblem';
 import { Heading } from '../shell/Frame';
 import { QuestionForm } from './Questions';
@@ -158,7 +158,7 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
             const rows = answer.only.map((o) => TEXT.documents.onlyOne(isoDate(o.date), said(o), o.file));
             if (answer.count > rows.length) rows.push(TEXT.documents.andMore(answer.count - rows.length));
             setNote({ text: TEXT.documents.joined(answer.count), click: answer.click, rows });
-          } else setNote({ text: 'code' in answer ? codeText(answer.code, system) : done, click: answer.click });
+          } else setNote({ text: 'code' in answer ? refusalText(answer.code, system) : done, click: answer.click, rows: changes(answer) });
         }
         reload();
         refresh();
@@ -172,7 +172,7 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
   const undo = (click: string) =>
     ipc.undo(click).then((answer) => {
       answered.current = '';
-      setNote({ text: 'code' in answer ? codeText(answer.code, system) : T.undone, click: null });
+      setNote({ text: 'code' in answer ? refusalText(answer.code, system) : T.undone, click: null, rows: changes(answer) });
       reload();
       refresh();
     }, () => setNote({ text: codeText('io', system), click: null }));
@@ -299,7 +299,7 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
             }}
             remove={() => act(() => ipc.removeDocument(row.id), T.removed(row.name))}
             countAgain={() => act(() => ipc.countAgain(row.id), T.countsAgain(row.name))}
-            onePayment={(charge, other) => act(() => ipc.thatPayment(charge, other) as Promise<Done>, TEXT.documents.countedOnce)}
+            onePayment={(charge, other) => act(() => ipc.thatPayment(charge, other.id) as Promise<Done>, T.countedOnce(money(other.amount)))}
             rival={rival?.id === row.id ? rival : null}
             choose={(one) => {
               if (one) return act(() => ipc.countAgain(row.id, rival!.ask), T.countsAgain(row.name));
@@ -402,6 +402,15 @@ function title(system: System, q: Question): string {
 const SHOWN = 8;
 
 /** A payment's name and amount. */
+/** What a removal, an undo or "this is that payment" changed, a line for each figure of a year. */
+function changes(answer: object): string[] | undefined {
+  const found = (answer as { changed?: ipc.Change[] }).changed;
+  return found?.map(({ year, place, before, after }) => {
+    const word = T.places[place.kind];
+    const name = place.kind === 'business' ? (place.name ?? word) : [word, place.name].filter(Boolean).join(', ');
+    return T.changed(year, name, money(before.amount), money(after.amount));
+  });
+}
 const said = (o: Pick<ipc.OnlyOne, 'text' | 'amount'>) => [o.text, TEXT.documents.moved(money(o.amount))].filter(Boolean).join(', ');
 
 function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy, refused, named, reply, dismiss, solve, failed }: NeedsProps) {
@@ -508,7 +517,7 @@ type DetailsProps = {
   answer: (id: string) => void;
   remove: () => void;
   /** A row only this file shows is the payment `other`. */
-  onePayment: (charge: string, other: string) => void;
+  onePayment: (charge: string, other: ipc.Charge) => void;
   countAgain: () => void;
   rival: Question | null;
   choose: (this_one: boolean) => void;
@@ -570,8 +579,8 @@ function Details({ system, row, question, answer, remove, countAgain, onePayment
                 <li key={i}>
                   {`${isoDate(o.date)}, ${said(o)}`}
                   {o.may_be?.map((c) => (
-                    <button key={c.id} type="button" className="link" disabled={busy} onClick={() => onePayment(o.charge, c.id)}>
-                      {T.samePayment(`${isoDate(c.date)}, ${said(c)}`)}
+                    <button key={c.id} type="button" className="link" disabled={busy} onClick={() => onePayment(o.charge, c)}>
+                      {T.samePayment(`${isoDate(c.date)}, ${said(c)}`, money(c.amount))}
                     </button>
                   ))}
                 </li>
@@ -595,7 +604,7 @@ function Details({ system, row, question, answer, remove, countAgain, onePayment
         {row.put_back && <p className="note">{T.putBack}</p>}
         {row.copy && <p className="note">{T.copyThere}</p>}
         <p className="error" role="alert">
-          {refused && codeText(refused, system)}
+          {refused && refusalText(refused, system)}
         </p>
         {rival && (
           <div className="rival">

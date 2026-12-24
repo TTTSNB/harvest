@@ -6,7 +6,8 @@ export type FilingCode =
   | 'filed_but_moved' | 'not_mine' | 'not_shown' | 'waiting_paper' | 'no_paper' | 'rules_differ' | 'same_shop' | 'payee'
   | 'split_zero' | 'list_ends' | 'no_more_papers' | 'closed' | 'also_changes' | 'also_changed' | 'held' | 'not_there'
   | 'name_taken' | 'not_equal' | 'same_one' | 'two_payments' | 'days_reversed' | 'reason_needed' | 'split_sum' | 'out_of_range' | 'not_offered'
-  | 'rule_there' | 'empty_year' | 'not_stored';
+  | 'rule_there' | 'empty_year' | 'not_stored' | 'name_blank' | 'name_long' | 'payee_long' | 'reason_long' | 'not_one_payment'
+  | 'suggestion_changed' | 'not_possible' | 'fault' | 'app_name';
 export type Code =
   | FilingCode
   // Tables that were not read, and what is asked about exports.
@@ -137,7 +138,7 @@ export type Reply =
   | { files: { account: string | null; files: FileReply[] } }
   | { same: boolean };
 /** With `question`: nothing was written, and this is what is asked now. */
-export type Done = { click: string | null }
+export type Done = { click: string | null; changed?: Change[] }
   /** `file`, and `other` where two are the cause: why "Yes" could not be carried out. */
   | { code: Code; question?: Question; file?: string; other?: string }
   /** Some of it was done, as one click, and then `code` stood in the way. */
@@ -214,9 +215,11 @@ export type YearView = {
   categories: { id: string; name: string; kind: CategoryKind }[];
   accounts: { id: string; name: string | null; ending: string | null; layout: string | null }[];
 };
-export type Shown = { id: string; date: string; amount: string; account: string; text?: string };
+type Way = 'business' | 'personal' | 'transfer' | 'set_aside';
+export type FiledAs = { used: Way | 'review' | 'split'; category?: string; parts?: { used: Way; category?: string; amount: string }[] };
+export type Shown = { id: string; date: string; amount: string; account: string; text?: string; filed?: FiledAs };
 /** One question. What it has not is absent. */
-export type Item = { code: FilingCode; account?: string; ending?: string; accounts?: string[]; charges?: Shown[]; others?: Shown[]; rules?: string[] };
+export type Item = { code: FilingCode; account?: string; ending?: string; accounts?: string[]; charges?: Shown[]; others?: Shown[]; rules?: string[]; parts?: Shown[] };
 export type UseWord = 'business' | 'personal' | 'set_aside' | 'transfer' | 'review';
 export type Used = { used: UseWord; category?: string; to?: string[] };
 export type Suggest = {
@@ -229,7 +232,8 @@ export type Suggest = {
 export type Group = { charges: Shown[]; card?: string; suggestion: Suggest };
 export type Change = { year: number; place: PlaceRef; before: Sum; after: Sum };
 export type Told = { code: 'also_changed'; document: string; click: string | null; changes: Change[] };
-export type TodoView = { year: number; first: Item[]; suggested: Group[]; groups: Group[]; then: Item[]; also_changed: Told[] };
+export type AppName = { code: 'app_name'; app: string; account: string; carrier: string; example: Shown[]; frees: number };
+export type TodoView = { year: number; app_names: AppName[]; first: Item[]; suggested: Group[]; groups: Group[]; then: Item[]; also_changed: Told[] };
 export type Piece = { place: PlaceRef; amount: string; step: string; partner?: Shown; answer?: string; times?: number };
 export type TxView = Shown & {
   card?: string;
@@ -272,6 +276,20 @@ export type Sorting = { year: number; seen?: string };
 export type Owns = { account: string; card?: string; choice: 'business' | 'personal' | 'both' | 'other'; name?: string };
 export type Split = { percent: { percent: number; category: string } } | { parts: (Used & { amount: string })[] };
 
+export type Said = {
+  answer: string;
+  kind: 'own_return' | 'owner' | 'paid_from' | 'rule' | 'join' | 'not_joined' | 'same_money' | 'not_same' | 'no_statement';
+  account?: string;
+  card?: string;
+  choice?: 'business' | 'personal' | 'both' | 'other' | 'yes' | 'no';
+  name?: string;
+  charges?: Shown[];
+  to?: string[];
+  not_from?: string[];
+  from?: string;
+  until?: string;
+};
+
 export const year = (year: number) => invoke<Read<YearView>>('year', { year });
 export const todo = (year: number) => invoke<Read<TodoView>>('todo', { year });
 export const transactions = (year: number) => invoke<Read<TxView[]>>('transactions', { year });
@@ -293,5 +311,9 @@ export const noStatement = (account: string, from: string, to: string | null, on
   invoke<Filed>('no_statement', { account, from, to, on });
 export const rename = (id: string, name: string, on: Sorting) => invoke<Filed>('rename', { id, name, on });
 export const category = (name: string, kind: CategoryKind, on: Sorting) => invoke<Filed>('category', { name, kind, on });
+export const answers = () => invoke<Read<Said[]>>('answers');
+export const years = () => invoke<number[] | { code: Code }>('years');
+/** Takes back answers by their own ids, also ones given long ago. */
+export const takeBack = (answers: string[], on: Sorting) => invoke<Filed>('take_back', { answers, on });
 /** A row that only one of two joined lists shows is the payment `with`. */
 export const thatPayment = (charge: string, other: string) => invoke<Filed>('that_payment', { charge, with: other });

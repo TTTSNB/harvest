@@ -8,9 +8,9 @@ use harvest_core::{
     read::Reading,
 };
 
-const NOW: i64 = 1_900_000_000;
+pub(super) const NOW: i64 = 1_900_000_000;
 
-fn add(books: &mut Books, n: u8, reading: &Reading) {
+pub(super) fn add(books: &mut Books, n: u8, reading: &Reading) {
     let mut mint = Random;
     let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
     let file = common::file(n, "paper.pdf");
@@ -19,29 +19,29 @@ fn add(books: &mut Books, n: u8, reading: &Reading) {
     books.commit(built).expect("commits");
 }
 
-fn shop(cents: i64, day: common::Day, name: &str) -> common::Ln {
+pub(super) fn shop(cents: i64, day: common::Day, name: &str) -> common::Ln {
     common::Ln { description: vec![name.into()], ..common::on(cents, day) }
 }
 
 /// One card statement of June 2025.
-fn june(lines: &[common::Ln]) -> Home {
+pub(super) fn june(lines: &[common::Ln]) -> Home {
     let home = Home::new();
     let reading = common::card("1111", Some((2025, 5, 21)), (2025, 6, 20), lines);
     home.look(|books| add(books, 1, &reading));
     home
 }
 
-fn charge(books: &Books, cents: i64) -> String {
+pub(super) fn charge(books: &Books, cents: i64) -> String {
     let rows = books.ledger().rows(2025);
     let row = rows.iter().find(|r| r.amount.cents() == cents).expect("the charge");
     row.id.as_str().to_owned()
 }
 
-fn used(used: &str, category: Option<&str>) -> Used {
+pub(super) fn used(used: &str, category: Option<&str>) -> Used {
     Used { used: used.to_owned(), category: category.map(str::to_owned), to: Vec::new() }
 }
 
-fn category(books: &mut Books, name: &str) -> String {
+pub(super) fn category(books: &mut Books, name: &str) -> String {
     let ask = Ask::Category { name: name.to_owned(), kind: "expense".to_owned() };
     match change(books, &ask, Some(2025), None, NOW) {
         Done::Stored { id: Some(id), .. } => id,
@@ -49,11 +49,11 @@ fn category(books: &mut Books, name: &str) -> String {
     }
 }
 
-fn file(charge: &str, used: Used) -> Ask {
+pub(super) fn file(charge: &str, used: Used) -> Ask {
     Ask::File { charges: vec![charge.to_owned()], used, payee: None, offered: false }
 }
 
-fn code(done: &Done) -> Option<Code> {
+pub(super) fn code(done: &Done) -> Option<Code> {
     match done {
         Done::Stored { .. } => None,
         Done::Also { code, .. } | Done::Refused { code, .. } => Some(*code),
@@ -84,7 +84,7 @@ fn a_page_may_send_anything_and_gets_a_code() {
             assert_eq!(code(&change(books, &ask, Some(2025), None, NOW)), Some(Code::NotThere), "{ask:?}");
         }
         let none = Ask::File { charges: Vec::new(), used: used("personal", None), payee: None, offered: false };
-        assert_eq!(code(&change(books, &none, Some(2025), None, NOW)), Some(Code::WrongState));
+        assert_eq!(code(&change(books, &none, Some(2025), None, NOW)), Some(Code::NotPossible));
     });
 }
 

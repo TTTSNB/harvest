@@ -13,6 +13,8 @@ mod exports_tests;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
+mod filing_calls_tests;
+#[cfg(test)]
 #[path = "../../../../crates/core/tests/common/mod.rs"]
 pub(crate) mod common;
 mod backups;
@@ -20,7 +22,8 @@ mod emptying;
 pub mod engine;
 pub mod listing;
 mod places;
-pub mod questions;
+mod filing_calls;
+mod questions;
 pub mod read;
 mod settings;
 mod take;

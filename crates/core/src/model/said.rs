@@ -166,6 +166,22 @@ impl Default for Answers {
     }
 }
 
+/// One answer of his that holds, with what an undo of it names.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Standing {
+    pub id: AnswerId,
+    pub number: u32,
+    /// `own_return`, `owner`, `paid_from`, `rule`, `join`, `not_joined`, `same_money`,
+    /// `not_same` or `no_statement`.
+    pub kind: &'static str,
+    /// The account or charge it is about.
+    pub about: Option<String>,
+    /// The other charge of an answer about two.
+    pub with: Option<String>,
+    pub from: Option<Date>,
+    pub to: Option<Date>,
+}
+
 /// Where the rules of one merchant that begin on one day send its money: `None` for a rule that
 /// moves none. More than one element: they differ.
 type Told<'a> = BTreeSet<Option<BTreeSet<&'a AccountId>>>;
@@ -381,6 +397,15 @@ impl Model {
         on_charge(View(self.records().store(), Some(&papers)), &charge.node())
     }
 
+    /// His answers that hold, but filings and corrections, in the order he gave them. Of two
+    /// about one pair of charges, or about one account and first day, only the later holds.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn standing_answers(&self) -> Result<Vec<Standing>, QueryError> {
+        standing_of(View(self.records().store(), None))
+    }
+
     /// All his live answers but filings and corrections. An answer about a charge that is gone is
     /// none, except a rule or a join, which are about its merchant.
     ///
@@ -392,6 +417,59 @@ impl Model {
     pub fn answers(&self) -> Result<Answers, QueryError> {
         answers_of(View(self.records().store(), None))
     }
+}
+
+fn standing_of(v: View<'_>) -> Result<Vec<Standing>, QueryError> {
+    let undone = v.undone()?;
+    let kinds = [
+        ("own_return", class::OWN_TAX_RETURN),
+        ("owner", class::OWNERSHIP),
+        ("paid_from", class::PAID_FROM),
+        ("rule", class::ALWAYS),
+        ("join", class::JOIN),
+        ("not_joined", class::NOT_JOINED),
+        ("same_money", class::SAME_MONEY),
+        ("not_same", class::NOT_SAME),
+        ("no_statement", class::NO_STATEMENT),
+    ];
+    let mut all = vec![];
+    for (kind, class) in kinds {
+        for a in live(v, &undone, class)? {
+            let says = a.says();
+            let about = says.node(&a.node, vocab::ABOUT)?.map(|n| n.as_str().to_owned());
+            let dated = kind == "no_statement";
+            let other = if dated { None } else { says.node(&a.node, vocab::WITH)? };
+            all.push(Standing {
+                id: id(&a.node, AnswerId::parse)?,
+                number: a.number,
+                kind,
+                about,
+                with: other.map(|n| n.as_str().to_owned()),
+                from: if dated { says.date(&a.node, vocab::FROM)? } else { None },
+                to: if dated { says.date(&a.node, vocab::TO)? } else { None },
+            });
+        }
+    }
+    all.sort_by_key(|s| s.number);
+    // What a later answer about the same thing replaces.
+    let thing = |s: &Standing| {
+        let family = match s.kind {
+            "join" | "not_joined" => "join",
+            "same_money" | "not_same" => "same",
+            "no_statement" => "days",
+            "own_return" => "return",
+            _ => return None,
+        };
+        let mut two = [s.about.clone(), s.with.clone()];
+        if s.with.is_some() {
+            two.sort();
+        }
+        Some((family, two, s.from.map(Date::number)))
+    };
+    let mut seen = HashSet::new();
+    let mut out: Vec<Standing> = all.into_iter().rev().filter(|s| thing(s).is_none_or(|t| seen.insert(t))).collect();
+    out.reverse();
+    Ok(out)
 }
 
 /// [`Model::answers`] of a store, or of a transaction that holds a change.

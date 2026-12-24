@@ -73,7 +73,7 @@ pub(super) fn total(home: &Home) -> i64 { home.look(|m| m.year_totals(2025).expe
 fn truth(made: &Made) -> i64 { made.truth.lines.iter().map(|l| l.cents.value).sum() }
 fn click(done: Done) -> String {
     match done {
-        Done::Click { click: Some(click) } => click,
+        Done::Click { click: Some(click), .. } => click,
         other => panic!("expected a click, got {other:?}"),
     }
 }

@@ -4,10 +4,10 @@ use harvest_core::{
     file::{
         days::{Missing, Month},
         history::{Side, Suggestion, Way},
-        ledger::{Note, Open, Place, Step, Why},
+        ledger::{Ledger, Note, Open, Place, Step, Why},
         todo::Group,
     },
-    model::{ids::{DocumentId, TransactionId}, Always, AlwaysUse, CategoryKind, Held, Row, State},
+    model::{ids::{DocumentId, TransactionId}, Always, AlwaysUse, CategoryKind, Filing, Held, Row, Standing, State, Use, UsedFor, Whose},
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,6 +54,54 @@ pub struct Shown {
     pub account: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// How he has filed it, also where it does not stand so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filed: Option<FiledAs>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FiledPart {
+    pub used: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    pub amount: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FiledAs {
+    /// `business`, `personal`, `transfer`, `set_aside`, `review` or `split`.
+    pub used: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<FiledPart>,
+}
+
+fn used_word(used: &Use) -> (&'static str, Option<String>) {
+    match used {
+        Use::Business(c) => ("business", Some(c.as_str().to_owned())),
+        Use::Personal => ("personal", None),
+        Use::Transfer => ("transfer", None),
+        Use::SetAside => ("set_aside", None),
+    }
+}
+
+pub fn filed_as(filing: &Filing) -> FiledAs {
+    let plain = |used, category| FiledAs { used, category, parts: Vec::new() };
+    match filing {
+        Filing::Whole(used) => {
+            let (used, category) = used_word(used);
+            plain(used, category)
+        }
+        Filing::Review => plain("review", None),
+        Filing::Split(parts) => {
+            let part = |(used, amount): &(Use, Money)| {
+                let (used, category) = used_word(used);
+                FiledPart { used, category, amount: amount.to_string() }
+            };
+            FiledAs { used: "split", category: None, parts: parts.iter().map(part).collect() }
+        }
+    }
 }
 
 fn shown(r: &Row) -> Shown {
@@ -63,11 +111,12 @@ fn shown(r: &Row) -> Shown {
         amount: r.amount.to_string(),
         account: r.account.as_str().to_owned(),
         text: r.texts.first().cloned(),
+        filed: r.filing.as_ref().map(filed_as),
     }
 }
 
-fn shown_of(books: &Books, charges: &[TransactionId]) -> Vec<Shown> {
-    charges.iter().filter_map(|t| books.ledger().row(t)).map(shown).collect()
+fn shown_of(ledger: &Ledger, charges: &[TransactionId]) -> Vec<Shown> {
+    charges.iter().filter_map(|t| ledger.row(t)).map(shown).collect()
 }
 
 fn ids(list: &[AccountId]) -> Vec<String> { list.iter().map(|a| a.as_str().to_owned()).collect() }
@@ -137,7 +186,7 @@ fn missing_ref(kind: &'static str, account: &AccountId, from: Date, to: Date) ->
     OpenRef { kind, account, from: Some(day_text(from)), to: Some(day_text(to)), ..OpenRef::default() }
 }
 
-fn open_ref(open: &Open, names: &Names) -> OpenRef {
+pub(super) fn open_ref(open: &Open, names: &Names) -> OpenRef {
     let plain = |kind| OpenRef { kind, ..OpenRef::default() };
     match open {
         Open::NotOver => plain("not_over"),
@@ -209,11 +258,14 @@ pub struct Item {
     pub others: Vec<Shown>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<String>,
+    /// Smaller rows that may be the bank's part of a payment (`not_shown`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Shown>,
 }
 
 impl Item {
     pub fn new(code: Code) -> Item {
-        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new() }
+        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new() }
     }
 }
 
@@ -285,9 +337,9 @@ pub struct GroupView {
     pub suggestion: Suggest,
 }
 
-fn group(books: &Books, g: &Group) -> GroupView {
+fn group(ledger: &Ledger, g: &Group) -> GroupView {
     let charge = |(t, money): &(TransactionId, Money)| {
-        books.ledger().row(t).map(|r| Shown { amount: money.to_string(), ..shown(r) })
+        ledger.row(t).map(|r| Shown { amount: money.to_string(), ..shown(r) })
     };
     GroupView { charges: g.charges.iter().filter_map(charge).collect(), card: g.card.clone(), suggestion: suggest(&g.suggestion) }
 }
@@ -306,9 +358,26 @@ pub struct Told {
     pub changes: Vec<Change>,
 }
 
+/// "Is this how payments from {app} are called at {account}?", asked once for each app, account
+/// and first word of the bank's text. The answer is `same_money` or `not_same` of the two shown.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(not(test), allow(dead_code))] // until the ledger makes the list
+pub struct AppName {
+    pub code: Code,
+    /// The app's account and the bank's.
+    pub app: String,
+    pub account: String,
+    pub carrier: String,
+    pub example: Vec<Shown>,
+    /// How many held charges the answer frees.
+    pub frees: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TodoView {
     pub year: i32,
+    /// Before everything else; filled by the ledger's own list once it has one.
+    pub app_names: Vec<AppName>,
     /// In the order of section 10: whose accounts, the owner's question, sources, routes.
     pub first: Vec<Item>,
     pub suggested: Vec<GroupView>,
@@ -324,8 +393,7 @@ fn whose(account: &AccountId, card: Option<String>) -> Item {
 }
 
 /// The question a held charge asks; none where another screen asks it.
-fn held_item(books: &Books, t: &TransactionId) -> Option<Item> {
-    let ledger = books.ledger();
+fn held_item(ledger: &Ledger, t: &TransactionId) -> Option<Item> {
     let (place, _, step) = ledger.why(t).into_iter().find(|p| matches!(p.0, Place::Held(_)))?;
     let Place::Held(why) = place else { return None };
     let code = match &why {
@@ -345,17 +413,22 @@ fn held_item(books: &Books, t: &TransactionId) -> Option<Item> {
             others.push(with);
         }
     }
+    let mut parts = Vec::new();
     let account = match why {
-        Why::NotShown(a) => Some(a.as_str().to_owned()),
+        Why::NotShown(a) => {
+            let (equal, smaller) = ledger.not_shown_rows(t);
+            others.extend(equal);
+            parts = shown_of(ledger, &smaller);
+            Some(a.as_str().to_owned())
+        }
         _ => None,
     };
-    Some(Item { account, charges: shown_of(books, std::slice::from_ref(t)), others: shown_of(books, &others), ..Item::new(code) })
+    Some(Item { account, parts, charges: shown_of(ledger, std::slice::from_ref(t)), others: shown_of(ledger, &others), ..Item::new(code) })
 }
 
 /// What the list of work of section 10 does not name: rules that differ, papers waited for and
 /// payments no paper will show.
-fn beside(books: &Books, year: i32) -> Vec<Item> {
-    let ledger = books.ledger();
+fn beside(ledger: &Ledger, year: i32) -> Vec<Item> {
     let mut waiting: BTreeMap<AccountId, Vec<TransactionId>> = BTreeMap::new();
     let mut no_paper = Vec::new();
     let mut differ: BTreeMap<(String, String), Vec<TransactionId>> = BTreeMap::new();
@@ -376,14 +449,14 @@ fn beside(books: &Books, year: i32) -> Vec<Item> {
     }
     let mut out: Vec<Item> = differ
         .into_iter()
-        .map(|((a, b), charges)| Item { rules: vec![a, b], charges: shown_of(books, &charges), ..Item::new(Code::RulesDiffer) })
+        .map(|((a, b), charges)| Item { rules: vec![a, b], charges: shown_of(ledger, &charges), ..Item::new(Code::RulesDiffer) })
         .collect();
     out.extend(waiting.into_iter().map(|(a, charges)| Item {
         account: Some(a.as_str().to_owned()),
-        charges: shown_of(books, &charges),
+        charges: shown_of(ledger, &charges),
         ..Item::new(Code::WaitingPaper)
     }));
-    out.extend(no_paper.iter().map(|t| Item { charges: shown_of(books, std::slice::from_ref(t)), ..Item::new(Code::NoPaper) }));
+    out.extend(no_paper.iter().map(|t| Item { charges: shown_of(ledger, std::slice::from_ref(t)), ..Item::new(Code::NoPaper) }));
     out
 }
 
@@ -391,7 +464,11 @@ fn beside(books: &Books, year: i32) -> Vec<Item> {
 /// `empty_year`: nothing is of this year.
 pub fn todo(books: &Books, year: i32) -> Result<TodoView, Code> {
     known_year(books, year)?;
-    let ledger = books.ledger();
+    Ok(todo_of(books.ledger(), year))
+}
+
+/// The list of work from the ledger alone.
+pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     let list = ledger.todo(year);
     let mut first: Vec<Item> = list.whose.into_iter().map(|(a, card)| whose(&a, card)).collect();
     if list.own_return {
@@ -400,20 +477,20 @@ pub fn todo(books: &Books, year: i32) -> Result<TodoView, Code> {
     first.extend(list.sources.iter().map(|s| Item {
         account: Some(s.account.as_str().to_owned()),
         ending: s.through.as_deref().and_then(ending_of),
-        charges: shown_of(books, &s.charges),
+        charges: shown_of(ledger, &s.charges),
         ..Item::new(Code::WhichSource)
     }));
     first.extend(list.routes.iter().map(|r| Item {
         account: Some(r.account.as_str().to_owned()),
         accounts: ids(&r.to),
-        charges: shown_of(books, &r.charges),
+        charges: shown_of(ledger, &r.charges),
         ..Item::new(Code::Route)
     }));
     let mut then: Vec<Item> = Vec::new();
     // Pay or moved is one question for each shop.
     let mut pay: BTreeSet<(AccountId, Option<String>)> = BTreeSet::new();
     for t in &list.held {
-        let Some(item) = held_item(books, t) else { continue };
+        let Some(item) = held_item(ledger, t) else { continue };
         if item.code == Code::PayOrMoved {
             let Some(row) = ledger.row(t) else { continue };
             let shop = (row.account.clone(), row.texts.first().cloned());
@@ -430,16 +507,17 @@ pub fn todo(books: &Books, year: i32) -> Result<TodoView, Code> {
         }
         then.push(item);
     }
-    then.extend(list.checks.iter().map(|t| Item { charges: shown_of(books, std::slice::from_ref(t)), ..Item::new(Code::Payee) }));
-    then.extend(beside(books, year));
-    Ok(TodoView {
+    then.extend(list.checks.iter().map(|t| Item { charges: shown_of(ledger, std::slice::from_ref(t)), ..Item::new(Code::Payee) }));
+    then.extend(beside(ledger, year));
+    TodoView {
         year,
+        app_names: Vec::new(),
         first,
-        suggested: list.suggested.iter().map(|g| group(books, g)).collect(),
-        groups: list.groups.iter().map(|g| group(books, g)).collect(),
+        suggested: list.suggested.iter().map(|g| group(ledger, g)).collect(),
+        groups: list.groups.iter().map(|g| group(ledger, g)).collect(),
         then,
         also_changed: Vec::new(),
-    })
+    }
 }
 
 /// The list of work with the papers to be told of that are still counted and of this records.
@@ -507,7 +585,7 @@ fn piece(books: &Books, names: &Names, (place, amount, step): (Place, Money, Ste
     out
 }
 
-fn note(note: Note) -> NoteRef {
+pub(super) fn note(note: Note) -> NoteRef {
     let rule = |kind, a: &harvest_core::model::ids::AnswerId| NoteRef { kind, rules: vec![a.as_str().to_owned()], category: None };
     match note {
         Note::RulesDiffer(a, b) => NoteRef { kind: "rules_differ", rules: vec![a.as_str().to_owned(), b.as_str().to_owned()], category: None },
@@ -665,13 +743,14 @@ pub fn rules(books: &Books) -> Result<Vec<RuleView>, Code> {
 // ---- would ----
 
 /// What he would file a shop as.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Used {
     /// `business`, `personal`, `set_aside`, `transfer` or `review`.
     pub used: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     /// For moved money: the accounts, one for a filing.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to: Vec<String>,
 }
 
@@ -687,7 +766,7 @@ pub fn rule_of(used: &Used, year: i32) -> Result<Always, Code> {
         "set_aside" => AlwaysUse::SetAside(None),
         "transfer" => AlwaysUse::Transfer(accounts_of(&used.to)?),
         "review" => AlwaysUse::Review,
-        _ => return Err(Code::WrongState),
+        _ => return Err(Code::NotPossible),
     };
     if !(1900..=2999).contains(&year) {
         return Err(Code::OutOfRange);
@@ -712,7 +791,7 @@ pub fn would(books: &Books, charge: &str, used: &Used, year: i32) -> Result<Woul
     let rule = rule_of(used, year)?;
     let same = |other: TransactionId| Item {
         charges: vec![shown(row)],
-        others: shown_of(books, std::slice::from_ref(&other)),
+        others: shown_of(ledger, std::slice::from_ref(&other)),
         ..Item::new(Code::SameShop)
     };
     Ok(Would {
@@ -720,4 +799,87 @@ pub fn would(books: &Books, charge: &str, used: &Used, year: i32) -> Result<Woul
         offered: matches!(rule.used, AlwaysUse::Transfer(_)) || ledger.offers_always(&t),
         same_shop: ledger.alike_shops(&t).into_iter().map(same).collect(),
     })
+}
+
+// ---- what he has said ----
+
+/// One answer of his, with the id that takes it back.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SaidView {
+    pub answer: String,
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<String>,
+    /// Of an owner: `business`, `personal`, `both` or `other`; of the tax return `yes` or `no`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choice: Option<&'static str>,
+    /// The other company or person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The charges it is about, those that are still there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub charges: Vec<Shown>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_from: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+}
+
+fn owned_words(whose: &Whose) -> &'static str {
+    match whose {
+        Whose::Business(_) => "business",
+        Whose::Own(UsedFor::Both) => "both",
+        Whose::Own(_) => "personal",
+        Whose::Other(_) => "other",
+    }
+}
+
+/// His answers that hold, but filings (see `transactions`) and rules' figures (see `rules`).
+///
+/// # Errors
+/// The records are damaged.
+pub fn answers(books: &Books) -> Result<Vec<SaidView>, Code> {
+    let ledger = books.ledger();
+    let all = ledger.answers();
+    let view = |s: Standing| {
+        let about = s.about.as_deref().unwrap_or_default();
+        let charges: Vec<TransactionId> = [Some(about), s.with.as_deref()].into_iter().flatten().filter_map(TransactionId::parse).collect();
+        let mut out = SaidView {
+            answer: s.id.as_str().to_owned(),
+            kind: s.kind,
+            account: AccountId::parse(about).map(|a| a.as_str().to_owned()),
+            charges: shown_of(ledger, &charges),
+            from: s.from.map(day_text),
+            until: s.to.map(day_text),
+            ..SaidView::default()
+        };
+        if let Some(owned) = all.owned.iter().find(|o| o.id == s.id) {
+            out.card.clone_from(&owned.owner.card);
+            out.choice = Some(owned_words(&owned.owner.whose));
+            out.from = owned.owner.since.map(day_text);
+            if let Whose::Other(party) = &owned.owner.whose {
+                out.name = all.parties.iter().find(|p| p.id == *party).map(|p| p.name.clone());
+            }
+        }
+        if let Some(paid) = all.paid_from.iter().find(|p| p.number == s.number && s.kind == "paid_from") {
+            (out.to, out.not_from) = (ids(&paid.to), ids(&paid.not_from));
+        }
+        if s.kind == "own_return" {
+            out.choice = all.own_tax_return.map(|says| if says { "yes" } else { "no" });
+        }
+        out
+    };
+    let found = books.standing_answers().map_err(|_| Code::Io)?;
+    Ok(found.into_iter().map(view).collect())
+}
+
+/// The years that have anything in them.
+pub fn years(books: &Books) -> Vec<i32> {
+    books.ledger().years().into_iter().collect()
 }

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import documents from './contract/documents.json';
 import type { DocumentRow } from './ipc';
-import { CODES, codeText } from './messages';
+import { CODES, TEXT, codeText } from './messages';
 import { STATUS, backend, opened, quiet, start, type Call } from './testing';
 
 const ROWS = documents as unknown as DocumentRow[];
@@ -110,12 +110,20 @@ describe('the table', () => {
     const only = [{ date: '2025-03-04', amount: '12.50', text: 'INVENTED SHOP', file: 'invented 0.pdf', charge: 'urn:harvest:txn/1', may_be: [other] }];
     const calls = await show({
       only_here: () => ({ only, others: ['invented statement.pdf'] }),
-      that_payment: () => ({ click: 'urn:harvest:click/9', changed: [] }),
+      that_payment: () => ({
+        click: 'urn:harvest:click/9',
+        changed: [
+          { year: 2024, place: { kind: 'business', id: 'urn:harvest:category/1', name: 'Supplies' }, before: { count: 3, amount: '1210.00' }, after: { count: 2, amount: '1197.00' } },
+          { year: 2025, place: { kind: 'not_filed' }, before: { count: 2, amount: '25.50' }, after: { count: 1, amount: '13.00' } },
+        ],
+      }),
     });
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
-    await userEvent.click(await within(panel()).findByRole('button', { name: 'Same payment as Mar 4, 2025, INVENTED SHOP, $13.00' }));
+    await userEvent.click(await within(panel()).findByRole('button', { name: 'Same payment as Mar 4, 2025, INVENTED SHOP, $13.00. Count $13.00' }));
     expect(sent(calls, 'that_payment')).toEqual([{ charge: 'urn:harvest:txn/1', with: 'urn:harvest:txn/2' }]);
-    expect(await screen.findByText('Counted once.')).toBeInTheDocument();
+    expect(await screen.findByText('Counted once, as $13.00.')).toBeInTheDocument();
+    expect(screen.getByText('This changed 2024: Supplies was $1,210.00, now $1,197.00.')).toBeInTheDocument();
+    expect(screen.getByText('This changed 2025: Not filed was $25.50, now $13.00.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
   });
 
@@ -133,11 +141,26 @@ describe('the table', () => {
     expect(await screen.findByText('Undone.')).toBeInTheDocument();
   });
 
+  it('says what a removal and its Undo changed, for each year', async () => {
+    const changed = (before: string, after: string) => [
+      { year: 2024, place: { kind: 'personal' }, before: { count: 1, amount: before }, after: { count: 1, amount: after } },
+    ];
+    await show({
+      remove_document: () => ({ click: 'urn:harvest:click/7', changed: changed('10.00', '0.00') }),
+      undo: () => ({ click: 'urn:harvest:click/8', changed: changed('0.00', '10.00') }),
+    });
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
+    expect(await screen.findByText('This changed 2024: Personal was $10.00, now $0.00.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('This changed 2024: Personal was $0.00, now $10.00.')).toBeInTheDocument();
+  });
+
   it('says why something was not removed', async () => {
     await show({ remove_document: () => ({ code: 'disk_full' }) });
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
     await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
-    expect(await within(panel()).findByRole('alert')).toHaveTextContent(CODES.disk_full);
+    expect(await within(panel()).findByRole('alert')).toHaveTextContent(TEXT.refusedFull);
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
   });
 });

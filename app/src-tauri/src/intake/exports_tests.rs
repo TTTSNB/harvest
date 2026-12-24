@@ -137,7 +137,7 @@ pub(super) fn reply(q: &Question, account: Option<&str>, count: bool) -> Reply {
 
 pub(super) fn click(done: Done) -> String {
     match done {
-        Done::Click { click: Some(click) } => click,
+        Done::Click { click: Some(click), .. } => click,
         other => panic!("expected a click, got {other:?}"),
     }
 }
@@ -570,6 +570,31 @@ fn this_is_that_payment_counts_a_row_of_one_list_once() {
     });
     assert_eq!(total(&home), 1_300 + 700 + 800 + 900 + 1_100);
     assert_eq!(intake.only_here(&june).map_or(0, |here| here.only.len()), 0);
+}
+
+/// Would fail if a row 26 days away were offered as the same payment, though its amount is nearer.
+#[test]
+fn a_payment_weeks_away_is_not_offered_as_the_same() {
+    let home = Home::new();
+    let intake = open(&home);
+    let card = card_list(&[
+        (6, 2, 1_200, "RIVER HARDWARE"), (6, 9, 700, "COPPER MARKET"), (6, 12, 800, "COPPER MARKET"),
+        (6, 16, 900, "COPPER MARKET"), (6, 20, 1_100, "COPPER MARKET"), (6, 30, 600, "COPPER MARKET"),
+    ]);
+    let bank = "Transaction Date,Transaction Description,Amount\n2025-06-02,RIVER HARDWARE,- $13.00\n2025-06-09,COPPER MARKET,- $7.00\n2025-06-12,COPPER MARKET,- $8.00\n2025-06-16,COPPER MARKET,- $9.00\n2025-06-20,COPPER MARKET,- $11.00\n2025-06-28,RIVER HARDWARE,- $12.10\n2025-06-30,COPPER MARKET,- $6.00\n";
+    for (name, bytes) in [("june.csv", card.as_slice()), ("june again.csv", bank.as_bytes())] {
+        drop_in(&home, &intake, &[(name, bytes)]);
+        let q = one_question(&intake, Code::NotProven);
+        click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    }
+    work(&home, &intake);
+    let q = one_question(&intake, Code::SameAccount);
+    let done = intake.answer(&q.id, &q.ask, Reply::Same(true));
+    assert!(matches!(done, Done::Joined { .. }), "{done:?}");
+    let june = intake.documents().into_iter().find(|r| r.name == "june.csv").expect("listed").id;
+    let only = intake.only_here(&june).expect("kept in the records").only;
+    let [one] = only.as_slice() else { panic!("{only:?}") };
+    assert_eq!(one.may_be.iter().map(|c| c.amount.as_str()).collect::<Vec<_>>(), ["13.00"]);
 }
 
 // ---- one file of a click asks something else, and answers that are none ----

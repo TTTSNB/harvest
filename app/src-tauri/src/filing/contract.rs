@@ -12,6 +12,7 @@ fn shown(n: u8) -> Shown {
         amount: text("12.50"),
         account: text("urn:harvest:account/1"),
         text: Some(text("INVENTED SHOP")),
+        filed: None,
     }
 }
 
@@ -62,8 +63,22 @@ fn samples() -> serde_json::Value {
     };
     let suggestion = Suggest { kind: "usual", used: Some("business"), category: Some(text("urn:harvest:category/1")), times: Some(3), ways: vec![] };
     let mixed = Suggest { kind: "mixed", used: None, category: None, times: None, ways: vec![WayRef { used: "personal", category: None, times: 5 }] };
+    let halves = FiledAs {
+        used: "split",
+        category: None,
+        parts: vec![FiledPart { used: "personal", category: None, amount: text("6.25") }],
+    };
+    let business = FiledAs { used: "business", category: Some(text("urn:harvest:category/1")), parts: vec![] };
     let todo = TodoView {
         year: 2025,
+        app_names: vec![AppName {
+            code: Code::AppName,
+            app: text("urn:harvest:account/2"),
+            account: text("urn:harvest:account/1"),
+            carrier: text("PAYAPP"),
+            example: vec![shown(1), shown(2)],
+            frees: 14,
+        }],
         first: vec![
             item(Code::WhoseAccount),
             Item { ending: Some(text("8820")), ..item(Code::WhoseCard) },
@@ -76,10 +91,14 @@ fn samples() -> serde_json::Value {
         then: vec![
             item(Code::PayOrMoved),
             Item { others: vec![shown(2)], ..item(Code::WhichPayment) },
-            Item { others: vec![shown(2)], ..item(Code::FiledTwice) },
+            Item {
+                charges: vec![Shown { filed: Some(business), ..shown(1) }],
+                others: vec![Shown { filed: Some(halves), ..shown(2) }],
+                ..item(Code::FiledTwice)
+            },
             item(Code::FiledButMoved),
             item(Code::NotMine),
-            item(Code::NotShown),
+            Item { parts: vec![shown(3)], ..item(Code::NotShown) },
             item(Code::WaitingPaper),
             item(Code::NoPaper),
             Item { rules: vec![text("urn:harvest:answer/1"), text("urn:harvest:answer/2")], ..item(Code::RulesDiffer) },
@@ -151,11 +170,34 @@ fn samples() -> serde_json::Value {
     let why = [
         Code::NotThere, Code::NameTaken, Code::NotEqual, Code::SameOne, Code::TwoPayments, Code::DaysReversed, Code::ReasonNeeded, Code::SplitSum,
         Code::OutOfRange, Code::NotOffered, Code::RuleThere, Code::NotStored, Code::WrongState, Code::DiskFull, Code::Io,
+        Code::NameBlank, Code::NameLong, Code::PayeeLong, Code::ReasonLong, Code::NotOnePayment, Code::SuggestionChanged,
+        Code::NotPossible, Code::Fault,
+    ];
+    let said = vec![
+        SaidView {
+            answer: text("urn:harvest:answer/1"),
+            kind: "owner",
+            account: Some(text("urn:harvest:account/1")),
+            card: Some(text("8820")),
+            choice: Some("other"),
+            name: Some(text("Invented Holdings")),
+            from: Some(text("2025-01-01")),
+            ..SaidView::default()
+        },
+        SaidView {
+            answer: text("urn:harvest:answer/2"),
+            kind: "paid_from",
+            charges: vec![shown(1)],
+            to: vec![text("urn:harvest:account/1")],
+            not_from: vec![text("urn:harvest:account/2")],
+            until: Some(text("2025-03-31")),
+            ..SaidView::default()
+        },
     ];
     let empty: Read<YearView> = Read::Code { code: Code::EmptyYear };
     serde_json::json!({
         "year": year, "todo": todo, "transactions": transactions, "coverage": coverage, "rules": rules, "would": would,
-        "done": done, "refused": why.map(refused), "empty": empty,
+        "done": done, "refused": why.map(refused), "empty": empty, "answers": said, "years": [2024, 2025],
     })
 }
 
@@ -189,4 +231,28 @@ fn f20_of_the_words_for_an_account_only_an_ending_leaves() {
     assert_eq!(ending_of("Invented Bank x-123456789012 XX5678").as_deref(), Some("5678"));
     assert_eq!(ending_of("Invented Bank 123456789012"), None);
     assert_eq!(ending_of("Visa Debit"), None);
+}
+
+/// The other direction: what the page sends, as `sent.test.ts` holds it to the page's own calls.
+/// A name the page spells otherwise is lost in reading it, so it is not written back.
+#[test]
+fn c1_what_the_page_sends_is_what_the_commands_read() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/contract/filing_sent.json");
+    let samples: Vec<serde_json::Value> = serde_json::from_str(&fs::read_to_string(path).expect("the samples")).expect("json");
+    let mut names = std::collections::BTreeSet::new();
+    for sample in &samples {
+        let back = match serde_json::from_value::<Call>(sample.clone()) {
+            Ok(call) => {
+                let sorted = sample["args"].get("on").is_some();
+                assert_eq!(call.clone().asked().1.is_some(), sorted, "{sample}");
+                serde_json::to_value(call)
+            }
+            Err(_) => serde_json::to_value(serde_json::from_value::<Look>(sample.clone()).unwrap_or_else(|e| panic!("{sample}: {e}"))),
+        };
+        assert_eq!(&back.expect("writes"), sample);
+        names.insert(sample["cmd"].as_str().expect("a name").to_owned());
+    }
+    let all = "always answers category coverage file join no_statement not_same own own_return paid_from rename rules \
+        same_money split take_back that_payment todo transactions would year years";
+    assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), all.split_whitespace().collect::<Vec<_>>());
 }

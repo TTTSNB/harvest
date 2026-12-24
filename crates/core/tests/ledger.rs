@@ -488,6 +488,22 @@ fn a_filed_pending_payment_counts_once() {
     assert_eq!((places(&l, &app), places(&l, &bank)), (vec![business()], vec![Place::Twin]));
 }
 
+#[test]
+fn the_rows_to_pick_where_a_paper_does_not_show_a_payment() {
+    let mut c = Case::new();
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    let same = c.row(CHECK, (2025, 6, 22), 5_000, Kind::Paid, "SHOP BIRCH");
+    let near = c.row(CHECK, (2025, 6, 3), 1_200, Kind::Paid, "SHOP CEDAR");
+    let far = c.row(CHECK, (2025, 6, 9), 1_300, Kind::Paid, "SHOP MAPLE");
+    c.row(CHECK, (2025, 6, 25), 900, Kind::Paid, "SHOP ALDER");
+    c.row(CHECK, (2025, 6, 4), 9_000, Kind::Paid, "SHOP ALDER");
+    c.row(CHECK, (2025, 6, 4), -700, Kind::Paid, "SHOP ALDER");
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &app), vec![Place::Held(Why::NotShown(account(CHECK)))]);
+    assert_eq!(l.not_shown_rows(&app), (vec![same], vec![near, far]));
+    assert!(l.years().contains(&2025) && l.years().contains(&2024));
+}
+
 // ---- rows 1, 3, 7 and 11 ----
 
 #[test]

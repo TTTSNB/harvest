@@ -3,7 +3,7 @@
 mod common;
 use common::*;
 use harvest_core::{
-    file::ledger::Books,
+    file::{days::NoPaper, ledger::Books},
     model::{ids::*, *},
 };
 
@@ -102,4 +102,44 @@ fn a_shop_and_its_rule() {
     assert!(!books.ledger().offers_always(&second), "filed two ways");
     click(&mut books, &mut mint, Decision::NotJoined(dover.clone(), salem));
     assert_eq!(books.ledger().alike_shops(&dover), [], "he said no");
+}
+
+/// Would fail if an answer he replaced or took back were still listed, or one that holds had no id
+/// to take it back with.
+#[test]
+fn what_he_said_is_read_back_with_what_takes_it_back() {
+    let (mut w, _) = june();
+    let (dover, salem) = (w.id(2025, 3_000), w.id(2025, 4_000));
+    let account = w.rows(2025)[0].account.clone();
+    let kinds = |w: &World| w.model.standing_answers().expect("reads").iter().map(|s| s.kind).collect::<Vec<_>>();
+    assert_eq!(kinds(&w), ["owner"]);
+    w.answer(Decision::Join(dover.clone(), salem.clone()));
+    w.answer(Decision::NotJoined(salem, dover));
+    w.answer(Decision::OwnTaxReturn(true));
+    let no = w.answer(Decision::OwnTaxReturn(false));
+    let day = date((2025, 7, 1));
+    w.answer(Decision::NoStatement(NoPaper { account: account.clone(), from: day, to: None }));
+    assert_eq!(kinds(&w), ["owner", "not_joined", "own_return", "no_statement"]);
+    let found = w.model.standing_answers().expect("reads");
+    let last = found.last().expect("one");
+    assert_eq!((last.about.as_deref(), last.from, last.to), (Some(account.as_str()), Some(day), None));
+    let built = answer_change_undo(&mut w, &no.answers);
+    w.commit(built);
+    assert_eq!(kinds(&w), ["owner", "not_joined", "own_return", "no_statement"], "the earlier one holds again");
+}
+
+fn answer_change_undo(w: &mut World, answers: &[AnswerId]) -> Built {
+    w.try_undo(Undo::Answers(answers)).expect("undoes")
+}
+
+/// Would fail if a year of a paper without a charge were missing, or a row were offered that is
+/// larger, of the other sign or paired.
+#[test]
+fn the_years_and_the_rows_to_pick_from() {
+    let (w, _) = june();
+    let first = w.id(2025, 1_250);
+    let World { dir: _dir, model, .. } = w;
+    let books = Books::open(model, date((2026, 3, 1))).expect("opens");
+    assert_eq!(books.ledger().years().into_iter().collect::<Vec<_>>(), [2025]);
+    assert_eq!(books.ledger().not_shown_rows(&first), (vec![], vec![]), "nothing is asked of it");
 }

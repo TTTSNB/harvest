@@ -1,13 +1,19 @@
 //! The bridge from the page to the ledger (`docs/specs/W2-filing.md`, part D): what the reading
 //! and the changing commands answer. The page holds the wording. No text of a charge goes into a
 //! log or an error.
+mod call;
 mod change;
 mod views;
 #[cfg(test)]
 mod contract;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod command_tests;
+#[cfg(test)]
+mod todo_tests;
 
+pub use call::*;
 pub use change::*;
 pub use views::*;
 
@@ -15,6 +21,8 @@ use harvest_core::{file::ledger::Books, model::ids::{AccountId, CategoryId}, mon
 use serde::Serialize;
 
 /// The questions, and why a command was not carried out.
+// `AppName` is asked once the ledger's list of app names is there.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Code {
@@ -27,6 +35,11 @@ pub enum Code {
     // Why nothing was done.
     NotThere, NameTaken, NotEqual, SameOne, TwoPayments, DaysReversed, ReasonNeeded, SplitSum, OutOfRange, NotOffered,
     RuleThere, EmptyYear, NotStored,
+    NameBlank, NameLong, PayeeLong, ReasonLong, NotOnePayment, SuggestionChanged, NotPossible,
+    /// A part of HARVEST stopped on the way: the one step is refused.
+    Fault,
+    /// The question of the ledger's list of what apps are called at a bank.
+    AppName,
     // With the words the rest of the app has for them.
     WrongState, DiskFull, Io,
 }
