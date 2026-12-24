@@ -11,11 +11,19 @@ const MOST: f64 = 2.0;
 const GRID: u32 = 25;
 
 impl Prior {
-    /// The best prior for these merchants: (business answers, all answers), one entry each, so that a
-    /// merchant he visits daily weighs no more than another. Business answers are at most all answers;
-    /// where they are not, the merchant counts as having no personal answer.
+    /// The prior that explains the answers at these merchants best: (business answers, all answers), one entry
+    /// each, so that a merchant he visits daily weighs no more than another. Business answers are at most all
+    /// answers; where they are not, the merchant counts as having no personal answer. When no merchant has a
+    /// second answer, only the ratio of `a` to `b` is learned, and the smallest numbers with that ratio are taken.
     pub fn fit(shops: &[(u32, u32)]) -> Prior {
         let counts = Counts::of(shops);
+        // Single answers on both sides: every `a` and `b` with their ratio explain them equally well, and rounding
+        // must not choose. With answers on one side only, the search has one best point, at the limits.
+        if let ([business], [personal], [_]) = (&counts.business[..], &counts.personal[..], &counts.all[..]) {
+            let (business, personal) = (f64::from(*business), f64::from(*personal));
+            let fewer = business.min(personal);
+            return Prior { a: (LEAST * (business / fewer)).min(MOST), b: (LEAST * (personal / fewer)).min(MOST) };
+        }
         let (low, high) = (LEAST.ln(), MOST.ln());
         let mut step = (high - low) / f64::from(GRID - 1);
         // `at` holds the logarithms of `a` and `b`.
@@ -135,6 +143,41 @@ mod tests {
         assert!((0.001..=2.0).contains(&fit.a) && (0.001..=2.0).contains(&fit.b), "{fit:?}");
         for (business, total) in shops.into_iter().chain([(0, 0), (1, 1)]) {
             assert!(fit.chance(business, total).is_finite());
+        }
+    }
+    /// So many merchants with one business answer, and so many with one personal answer.
+    fn single(business: usize, personal: usize) -> Vec<(u32, u32)> { [vec![(1, 1); business], vec![(0, 1); personal]].concat() }
+
+    #[test]
+    fn single_answers_give_their_ratio_from_the_least_on() {
+        for (business, personal, a, b) in [
+            (20, 20, 0.001, 0.001), (40, 20, 0.002, 0.001), (20, 40, 0.001, 0.002), (1, 1, 0.001, 0.001),
+            (1500, 1, 1.5, 0.001), (3000, 1, 2.0, 0.001), (1, 3000, 0.001, 2.0),
+        ] {
+            let fit = Prior::fit(&single(business, personal));
+            close(fit.a, a, 1e-15);
+            close(fit.b, b, 1e-15);
+        }
+    }
+    #[test]
+    fn single_answers_on_one_side_give_the_limits() {
+        for (business, personal, a, b) in [(0, 0, 0.001, 0.001), (1, 0, 2.0, 0.001), (40, 0, 2.0, 0.001), (0, 1, 0.001, 2.0), (0, 40, 0.001, 2.0)] {
+            let fit = Prior::fit(&single(business, personal));
+            close(fit.a, a, 1e-15);
+            close(fit.b, b, 1e-15);
+        }
+    }
+    #[test]
+    fn one_second_answer_is_enough_to_search() {
+        // By hand, with a = b = s / 2: only the merchant with two answers says anything about s. With one of each
+        // the sum has s / (s + 1) in it, so s is as large as it can be; with two alike, (s + 2) / (s + 1), so as small.
+        let both_ways = Prior::fit(&[single(20, 20), vec![(1, 2)]].concat());
+        close(both_ways.a, 2.0, 1e-12);
+        close(both_ways.b, 2.0, 1e-12);
+        let shops = [single(40, 20), vec![(2, 2)]].concat();
+        let alike = Prior::fit(&shops);
+        for (a, b) in [(0.002, 0.001), (0.02, 0.01), (0.2, 0.1)] {
+            assert!(score(&shops, alike.a, alike.b) > score(&shops, a, b), "{a} and {b} are as good as {alike:?}");
         }
     }
 }

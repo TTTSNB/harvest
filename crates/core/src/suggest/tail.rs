@@ -57,6 +57,21 @@ mod tests {
         }
     }
     #[test]
+    fn below_where_filing_uses_it() {
+        // By hand: x^25, x^25 (1 + 25 (1 - x)), and 1 - (1 - x)^q (1 + q x + q (q + 1) x^2 / 2) for p = 3 and q = 0.14.
+        // The others, with the small numbers a prior has, were worked out with mpmath and SciPy.
+        for (p, q, want) in [
+            (25.0, 1.0, 0.0717897987691853), (25.0, 2.0, 0.251264295692148), (3.0, 0.14, 0.137459017368234),
+            (3.002, 0.001, 0.000996929783087883), (3.15, 0.05, 0.0476115000629017), (3.4, 0.6, 0.482956671189407),
+            (12.05, 0.3, 0.0605130047987306), (25.1, 0.14, 0.0038667243216006), (60.3, 0.02, 5.36118588899032e-6),
+        ] {
+            let got = below(0.9, p, q);
+            // Exact to a share of the side that is worked out, which here can be the other one.
+            let side = if 0.9 > (p + 1.0) / (p + q + 2.0) { 1.0 - want } else { want };
+            assert!((got - want).abs() <= 1e-11 * side, "{p}, {q}: {got} is not {want}");
+        }
+    }
+    #[test]
     fn below_is_symmetric() {
         const NUMBERS: [f64; 5] = [0.001, 0.5, 2.0, 30.0, 500.0];
         for x in [0.1, 0.5, 0.9] {

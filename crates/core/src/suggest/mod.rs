@@ -5,7 +5,7 @@ mod category;
 mod prior;
 mod tail;
 mod text;
-pub use category::{Categories, CategorySuggestion, PastCategory};
+pub use category::{Categories, CategorySuggestion, PastCategory, LEAST_CATEGORY_HISTORY};
 pub use text::merchant_key;
 
 use std::collections::HashMap;

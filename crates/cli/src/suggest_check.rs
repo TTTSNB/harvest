@@ -5,9 +5,15 @@
 //! The file has no header and tab-separated columns: id, date (`2025-03-04`), amount, `business` or
 //! `personal`, description, and the tax category of a business charge. The last may be blank or left out;
 //! further columns are ignored.
+//!
+//! The file must leave out what the app will leave out too: checks, transfers, refunds, money coming in and
+//! split charges. The command cannot tell them from other charges, and would count them.
+//!
+//! Each year is replayed with every label of the earlier years learned, also of charges that were filed without
+//! asking him or filed wrongly. So the figures are those of a business whose books are completed every year.
 use harvest_core::{
     money::Money,
-    suggest::{merchant_key, Categories, FilingRule, Past, PastCategory, Side, Suggester, LEAST_HISTORY},
+    suggest::{merchant_key, Categories, FilingRule, Past, PastCategory, Side, Suggester, LEAST_CATEGORY_HISTORY, LEAST_HISTORY},
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -91,7 +97,7 @@ fn logged<W: Write>(
     let outcome = match &result {
         Ok(_) => "ok",
         Err(failure) => {
-            log.event("error", &format!(r#","reason":"{}""#, failure.code()))?;
+            log.event("error", &format!(r#","lvl":"error","reason":"{}""#, failure.code()))?;
             "failed"
         }
     };
@@ -209,8 +215,8 @@ fn check_categories<'a, W: Write>(
         (score, rows, format!(r#","learned_from":{learned}{figures}"#))
     })?;
     let Some(score) = score else {
-        log.event("branch", &format!(r#","took":"categories-skipped","year":{name},"charges":{learned}"#))?;
-        return Ok(format!("categories skipped too-little-history charges {learned}\n"));
+        log.event("branch", &format!(r#","took":"categories-skipped","year":{name},"charges":{learned},"needed":{LEAST_CATEGORY_HISTORY}"#))?;
+        return Ok(format!("categories skipped too-little-history charges {learned} needed {LEAST_CATEGORY_HISTORY}\n"));
     };
     Ok(format!("categories learned from {learned} charges\n") + &score.text())
 }

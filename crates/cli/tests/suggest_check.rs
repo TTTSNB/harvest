@@ -217,7 +217,7 @@ fn skips_a_year_with_little_history() {
     assert_eq!(got.number(2025, "all rows "), 3.0);
     let skipped = got.events("branch");
     assert_eq!(skipped.len(), 1, "{}", got.log);
-    assert!(skipped[0].contains(r#""took":"year-skipped","year":2024,"business":5,"personal":25"#), "{}", got.log);
+    assert!(skipped[0].contains(r#""took":"year-skipped","year":2024,"business":5,"personal":25,"needed":20}"#), "{}", got.log);
     got.log_is_whole();
     // Nothing was asked in the skipped year, so none of its charges is his answer: of the three he answers
     // two, and the third is filed.
@@ -290,7 +290,7 @@ fn the_log_tells_the_run() {
         let got = check_bytes(bytes.as_bytes());
         got.log_is_whole();
         assert_eq!(got.events("stage_end").len(), 1);
-        assert!(got.events("error")[0].contains(r#""reason":"no-readable-line""#), "{}", got.log);
+        assert!(got.events("error")[0].ends_with(r#","lvl":"error","reason":"no-readable-line"}"#), "{}", got.log);
         assert!(got.events("run_end")[0].contains(r#""outcome":"failed","s":"#), "{}", got.log);
     }
 }
@@ -467,7 +467,7 @@ fn a_file_that_cannot_be_read_is_an_error() {
         assert_eq!((got.code, got.out.as_str(), got.err.trim_end()), (Some(2), "", "the file cannot be read"));
         got.log_is_whole();
         assert!(got.log.contains(r#""bytes":null,"lines":null"#), "{}", got.log);
-        assert!(got.events("error")[0].contains(r#""reason":"file-unreadable""#), "{}", got.log);
+        assert!(got.events("error")[0].ends_with(r#","lvl":"error","reason":"file-unreadable"}"#), "{}", got.log);
         says_nothing_private(&got);
     }
 }
@@ -595,11 +595,11 @@ fn a_year_with_few_categories_says_so() {
     let of = |y, count| year_with(y, &[(MARLOW, BUSINESS, REPAIRS, count)]);
     let first = [of(2023, 19), year_with(2023, &[(CORNER, PERSONAL, NONE, 25)]).into_iter().map(|line| format!("p{line}")).collect()].concat();
     let got = check(&[first, of(2024, 1), of(2025, 3)].concat());
-    assert!(got.out.contains("needed 20\ncategories skipped too-little-history charges 19\nyear 2025\n"), "{}", got.out);
+    assert!(got.out.contains("needed 20\ncategories skipped too-little-history charges 19 needed 20\nyear 2025\n"), "{}", got.out);
     assert!(got.year(2025).contains("categories learned from 20 charges\n"), "{}", got.out);
     assert!(got.year(2025).contains("categories enough passed 1 wrong 0\n"), "{}", got.out);
     let branch = got.events("branch");
-    assert!(branch.last().unwrap().ends_with(r#""took":"categories-skipped","year":2024,"charges":19}"#), "{}", got.log);
+    assert!(branch.last().unwrap().ends_with(r#""took":"categories-skipped","year":2024,"charges":19,"needed":20}"#), "{}", got.log);
     assert!(got.log.contains(r#","in":1,"out":0,"learned_from":19}"#), "{}", got.log);
     got.log_is_whole();
 }

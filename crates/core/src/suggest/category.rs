@@ -40,8 +40,9 @@ impl<C> CategorySuggestion<C> {
     }
 }
 
-/// The least number of business charges with a category: with fewer no category is suggested.
-const LEAST_ANSWERS: u32 = 20;
+/// The least number of business charges with a category that [`Categories::learn`] needs. With fewer it gives
+/// nothing, so no category is suggested.
+pub const LEAST_CATEGORY_HISTORY: u32 = 20;
 /// The least chance at which a category is suggested.
 const LEAST_CHANCE: f64 = 0.5;
 
@@ -83,8 +84,9 @@ pub struct Categories<C> {
 
 impl<C: Ord + Clone> Categories<C> {
     /// `list`: all his categories, also unused ones. One that is only in `past` is treated as if it were in the
-    /// list too. Later rows are later answers. For one charge his latest own answer counts, else the latest
-    /// workbook label. `None`: too few answers.
+    /// list too, even when only a workbook label has it that his own answer replaced. Later rows are later
+    /// answers. For one charge his latest own answer counts, else the latest workbook label. `None`: too few
+    /// answers.
     pub fn learn(list: &[C], past: impl IntoIterator<Item = PastCategory<C>>) -> Option<Categories<C>> {
         let mut all: BTreeSet<C> = list.iter().cloned().collect();
         let mut labels = Labels::new();
@@ -107,7 +109,7 @@ impl<C: Ord + Clone> Categories<C> {
             }
         }
         let every: Vec<&Shop<C>> = shops.values().chain(&nameless).collect();
-        if every.iter().map(|shop| shop.total).sum::<u32>() < LEAST_ANSWERS { return None; }
+        if every.iter().map(|shop| shop.total).sum::<u32>() < LEAST_CATEGORY_HISTORY { return None; }
         let shares = shares(all, &every);
         let weight = fit(&shares, &every);
         Some(Categories { labels, shops, shares, weight })
