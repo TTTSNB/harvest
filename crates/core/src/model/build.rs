@@ -230,6 +230,8 @@ pub enum Decision {
     Moved(TransactionId, AccountId),
     /// A split whose moved parts say where they went.
     SplitTo(TransactionId, Vec<(Use, Money, Option<AccountId>)>),
+    /// The same, of a check, with who it was written to.
+    SplitCheck(TransactionId, Vec<(Use, Money, Option<AccountId>)>, String),
     /// "This is my workbook of that year"; without a year, "it is not one".
     PastBook(DocumentId, Option<i32>),
     /// What a heading of his workbooks means in all of them, by its compared text; without a

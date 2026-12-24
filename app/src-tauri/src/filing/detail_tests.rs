@@ -84,7 +84,7 @@ fn the_history_is_complete() {
         let step = |books: &mut Books, ask: Ask, now: i64| assert_eq!(code(&run(books, 2025, &ask, now)), None, "{ask:?}");
         step(books, file(&id, used("personal", None)), NOW + 1);
         let split = Split::Percent { percent: 5_000, category: supplies.clone() };
-        step(books, Ask::Split { charges: vec![id.clone()], split, reason: "half".to_owned() }, NOW + 2);
+        step(books, Ask::Split { charges: vec![id.clone()], split, reason: "half".to_owned(), payee: None }, NOW + 2);
         step(books, mend(&id, Some("13.00"), Some("2025-06-04"), "misread"), NOW + 3);
         let split = view(books, &id).history.iter().find(|a| a.at == Some(NOW + 2)).expect("the split").answer.clone();
         step(books, Ask::TakeBack { answers: vec![split] }, NOW + 4);
@@ -237,7 +237,7 @@ fn an_amount_mended_under_a_split_is_asked_again() {
         let supplies = category(books, "Supplies");
         let id = charge(books, 1_250);
         let split = Split::Percent { percent: 5_000, category: supplies };
-        stored(books, Ask::Split { charges: vec![id.clone()], split, reason: "half".to_owned() });
+        stored(books, Ask::Split { charges: vec![id.clone()], split, reason: "half".to_owned(), payee: None });
         let before = places(books, &id);
         let click = stored(books, mend(&id, Some("13.00"), None, "misread"));
         assert_eq!(places(books, &id), [("held", Some("split_differs"), "13.00".to_owned())]);
@@ -389,7 +389,7 @@ fn what_is_set_aside_neither_holds_nor_is_gone() {
         let supplies = category(books, "Supplies");
         let id = charge(books, 1_250);
         let split = Split::Percent { percent: 5_000, category: supplies };
-        stored(books, Ask::Split { charges: vec![id.clone()], split, reason: "half".to_owned() });
+        stored(books, Ask::Split { charges: vec![id.clone()], split, reason: "half".to_owned(), payee: None });
         assert!(view(books, &id).history[0].holds);
         let click = stored(books, mend(&id, Some("13.00"), None, "misread"));
         let aside = view(books, &id).history.into_iter().find(|a| a.kind == "filed").expect("the split");

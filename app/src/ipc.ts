@@ -235,6 +235,8 @@ export type FiledAs = { used: Way | 'review' | 'split'; category?: string; parts
 /** A note beside a payment. `other_party` without `code`: the account paid is another's; with
     `other_party_perhaps`: only an equal amount on `account` says so. */
 export type NoteRef = { kind: string; rules?: string[]; category?: string; code?: Code; account?: string };
+/** Payments of one year. */
+export type YearCount = { year: number; count: number };
 /** `notes`: of the lists of work only, the notes of kind `other_party` ("This may be the other party"). */
 export type Shown = { id: string; date: string; amount: string; account: string; text?: string; filed?: FiledAs; notes?: NoteRef[] };
 /** One question. What it has not is absent. */
@@ -245,6 +247,9 @@ export type Item = { code: FilingCode; account?: string; ending?: string; accoun
   by_rule?: boolean;
   /** Of `held`: the word of `PlaceRef.why`. */
   why?: string;
+  /** Of `whose_account` and `whose_card`: the payments the answer decides about in each year, oldest
+      first; a card's are not counted again under its account. */
+  per_year?: YearCount[];
   /** Of `file_question`: the file whose question is open under Documents. */
   document?: string;
   /** Of `waiting_answer`: the year that asks it. */
@@ -327,6 +332,8 @@ export type Said = {
   until?: string;
   /** The click that stored it. */
   click?: string;
+  /** Of an `owner`: the payments it decides about in each year, oldest first. */
+  per_year?: YearCount[];
 };
 
 export const year = (year: number) => invoke<Read<YearView>>('year', { year });
@@ -337,7 +344,9 @@ export const rules = () => invoke<Read<RuleView[]>>('rules');
 export const would = (charge: string, used: Used, year: number) => invoke<Read<Would>>('would', { charge, used, year });
 export const file = (charges: string[], used: Used, on: Sorting, payee?: string, offered = false) =>
   invoke<Filed>('file', { charges, used, payee, offered, on });
-export const split = (charges: string[], split: Split, reason: string, on: Sorting) => invoke<Filed>('split', { charges, split, reason, on });
+/** `payee`: who a check was written to; a business part of a check is refused without it, as with `file`. */
+export const split = (charges: string[], split: Split, reason: string, on: Sorting, payee?: string) =>
+  invoke<Filed>('split', { charges, split, reason, payee, on });
 export const own = (accounts: Owns[], on: Sorting) => invoke<Filed>('own', { accounts, on });
 export const ownReturn = (says: boolean, on: Sorting) => invoke<Filed>('own_return', { says, on });
 export const paidFrom = (source: { charge: string; only_this: boolean; to: string[]; not_from: string[] }, on: Sorting) =>

@@ -44,8 +44,8 @@ pub async fn file(open: State<'_, Open>, charges: Vec<String>, used: Used, payee
     change(open, Call::File { charges, used, payee, offered, on }).await
 }
 #[tauri::command]
-pub async fn split(open: State<'_, Open>, charges: Vec<String>, split: Split, reason: String, on: Sorting) -> Result<Done, ()> {
-    change(open, Call::Split { charges, split, reason, on }).await
+pub async fn split(open: State<'_, Open>, charges: Vec<String>, split: Split, reason: String, payee: Option<String>, on: Sorting) -> Result<Done, ()> {
+    change(open, Call::Split { charges, split, reason, payee, on }).await
 }
 #[tauri::command]
 pub async fn own(open: State<'_, Open>, accounts: Vec<Owns>, on: Sorting) -> Result<Done, ()> {
