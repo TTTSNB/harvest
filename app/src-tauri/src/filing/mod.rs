@@ -21,8 +21,6 @@ use harvest_core::{file::ledger::Books, model::ids::{AccountId, CategoryId}, mon
 use serde::Serialize;
 
 /// The questions, and why a command was not carried out.
-// `AppName` is asked once the ledger's list of app names is there.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Code {
@@ -38,7 +36,7 @@ pub enum Code {
     NameBlank, NameLong, PayeeLong, ReasonLong, NotOnePayment, SuggestionChanged, NotPossible,
     /// A part of HARVEST stopped on the way: the one step is refused.
     Fault,
-    /// The question of the ledger's list of what apps are called at a bank.
+    /// Who carries an app's payments at a bank: a question of its own list.
     AppName,
     // With the words the rest of the app has for them.
     WrongState, DiskFull, Io,

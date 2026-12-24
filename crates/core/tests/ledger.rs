@@ -505,6 +505,7 @@ fn an_unknown_carrier_is_one_question_for_all_its_rows() {
     let todo = ledger(&c.input).todo(2025);
     assert_eq!((todo.apps.len(), todo.held.len(), todo.routes.len()), (1, 0, 0));
     assert_eq!((todo.apps[0].example.clone(), todo.apps[0].frees.len()), (rows[0].clone(), 4));
+    assert_eq!(ledger(&c.input).carrier_words(&rows[0][1]).as_deref(), Some("PAYPAL"));
     // "Not the same": the next pair is the example.
     let mut no = c.input.clone();
     no.answers.not_same.push(rows[0].clone());

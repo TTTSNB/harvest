@@ -134,6 +134,17 @@ impl Ledger {
         row.filter(|r| r.through.is_some() || r.layout == "pay-list")
     }
 
+    /// Who the bank's text of this charge says carried the money, chosen as the links choose it.
+    pub fn carrier_words(&self, t: &TransactionId) -> Option<String> {
+        let read = |text: &String| {
+            let carrier = merchant::carrier(text)?;
+            Some((merchant::key(text).as_ref() != Some(&carrier), carrier))
+        };
+        let found: Vec<_> = self.input.rows.get(t)?.texts.iter().filter_map(read).collect();
+        let (_, carrier) = found.iter().find(|f| f.0).or_else(|| found.first())?;
+        Some(carrier.as_str().to_owned())
+    }
+
     fn held_row(&self, t: &TransactionId) -> bool {
         self.stands.get(t).is_some_and(|s| s.pieces.iter().any(|p| matches!(p.0, Place::Held(_))))
     }

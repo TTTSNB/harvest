@@ -433,7 +433,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 - Names are at most 80 characters, a payee 120, a reason 500.
 - `take_back` undoes answers by their own ids; `answers` lists what holds; `years` the years with anything in them. An item shows how a held charge was filed, and `not_shown` carries the rows of the same amount (`others`) and the smaller ones within 15 days (`parts`, at most 12).
 - "This is that payment" offers rows at most 15 days apart, the nearest amount first, eight at most; the one he picks keeps its amount, named on the button and in the note.
-- `todo.app_names` is left for the ledger's question of what an app's payments are called at a bank; it is empty until that list exists.
+- `todo.app_names` holds the ledger's question of who carries an app's payments at a bank, one for each app, bank account and carrier. The charges it stands for are in no other list. *Yes* is `same_money` of the two rows shown, not `that_payment`, which joins two papers' rows of one account.
 
 ## 12. Tests
 `household`: seeded; a checking account, two cards paid under one text, one with a second cardholder, an app with and without `through`, a debit card whose number is not its account's, an account with exports only, a `pay-list`, a loan. Bank rows come up to 8 days late. It writes real papers, the truth (which rows are one payment, which are costs, what is missing) and the answers file. All model tests end with the shared check of `W0-model`.

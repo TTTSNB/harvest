@@ -5,7 +5,7 @@ use harvest_core::{
         days::{Missing, Month},
         history::{Side, Suggestion, Way},
         ledger::{Ledger, Note, Open, Place, Step, Why},
-        todo::Group,
+        todo::{AppText, Group},
     },
     model::{ids::{DocumentId, TransactionId}, Always, AlwaysUse, CategoryKind, Filing, Held, Row, Standing, State, Use, UsedFor, Whose},
 };
@@ -358,10 +358,9 @@ pub struct Told {
     pub changes: Vec<Change>,
 }
 
-/// "Is this how payments from {app} are called at {account}?", asked once for each app, account
-/// and first word of the bank's text. The answer is `same_money` or `not_same` of the two shown.
+/// "Is this how payments from {app} are called at {account}?", asked once for each app, bank
+/// account and carrier. The answer is `same_money` or `not_same` of the two rows shown.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-#[cfg_attr(not(test), allow(dead_code))] // until the ledger makes the list
 pub struct AppName {
     pub code: Code,
     /// The app's account and the bank's.
@@ -369,14 +368,14 @@ pub struct AppName {
     pub account: String,
     pub carrier: String,
     pub example: Vec<Shown>,
-    /// How many held charges the answer frees.
+    /// How many held charges the question stands for; none of them is asked elsewhere.
     pub frees: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TodoView {
     pub year: i32,
-    /// Before everything else; filled by the ledger's own list once it has one.
+    /// Asked after the sources and before the routes, the one that frees most first.
     pub app_names: Vec<AppName>,
     /// In the order of section 10: whose accounts, the owner's question, sources, routes.
     pub first: Vec<Item>,
@@ -467,6 +466,19 @@ pub fn todo(books: &Books, year: i32) -> Result<TodoView, Code> {
     Ok(todo_of(books.ledger(), year))
 }
 
+fn app_name(ledger: &Ledger, asked: &AppText) -> Option<AppName> {
+    let [app, bank] = &asked.example;
+    let account_of = |t| ledger.row(t).map(|r| r.account.as_str().to_owned());
+    Some(AppName {
+        code: Code::AppName,
+        app: account_of(app)?,
+        account: account_of(bank)?,
+        carrier: ledger.carrier_words(bank)?,
+        example: shown_of(ledger, &asked.example),
+        frees: u32::try_from(asked.frees.len()).unwrap_or(u32::MAX),
+    })
+}
+
 /// The list of work from the ledger alone.
 pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     let list = ledger.todo(year);
@@ -511,7 +523,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     then.extend(beside(ledger, year));
     TodoView {
         year,
-        app_names: Vec::new(),
+        app_names: list.apps.iter().filter_map(|a| app_name(ledger, a)).collect(),
         first,
         suggested: list.suggested.iter().map(|g| group(ledger, g)).collect(),
         groups: list.groups.iter().map(|g| group(ledger, g)).collect(),

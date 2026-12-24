@@ -413,3 +413,95 @@ fn what_changed_and_why_it_was_not_stored() {
     assert_eq!(code(&WriteError::Stale), Code::WrongState);
     assert_eq!(code(&WriteError::Broken), Code::Io);
 }
+
+/// Two payments of an app, each a day before its row on card 1111, more than a fortnight apart,
+/// and his word that the app takes from that card.
+fn an_app_and_its_bank() -> Home {
+    let home = june(&[shop(5_000, (2025, 6, 3), "PAYPAL *SHOP ALDER"), shop(6_000, (2025, 6, 20), "PAYPAL *SHOP BIRCH")]);
+    home.look(|books| {
+        let lines = [shop(5_000, (2025, 6, 2), "ANN ASH"), shop(6_000, (2025, 6, 19), "BEA BIRCH")];
+        let reading = common::card_as("pay-list", Some("7777"), Some((2025, 5, 21)), (2025, 6, 20), &lines);
+        let mut mint = Random;
+        let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
+        let intake = Intake { file: common::file(2, "app.pdf"), reading: &reading, account: Account::New, pairs: &[], accepted: None, click: None };
+        let built = model::statement_change(books, &intake, &mut cx).expect("builds").expect("new");
+        books.commit(built).expect("commits");
+        let bank = account_of(books, "50.00", "PAYPAL *SHOP ALDER");
+        let app = account_of(books, "50.00", "ANN ASH");
+        let owns = |account: String| Owns { account, card: None, choice: "both".to_owned(), name: None };
+        stored(books, Ask::Own { accounts: vec![owns(bank.clone()), owns(app)] });
+        let charge = id_of(books, "50.00", "ANN ASH");
+        stored(books, Ask::PaidFrom { charge, only_this: false, to: vec![bank], not_from: Vec::new() });
+    });
+    home
+}
+
+fn held_charges(books: &Books) -> usize {
+    let found = transactions(books, 2025).expect("lists");
+    found.iter().filter(|t| t.pieces.iter().any(|p| p.place.kind == "held")).count()
+}
+
+/// The one question of the app, and the ids of its two rows.
+fn app_question(books: &Books) -> (AppName, [String; 2]) {
+    let mut asked = todo(books, 2025).expect("a list").app_names;
+    assert_eq!(asked.len(), 1);
+    let one = asked.remove(0);
+    let pair = [one.example[0].id.clone(), one.example[1].id.clone()];
+    (one, pair)
+}
+
+/// Would fail if the question did not appear, a charge it stands for were also asked elsewhere,
+/// "yes" freed another number than it said, or taking it back did not bring the question back.
+#[test]
+fn yes_to_who_carries_an_apps_payments_frees_as_many_as_it_said() {
+    let home = an_app_and_its_bank();
+    home.look(|books| {
+        let (one, [a, b]) = app_question(books);
+        let texts = [("50.00", "ANN ASH"), ("60.00", "BEA BIRCH"), ("50.00", "PAYPAL *SHOP ALDER"), ("60.00", "PAYPAL *SHOP BIRCH")];
+        let rows = texts.map(|(amount, text)| id_of(books, amount, text));
+        assert_eq!((a.as_str(), b.as_str()), (rows[0].as_str(), rows[2].as_str()));
+        assert_eq!((one.carrier.as_str(), one.frees), ("PAYPAL", 4));
+        assert_eq!(one.app, account_of(books, "50.00", "ANN ASH"));
+        assert_eq!(one.account, account_of(books, "50.00", "PAYPAL *SHOP ALDER"));
+        assert_eq!(held_charges(books), 4);
+        let view = todo(books, 2025).expect("a list");
+        let grouped = view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges);
+        let listed = view.first.iter().chain(&view.then).flat_map(|i| &i.charges);
+        assert!(listed.chain(grouped).all(|c| !rows.contains(&c.id)), "asked once only");
+
+        stored(books, Ask::SameMoney { a, b });
+        assert!(todo(books, 2025).expect("a list").app_names.is_empty());
+        assert_eq!(held_charges(books), 0);
+        // The other pair followed from the one he answered.
+        for text in [("50.00", "PAYPAL *SHOP ALDER"), ("60.00", "PAYPAL *SHOP BIRCH")] {
+            assert_eq!(places(books, text.0, text.1), ["twin"]);
+        }
+        assert_eq!(places(books, "60.00", "BEA BIRCH"), ["not_filed"]);
+
+        let answer = said(books, "same_money")[0].answer.clone();
+        stored(books, Ask::TakeBack { answers: vec![answer] });
+        assert_eq!((app_question(books).0.frees, held_charges(books)), (4, 4));
+    });
+}
+
+/// Would fail if "no" joined the two, asked the same pair again, or could not be taken back.
+#[test]
+fn no_keeps_them_apart_and_is_not_asked_again() {
+    let home = an_app_and_its_bank();
+    home.look(|books| {
+        let (_, first) = app_question(books);
+        let apart = |pair: &[String; 2]| Ask::NotSame { pairs: vec![pair.clone()] };
+        stored(books, apart(&first));
+        let (next, second) = app_question(books);
+        assert!(second != first && next.frees == 2);
+        assert_ne!(places(books, "50.00", "PAYPAL *SHOP ALDER"), ["twin"]);
+        let click = stored(books, apart(&second));
+        assert!(todo(books, 2025).expect("a list").app_names.is_empty());
+
+        stored(books, Ask::Undo { click });
+        assert_eq!(app_question(books).1, second);
+        let answer = said(books, "not_same")[0].answer.clone();
+        stored(books, Ask::TakeBack { answers: vec![answer] });
+        assert_eq!((app_question(books).1, app_question(books).0.frees), (first, 4));
+    });
+}

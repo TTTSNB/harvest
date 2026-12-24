@@ -5,6 +5,7 @@ use common::*;
 use harvest_core::{
     file::{days::NoPaper, ledger::Books},
     model::{ids::*, *},
+    read::VERSION,
 };
 
 fn shop(cents: i64, day: Day, name: &str) -> Ln {
@@ -142,4 +143,37 @@ fn the_years_and_the_rows_to_pick_from() {
     let books = Books::open(model, date((2026, 3, 1))).expect("opens");
     assert_eq!(books.ledger().years().into_iter().collect::<Vec<_>>(), [2025]);
     assert_eq!(books.ledger().not_shown_rows(&first), (vec![], vec![]), "nothing is asked of it");
+}
+
+/// Would fail if a year, its rows or what a change alters were read wrongly from the books, or a
+/// figure were printed in a debug line beside counts and places.
+#[test]
+fn the_books_answer_what_the_app_reads() {
+    let (mut w, _) = june();
+    let first = w.id(2025, 1_250);
+    let account = w.rows(2025)[0].account.clone();
+    let always = Always { used: AlwaysUse::Personal(None), since: date((2025, 1, 1)) };
+    let built = always_change(&w.model, &first, &always, &[], &mut Context { now: NOW, mint: &mut w.mint }).expect("a rule");
+    let World { dir: _dir, model, .. } = w;
+    let mut books = Books::open(model, date((2025, 7, 1))).expect("opens");
+
+    let ledger = books.ledger();
+    assert_eq!((ledger.has_year(2025), ledger.has_year(2024)), (true, false));
+    assert_eq!(ledger.rows(2025).len(), 4);
+    assert!(ledger.others(&first).is_empty(), "nothing is asked of it");
+    assert!(!ledger.cover().no_paper(&account, date((2025, 6, 2))));
+    assert!(ledger.stale().is_empty());
+    let year = ledger.year(2025).expect("a year");
+    assert_eq!(format!("{year:?}"), "Year(1 places)");
+
+    let seen = books.preview(&built).expect("previews");
+    assert!(books.last_changed().is_empty(), "a look changes nothing");
+    let (_, changed) = books.commit(built).expect("commits");
+    assert!(changed == seen && books.last_changed() == changed);
+    let lines = format!("{changed:?}");
+    assert!(lines.contains("Changed(2025, ") && !lines.contains("PRAIRIE"));
+
+    assert!(books.set_today(date((2026, 3, 1))).expect("reads").iter().all(|c| c.year == 2025));
+    books.pretend_reader_version(VERSION + 1);
+    assert_eq!(books.into_model().transactions(2025).expect("lists").len(), 4);
 }
