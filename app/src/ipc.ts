@@ -7,7 +7,8 @@ export type FilingCode =
   | 'split_zero' | 'list_ends' | 'no_more_papers' | 'closed' | 'also_changes' | 'also_changed' | 'held' | 'not_there'
   | 'name_taken' | 'not_equal' | 'same_one' | 'two_payments' | 'days_reversed' | 'reason_needed' | 'split_sum' | 'out_of_range' | 'not_offered'
   | 'rule_there' | 'empty_year' | 'not_stored' | 'name_blank' | 'name_long' | 'payee_long' | 'reason_long' | 'not_one_payment'
-  | 'suggestion_changed' | 'not_possible' | 'fault' | 'app_name' | 'no_name' | 'other_party_perhaps';
+  | 'suggestion_changed' | 'not_possible' | 'fault' | 'app_name' | 'no_name' | 'other_party_perhaps'
+  | 'file_question' | 'waiting_answer' | 'updating';
 export type Code =
   | FilingCode
   // Tables that were not read, and what is asked about exports.
@@ -232,7 +233,7 @@ export type Group = { charges: Shown[]; card?: string; suggestion: Suggest };
 export type Change = { year: number; place: PlaceRef; before: Sum; after: Sum };
 export type Told = { code: 'also_changed'; document: string; click: string | null; changes: Change[] };
 /** `frees`: at most so many; a payment near the end of the papers waits for the next one. */
-export type AppName = { code: 'app_name'; app: string; account: string; carrier: string; example: Shown[]; frees: number };
+export type AppName = { code: 'app_name'; app: string; account: string; carrier: string; example: Shown[]; pairs: Shown[][]; frees: number };
 export type TodoView = { year: number; app_names: AppName[]; first: Item[]; suggested: Group[]; groups: Group[]; then: Item[]; also_changed: Told[] };
 export type Piece = { place: PlaceRef; amount: string; step: string; partner?: Shown; answer?: string; times?: number };
 export type TxView = Shown & {

@@ -523,6 +523,18 @@ fn an_unknown_carrier_is_one_question_for_all_its_rows() {
     assert_eq!(places(&l, &rows[1][1]), vec![Place::Twin]);
 }
 
+/// Would fail if two amounts were put to him as the example of an app's question.
+#[test]
+fn unequal_amounts_are_asked_singly() {
+    let mut c = Case::new();
+    c.input.answers.same.clear();
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    let bank = c.row(CHECK, (2025, 6, 3), 4_800, Kind::Paid, "PAYPAL *SHOP ALDER");
+    let todo = ledger(&c.input).todo(2025);
+    assert!(todo.apps.is_empty());
+    assert!(todo.held.contains(&app), "{bank:?} is offered with it");
+}
+
 // ---- by hand ----
 
 const CHECK: usize = 0;

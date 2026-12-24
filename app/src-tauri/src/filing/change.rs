@@ -157,6 +157,14 @@ fn built_code(e: &BuildError) -> Code {
     }
 }
 
+/// A look ahead writes nothing, so a change it cannot work out leaves the records sound.
+pub(super) fn preview_code(e: &WriteError) -> Code {
+    match e {
+        WriteError::Graph(_) => Code::NotStored,
+        e => write_code(e),
+    }
+}
+
 pub(super) fn write_code(e: &WriteError) -> Code {
     match e {
         WriteError::Journal(e) if e.is_full() => Code::DiskFull,
@@ -429,7 +437,7 @@ fn carry_out(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>
     let (built, id) = build(books, ask, year, cx)?;
     let click = built.click().map(|c| c.as_str().to_owned());
     if let Some(year) = year {
-        let would = books.preview(&built).map_err(|e| refused(write_code(&e)))?;
+        let would = books.preview(&built).map_err(|e| refused(preview_code(&e)))?;
         let names = Names::of(books).map_err(refused)?;
         let mut other = figures(&would, &names);
         other.retain(|c| c.year != year);

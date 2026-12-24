@@ -150,6 +150,9 @@ export const CODES: Record<Code, string> = {
   app_name: 'Is this how payments from {app} are called at {account}?',
   no_name: 'The bank gives no name for this payment. What was it?',
   other_party_perhaps: 'This was perhaps paid to {other}. HARVEST is not sure.',
+  file_question: 'A question about this file is open under Documents. HARVEST counts the charge once you have answered it.',
+  waiting_answer: 'This waits for a question of {year}. HARVEST asks it there.',
+  updating: 'HARVEST is being updated. Nothing was changed. It opens again by itself in a moment.',
 };
 
 /** What stands in a filing question where the answer brought no name. */
@@ -159,7 +162,7 @@ const UNNAMED = {
   text: 'this name', ending: '',
 };
 const NAMED = new Set<Code>([
-  'other_party_perhaps',
+  'other_party_perhaps', 'waiting_answer',
   'whose_card', 'which_source', 'route', 'which_payment', 'filed_twice', 'filed_but_moved', 'not_shown', 'waiting_paper', 'split_zero',
   'app_name', 'list_ends', 'also_changes', 'also_changed', 'empty_year',
 ]);
@@ -235,9 +238,11 @@ export const TEXT = {
       list_ends: { nothing: 'No, nothing more', add: 'Yes: add a newer list' },
       also_changes: { go: 'Go on', stop: 'Stop' },
       also_changed: { undo: 'Undo', remove: 'Take the statement out' },
-      app_name: { yes: 'Yes, the same payment', no: 'No' },
+      app_name: { yes: 'Yes, the same payment', no: 'No', none: 'None of these' },
     },
   },
+  /** How many a question may free: never a promise of so many. */
+  upTo: (n: number) => (n === 1 ? 'Up to 1 payment' : `Up to ${n} payments`),
   /** A click of his that a full disk refused: it is not taken up again by itself. */
   refusedFull: 'The disk is full, so nothing was changed. Free some space, then try again.',
   /** What an answer does, where its button does not say it. */

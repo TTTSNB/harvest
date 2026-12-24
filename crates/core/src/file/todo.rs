@@ -25,8 +25,10 @@ pub struct Source {
 /// His answer is "same money" or "not the same" about the two; after the second, the next pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppText {
-    /// The app's row and the bank's.
+    /// The app's row and the bank's, of one amount.
     pub example: [TransactionId; 2],
+    /// Every pair that could be asked, the likeliest first: "none of these" is "not the same" of each.
+    pub pairs: Vec<[TransactionId; 2]>,
     /// The held charges it stands for, none of them in an earlier question. "Yes" frees at most
     /// these: a payment near the end of the papers waits for the next one.
     pub frees: Vec<TransactionId>,
@@ -146,8 +148,14 @@ impl Ledger {
         Some(carrier.as_str().to_owned())
     }
 
-    fn held_row(&self, t: &TransactionId) -> bool {
-        self.stands.get(t).is_some_and(|s| s.pieces.iter().any(|p| matches!(p.0, Place::Held(_))))
+    fn asks_which(&self, t: &TransactionId) -> bool {
+        self.stands.get(t).is_some_and(|s| s.pieces.iter().any(|p| p.0 == Place::Held(Why::WhichPayment)))
+    }
+
+    /// Whether an app payment of this year may be what the bank row of this year shows.
+    fn has_app_row_of(&self, bank: &TransactionId, year: i32) -> bool {
+        let open = self.stands.get(bank).and_then(|s| s.open.as_deref());
+        open.is_some_and(|l| l.iter().any(|t| self.behind_row(t).is_some_and(|r| r.date.year == year)))
     }
 
     /// One question for each app, bank account and carrier that he has not told.
@@ -173,7 +181,9 @@ impl Ledger {
                 let entry = found.entry(k).or_default();
                 entry.0.insert((other.amount != r.amount, apart, t.clone(), o.clone()));
                 entry.1.insert(t.clone());
-                if self.held_row(o) {
+                // Held for another reason, it has a question of its own; with an app row of its own
+                // year, it is asked there.
+                if self.asks_which(o) && (other.date.year == y || !self.has_app_row_of(o, other.date.year)) {
                     entry.1.insert(o.clone());
                 }
             }
@@ -183,9 +193,12 @@ impl Ledger {
         let mut out = Vec::new();
         for (pairs, frees) in found {
             let frees: Vec<TransactionId> = frees.into_iter().filter(|t| !covered.contains(t)).collect();
-            let Some((_, _, app, bank)) = pairs.into_iter().next().filter(|_| !frees.is_empty()) else { continue };
+            // Where only unequal amounts are left, each payment is asked singly.
+            let equal = pairs.iter().next().is_some_and(|p| !p.0);
+            let pairs: Vec<[TransactionId; 2]> = pairs.into_iter().map(|p| [p.2, p.3]).collect();
+            let Some(example) = pairs.first().cloned().filter(|_| equal && !frees.is_empty()) else { continue };
             covered.extend(frees.iter().cloned());
-            out.push(AppText { example: [app, bank], frees });
+            out.push(AppText { example, pairs, frees });
         }
         out
     }

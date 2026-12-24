@@ -727,14 +727,14 @@ impl Intake {
     }
     /// Why a job of his was not run.
     fn why_not_run(&self) -> Failure {
-        // Closed for an update: refused, and read as `wrong_state`.
-        if self.shared.desk.shut() { Failure::Asked(BuildError::NotIn) } else { Failure::Broken }
+        if self.shared.desk.shut() { Failure::Shut } else { Failure::Broken }
     }
     fn finished(&self, done: Result<Option<ClickId>, Failure>) -> Done {
         match done {
             Ok(click) => Done::Click { click: click.map(|c| c.as_str().to_owned()), changed: Vec::new() },
             Err(failure) => Done::Refused { code: match failure {
                 Failure::Full => Code::DiskFull,
+                Failure::Shut => Code::Updating,
                 Failure::Broken => {
                     self.shared.set_trouble(Some(Code::Io));
                     Code::Io
@@ -753,6 +753,7 @@ impl Intake {
     /// His answer to the question `ask` stands for. If the question is another one by now,
     /// nothing is written and he is given the new one.
     pub fn answer(&self, id: &str, ask: &str, reply: Reply) -> Done {
+        if let Some(closed) = self.closed() { return closed; }
         let wrong = Done::Refused { code: Code::WrongState };
         let changed = |question: Question| Done::Changed { code: Code::QuestionChanged, question: Box::new(question) };
         if id.starts_with(SAME) { return self.answer_twin(id, ask, &reply); }
@@ -1136,7 +1137,13 @@ impl Intake {
         });
     }
 
+    /// A click while the records are closed for an update: nothing is looked up.
+    fn closed(&self) -> Option<Done> {
+        self.shared.desk.shut().then_some(Done::Refused { code: Code::Updating })
+    }
+
     pub fn remove_document(&self, id: &str) -> Done {
+        if let Some(closed) = self.closed() { return closed; }
         let Some(document) = DocumentId::parse(id) else { return Done::Refused { code: Code::WrongState } };
         self.told_change(move |m, cx| model::remove_change(m, &document, None, cx).map(Some))
     }
@@ -1144,6 +1151,7 @@ impl Intake {
     /// out, such as a newer copy of it, he is first asked which of the two counts; `ask` is then
     /// that question's, sent back when he chose this one.
     pub fn count_again(&self, id: &str, ask: Option<&str>) -> Done {
+        if let Some(closed) = self.closed() { return closed; }
         let wrong = Done::Refused { code: Code::WrongState };
         let Some(document) = DocumentId::parse(id) else { return wrong };
         let d = document.clone();
@@ -1184,6 +1192,7 @@ impl Intake {
         Done::Sorting(self.his_filing(move |m| filing::change(m, &ask, Some(year), seen.as_deref(), now)))
     }
     pub fn undo(&self, click: &str) -> Done {
+        if let Some(closed) = self.closed() { return closed; }
         let Some(click) = ClickId::parse(click) else { return Done::Refused { code: Code::WrongState } };
         self.told_change(move |m, cx| model::undo_change(m, Undo::Click(&click), cx).map(Some))
     }

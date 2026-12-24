@@ -303,7 +303,7 @@ A month is *covered*, *in part* or a *gap* by its expected days, *not expected* 
 3. Merchants, by money: the sum of absolute amounts not filed or waiting, divided by the number of ways in which he has filed this merchant so far (at least 1). Those with a `Usual` suggestion are one list with one button.
 4. Single held charges, and checks.
 
-Every charge of the year that is held or not filed is in exactly one question; one the bank gives no name for is asked alone, with no "always".
+Every charge that the totals do not count is put before him in exactly one question; one the bank gives no name for is asked alone, with no "always". A pair across 31 December is asked in the year of the app's row, and the other year names it as waiting. An app's question has an example of one amount; where only unequal pairs are left, each payment is asked singly.
 
 A group is one merchant in one year, with charges of an unanswered card apart. **Share sorted** = absolute amounts in `Business`, `Personal`, `SetAside` over those plus `NotFiled`, `Held` and `Waiting`. At 90% he is told that he can stop.
 
@@ -390,7 +390,10 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 | `waiting_paper`; `no_paper` | This went to {account}. HARVEST has no statement of {account} for that day yet. *Add the statement; there is none* / This went to an account HARVEST will get no statement for. What was it? *Money moved between my accounts; part cost, part moved; later* |
 | `rules_differ`; `same_shop`; `payee`; `split_zero` | Two of your rules fit this shop. Which one should be used? / Are these the same shop? *Yes, treat them as one; no* / Who was this check written to? / {charge} is too small to split like this. |
 | `list_ends`; `no_more_papers`; `closed` | This list ends on {day}. Was the account used after that day? *No, nothing more; yes: add a newer list* / There is no statement for these days. / This account is closed. |
-| `app_name` | Is this how payments from {app} are called at {account}? *Yes, the same payment; no* (`same_money` or `not_same` of the two rows shown) |
+| `app_name` | Is this how payments from {app} are called at {account}? *Yes, the same payment; no; none of these* (`same_money` or `not_same` of the two rows shown, or `not_same` of every pair) |
+| `file_question` | A question about this file is open under Documents. HARVEST counts the charge once you have answered it. |
+| `waiting_answer` | This waits for a question of {year}. HARVEST asks it there. |
+| `updating` | HARVEST is being updated. Nothing was changed. It opens again by itself in a moment. (a click or a look while the records are closed) |
 | `no_name` | The bank gives no name for this payment. What was it? *The filing choices of one charge; no "always"* |
 | `other_party_perhaps` | This was perhaps paid to {other}. HARVEST is not sure. (a note on a charge, where only an equal amount says so) |
 | `also_changes`; `also_changed` | This also changes {year}: {place} was {before}, will be {after}. *Go on; stop* / This also changed {year}: {place} was {before}, became {after}. *Undo* |

@@ -11,7 +11,7 @@ use harvest_core::{
 };
 use harvest_synth::household::Day;
 use house::*;
-use std::sync::Arc;
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 const CHECK: usize = 0;
 const PAYAPP: usize = 1;
@@ -283,24 +283,10 @@ fn a_charge_the_bank_gives_no_name_is_asked_alone() {
     assert!(c.todo().then.iter().all(|i| i.code != Code::NoName));
 }
 
-/// How often the list of work of 2025 holds each charge.
-fn times_asked(ledger: &Ledger) -> std::collections::BTreeMap<String, u32> {
-    let view = todo_of(ledger, 2025);
-    let list = ledger.todo(2025);
-    assert_eq!(view.app_names.len(), list.apps.len());
-    let mut times = std::collections::BTreeMap::new();
-    let items = view.first.iter().chain(&view.then).flat_map(|i| &i.charges);
-    let grouped = view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges);
-    let freed = list.apps.iter().flat_map(|a| &a.frees).map(|t| t.as_str().to_owned());
-    for id in items.chain(grouped).map(|c| c.id.clone()).chain(freed) {
-        *times.entry(id).or_insert(0) += 1;
-    }
-    times
-}
-
 /// A household with some rows without a name, some filed, and some of its pairs told.
 fn mixed_household(seed: u64, state: u64) -> Input {
-    let h = harvest_synth::household::household(seed, 2025, 3, 1);
+    // Into the next year, so that pairs lie across 31 December.
+    let h = harvest_synth::household::household(seed, 2025, 14, 1);
     let mut input = house::input(&h, 0);
     if state > 0 {
         house::routes_and_sources(&mut input);
@@ -336,25 +322,119 @@ fn mixed_household(seed: u64, state: u64) -> Input {
     input
 }
 
-/// Would fail if a charge that counts as held or not filed were in no question of its year, or any
-/// charge in two.
+/// What the year's totals do not count: held, not filed, or waiting for a statement.
+fn not_counted(place: &Place) -> bool {
+    !matches!(place, Place::Business(_) | Place::Personal | Place::SetAside | Place::Moved | Place::Twin | Place::OtherBooks | Place::NotFinal)
+}
+
+/// What the lists of all years put before him: how often each charge is asked, and which charges a
+/// year only names as waiting for another's answer. A counted charge is asked nowhere.
+fn lists(ledger: &Ledger, wrong: &mut Vec<String>) -> (BTreeMap<String, u32>, BTreeSet<String>) {
+    let (mut asked, mut named) = (BTreeMap::new(), BTreeSet::new());
+    for year in ledger.years() {
+        let view = todo_of(ledger, year);
+        let list = ledger.todo(year);
+        assert_eq!(view.app_names.len(), list.apps.len());
+        let mut put: Vec<String> = Vec::new();
+        for item in view.first.iter().chain(&view.then) {
+            if item.code == Code::WaitingAnswer {
+                named.extend(item.charges.iter().map(|c| c.id.clone()));
+            } else {
+                put.extend(item.charges.iter().map(|c| c.id.clone()));
+            }
+        }
+        put.extend(view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges).map(|c| c.id.clone()));
+        put.extend(list.apps.iter().flat_map(|a| &a.frees).map(|t| t.as_str().to_owned()));
+        for id in &put {
+            let t = TransactionId::parse(id).expect("an id");
+            if !ledger.why(&t).iter().any(|p| not_counted(&p.0)) {
+                wrong.push(format!("{year}: a counted charge is asked, {:?}", ledger.why(&t)));
+            }
+        }
+        // His answer about a route settles the rows on its other side.
+        put.extend(view.first.iter().filter(|i| i.code == Code::Route).flat_map(|i| &i.others).map(|c| c.id.clone()));
+        for id in put {
+            *asked.entry(id).or_insert(0) += 1;
+        }
+    }
+    (asked, named)
+}
+
+/// Would fail if a charge the totals of a year do not count were put before him by no list or by
+/// two, if a year named one as waiting that no other year asks, or if a counted charge were asked.
 #[test]
-fn every_charge_not_counted_is_asked_about_exactly_once() {
+fn every_charge_the_totals_leave_out_is_asked_about_exactly_once() {
     let mut wrong = Vec::new();
-    for seed in 0..40 {
+    for seed in 0..20 {
         for state in 0..5 {
-            let input = mixed_household(seed, state);
-            let ledger = Ledger::new(input, date((2026, 3, 1))).expect("a ledger");
-            let times = times_asked(&ledger);
-            for row in ledger.rows(2025) {
-                let places: Vec<Place> = ledger.why(&row.id).into_iter().map(|p| p.0).collect();
-                let open = places.iter().any(|p| matches!(p, Place::Held(_) | Place::NotFiled));
-                let found = times.get(row.id.as_str()).copied().unwrap_or(0);
-                if found > 1 || (open && found == 0) {
-                    wrong.push(format!("seed {seed} state {state}: {found} times, {places:?}"));
+            let ledger = Ledger::new(mixed_household(seed, state), date((2027, 3, 1))).expect("a ledger");
+            let (asked, named) = lists(&ledger, &mut wrong);
+            for year in ledger.years() {
+                let totals = ledger.year(year).expect("a year");
+                let left_out = totals.places.iter().filter(|p| not_counted(p.0));
+                let expected = left_out.fold((0, 0), |sum, (_, of)| (sum.0 + of.0, sum.1 + of.1.cents()));
+                let mut found = (0, 0);
+                for row in ledger.rows(year) {
+                    let id = row.id.as_str();
+                    let times = asked.get(id).copied().unwrap_or(0);
+                    let pieces: Vec<_> = ledger.why(&row.id).into_iter().filter(|p| not_counted(&p.0)).collect();
+                    if times > 1 || (!pieces.is_empty() && times == 0) || (named.contains(id) && times != 1) {
+                        wrong.push(format!("seed {seed} state {state} {year}: {times} times, {pieces:?}"));
+                    }
+                    if times > 0 {
+                        found = pieces.iter().fold(found, |sum, p| (sum.0 + 1, sum.1 + p.1.cents()));
+                    }
+                }
+                if found != expected {
+                    wrong.push(format!("seed {seed} state {state} {year}: {found:?} asked of {expected:?}"));
                 }
             }
         }
     }
-    assert!(wrong.is_empty(), "{} charges, the first:\n{}", wrong.len(), wrong.iter().take(5).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(wrong.is_empty(), "{} faults, the first:\n{}", wrong.len(), wrong.iter().take(5).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Would fail if a pair across the turn of the year were asked in both years, or the second year
+/// did not say where it is asked.
+#[test]
+fn a_pair_across_the_new_year_is_asked_in_the_year_of_the_apps_row() {
+    let mut c = Case::new();
+    c.paper(CHECK, false, (2025, 12, 1), (2026, 1, 31));
+    c.paper(PAYAPP, true, (2025, 12, 1), (2026, 1, 31));
+    let app = c.app_paid((2025, 12, 30), 5_000);
+    let bank = c.row(CHECK, (2026, 1, 2), 5_000, Kind::Paid, "SHOP BIRCH");
+    let ledger = c.ledger();
+    let later = todo_of(&ledger, 2026);
+    let item = asked(&later, &bank);
+    assert_eq!((item.code, item.year, ids_of(&item.others)), (Code::WaitingAnswer, Some(2025), vec![app.as_str()]));
+    assert!(later.app_names.is_empty());
+    let freed = ledger.todo(2025).apps.iter().any(|a| a.frees.contains(&bank));
+    assert!(freed, "asked with the app's row");
+}
+
+/// Would fail if the other side of a route were asked again beside it, a refused row were offered,
+/// or a charge waiting for its file's question read as two files that differ.
+#[test]
+fn a_route_a_refused_row_and_a_files_question() {
+    let mut c = Case::new();
+    let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    let load = c.row(PAYAPP, (2025, 6, 3), -5_000, Kind::Transfer, "Moved");
+    let view = c.todo();
+    assert_eq!(ids_of(&asked(&view, &bank).others), [load.as_str()]);
+    assert!(view.then.iter().all(|i| i.charges.iter().all(|x| x.id != load.as_str())));
+
+    let mut c = Case::new();
+    c.input.answers.same.clear();
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    let first = c.row(CHECK, (2025, 6, 3), 1_200, Kind::Paid, "SHOP ALDER");
+    let second = c.row(CHECK, (2025, 6, 3), 1_300, Kind::Paid, "SHOP BIRCH");
+    c.input.answers.not_same.push([app.clone(), first.clone()]);
+    let item = asked(&c.todo(), &app);
+    let offered: Vec<&str> = item.others.iter().chain(&item.parts).map(|s| s.id.as_str()).collect();
+    assert!(offered.contains(&second.as_str()) && !offered.contains(&first.as_str()), "{offered:?}");
+
+    let mut c = Case::new();
+    let held = c.row(CHECK, (2025, 6, 2), 1_000, Kind::Paid, "SHOP ALDER");
+    c.edit(&held, |r| r.held = Some(Held::NotAnswered));
+    assert_eq!(asked(&c.todo(), &held).code, Code::FileQuestion);
 }

@@ -261,11 +261,17 @@ pub struct Item {
     /// Smaller rows that may be the bank's part of a payment (`not_shown`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Shown>,
+    /// The file that asks (`file_question`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<String>,
+    /// The year whose list asks (`waiting_answer`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<i32>,
 }
 
 impl Item {
     pub fn new(code: Code) -> Item {
-        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new() }
+        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new(), document: None, year: None }
     }
 }
 
@@ -359,7 +365,8 @@ pub struct Told {
 }
 
 /// "Is this how payments from {app} are called at {account}?", asked once for each app, bank
-/// account and carrier. The answer is `same_money` or `not_same` of the two rows shown.
+/// account and carrier. "Yes" is `same_money` of the two rows of the example, "no" `not_same` of
+/// them, "none of these" `not_same` of every pair.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AppName {
     pub code: Code,
@@ -368,7 +375,9 @@ pub struct AppName {
     pub account: String,
     pub carrier: String,
     pub example: Vec<Shown>,
-    /// How many held charges the question stands for; none of them is asked elsewhere.
+    /// Each pair that could be asked, the app's row first; the first is the example.
+    pub pairs: Vec<[Shown; 2]>,
+    /// At most so many held charges the answer frees; none of them is asked elsewhere.
     pub frees: u32,
 }
 
@@ -391,13 +400,55 @@ fn whose(account: &AccountId, card: Option<String>) -> Item {
     Item { account: Some(account.as_str().to_owned()), ending: card, ..Item::new(code) }
 }
 
+/// Whether he has said that these two are not one payment.
+fn refused(ledger: &Ledger, a: &TransactionId, b: &TransactionId) -> bool {
+    ledger.answers().not_same.iter().any(|[x, y]| (x, y) == (a, b) || (x, y) == (b, a))
+}
+
+/// The rows he may still take for this charge.
+fn candidates(ledger: &Ledger, t: &TransactionId) -> Vec<TransactionId> {
+    ledger.others(t).into_iter().filter(|o| !refused(ledger, t, o)).collect()
+}
+
+/// A row on an app's list: it says who was paid, and its year asks about a pair.
+fn behind(row: &Row) -> bool {
+    row.through.is_some() || row.layout == "pay-list"
+}
+
+/// The held rows of this year that a question of the year before or after asks about, with that
+/// year. `own`: the app questions of this year, which keep theirs.
+fn elsewhere(ledger: &Ledger, year: i32, own: &[AppText]) -> BTreeMap<TransactionId, i32> {
+    let here = |t: &TransactionId| ledger.row(t).is_some_and(|r| r.date.year == year);
+    let mut out = BTreeMap::new();
+    for other in [year - 1, year + 1] {
+        let list = ledger.todo(other);
+        let routed = list.routes.iter().flat_map(|r| &r.charges).flat_map(|t| candidates(ledger, t));
+        let freed = list.apps.iter().flat_map(|a| a.frees.iter().cloned());
+        out.extend(freed.chain(routed).filter(|t| here(t)).map(|t| (t, other)));
+    }
+    // A pair across the turn of the year is asked in the year of the app's row.
+    for row in ledger.rows(year).into_iter().filter(|r| !behind(r)) {
+        let found: Vec<&Row> = candidates(ledger, &row.id).iter().filter_map(|o| ledger.row(o)).collect();
+        if let Some(first) = found.first() {
+            if found.iter().all(|r| behind(r) && r.date.year != year) {
+                out.insert(row.id.clone(), first.date.year);
+            }
+        }
+    }
+    let mine: BTreeSet<&TransactionId> = own.iter().flat_map(|a| &a.frees).collect();
+    out.retain(|t, _| !mine.contains(t) && ledger.why(t).iter().any(|p| p.0 == Place::Held(Why::WhichPayment)));
+    out
+}
+
 /// The question a held charge asks; none where another screen asks it.
 fn held_item(ledger: &Ledger, t: &TransactionId) -> Option<Item> {
     let (place, _, step) = ledger.why(t).into_iter().find(|p| matches!(p.0, Place::Held(_)))?;
     let Place::Held(why) = place else { return None };
     let code = match &why {
-        // `may_repeat` among the questions about files.
-        Why::Model(Held::NotAnswered) | Why::WhichSource => return None,
+        // `may_repeat` among the questions about files: Documents asks it.
+        Why::Model(Held::NotAnswered) => Code::FileQuestion,
+        // Asked with the source of the app.
+        Why::WhichSource => return None,
         Why::Model(_) => Code::Held,
         Why::WhichPayment => Code::WhichPayment,
         Why::FiledTwice => Code::FiledTwice,
@@ -415,13 +466,16 @@ fn held_item(ledger: &Ledger, t: &TransactionId) -> Option<Item> {
     let mut parts = Vec::new();
     let account = match why {
         Why::NotShown(a) => {
-            let (equal, smaller) = ledger.not_shown_rows(t);
+            let (equal, mut smaller) = ledger.not_shown_rows(t);
             others.extend(equal);
+            smaller.retain(|o| !refused(ledger, t, o));
             parts = shown_of(ledger, &smaller);
             Some(a.as_str().to_owned())
         }
         _ => None,
     };
+    // A row he has refused is not offered again.
+    others.retain(|o| !refused(ledger, t, o));
     Some(Item { account, parts, charges: shown_of(ledger, std::slice::from_ref(t)), others: shown_of(ledger, &others), ..Item::new(code) })
 }
 
@@ -463,7 +517,13 @@ fn beside(ledger: &Ledger, year: i32) -> Vec<Item> {
 /// `empty_year`: nothing is of this year.
 pub fn todo(books: &Books, year: i32) -> Result<TodoView, Code> {
     known_year(books, year)?;
-    Ok(todo_of(books.ledger(), year))
+    let mut view = todo_of(books.ledger(), year);
+    for item in view.then.iter_mut().filter(|i| i.code == Code::FileQuestion) {
+        let charge = item.charges.first().and_then(|c| TransactionId::parse(&c.id));
+        let lines = charge.and_then(|t| books.lines(&t).ok());
+        item.document = lines.and_then(|l| l.first().map(|l| l.1.as_str().to_owned()));
+    }
+    Ok(view)
 }
 
 fn app_name(ledger: &Ledger, asked: &AppText) -> Option<AppName> {
@@ -475,6 +535,7 @@ fn app_name(ledger: &Ledger, asked: &AppText) -> Option<AppName> {
         account: account_of(bank)?,
         carrier: ledger.carrier_words(bank)?,
         example: shown_of(ledger, &asked.example),
+        pairs: asked.pairs.iter().filter_map(|[a, b]| Some([shown(ledger.row(a)?), shown(ledger.row(b)?)])).collect(),
         frees: u32::try_from(asked.frees.len()).unwrap_or(u32::MAX),
     })
 }
@@ -492,16 +553,22 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
         charges: shown_of(ledger, &s.charges),
         ..Item::new(Code::WhichSource)
     }));
-    first.extend(list.routes.iter().map(|r| Item {
-        account: Some(r.account.as_str().to_owned()),
-        accounts: ids(&r.to),
-        charges: shown_of(ledger, &r.charges),
-        ..Item::new(Code::Route)
+    first.extend(list.routes.iter().map(|r| {
+        // His answer about the route settles the rows on its other side too.
+        let other_side: BTreeSet<TransactionId> = r.charges.iter().flat_map(|t| candidates(ledger, t)).collect();
+        Item {
+            account: Some(r.account.as_str().to_owned()),
+            accounts: ids(&r.to),
+            charges: shown_of(ledger, &r.charges),
+            others: shown_of(ledger, &other_side.into_iter().collect::<Vec<_>>()),
+            ..Item::new(Code::Route)
+        }
     }));
+    let far = elsewhere(ledger, year, &list.apps);
     let mut then: Vec<Item> = Vec::new();
     // Pay or moved is one question for each shop.
     let mut pay: BTreeSet<(AccountId, Option<String>)> = BTreeSet::new();
-    for t in &list.held {
+    for t in list.held.iter().filter(|t| !far.contains_key(*t)) {
         let Some(item) = held_item(ledger, t) else { continue };
         if item.code == Code::PayOrMoved {
             let Some(row) = ledger.row(t) else { continue };
@@ -521,11 +588,26 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     }
     then.extend(list.checks.iter().map(|t| Item { charges: shown_of(ledger, std::slice::from_ref(t)), ..Item::new(Code::Payee) }));
     then.extend(beside(ledger, year));
-    // A charge is asked about in one place: the earlier question keeps it.
-    let freed = list.apps.iter().flat_map(|a| &a.frees);
-    let mut asked: BTreeSet<String> = freed.map(|t| t.as_str().to_owned()).collect();
-    let first = once(&mut asked, first);
+    // A charge is asked about in one place: the earlier question keeps it. A question that cannot
+    // be built keeps none.
+    let mut asked: BTreeSet<String> = BTreeSet::new();
+    let mut app_names = Vec::new();
+    for question in &list.apps {
+        if let Some(built) = app_name(ledger, question) {
+            asked.extend(question.frees.iter().map(|t| t.as_str().to_owned()));
+            app_names.push(built);
+        }
+    }
+    let mut first = once(&mut asked, first);
+    for route in first.iter_mut().filter(|i| i.code == Code::Route) {
+        route.others.retain(|c| asked.insert(c.id.clone()));
+    }
     let mut then = once(&mut asked, then);
+    for (t, at) in &far {
+        let Some(row) = ledger.row(t).filter(|_| asked.insert(t.as_str().to_owned())) else { continue };
+        let others = shown_of(ledger, &candidates(ledger, t));
+        then.push(Item { year: Some(*at), charges: vec![shown(row)], others, ..Item::new(Code::WaitingAnswer) });
+    }
     let mut unasked = |found: &[Group]| -> Vec<GroupView> {
         let mut views: Vec<GroupView> = found.iter().map(|g| group(ledger, g)).collect();
         views.iter_mut().for_each(|v| v.charges.retain(|c| asked.insert(c.id.clone())));
@@ -534,7 +616,6 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     };
     let (suggested, groups) = (unasked(&list.suggested), unasked(&list.groups));
     then.extend(left_over(ledger, year, &asked));
-    let app_names = list.apps.iter().filter_map(|a| app_name(ledger, a)).collect();
     TodoView { year, app_names, first, suggested, groups, then, also_changed: Vec::new() }
 }
 

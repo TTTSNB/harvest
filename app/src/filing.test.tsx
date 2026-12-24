@@ -21,7 +21,7 @@ const TABLE = [
   'whose_account', 'whose_card', 'own_return', 'pay_or_moved', 'which_source', 'route', 'which_payment', 'filed_twice',
   'filed_but_moved', 'not_mine', 'not_shown', 'waiting_paper', 'no_paper', 'rules_differ', 'same_shop', 'payee',
   'split_zero', 'list_ends', 'no_more_papers', 'closed', 'also_changes', 'also_changed', 'app_name',
-  'no_name', 'other_party_perhaps',
+  'no_name', 'other_party_perhaps', 'file_question', 'waiting_answer',
 ] as const;
 
 describe('the filing answers', () => {
@@ -38,7 +38,7 @@ describe('the filing answers', () => {
   });
 
   it('have buttons for every question that is answered by one', () => {
-    const silent = ['payee', 'no_name', 'other_party_perhaps', 'split_zero', 'no_more_papers', 'closed', 'rules_differ'];
+    const silent = ['payee', 'no_name', 'other_party_perhaps', 'file_question', 'waiting_answer', 'split_zero', 'no_more_papers', 'closed', 'rules_differ'];
     for (const code of TABLE.filter((c) => !silent.includes(c))) expect(TEXT.filing.answers, code).toHaveProperty(code);
   });
 
@@ -49,9 +49,9 @@ describe('the filing answers', () => {
       pay_or_moved: 'pay moved', which_source: 'none', route: 'yes none', which_payment: 'none', filed_twice: 'first second',
       filed_but_moved: 'moved another', not_mine: 'account filing', not_shown: 'row balance another_way later',
       waiting_paper: 'add none', no_paper: 'moved split later', same_shop: 'yes no', list_ends: 'nothing add',
-      also_changes: 'go stop', also_changed: 'undo remove', app_name: 'yes no',
+      also_changes: 'go stop', also_changed: 'undo remove', app_name: 'yes no none',
     });
-    expect(TEXT.filing.answers.app_name).toEqual({ yes: 'Yes, the same payment', no: 'No' });
+    expect(TEXT.filing.answers.app_name).toEqual({ yes: 'Yes, the same payment', no: 'No', none: 'None of these' });
   });
 
   it('put the names in', () => {
@@ -63,6 +63,8 @@ describe('the filing answers', () => {
     expect(say('not_shown', { app: 'Payapp', account: 'Checking' }))
       .toBe('Payapp says this was paid from Checking, but the statement of Checking for those days does not show it.');
     expect(say('other_party_perhaps', { other: 'Shared checking' })).toBe('This was perhaps paid to Shared checking. HARVEST is not sure.');
+    expect(say('waiting_answer', { year: 2025 })).toBe('This waits for a question of 2025. HARVEST asks it there.');
+    expect([TEXT.upTo(1), TEXT.upTo(4)]).toEqual(['Up to 1 payment', 'Up to 4 payments']);
     expect(say('no_name')).toBe('The bank gives no name for this payment. What was it?');
     expect(say('app_name', { app: 'Payapp', account: 'Checking' })).toBe('Is this how payments from Payapp are called at Checking?');
     expect(say('filed_twice', { app: 'Payapp', other: 'Checking' }))
