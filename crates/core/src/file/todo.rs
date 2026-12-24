@@ -79,6 +79,9 @@ fn money_in(places: &[(Place, Money, super::ledger::Step)], wanted: impl Fn(&Pla
     Some(Money::from_cents(found.fold(0i64, i64::saturating_add)))
 }
 
+/// Charges with the amount of each that is not filed.
+type Open = Vec<(TransactionId, Money)>;
+
 impl Ledger {
     fn whose(&self, y: i32) -> Vec<(AccountId, Option<String>)> {
         let mut out = BTreeSet::new();
@@ -135,7 +138,7 @@ impl Ledger {
     }
 
     /// One group of the charges of a merchant: its suggestion is `Usual` only if it is for all.
-    fn group(&self, card: Option<String>, charges: Vec<(TransactionId, Money)>) -> Group {
+    fn group(&self, card: Option<String>, charges: Open) -> Group {
         let mut all = charges.iter().map(|c| self.suggestion(&c.0));
         let first = all.next().unwrap_or(Suggestion::New);
         let alike = !matches!(first, Suggestion::Usual { .. }) || all.all(|s| s == first);
@@ -151,7 +154,7 @@ impl Ledger {
         let mut covered = BTreeSet::new();
         let sources = self.sources(y, &mut covered);
         let routes = self.routes(y, &mut covered);
-        let mut merchants: BTreeMap<(u32, Option<String>), Vec<(TransactionId, Money)>> = BTreeMap::new();
+        let mut merchants: BTreeMap<(u32, Option<String>), Open> = BTreeMap::new();
         let (mut held, mut checks) = (Vec::new(), Vec::new());
         for (t, stand) in self.stands.iter().filter(|s| s.1.year == y) {
             let Some(r) = self.input.rows.get(t) else { continue };
