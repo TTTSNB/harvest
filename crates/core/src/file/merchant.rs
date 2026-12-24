@@ -20,7 +20,7 @@ const LEADS: [&str; 16] = [
 
 /// A capital without its accent, so that composed and decomposed letters are one; `None` for a
 /// combining mark.
-fn plain(c: char) -> Option<char> {
+pub(super) fn plain(c: char) -> Option<char> {
     Some(match c {
         '\u{300}'..='\u{36f}' => return None,
         'À'..='Å' | 'Ā' | 'Ă' | 'Ą' => 'A',
