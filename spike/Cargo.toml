@@ -1,0 +1,11 @@
+[package]
+name = "spike-book"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+calamine = { version = "=0.40.0", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate"] }
