@@ -1079,7 +1079,6 @@ fn refused(bytes: Vec<u8>, name: String, outcome: Outcome) -> MadeBook {
 /// # Panics
 /// If two sheets have one name, or a column is not among the headings.
 pub fn make(plan: &BookPlan) -> MadeBook {
-    if true { return refused(vec![], String::new(), Outcome::Other); } // STUB
     let has = |f: BookFlaw| plan.flaws.contains(&f);
     let name = file_name(plan);
     if has(BookFlaw::Password) {

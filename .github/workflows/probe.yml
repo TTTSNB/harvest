@@ -13,9 +13,24 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
+            ~/.cargo/bin/cargo-llvm-cov*
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
             target
           key: probe-book-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - run: cargo test --no-fail-fast -p harvest-synth
       - if: ${{ !cancelled() }}
         shell: bash
         run: echo LOCKDIFF-BEGIN; git diff Cargo.lock; echo LOCKDIFF-END
+      - if: ${{ !cancelled() }}
+        run: cargo clippy -p harvest-synth --all-targets -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - if: ${{ !cancelled() }}
+        run: cargo llvm-cov -p harvest-synth --show-missing-lines
+      - if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo run -q -p harvest-synth -- out/fix && cargo run -q -p harvest-synth --example dump -- out/dump
+          tar czf out.tgz out/fix/workbook-*.xlsx out/dump
+          echo B64-BEGIN; base64 -w 4000 out.tgz; echo B64-END
