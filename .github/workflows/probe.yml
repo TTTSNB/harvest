@@ -1,0 +1,21 @@
+name: probe
+on:
+  push: { branches: ["probe/**"] }
+permissions: { contents: read }
+concurrency: { group: "probe-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: probe-book-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: cargo test --no-fail-fast -p harvest-synth
+      - if: ${{ !cancelled() }}
+        shell: bash
+        run: echo LOCKDIFF-BEGIN; git diff Cargo.lock; echo LOCKDIFF-END
