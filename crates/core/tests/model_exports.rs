@@ -1058,7 +1058,7 @@ fn a_damaged_line_is_not_counted_as_nothing() {
     records.commit(&harvest_core::graph::Change { remove: vec![quad], add: vec![] }).expect("writes");
     let model = Model::open(records).expect("opens");
     let row = model.documents().into_iter().find(|d| d.id == doc(1)).expect("still listed");
-    assert_eq!((row.known, row.pending), (None, None));
+    assert_eq!((row.lines, row.known, row.pending), (1, None, None), "the line is still listed");
     drop(dir);
 }
 
