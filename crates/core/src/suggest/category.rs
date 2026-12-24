@@ -152,8 +152,8 @@ impl<C: Ord + Clone> Categories<C> {
 /// Each category's share over the merchants, each counted once, with 1 added for every category.
 fn shares<C: Ord>(all: BTreeSet<C>, shops: &[&Shop<C>]) -> BTreeMap<C, f64> {
     let with_one = |category: &C| {
-        // By the merchant's number of answers, in whole numbers: neither the order of the merchants nor
-        // rounding tells two equal shares apart.
+        // By the merchant's number of answers, in whole numbers: the order of the merchants never matters, and
+        // shares made of the same fractions are equal.
         let mut answers: BTreeMap<u32, u32> = BTreeMap::new();
         for shop in shops { *answers.entry(shop.total).or_default() += shop.answers(category); }
         1.0 + answers.iter().map(|(&total, &answers)| f64::from(answers) / f64::from(total)).sum::<f64>()
@@ -403,6 +403,23 @@ mod tests {
         let enough = |max_below| suggestion(1.0).enough(&FilingRule { floor: 0.5, max_below, ..any() });
         assert!(enough(0.03125 + 1e-9));
         assert!(!enough(0.03125 - 1e-9));
+    }
+    #[test]
+    fn enough_gets_the_numbers_of_the_merchant_from_suggest() {
+        // The chance of a rate under 1/2. By hand: 3 + 4 * 0.75 and 4 * 0.25 give I(6, 1) = x^6. With SciPy:
+        // I(3.01, 0.01), where little is left for the other category.
+        for (repairs, weight, low_rate) in [(0.75, 4.0, 0.015625), (0.5, 0.02, 0.0006815586942600789)] {
+            let categories = Categories {
+                labels: Labels::new(),
+                shops: [("MARLOW HARDWARE".to_owned(), Shop { own: 2, ..shop(&[(REPAIRS, 3)]) })].into(),
+                shares: [(REPAIRS, repairs), (SUPPLIES, 1.0 - repairs)].into(),
+                weight,
+            };
+            let suggestion = categories.suggest("MARLOW HARDWARE").unwrap();
+            let enough = |max_below| suggestion.enough(&FilingRule { floor: 0.5, max_below, ..any() });
+            assert!(enough(low_rate + 1e-9), "{suggestion:?}");
+            assert!(!enough(low_rate - 1e-9), "{suggestion:?}");
+        }
     }
     #[test]
     fn enough_never_with_two_categories() {
