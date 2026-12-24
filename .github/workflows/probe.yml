@@ -1,0 +1,20 @@
+name: probe
+on:
+  push: { branches: ["probe/**"] }
+permissions: { contents: read }
+concurrency: { group: "probe-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: probe-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: cargo test --locked --no-fail-fast -p harvest-core --test ledger --test links --test books --test history
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --keep-going --locked -p harvest-core --all-targets -- -D warnings
