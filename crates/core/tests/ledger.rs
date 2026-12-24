@@ -132,6 +132,18 @@ fn nothing_twice_nothing_lost_with_every_answer() {
     }
 }
 
+/// The rows of one event and those of the same amount near it, each with where it stands: what a
+/// failure of a generated household needs to say.
+fn told(h: &Household, l: &Ledger, event: usize) -> String {
+    let amounts: Vec<i64> = h.rows.iter().filter(|r| r.event == event).map(|r| r.cents.abs()).collect();
+    let mut out = format!("{:?}\n", h.events[event]);
+    for (n, r) in h.rows.iter().enumerate().filter(|(_, r)| r.event == event || amounts.contains(&r.cents.abs())) {
+        let mark = if r.event == event { "*" } else { " " };
+        out.push_str(&format!("{mark} {n}: {r:?}\n     {:?}\n", l.why(&id_of(n, 0))));
+    }
+    out
+}
+
 /// Files every row that is wholly not filed as a cost, until none is left.
 fn careless(input: &mut Input) -> Ledger {
     for _ in 0..10 {
@@ -168,8 +180,8 @@ fn a_careless_owner_counts_nothing_twice() {
                 let named = rows.iter().any(|&n| h.rows[n].speaks.is_some() && counts(n));
                 let shown = rows.iter().any(|&n| h.rows[n].speaks.is_none() && counts(n));
                 match e.meaning {
-                    Meaning::Real => assert!(!(named && shown), "seed {seed}: one payment twice"),
-                    Meaning::Moved if rows.len() > 1 => assert!(!named && !shown, "seed {seed}: moved money counts"),
+                    Meaning::Real => assert!(!(named && shown), "seed {seed}, answered {answered}: one payment twice\n{}", told(&h, &l, event)),
+                    Meaning::Moved if rows.len() > 1 => assert!(!named && !shown, "seed {seed}, answered {answered}: moved money counts\n{}", told(&h, &l, event)),
                     Meaning::Moved | Meaning::Own => {}
                 }
             }
@@ -191,7 +203,7 @@ fn a_paper_left_out_hides_no_cost() {
                 let hidden = |n: &usize| {
                     places(&l, &id_of(*n, 0)).iter().all(|p| matches!(p, Place::Moved | Place::Twin | Place::Waiting(_)))
                 };
-                assert!(rows.is_empty() || !rows.iter().all(hidden), "seed {seed}, paper {paper}: {} is hidden", e.payee);
+                assert!(rows.is_empty() || !rows.iter().all(hidden), "seed {seed}, paper {paper}: {} is hidden\n{}", e.payee, told(&h, &l, event));
             }
         }
     }
