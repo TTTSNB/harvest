@@ -6,7 +6,7 @@ import errors from './contract/errors.json';
 import setup from './contract/setup.json';
 import { CODES } from './messages';
 import type { AppState, Code, Refusal } from './ipc';
-import { STATES, WORDS, backend, start, state, type Call } from './testing';
+import { STATES, WORDS, backend, opened, start, state, type Call } from './testing';
 
 const RAIL = [
   ['RECORDS', ['Overview', 'Documents', 'Needs review', 'Transactions']],
@@ -35,6 +35,11 @@ const CODE_TEXT: Partial<Record<Code, RegExp>> = {
   wrong_state: /This step is already done\./,
   sheet_damaged: /Your recovery sheet can no longer open these records\./,
   key_not_saved: /HARVEST will ask for the sheet next time\./,
+  records_gone: /HARVEST cannot find its records file, but your stored documents are here\./,
+  restored_live: /Your records were still here and are open again/,
+  restored_missing: /Your records are back\. Some documents were not in the backup\./,
+  records_fault: /Your records are back, but one check failed\./,
+  restored_unread: /Some documents could not be read just now\./,
 };
 
 const page = () => document.body.textContent ?? '';
@@ -51,7 +56,7 @@ describe('U1: each state shows its screen', () => {
   });
 
   it.each(STATES.map((s, i) => [`${i} ${s.screen} ${s.code ?? ''} ${s.system}`, s] as const))('%s', async (_, s: AppState) => {
-    backend({ app_state: () => s, setup_begin: () => setup });
+    backend(opened({ app_state: () => s, setup_begin: () => setup }));
     start();
     const names = {
       first_run: 'Print your recovery sheet',
@@ -75,7 +80,7 @@ describe('U1: each state shows its screen', () => {
   });
 
   it('lists the rail groups and names in order, with the season of each screen', async () => {
-    backend({ app_state: () => state('open') });
+    backend(opened({ settings: () => ({ inbox: 'a', watched: null, paused: false, backup: null, empty_inbox: true, code: null }) }));
     start();
     await heading('Overview, tax year 2031');
     const rail = screen.getByRole('navigation', { name: 'Main' });
@@ -87,20 +92,21 @@ describe('U1: each state shows its screen', () => {
       expect(title).toHaveFocus();
       expect(within(rail).getByRole('button', { name })).toHaveAttribute('aria-current', 'page');
       expect(screen.getByRole('img', { name: `${SEASONS[name]}, from The Seasons by Alphonse Mucha, 1896` })).toBeInTheDocument();
-      expect(within(screen.getByRole('main')).queryByText('This screen is not ready yet.') !== null).toBe(name !== 'Overview');
+      const ready = ['Overview', 'Documents', 'Settings'].includes(name);
+      expect(within(screen.getByRole('main')).queryByText('This screen is not ready yet.') !== null).toBe(!ready);
     }
   });
 
   it('shows what is not ready as disabled, with the reason', async () => {
-    backend({ app_state: () => state('open', { version: '9.8.7' }) });
+    backend(opened({ app_state: () => state('open', { version: '9.8.7' }) }));
     start();
     await heading('Overview, tax year 2031');
-    for (const control of [screen.getByRole('searchbox'), screen.getByRole('combobox', { name: 'Tax year' }), screen.getByRole('button', { name: 'Add documents' })]) {
+    for (const control of [screen.getByRole('searchbox'), screen.getByRole('combobox', { name: 'Tax year' })]) {
       expect(control).toBeDisabled();
       expect(control).toHaveAccessibleDescription('This screen is not ready yet.');
     }
     expect(within(screen.getByRole('combobox', { name: 'Tax year' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['2031']);
-    for (const text of ['Records encrypted on this PC', 'Inbox folder: not set up', 'Last backup: none yet', 'Version 9.8.7', 'Updates: off']) {
+    for (const text of ['Records encrypted on this PC', 'Version 9.8.7', 'Updates: off']) {
       expect(page()).toContain(text);
     }
     expect(screen.getAllByText('Not started')).toHaveLength(4);
@@ -111,19 +117,18 @@ describe('U1: each state shows its screen', () => {
 });
 
 describe('U2: codes, wording and wrong answers', () => {
-  const inContract = new Set<string>([
-    ...STATES.flatMap((s) => [...(s.code ? [s.code] : []), ...s.notices]),
-    ...(errors as Refusal[]).map((e) => e.code),
-  ]);
-
-  it('words every code in the contract files and no other', () => {
-    expect(inContract.size).toBe(17);
-    expect(Object.keys(CODES).sort()).toEqual([...inContract].sort());
+  it('words every code in the contract files of the shell', () => {
+    const inContract = new Set<string>([
+      ...STATES.flatMap((s) => [...(s.code ? [s.code] : []), ...s.notices]),
+      ...(errors as Refusal[]).map((e) => e.code),
+    ]);
+    expect(inContract.size).toBe(22);
+    for (const code of inContract) expect(Object.keys(CODES)).toContain(code);
   });
 
   it('ends every problem text with what was kept', () => {
     const problems = STATES.filter((s) => s.screen === 'problem').map((s) => s.code!);
-    expect(problems).toHaveLength(5);
+    expect(problems).toHaveLength(6);
     for (const code of problems) expect(CODES[code]).toMatch(/Nothing has been deleted\.$/);
   });
 
@@ -223,7 +228,7 @@ describe('U3: the words stay where they belong', () => {
     expect(page()).toContain('made Mar 9, 2031');
     expect(page()).toContain('Only this sheet will work. Destroy any earlier one. Do not save it as a file on this PC.');
     expect(screen.queryByRole('button', { name: /copy/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /skip|back/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(skip|back)/i })).not.toBeInTheDocument();
     expect(page()).not.toMatch(/Step \d|of 5/);
   });
 

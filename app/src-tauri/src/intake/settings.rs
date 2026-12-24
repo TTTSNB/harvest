@@ -1,0 +1,214 @@
+//! What belongs to this PC and not to the records: the folders, and what has been seen in them.
+//! Both are kept sealed in the records folder. `seen` only saves reading: without it every file
+//! is read again and nothing doubles, because a document is known by its hash.
+use super::Code;
+use harvest_core::{docs::{DocError, Docs, Small}, sweep::Stamp};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LastGood {
+    pub at: i64,
+    pub length: i64,
+    pub head: [u8; 32],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Settings {
+    pub inbox: Option<PathBuf>,
+    pub watched: Option<PathBuf>,
+    pub paused: bool,
+    pub backup: Option<PathBuf>,
+    pub good: Option<LastGood>,
+    /// Where the rolling check of the backup goes on.
+    pub next: String,
+    pub empty_inbox: bool,
+}
+/// How a file that was looked at ended.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Outcome {
+    /// Stored: the document of this hash.
+    Document([u8; 32]),
+    NotTaken(Code),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeenFile {
+    size: u64,
+    changed: i64,
+    pub outcome: Outcome,
+    /// He has read why it was not taken; a new entry, as for a changed file, says it again.
+    #[serde(default)]
+    pub dismissed: bool,
+}
+impl SeenFile {
+    pub fn new(stamp: Stamp, outcome: Outcome) -> SeenFile { SeenFile { size: stamp.size, changed: stamp.changed, outcome, dismissed: false } }
+    pub fn stamp(&self) -> Stamp { Stamp { size: self.size, changed: self.changed } }
+}
+
+/// Which folder a path is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Folder { Inbox, Watched }
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Seen {
+    inbox: BTreeMap<String, SeenFile>,
+    watched: BTreeMap<String, SeenFile>,
+    /// Dropped files and folders not yet taken in.
+    pub dropped: Vec<PathBuf>,
+    /// Every path ever dropped or chosen: nothing there is moved to the bin.
+    pub was_dropped: Vec<PathBuf>,
+    /// Inbox files moved to the bin, by path, noted before they move. One found again at its path
+    /// was put back by him and stays.
+    pub binned: BTreeMap<String, [u8; 32]>,
+    /// Documents whose file he has put back.
+    pub put_back: BTreeSet<[u8; 32]>,
+}
+impl Seen {
+    pub fn folder(&self, which: Folder) -> &BTreeMap<String, SeenFile> {
+        match which { Folder::Inbox => &self.inbox, Folder::Watched => &self.watched }
+    }
+    pub fn folder_mut(&mut self, which: Folder) -> &mut BTreeMap<String, SeenFile> {
+        match which { Folder::Inbox => &mut self.inbox, Folder::Watched => &mut self.watched }
+    }
+    /// Adds what was kept to what has been noted since: the newer note of a file wins.
+    pub fn merge(&mut self, kept: Seen) {
+        for (path, file) in kept.inbox { self.inbox.entry(path).or_insert(file); }
+        for (path, file) in kept.watched { self.watched.entry(path).or_insert(file); }
+        for path in kept.dropped {
+            if !self.dropped.contains(&path) { self.dropped.push(path); }
+        }
+        for path in kept.was_dropped {
+            if !self.was_dropped.contains(&path) { self.was_dropped.push(path); }
+        }
+        for (path, hash) in kept.binned { self.binned.entry(path).or_insert(hash); }
+        self.put_back.extend(kept.put_back);
+    }
+}
+
+/// Why something kept is not to be had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// It is there and will never be made out.
+    Damaged,
+    /// It cannot be read now.
+    Unreadable,
+}
+
+/// What is kept; none kept is the default.
+fn kept<T: DeserializeOwned + Default>(docs: &Docs, what: Small) -> Result<T, Kept> {
+    match docs.kept(what) {
+        Ok(None) => Ok(T::default()),
+        Ok(Some(text)) => serde_json::from_slice(&text).map_err(|_| Kept::Damaged),
+        Err(DocError::Damaged) => Err(Kept::Damaged),
+        Err(_) => Err(Kept::Unreadable),
+    }
+}
+fn keep<T: Serialize>(docs: &Docs, what: Small, value: &T) -> Result<(), DocError> {
+    // A path that is not Unicode cannot be written down.
+    docs.keep(what, &serde_json::to_vec(value).map_err(|_| DocError::Io)?)
+}
+
+pub fn load(docs: &Docs) -> Result<Settings, Kept> { kept(docs, Small::Settings) }
+pub fn load_seen(docs: &Docs) -> Result<Seen, Kept> { kept(docs, Small::Seen) }
+pub fn save(docs: &Docs, settings: &Settings) -> Result<(), DocError> {
+    keep(docs, Small::Settings, settings)
+}
+pub fn save_seen(docs: &Docs, seen: &Seen) -> Result<(), DocError> {
+    keep(docs, Small::Seen, seen)
+}
+
+/// The folder he chose, with its links resolved, if it can be used beside `others`: the records
+/// folder and the folders already in use. None may lie inside another.
+///
+/// # Errors
+/// `PlaceUnusable`: it is not a folder that opens. `PlaceOverlap`.
+pub fn place(chosen: &Path, others: &[&Path]) -> Result<PathBuf, Code> {
+    let found = fs::canonicalize(chosen).map_err(|_| Code::PlaceUnusable)?;
+    fs::read_dir(&found).map_err(|_| Code::PlaceUnusable)?;
+    for other in others {
+        let other = fs::canonicalize(other).unwrap_or_else(|_| other.to_path_buf());
+        if found.starts_with(&other) || other.starts_with(&found) {
+            return Err(Code::PlaceOverlap);
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::intake::fixture::Home;
+
+    fn some() -> Settings {
+        Settings {
+            inbox: Some("in".into()), watched: Some("drive".into()), paused: true, backup: Some("stick".into()),
+            good: Some(LastGood { at: 5, length: 3, head: [7; 32] }), next: "ab".into(), empty_inbox: false,
+        }
+    }
+
+    #[test]
+    fn settings_and_seen_come_back_as_they_were_kept() {
+        let home = Home::new();
+        assert_eq!(load(&home.docs), Ok(Settings::default()), "none kept is none lost");
+        assert!(!Settings::default().empty_inbox, "nothing leaves a folder until he says so");
+        save(&home.docs, &some()).expect("keeps");
+        assert_eq!(load(&home.docs), Ok(some()));
+        let mut seen = Seen::default();
+        let stamp = Stamp { size: 4, changed: 9 };
+        seen.folder_mut(Folder::Inbox).insert("a.pdf".into(), SeenFile::new(stamp, Outcome::Document([1; 32])));
+        seen.folder_mut(Folder::Watched).insert("d/b.zip".into(), SeenFile::new(stamp, Outcome::NotTaken(Code::Archive)));
+        seen.dropped.push("dropped".into());
+        save_seen(&home.docs, &seen).expect("keeps");
+        let back = load_seen(&home.docs).expect("reads");
+        assert_eq!(back, seen);
+        assert_eq!(back.folder(Folder::Watched)["d/b.zip"].stamp(), stamp);
+    }
+
+    #[test]
+    fn i6_damaged_settings_and_seen_are_told_from_ones_that_cannot_be_read_now() {
+        let home = Home::new();
+        save(&home.docs, &some()).expect("keeps");
+        save_seen(&home.docs, &Seen { dropped: vec!["x".into()], ..Seen::default() }).expect("keeps");
+        for name in ["settings.sealed", "seen.sealed"] {
+            let path = home.dir.path().join("records").join(name);
+            let mut bytes = fs::read(&path).expect("is there");
+            *bytes.last_mut().expect("bytes") ^= 1;
+            fs::write(path, bytes).expect("writes");
+        }
+        assert_eq!(load(&home.docs), Err(Kept::Damaged));
+        assert_eq!(load_seen(&home.docs), Err(Kept::Damaged));
+        // Sealed and not what is expected there.
+        home.docs.keep(Small::Settings, b"[1]").expect("keeps");
+        assert_eq!(load(&home.docs), Err(Kept::Damaged));
+        // A folder in its place: reading fails, and nothing says the file is bad.
+        let path = home.dir.path().join("records").join("settings.sealed");
+        fs::remove_file(&path).expect("removes");
+        fs::create_dir(&path).expect("makes");
+        assert_eq!(load(&home.docs), Err(Kept::Unreadable));
+    }
+
+    #[test]
+    fn a_new_folder_must_exist_and_lie_neither_inside_nor_around_another() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let at = |p: &str| dir.path().join(p);
+        for p in ["records", "inbox/below", "free"] { fs::create_dir_all(at(p)).expect("makes"); }
+        fs::write(at("a file"), b"x").expect("writes");
+        let others = [at("records"), at("inbox")];
+        let others: Vec<&Path> = others.iter().map(PathBuf::as_path).collect();
+        assert_eq!(place(&at("free"), &others), Ok(fs::canonicalize(at("free")).expect("resolves")));
+        for inside in ["inbox", "inbox/below", "records", "free/../inbox"] {
+            assert_eq!(place(&at(inside), &others), Err(Code::PlaceOverlap), "{inside}");
+        }
+        assert_eq!(place(dir.path(), &others), Err(Code::PlaceOverlap), "around");
+        assert_eq!(place(&at("not there"), &others), Err(Code::PlaceUnusable));
+        assert_eq!(place(&at("a file"), &others), Err(Code::PlaceUnusable));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(at("inbox"), at("free/link")).expect("links");
+            assert_eq!(place(&at("free/link"), &others), Err(Code::PlaceOverlap), "a link is resolved");
+        }
+    }
+}

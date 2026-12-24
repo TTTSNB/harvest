@@ -1,0 +1,234 @@
+//! From a file seen to a document stored and read (`docs/specs/W1-intake.md`, part B). No name,
+//! path or content goes into a log or an error.
+#[cfg(test)]
+mod fixture;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod engine_tests;
+#[cfg(test)]
+mod review_tests;
+#[cfg(test)]
+mod contract_tests;
+#[cfg(test)]
+#[path = "../../../../crates/core/tests/common/mod.rs"]
+mod common;
+mod backups;
+mod emptying;
+pub mod engine;
+pub mod listing;
+mod places;
+pub mod questions;
+pub mod read;
+mod settings;
+mod take;
+
+use harvest_core::{docs::Docs, model::{self, ids::ClickId, BuildError, Built, Context, Model, Rule, WriteError}};
+use serde::{Deserialize, Serialize};
+use settings::Seen;
+use std::{collections::HashSet, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex, MutexGuard, PoisonError}};
+
+/// What the page shows for a file or a folder. It holds the wording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    Empty, TooBig, Program, Archive, Shortcut, GoogleLink,
+    InUse, DiskFull, FolderMissing, TooManyFiles, PlaceOverlap, PlaceUnusable, SettingsLost,
+    ReaderStuck, Io,
+    BadName,
+    /// Places.
+    Watching, Paused, DriveWaiting, DriveSlow,
+    /// A stored file's row.
+    Filed, ToRead, Later, Export, NotReadable, DoesNotAddUp, Rule, Locked, DamagedFile, ReaderStopped, DocumentMissing,
+    WhichAccount, MayRepeat, ReportDisagrees, Replaces, Overlaps, Out,
+    /// The backup.
+    BackupNone, BackupGood, BackupRunning, BackupLate, BackupPlaceMissing, BackupFull, BackupNoSheet, BackupFailed,
+    RecordsFault, DocumentsMissing,
+    /// An answer that was not taken.
+    WrongState,
+    /// Stored, but the Recycle Bin would not take the inbox copy.
+    BinRefused,
+    /// What "add files" and "choose a folder" did.
+    Started, NothingChosen,
+    /// Dropped or chosen and not there; in the folder and not to be read.
+    NotFound, Unreadable,
+    /// The list of files seen, or the settings: not to be read now, or lost.
+    ListUnread, ListLost,
+    /// A part of intake failed and is not to be trusted until a restart.
+    PartStopped,
+    /// What a question is about is still being read; the question is no longer the one shown.
+    StillReading, QuestionChanged,
+}
+
+pub type Job = Box<dyn FnOnce(&mut Model) + Send>;
+/// Who holds the open records: the worker. `false`: it is gone.
+pub trait Books: Send + Sync {
+    /// Runs an intake job; `false`: it was not taken.
+    fn run(&self, job: Job) -> bool;
+    /// Runs a job for something he asked: never held back.
+    fn run_now(&self, job: Job) -> bool { self.run(job) }
+    /// Whether intake may write yet: not while an update is unproved.
+    fn ready(&self) -> bool { true }
+    /// The records can no longer be written: the problem screen.
+    fn broken(&self) {}
+}
+
+/// The way to the worker for all intake threads together. They have at most one job waiting
+/// there, so a click waits for one commit at most.
+pub struct Desk {
+    books: Box<dyn Books>,
+    one: Mutex<()>,
+}
+impl Desk {
+    pub fn new(books: Box<dyn Books>) -> Desk { Desk { books, one: Mutex::new(()) } }
+    /// Runs `job` on the records and waits. `None`: the worker is gone.
+    pub fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Model) -> T + Send + 'static) -> Option<T> {
+        let _one = locked(&self.one);
+        let (answer, answered) = mpsc::channel();
+        if !self.books.run(contained(job, answer)) { return None; }
+        answered.recv().ok()
+    }
+    /// The same for something he asked: it does not wait behind intake's own turn.
+    pub fn his<T: Send + 'static>(&self, job: impl FnOnce(&mut Model) -> T + Send + 'static) -> Option<T> {
+        let (answer, answered) = mpsc::channel();
+        if !self.books.run_now(contained(job, answer)) { return None; }
+        answered.recv().ok()
+    }
+    pub fn ready(&self) -> bool { self.books.ready() }
+    pub fn broken(&self) { self.books.broken() }
+}
+
+/// A job that panics answers nothing, and the thread that holds the records goes on.
+fn contained<T: Send + 'static>(job: impl FnOnce(&mut Model) -> T + Send + 'static, answer: mpsc::Sender<T>) -> Job {
+    Box::new(move |m| {
+        if let Ok(done) = catch_unwind(AssertUnwindSafe(|| job(m))) { let _ = answer.send(done); }
+    })
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the intake threads share.
+pub struct Shared {
+    pub docs: Arc<Docs>,
+    pub desk: Desk,
+    /// Seconds since 1970. From outside in tests.
+    pub clock: Box<dyn Fn() -> i64 + Send + Sync>,
+    pub seen: Mutex<Seen>,
+    /// `seen` could not be read: nothing is written over it until it has been.
+    pub seen_unread: AtomicBool,
+    /// What `seen` held is gone; the file has been kept aside.
+    pub seen_lost: AtomicBool,
+    /// Documents the records name whose sealed file is missing or damaged.
+    pub missing: Mutex<HashSet<[u8; 32]>>,
+    /// Something was filed, answered, undone or removed: questions are worth another try.
+    pub changed: AtomicBool,
+    /// Why nothing more can be written, and since when: `disk_full` passes, `io` does not.
+    pub trouble: Mutex<Option<(Code, i64)>>,
+    /// The name of the file in hand.
+    pub in_hand: Mutex<Option<String>>,
+    /// The read in hand.
+    pub reading: Mutex<Option<read::InHand>>,
+    /// `Model::commit`; tests make it fail.
+    pub commit: Commit,
+}
+impl Shared {
+    pub fn new(docs: Arc<Docs>, desk: Desk, clock: Box<dyn Fn() -> i64 + Send + Sync>) -> Shared {
+        let (seen, unread, lost) = match settings::load_seen(&docs) {
+            Ok(seen) => (seen, false, false),
+            Err(settings::Kept::Unreadable) => (Seen::default(), true, false),
+            Err(settings::Kept::Damaged) => (Seen::default(), false, true),
+        };
+        let (seen, seen_unread, seen_lost) = (Mutex::new(seen), AtomicBool::new(unread), AtomicBool::new(lost));
+        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit: Model::commit }
+    }
+    pub fn now(&self) -> i64 { (self.clock)() }
+    /// Keeps `seen`. It only saves reading, except for the dropped files, which is why a list
+    /// that has not been read is never written over.
+    pub fn save_seen(&self, seen: &Seen) {
+        if !self.seen_unread.load(Ordering::SeqCst) { let _ = settings::save_seen(&self.docs, seen); }
+    }
+    /// Another try at a list that could not be read; what was noted meanwhile is added to it.
+    pub fn reload_seen(&self) {
+        if !self.seen_unread.load(Ordering::SeqCst) { return; }
+        match settings::load_seen(&self.docs) {
+            Ok(kept) => {
+                let mut seen = locked(&self.seen);
+                seen.merge(kept);
+                self.seen_unread.store(false, Ordering::SeqCst);
+                self.save_seen(&seen);
+            }
+            Err(settings::Kept::Damaged) => {
+                self.seen_lost.store(true, Ordering::SeqCst);
+                self.seen_unread.store(false, Ordering::SeqCst);
+            }
+            Err(settings::Kept::Unreadable) => {}
+        }
+    }
+    /// A full disk is tried again each minute.
+    pub fn trouble(&self) -> Option<Code> {
+        let mut trouble = locked(&self.trouble);
+        if trouble.is_some_and(|(code, since)| code == Code::DiskFull && self.now() - since >= 60) {
+            *trouble = None;
+        }
+        trouble.map(|t| t.0)
+    }
+    pub fn set_trouble(&self, code: Option<Code>) {
+        let now = self.now();
+        let mut trouble = locked(&self.trouble);
+        // What needs a restart is not forgotten.
+        if trouble.is_some_and(|t| t.0 == Code::Io) { return; }
+        *trouble = code.map(|c| (c, now));
+        if code == Some(Code::Io) { self.desk.broken(); }
+    }
+}
+
+/// Why a change was not written.
+#[derive(Debug, PartialEq)]
+pub enum Failure {
+    /// The builder wants an answer first, or cannot build it.
+    Asked(BuildError),
+    /// It does not pass a check.
+    Rejected(&'static str),
+    Full,
+    /// The records can no longer be written or shown: intake stops.
+    Broken,
+}
+
+pub type Commit = fn(&mut Model, Built) -> Result<i64, WriteError>;
+
+/// Builds one change and commits it; `None`: there was nothing new. Else the click to undo, if the
+/// change holds his answer. A change that went stale is
+/// built again, once.
+pub fn write(
+    m: &mut Model,
+    now: i64,
+    commit: Commit,
+    build: impl Fn(&Model, &mut Context) -> Result<Option<Built>, BuildError>,
+) -> Result<Option<Option<ClickId>>, Failure> {
+    let mut again = true;
+    loop {
+        let mut mint = model::Random;
+        let mut cx = Context { now: model::lit::Time(now), mint: &mut mint };
+        let Some(built) = build(m, &mut cx).map_err(Failure::Asked)? else { return Ok(None) };
+        let click = built.click().cloned();
+        match commit(m, built) {
+            Ok(_) => return Ok(Some(click)),
+            Err(WriteError::Stale) if again => again = false,
+            Err(WriteError::Rejected(breaches)) => {
+                return Err(Failure::Rejected(breaches.first().map_or("Unknown", |b| match b.rule {
+                    Rule::Shape(name) => name,
+                    Rule::NotThere => "NotThere",
+                    Rule::AlreadyThere => "AlreadyThere",
+                    Rule::NotCanonical => "NotCanonical",
+                    Rule::UnknownTerm => "UnknownTerm",
+                    Rule::OneFact => "OneFact",
+                    Rule::Placement => "Placement",
+                })));
+            }
+            Err(WriteError::Journal(e)) if e.is_full() => return Err(Failure::Full),
+            Err(_) => return Err(Failure::Broken),
+        }
+    }
+}

@@ -2,6 +2,7 @@ name: app
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: "app-${{ github.ref }}", cancel-in-progress: true }
 jobs:
@@ -32,8 +33,12 @@ jobs:
           restore-keys: app-windows-
       - run: npm --prefix app ci
       - run: npm --prefix app run build
+      # Intake's tests read invented statements.
+      - run: python tools/fetch_pdfium.py
       - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
+      # 20 kills of the program here; the 200 of the specification run in the job below.
       - run: cargo test --locked -p harvest-app -- --include-ignored
+        env: { HARVEST_I3_SEEDS: "20" }
       - run: npm --prefix app run tauri -- build --bundles nsis
       - name: Smoke test the installed app
         timeout-minutes: 15
@@ -74,6 +79,38 @@ jobs:
       - run: tools/network_crates.sh
       # The list builder, the pinned signer with a throwaway key and check.rs accept each other.
       - run: python3 tools/test_release.py --signer
+      # The app carries PDFium, so nothing of it builds without.
+      - run: python3 tools/fetch_pdfium.py
       - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
       - run: cargo test --locked -p harvest-app
+      - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      # Intake holds the app's logic; the rest is wiring round the window.
+      - run: cargo llvm-cov --locked -p harvest-app --ignore-filename-regex 'crates.|src-tauri.src.(commands|intake_commands|main|os_store|webview|worker|[a-z_]+_tests)\.rs$' --fail-under-lines 95 --fail-under-file-lines 95
       - run: npm --prefix app run tauri -- build --bundles app
+  # I3, all 200 seeds, in parts that run side by side. By hand and on main, not on pull requests.
+  windows-kills:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: { from: [0, 25, 50, 75, 100, 125, 150, 175] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: rustup toolchain install
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: app-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: app-windows-
+      - run: npm --prefix app ci
+      - run: npm --prefix app run build
+      - run: python tools/fetch_pdfium.py
+      - run: cargo test --locked -p harvest-app --no-run
+      - run: cargo test --locked -p harvest-app i3_a_process
+        timeout-minutes: 5
+        env: { HARVEST_I3_FROM: "${{ matrix.from }}", HARVEST_I3_SEEDS: "25" }

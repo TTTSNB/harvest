@@ -1,7 +1,7 @@
 //! Id types over checked IRIs. `parse` is the only way in from the screen. Nothing here prints a value.
 use super::vocab::ID;
 use oxigraph::model::NamedNode;
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 fn hex(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -17,7 +17,7 @@ fn line_form(rest: &str) -> bool {
 macro_rules! id {
     ($name:ident, $prefix:literal, $rest:expr) => {
         #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub struct $name(String);
+        pub struct $name(Arc<str>);
         impl $name {
             pub fn as_str(&self) -> &str {
                 &self.0
@@ -25,11 +25,11 @@ macro_rules! id {
             pub fn parse(text: &str) -> Option<Self> {
                 let rest = text.strip_prefix(ID)?.strip_prefix($prefix)?;
                 let form: fn(&str) -> bool = $rest;
-                form(rest).then(|| $name(text.to_owned()))
+                form(rest).then(|| $name(text.into()))
             }
             #[allow(dead_code)] // not every id is looked up yet
             pub(crate) fn node(&self) -> NamedNode {
-                NamedNode::new_unchecked(self.0.clone())
+                NamedNode::new_unchecked(&*self.0)
             }
         }
         impl fmt::Debug for $name {
@@ -56,6 +56,6 @@ pub(crate) fn to_hex(bytes: &[u8]) -> String {
 impl DocumentId {
     /// The document is the file's bytes: the same file again is the same document.
     pub fn of(sha256: &[u8; 32]) -> DocumentId {
-        DocumentId(format!("{ID}d/{}", to_hex(sha256)))
+        DocumentId(format!("{ID}d/{}", to_hex(sha256)).into())
     }
 }

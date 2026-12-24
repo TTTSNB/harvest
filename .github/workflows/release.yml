@@ -23,6 +23,7 @@ jobs:
         with: { node-version: 24, package-manager-cache: false }
       - run: npm --prefix app ci
       - run: npm --prefix app run build
+      - run: python tools/fetch_pdfium.py
       - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
       - run: cargo test --locked -p harvest-app -- --include-ignored
       - run: npm --prefix app run tauri -- build --bundles nsis
