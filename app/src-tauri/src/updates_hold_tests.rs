@@ -240,6 +240,8 @@ fn copy_while_answering(with_wal: bool) {
         let _: i64 = db.query_row("SELECT count(*) FROM journal", [], |r| r.get(0)).expect("reads");
         db
     });
+    // There is no PDF library here, which is itself a reason to pause: it must stay the only one.
+    let pause = real.intake().status().pause;
     let app = real.app();
     let to = real.dir.path().join("internal").join("before 0.1.1");
     let answered = Arc::new(AtomicUsize::new(0));
@@ -278,7 +280,7 @@ fn copy_while_answering(with_wal: bool) {
     app.reopen();
     // The same journal, so the same graph; and nothing was taken to be broken.
     assert_eq!(real.journal(), (length, copy.head_at(length)));
-    assert_eq!(real.intake().status().pause, None);
+    assert_eq!(real.intake().status().pause, pause);
     // What was refused is taken now: it was the closing that refused it, not the document.
     for (id, _) in ids.iter().zip(&done).filter(|(_, d)| !written(d)) {
         let again = real.intake().remove_document(id);
