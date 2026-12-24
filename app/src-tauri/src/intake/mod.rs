@@ -77,6 +77,8 @@ pub enum Code {
     NotProven, SameAccount, NotJoined, SameDays, ReadsAnew, ReadNewer,
     /// What a question is about is still being read; the question is no longer the one shown.
     StillReading, QuestionChanged,
+    /// The records are closed while HARVEST is updated.
+    Updating,
 }
 
 /// A job on the open records: they read as a `Model` does, and only `ledger::Books` writes.
@@ -226,6 +228,8 @@ pub enum Failure {
     /// It does not pass a check.
     Rejected(&'static str),
     Full,
+    /// Closed for an update: nothing was run.
+    Shut,
     /// The records can no longer be written or shown: intake stops.
     Broken,
 }

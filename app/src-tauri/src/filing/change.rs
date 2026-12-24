@@ -157,6 +157,14 @@ fn built_code(e: &BuildError) -> Code {
     }
 }
 
+/// A look ahead writes nothing, so a change it cannot work out leaves the records sound.
+pub(super) fn preview_code(e: &WriteError) -> Code {
+    match e {
+        WriteError::Graph(_) => Code::NotStored,
+        e => write_code(e),
+    }
+}
+
 pub(super) fn write_code(e: &WriteError) -> Code {
     match e {
         WriteError::Journal(e) if e.is_full() => Code::DiskFull,
@@ -414,8 +422,8 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
     Ok((model::answer_change(books, &answers, cx).map_err(bad)?, None))
 }
 
-/// Carries out a command. With the year he is sorting, a change of another year's figures is
-/// stored only when `seen` says he has read that very change.
+/// Carries out a command. A change of the figures of a year he has begun, other than the one he is
+/// sorting, is stored only when `seen` says he has read that very change.
 pub fn change(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>, now: i64) -> Done {
     let mut mint = model::Random;
     let mut cx = Context { now: model::lit::Time(now), mint: &mut mint };
@@ -424,19 +432,30 @@ pub fn change(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str
     }
 }
 
+/// What to ask him before this change is stored: it moves a figure of a year he has begun (D24),
+/// other than the one he is sorting, and `seen` does not say he has read how. With no year sent,
+/// every begun year counts. Asked before the change, so a filing it takes back still begins one.
+pub fn asks_first(books: &Books, built: &Built, year: Option<i32>, seen: Option<&str>) -> Result<Option<Done>, Done> {
+    let other_year = |y: &i32| Some(*y) != year && books.ledger().begun(*y);
+    if !books.ledger().years().iter().any(other_year) {
+        return Ok(None);
+    }
+    let would = books.preview(built).map_err(|e| refused(preview_code(&e)))?;
+    let names = Names::of(books).map_err(refused)?;
+    let mut other = figures(&would, &names);
+    // Every other change is told afterwards.
+    other.retain(|c| other_year(&c.year));
+    let shown = token(&other);
+    let ask = !other.is_empty() && seen != Some(shown.as_str());
+    Ok(ask.then_some(Done::Also { code: Code::AlsoChanges, changes: other, seen: shown }))
+}
+
 fn carry_out(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>, cx: &mut Context) -> Result<Done, Done> {
     lengths(ask).map_err(refused)?;
     let (built, id) = build(books, ask, year, cx)?;
     let click = built.click().map(|c| c.as_str().to_owned());
-    if let Some(year) = year {
-        let would = books.preview(&built).map_err(|e| refused(write_code(&e)))?;
-        let names = Names::of(books).map_err(refused)?;
-        let mut other = figures(&would, &names);
-        other.retain(|c| c.year != year);
-        let shown = token(&other);
-        if !other.is_empty() && seen != Some(shown.as_str()) {
-            return Ok(Done::Also { code: Code::AlsoChanges, changes: other, seen: shown });
-        }
+    if let Some(asks) = asks_first(books, &built, year, seen)? {
+        return Ok(asks);
     }
     let (_, changed) = books.commit(built).map_err(|e| refused(write_code(&e)))?;
     let names = Names::of(books).map_err(refused)?;

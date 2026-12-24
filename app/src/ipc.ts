@@ -7,7 +7,8 @@ export type FilingCode =
   | 'split_zero' | 'list_ends' | 'no_more_papers' | 'closed' | 'also_changes' | 'also_changed' | 'held' | 'not_there'
   | 'name_taken' | 'not_equal' | 'same_one' | 'two_payments' | 'days_reversed' | 'reason_needed' | 'split_sum' | 'out_of_range' | 'not_offered'
   | 'rule_there' | 'empty_year' | 'not_stored' | 'name_blank' | 'name_long' | 'payee_long' | 'reason_long' | 'not_one_payment'
-  | 'suggestion_changed' | 'not_possible' | 'fault' | 'app_name' | 'no_name' | 'other_party_perhaps';
+  | 'suggestion_changed' | 'not_possible' | 'fault' | 'app_name' | 'no_name' | 'other_party_perhaps'
+  | 'file_question' | 'waiting_answer' | 'updating';
 export type Code =
   | FilingCode
   // Tables that were not read, and what is asked about exports.
@@ -179,10 +180,11 @@ export const setEmptyInbox = (on: boolean) => invoke<Settings | { code: Code }>(
 export const questions = () => invoke<Question[]>('questions');
 export const answer = (id: string, ask: string, reply: Reply) => invoke<Done>('answer', { id, ask, answer: reply });
 /** `ask`: of the question he was shown, when counting it takes another file out. */
-export const countAgain = (id: string, ask?: string) => invoke<Done>('count_again', { id, ask });
+export const countAgain = (id: string, ask?: string, on?: Sorting) => invoke<Done>('count_again', { id, ask, ...on });
 export const onlyHere = (id: string) => invoke<OnlyHere | null>('only_here', { id });
-export const removeDocument = (id: string) => invoke<Done>('remove_document', { id });
-export const undo = (click: string) => invoke<Done>('undo', { click });
+/** `on`: the year he is sorting, and what he has read; without it every begun year is asked about. */
+export const removeDocument = (id: string, on?: Sorting) => invoke<Done>('remove_document', { id, ...on });
+export const undo = (click: string, on?: Sorting) => invoke<Done>('undo', { click, ...on });
 export const backupNow = () => invoke<Status>('backup_now');
 export const checkBackup = () => invoke<Status>('check_backup');
 export const dismissDropped = (dismiss: string) => invoke<Status>('dismiss_dropped', { dismiss });
@@ -232,7 +234,7 @@ export type Group = { charges: Shown[]; card?: string; suggestion: Suggest };
 export type Change = { year: number; place: PlaceRef; before: Sum; after: Sum };
 export type Told = { code: 'also_changed'; document: string; click: string | null; changes: Change[] };
 /** `frees`: at most so many; a payment near the end of the papers waits for the next one. */
-export type AppName = { code: 'app_name'; app: string; account: string; carrier: string; example: Shown[]; frees: number };
+export type AppName = { code: 'app_name'; app: string; account: string; carrier: string; example: Shown[]; pairs: Shown[][]; frees: number };
 export type TodoView = { year: number; app_names: AppName[]; first: Item[]; suggested: Group[]; groups: Group[]; then: Item[]; also_changed: Told[] };
 export type Piece = { place: PlaceRef; amount: string; step: string; partner?: Shown; answer?: string; times?: number };
 export type TxView = Shown & {
@@ -316,7 +318,8 @@ export const years = () => invoke<number[] | { code: Code }>('years');
 /** Takes back answers by their own ids, also ones given long ago. */
 export const takeBack = (answers: string[], on: Sorting) => invoke<Filed>('take_back', { answers, on });
 /** A row that only one of two joined lists shows is the payment `with`. */
-export const thatPayment = (charge: string, other: string) => invoke<Filed>('that_payment', { charge, with: other });
+export const thatPayment = (charge: string, other: string, on?: Sorting) =>
+  invoke<Filed>('that_payment', { charge, with: other, ...on });
 /** A screen with something typed and not saved says so; "Update now" asks before it goes. */
 const unfinished = new Map<symbol, string>();
 export function unsaved(screen: string): () => void {

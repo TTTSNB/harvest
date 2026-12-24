@@ -3,7 +3,7 @@ use super::{tests::{category, charge, code, file, june, shop, used, NOW}, *};
 use crate::intake::{common, fixture::Home};
 use harvest_core::{
     file::ledger::{Books, Changed, What},
-    model::{self, Account, Context, Intake, Random, WriteError},
+    model::{self, Account, Context, Intake, Pair, Random, Undo, Which, WriteError},
     money::Money,
     read::Kind,
 };
@@ -412,6 +412,9 @@ fn what_changed_and_why_it_was_not_stored() {
     assert_eq!(code(&WriteError::Rejected(Vec::new())), Code::NotStored);
     assert_eq!(code(&WriteError::Stale), Code::WrongState);
     assert_eq!(code(&WriteError::Broken), Code::Io);
+    let ahead = super::change::preview_code;
+    assert_eq!(ahead(&WriteError::Graph("an invented total".to_owned())), Code::NotStored);
+    assert_eq!(ahead(&WriteError::Broken), Code::Io);
 }
 
 /// Two payments of an app, each a day before its row on card 1111, more than a fortnight apart,
@@ -505,5 +508,46 @@ fn no_keeps_them_apart_and_is_not_asked_again() {
         let answer = said(books, "not_same")[0].answer.clone();
         stored(books, Ask::TakeBack { answers: vec![answer] });
         assert_eq!((app_question(books).1, app_question(books).0.frees), (first, 4));
+    });
+}
+
+/// Would fail if "none of these" left a pair of the question to be asked again.
+#[test]
+fn none_of_these_refuses_every_pair_shown() {
+    let home = an_app_and_its_bank();
+    home.look(|books| {
+        let (one, first) = app_question(books);
+        let pairs: Vec<[String; 2]> = one.pairs.iter().map(|[a, b]| [a.id.clone(), b.id.clone()]).collect();
+        assert_eq!((pairs.len(), &pairs[0]), (2, &first));
+        let done = run(books, Ask::NotSame { pairs });
+        assert!(matches!(done, Done::Stored { click: Some(_), .. }), "{done:?}");
+        assert!(todo(books, 2025).expect("a list").app_names.is_empty());
+        assert_eq!(said(books, "not_same").len(), 2);
+    });
+}
+
+/// Would fail if a charge waiting for a question about its file did not lead to that file.
+#[test]
+fn a_charge_waiting_for_its_files_question_names_the_file() {
+    let home = june(&[common::made(800, (2025, 6, 3))]);
+    home.look(|books| {
+        let there = books.ledger().rows(2025)[0].id.clone();
+        let account = books.ledger().rows(2025)[0].account.clone();
+        let reading = common::report("1111", 2025, &[common::posted(800, (2025, 6, 5))]);
+        let pairs = [(Which::Line(1), Pair::With(there))];
+        let mut mint = Random;
+        let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
+        let file = common::file(2, "year.pdf");
+        let intake = Intake { file, reading: &reading, account: Account::Existing(account), pairs: &pairs, accepted: None, click: None };
+        let built = model::statement_change(books, &intake, &mut cx).expect("builds").expect("new");
+        let answers = built.answers().to_vec();
+        books.commit(built).expect("commits");
+        let said = answers.last().cloned().expect("his word");
+        let built = model::undo_change(books, Undo::Answers(std::slice::from_ref(&said)), &mut cx).expect("takes it back");
+        books.commit(built).expect("commits");
+        let view = todo(books, 2025).expect("a list");
+        let item = view.then.iter().find(|i| i.code == Code::FileQuestion).expect("asked");
+        let files: Vec<String> = [common::doc(1), common::doc(2)].iter().map(|d| d.as_str().to_owned()).collect();
+        assert!(item.document.as_ref().is_some_and(|d| files.contains(d)), "{item:?}");
     });
 }

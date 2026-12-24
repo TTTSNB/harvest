@@ -77,6 +77,7 @@ fn samples() -> serde_json::Value {
             account: text("urn:harvest:account/1"),
             carrier: text("PAYAPP"),
             example: vec![shown(1), shown(2)],
+            pairs: vec![[shown(1), shown(2)]],
             frees: 14,
         }],
         first: vec![
@@ -105,6 +106,8 @@ fn samples() -> serde_json::Value {
             item(Code::Payee),
             item(Code::Held),
             item(Code::NoName),
+            Item { document: Some(text("urn:harvest:document/01")), ..item(Code::FileQuestion) },
+            Item { year: Some(2024), others: vec![shown(2)], ..item(Code::WaitingAnswer) },
         ],
         also_changed: vec![Told {
             code: Code::AlsoChanged,
@@ -181,7 +184,7 @@ fn samples() -> serde_json::Value {
         Code::NotThere, Code::NameTaken, Code::NotEqual, Code::SameOne, Code::TwoPayments, Code::DaysReversed, Code::ReasonNeeded, Code::SplitSum,
         Code::OutOfRange, Code::NotOffered, Code::RuleThere, Code::NotStored, Code::WrongState, Code::DiskFull, Code::Io,
         Code::NameBlank, Code::NameLong, Code::PayeeLong, Code::ReasonLong, Code::NotOnePayment, Code::SuggestionChanged,
-        Code::NotPossible, Code::Fault,
+        Code::NotPossible, Code::Fault, Code::Updating,
     ];
     let said = vec![
         SaidView {

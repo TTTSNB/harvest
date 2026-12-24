@@ -523,6 +523,45 @@ fn an_unknown_carrier_is_one_question_for_all_its_rows() {
     assert_eq!(places(&l, &rows[1][1]), vec![Place::Twin]);
 }
 
+/// Would fail if a bank row of January were freed by December's question although an app payment of
+/// January may be it, or if one he has ruled out still held it back.
+#[test]
+fn a_bank_row_across_the_year_is_asked_with_the_app_row_of_its_own_year() {
+    let mut c = Case::new();
+    let december = c.app_paid((2024, 12, 30), 5_000);
+    let bank = c.row(CHECK, (2025, 1, 2), 5_000, Kind::Paid, "PAYPAL *SHOP ALDER");
+    let freed = |c: &Case, year: i32| -> Vec<TransactionId> { ledger(&c.input).asking(year).apps.into_iter().flat_map(|a| a.frees).collect() };
+    let both = |mut a: Vec<TransactionId>| { a.sort(); a };
+    assert_eq!(both(freed(&c, 2024)), both(vec![december.clone(), bank.clone()]));
+    assert_eq!(freed(&c, 2025), []);
+    let january = c.app_paid((2025, 1, 1), 5_000);
+    assert_eq!(freed(&c, 2024), std::slice::from_ref(&december), "January asks about it");
+    assert_eq!(both(freed(&c, 2025)), both(vec![january.clone(), bank.clone()]));
+    // Ruled out; another bank row keeps the two in one cluster, which still names the pair.
+    let second = c.row(CHECK, (2025, 1, 3), 5_000, Kind::Paid, "PAYPAL *SHOP BIRCH");
+    c.input.answers.not_same.push([bank.clone(), january.clone()]);
+    assert_eq!(both(freed(&c, 2024)), both(vec![december, bank]), "no app row of January is left for it");
+    assert_eq!(both(freed(&c, 2025)), both(vec![january, second]));
+    // What another year's list reads is what this year's list says.
+    let l = ledger(&c.input);
+    for year in [2024, 2025] {
+        let (asking, todo) = (l.asking(year), l.todo(year));
+        assert_eq!((asking.sources, asking.apps, asking.routes), (todo.sources, todo.apps, todo.routes));
+    }
+}
+
+/// Would fail if two amounts were put to him as the example of an app's question.
+#[test]
+fn unequal_amounts_are_asked_singly() {
+    let mut c = Case::new();
+    c.input.answers.same.clear();
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    let bank = c.row(CHECK, (2025, 6, 3), 4_800, Kind::Paid, "PAYPAL *SHOP ALDER");
+    let todo = ledger(&c.input).todo(2025);
+    assert!(todo.apps.is_empty());
+    assert!(todo.held.contains(&app), "{bank:?} is offered with it");
+}
+
 // ---- by hand ----
 
 const CHECK: usize = 0;

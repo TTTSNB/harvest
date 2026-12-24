@@ -715,26 +715,48 @@ impl Intake {
         self.after_his_change();
         Ok(done)
     }
-    /// A removal or an undo: the click, and what it changed of each year.
-    fn told_change(&self, build: impl Fn(&Model, &mut model::Context) -> Result<Option<model::Built>, BuildError> + Send + 'static) -> Done {
-        let figures = |books: &ledger::Books, _: Option<&ClickId>| {
-            filing::Names::of(books).map(|names| filing::figures(books.last_changed(), &names)).unwrap_or_default()
+    /// A removal, an undo or "count again": the click, and what it changed of each year. One that
+    /// moves a year he has begun is stored once `seen` says he has read how.
+    fn told_change(
+        &self,
+        year: Option<i32>,
+        seen: Option<String>,
+        build: impl Fn(&Model, &mut model::Context) -> Result<Option<model::Built>, BuildError> + Send + 'static,
+    ) -> Done {
+        type Made = Result<(Option<ClickId>, Vec<filing::Change>), filing::Done>;
+        let (commit, now) = (self.shared.commit, self.shared.now());
+        let job = move |m: &mut ledger::Books| -> Result<Made, Failure> {
+            let mut mint = model::Random;
+            let mut cx = model::Context { now: model::lit::Time(now), mint: &mut mint };
+            let Some(built) = build(m, &mut cx).map_err(Failure::Asked)? else { return Ok(Ok((None, Vec::new()))) };
+            match filing::asks_first(m, &built, year, seen.as_deref()) {
+                Ok(None) => {}
+                Ok(Some(asks)) | Err(asks) => return Ok(Err(asks)),
+            }
+            let made = write(m, now, commit, &build)?;
+            let names = made.as_ref().and_then(|_| filing::Names::of(m).ok());
+            let changed = names.map(|names| filing::figures(m.last_changed(), &names)).unwrap_or_default();
+            Ok(Ok((made.flatten(), changed)))
         };
-        match self.his_change_then(build, figures) {
-            Ok((click, changed)) => Done::Click { click: click.map(|c| c.as_str().to_owned()), changed: changed.unwrap_or_default() },
+        match self.shared.desk.his(job).unwrap_or_else(|| Err(self.why_not_run())) {
+            Ok(Ok((click, changed))) => {
+                self.after_his_change();
+                Done::Click { click: click.map(|c| c.as_str().to_owned()), changed }
+            }
+            Ok(Err(asks)) => Done::Sorting(asks),
             Err(failure) => self.finished(Err(failure)),
         }
     }
     /// Why a job of his was not run.
     fn why_not_run(&self) -> Failure {
-        // Closed for an update: refused, and read as `wrong_state`.
-        if self.shared.desk.shut() { Failure::Asked(BuildError::NotIn) } else { Failure::Broken }
+        if self.shared.desk.shut() { Failure::Shut } else { Failure::Broken }
     }
     fn finished(&self, done: Result<Option<ClickId>, Failure>) -> Done {
         match done {
             Ok(click) => Done::Click { click: click.map(|c| c.as_str().to_owned()), changed: Vec::new() },
             Err(failure) => Done::Refused { code: match failure {
                 Failure::Full => Code::DiskFull,
+                Failure::Shut => Code::Updating,
                 Failure::Broken => {
                     self.shared.set_trouble(Some(Code::Io));
                     Code::Io
@@ -753,6 +775,7 @@ impl Intake {
     /// His answer to the question `ask` stands for. If the question is another one by now,
     /// nothing is written and he is given the new one.
     pub fn answer(&self, id: &str, ask: &str, reply: Reply) -> Done {
+        if let Some(closed) = self.closed() { return closed; }
         let wrong = Done::Refused { code: Code::WrongState };
         let changed = |question: Question| Done::Changed { code: Code::QuestionChanged, question: Box::new(question) };
         if id.starts_with(SAME) { return self.answer_twin(id, ask, &reply); }
@@ -1136,14 +1159,31 @@ impl Intake {
         });
     }
 
+    /// A click while the records are closed for an update: nothing is looked up.
+    fn closed(&self) -> Option<Done> {
+        self.shared.desk.shut().then_some(Done::Refused { code: Code::Updating })
+    }
+
+    #[cfg(test)]
     pub fn remove_document(&self, id: &str) -> Done {
+        self.remove_document_seen(id, None)
+    }
+    /// `seen`: the figures of begun years he has read.
+    pub fn remove_document_seen(&self, id: &str, seen: Option<String>) -> Done {
+        if let Some(closed) = self.closed() { return closed; }
         let Some(document) = DocumentId::parse(id) else { return Done::Refused { code: Code::WrongState } };
-        self.told_change(move |m, cx| model::remove_change(m, &document, None, cx).map(Some))
+        self.told_change(None, seen, move |m, cx| model::remove_change(m, &document, None, cx).map(Some))
+    }
+    #[cfg(test)]
+    pub fn count_again(&self, id: &str, ask: Option<&str>) -> Done {
+        self.count_again_seen(id, ask, None, None)
     }
     /// "Count again": takes back whatever keeps the file out. Where that would take another file
     /// out, such as a newer copy of it, he is first asked which of the two counts; `ask` is then
     /// that question's, sent back when he chose this one.
-    pub fn count_again(&self, id: &str, ask: Option<&str>) -> Done {
+    /// `year`: the one he is sorting, if he is; `seen`: the figures of begun years he has read.
+    pub fn count_again_seen(&self, id: &str, ask: Option<&str>, year: Option<i32>, seen: Option<String>) -> Done {
+        if let Some(closed) = self.closed() { return closed; }
         let wrong = Done::Refused { code: Code::WrongState };
         let Some(document) = DocumentId::parse(id) else { return wrong };
         let d = document.clone();
@@ -1163,14 +1203,13 @@ impl Intake {
                 return Done::Changed { code, question: Box::new(question) };
             }
         }
-        let done = self.his_change(move |m, cx| {
+        self.told_change(year, seen, move |m, cx| {
             // Checked again where nothing can come between.
             if m.document(&document) != Ok(State::Out(answer.clone())) || m.rival(&document).ok().as_ref() != Some(&rival) {
                 return Err(BuildError::Unknown);
             }
             model::undo_change(m, Undo::Answers(std::slice::from_ref(&answer)), cx).map(Some)
-        });
-        self.finished(done)
+        })
     }
     /// The papers that changed a year they are not of.
     pub fn told(&self) -> Vec<filing::Told> {
@@ -1183,9 +1222,15 @@ impl Intake {
         let now = self.shared.now();
         Done::Sorting(self.his_filing(move |m| filing::change(m, &ask, Some(year), seen.as_deref(), now)))
     }
+    #[cfg(test)]
     pub fn undo(&self, click: &str) -> Done {
+        self.undo_seen(click, None)
+    }
+    /// `seen`: the figures of begun years he has read.
+    pub fn undo_seen(&self, click: &str, seen: Option<String>) -> Done {
+        if let Some(closed) = self.closed() { return closed; }
         let Some(click) = ClickId::parse(click) else { return Done::Refused { code: Code::WrongState } };
-        self.told_change(move |m, cx| model::undo_change(m, Undo::Click(&click), cx).map(Some))
+        self.told_change(None, seen, move |m, cx| model::undo_change(m, Undo::Click(&click), cx).map(Some))
     }
 }
 

@@ -200,6 +200,9 @@
     },
     {
       "code": "fault"
+    },
+    {
+      "code": "updating"
     }
   ],
   "rules": [
@@ -270,7 +273,25 @@
             "text": "INVENTED SHOP"
           }
         ],
-        "frees": 14
+        "frees": 14,
+        "pairs": [
+          [
+            {
+              "account": "urn:harvest:account/1",
+              "amount": "12.50",
+              "date": "2025-03-04",
+              "id": "urn:harvest:txn/1",
+              "text": "INVENTED SHOP"
+            },
+            {
+              "account": "urn:harvest:account/1",
+              "amount": "12.50",
+              "date": "2025-03-04",
+              "id": "urn:harvest:txn/2",
+              "text": "INVENTED SHOP"
+            }
+          ]
+        ]
       }
     ],
     "first": [
@@ -577,6 +598,43 @@
           }
         ],
         "code": "no_name"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "file_question",
+        "document": "urn:harvest:document/01"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "waiting_answer",
+        "others": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/2",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "year": 2024
       }
     ],
     "year": 2025

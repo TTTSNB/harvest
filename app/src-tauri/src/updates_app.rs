@@ -183,7 +183,7 @@ const CHANGING: [&str; 31] = [
 /// The same, where the page expects a status and nothing else.
 const STATUS_ONLY: [&str; 4] = ["look_now", "dismiss_dropped", "backup_now", "check_backup"];
 
-/// Refuses `command` with `wrong_state` while an update is being installed.
+/// Refuses `command` with `updating` while an update is being installed.
 pub fn refuse(installing: bool, command: &str) -> Option<bool> {
     if !installing {
         return None;
@@ -230,6 +230,28 @@ pub async fn app_drawn(updater: Shared<'_>) -> Result<Updates, ()> { off(&update
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What may still be called: looks, and the updater's own commands.
+    const HARMLESS: [&str; 23] = [
+        "app_state", "restore_step", "intake_status", "documents", "settings", "questions", "only_here", "page_image", "table_rows", "year", "todo",
+        "transactions", "coverage", "rules", "would", "answers", "years", "update_state", "update_check",
+        "update_install", "update_go_back", "update_note_read", "app_drawn",
+    ];
+
+    /// Would fail if a new command were on no list, or a list named a command that is not there.
+    #[test]
+    fn every_command_is_refused_or_named_harmless() {
+        let main = include_str!("main.rs");
+        let list = main.split("generate_handler![").nth(1).and_then(|rest| rest.split(']').next()).expect("the list");
+        let commands: Vec<&str> = list.split(',').filter_map(|c| c.trim().rsplit("::").next()).filter(|c| !c.is_empty()).collect();
+        let lists = [&CHANGING[..], &STATUS_ONLY[..], &HARMLESS[..]].concat();
+        for command in &commands {
+            assert_eq!(lists.iter().filter(|n| *n == command).count(), 1, "{command}");
+        }
+        for name in &lists {
+            assert!(commands.contains(name), "{name} is no command");
+        }
+    }
 
     /// Would fail if a command that writes were left out of the list, or a look were put into it.
     #[test]

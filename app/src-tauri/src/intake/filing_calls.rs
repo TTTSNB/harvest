@@ -25,7 +25,7 @@ impl Intake {
             Some(Done::Stored { .. }) => self.after_his_change(),
             Some(Done::Refused { code: filing::Code::Io, .. }) => self.shared.set_trouble(Some(Code::Io)),
             // Closed for an update: nothing was run.
-            None if self.shared.desk.shut() => return filing::refused(filing::Code::WrongState),
+            None if self.shared.desk.shut() => return filing::refused(filing::Code::Updating),
             // Nothing is known of what a stopped job did, so it is looked at as a change.
             None => self.after_his_change(),
             Some(_) => {}
@@ -49,6 +49,7 @@ impl Intake {
     }
 
     pub(super) fn his_reading(&self, job: impl FnOnce(&mut Books) -> Value + Send + 'static) -> Value {
-        self.shared.desk.his(job).unwrap_or_else(|| json!({ "code": "fault" }))
+        let closed = || if self.shared.desk.shut() { "updating" } else { "fault" };
+        self.shared.desk.his(job).unwrap_or_else(|| json!({ "code": closed() }))
     }
 }
