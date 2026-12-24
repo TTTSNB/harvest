@@ -1,4 +1,4 @@
-//! `synth <folder>` writes the committed set of invented statements and exports.
+//! `synth <folder>` writes the committed set of invented statements, exports and workbooks.
 use std::{path::PathBuf, process::ExitCode};
 
 fn main() -> ExitCode {
@@ -14,6 +14,11 @@ fn main() -> ExitCode {
     let written = written.and_then(|()| {
         harvest_synth::table::committed_tables().into_iter().try_for_each(|(name, plan)| {
             std::fs::write(folder.join(name), harvest_synth::table::make_table(&plan).csv)
+        })
+    });
+    let written = written.and_then(|()| {
+        harvest_synth::workbook::committed_books().into_iter().try_for_each(|(name, plan)| {
+            std::fs::write(folder.join(name), harvest_synth::workbook::make(&plan).bytes)
         })
     });
     match written {
