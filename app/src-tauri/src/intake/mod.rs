@@ -32,7 +32,6 @@ pub mod listing;
 mod places;
 mod filing_calls;
 pub mod pictures;
-pub(crate) use pictures::cut;
 pub mod questions;
 pub mod read;
 mod settings;

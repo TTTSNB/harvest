@@ -88,3 +88,98 @@ fn a_file_that_is_gone_is_said_to_be() {
     assert_eq!(view["files"][0]["there"].as_bool(), Some(false));
     assert_eq!(view["printed"]["amount"], view["amount"], "the values stay readable");
 }
+
+/// Would fail if the cell the detail names were not the cell of the rows the page draws.
+#[test]
+fn a_cell_of_the_detail_is_that_cell_of_the_table() {
+    use super::{exports_tests::{card_list, click, drop_in, one_question, reply}, Code};
+    let home = Home::new();
+    let intake = open(&home);
+    let list = card_list(&[(6, 2, 1_200, "RIVER HARDWARE"), (6, 9, 500, "PRAIRIE GAS")]);
+    drop_in(&home, &intake, &[("june.csv", &list)]);
+    let q = one_question(&intake, Code::NotProven);
+    click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    work(&home, &intake);
+    let rows = intake.look_up(Look::Transactions { year: 2025 });
+    assert_eq!(rows.as_array().expect("rows").len(), 2);
+    for row in rows.as_array().expect("rows") {
+        let found = intake.look_up(Look::Detail { charge: row["id"].as_str().expect("an id").to_owned() });
+        let file = &found["files"][0];
+        let cell = |at: &str| {
+            let n = |key: &str| u32::try_from(file[at][key].as_u64().expect("a number")).expect("fits");
+            let table = intake.table_rows(file["document"].as_str().expect("an id"), n("row")).expect("the rows");
+            table.rows[(n("row") - table.first) as usize][n("column") as usize - 1].clone()
+        };
+        let amount: f64 = cell("amount_at").parse().expect("an amount");
+        assert_eq!(format!("{:.2}", -amount), found["amount"].as_str().expect("an amount"));
+        let day = found["date"].as_str().expect("a day");
+        assert_eq!(cell("date_at"), format!("{}/{}/{}", &day[5..7], &day[8..], &day[..4]));
+    }
+}
+
+/// Every string of an answer that is no id and no token, and has seven digits in a row.
+fn long_numbers(value: &serde_json::Value, key: &str, out: &mut Vec<(String, String)>) {
+    match value {
+        serde_json::Value::String(s) => {
+            let run = s.split(|c: char| !c.is_ascii_digit()).any(|run| run.len() >= 7);
+            if run && !s.starts_with("https://") && !s.starts_with("same:https://") && key != "ask" {
+                out.push((key.to_owned(), s.clone()));
+            }
+        }
+        serde_json::Value::Array(all) => all.iter().for_each(|v| long_numbers(v, key, out)),
+        serde_json::Value::Object(all) => all.iter().for_each(|(k, v)| long_numbers(v, k, out)),
+        _ => {}
+    }
+}
+
+/// Would fail if a number of seven digits or more left in the name of a file or a text of a paper,
+/// in any answer the page gets.
+#[test]
+fn no_answer_sends_a_long_number_of_a_paper() {
+    use super::{exports_tests::{card_list, click, drop_in, one_question, reply}, Code};
+    let home = Home::new();
+    let intake = open(&home);
+    let written = |value: &dyn erased::Written| {
+        let mut out = Vec::new();
+        long_numbers(&value.written(), "", &mut out);
+        assert_eq!(out, Vec::<(String, String)>::new());
+    };
+    let first = card_list(&[(6, 2, 1_200, "PAY 123456789012"), (6, 9, 500, "PRAIRIE GAS 123456789012")]);
+    drop_in(&home, &intake, &[("list 123456789012.csv", &first)]);
+    // Asked about, with both ends of the list and its names.
+    written(&intake.questions());
+    written(&intake.documents());
+    let q = one_question(&intake, Code::NotProven);
+    click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    let again = "Transaction Date,Transaction Description,Amount\n2025-06-02,PAY 123456789012,- $12.00\n2025-06-09,PRAIRIE GAS 123456789012,- $5.00\n2025-06-25,COPPER 123456789012,- $3.00\n";
+    drop_in(&home, &intake, &[("again 123456789012.csv", again.as_bytes())]);
+    let q = one_question(&intake, Code::NotProven);
+    click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    work(&home, &intake);
+    // Two accounts that look like one: names of files and examples of rows.
+    let q = one_question(&intake, Code::SameAccount);
+    written(&q);
+    written(&intake.documents());
+    let looks = [
+        Look::Year { year: 2025 }, Look::Todo { year: 2025 }, Look::Transactions { year: 2025 }, Look::Coverage { year: 2025 },
+        Look::Rules {}, Look::Answers {}, Look::Years {},
+    ];
+    for look in looks {
+        written(&intake.look_up(look));
+    }
+    let rows = intake.look_up(Look::Transactions { year: 2025 });
+    let charge = rows.as_array().expect("rows")[0]["id"].as_str().expect("an id").to_owned();
+    written(&intake.look_up(Look::Detail { charge }));
+}
+
+/// What the page is sent for a value.
+mod erased {
+    pub trait Written {
+        fn written(&self) -> serde_json::Value;
+    }
+    impl<T: serde::Serialize> Written for T {
+        fn written(&self) -> serde_json::Value {
+            serde_json::to_value(self).expect("writes")
+        }
+    }
+}

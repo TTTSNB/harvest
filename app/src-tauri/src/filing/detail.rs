@@ -3,7 +3,6 @@ use super::{
     views::{shown, tx_view},
     *,
 };
-use crate::intake::cut;
 use harvest_core::{
     file::ledger::Books,
     model::{ids::TransactionId, Did, OnPaper, Other, Past, Spot},
@@ -24,6 +23,7 @@ pub enum At {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OnFile {
     pub document: String,
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub name: String,
     /// Whether the stored copy is there.
     pub there: bool,
@@ -39,7 +39,8 @@ pub struct OnFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date_at: Option<At>,
     /// Seconds since 1970.
-    pub read: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read: Option<i64>,
 }
 
 /// One answer of his about the payment.
@@ -49,7 +50,8 @@ pub struct Answered {
     /// `filed`, `amount`, `date`, `same_file_payment`, `same_money`, `not_same` or `paid_from`.
     pub kind: &'static str,
     /// When the click was stored, in seconds since 1970.
-    pub at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,7 +64,10 @@ pub struct Answered {
     pub other: Option<Shown>,
     /// When it was taken back.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub gone: Option<i64>,
+    pub gone: Option<Option<i64>>,
+    /// Whether it is what holds now.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub holds: bool,
 }
 
 /// What the statement prints of the payment, whatever he has changed since.
@@ -90,23 +95,18 @@ fn spot(spot: Spot) -> At {
     }
 }
 
-/// What a text of a paper or a file's name may hold leaves only as its ending.
-fn hide(shown: &mut Shown) {
-    shown.text = shown.text.as_deref().map(cut);
-}
-
 fn on_file(found: OnPaper, missing: &HashSet<[u8; 32]>) -> OnFile {
     OnFile {
         there: !missing.contains(&found.document.sha256()),
         document: found.document.as_str().to_owned(),
-        name: cut(&found.name),
+        name: found.name,
         pages: found.pages,
         whole: found.whole.map(spot),
         amount: found.amount.to_string(),
         amount_at: found.amount_at.map(spot),
         date: found.date.map(day_text),
         date_at: found.date_at.map(spot),
-        read: found.read.0,
+        read: found.read.map(|t| t.0),
     }
 }
 
@@ -130,13 +130,14 @@ fn answered(books: &Books, past: Past) -> Answered {
     let mut out = Answered {
         answer: past.answer.as_str().to_owned(),
         kind: "paid_from",
-        at: past.at.0,
+        at: past.at.map(|t| t.0),
         reason: past.reason,
         filed: None,
         amount: None,
         date: None,
         other: None,
-        gone: past.gone.map(|t| t.0),
+        gone: past.gone.map(|t| t.map(|t| t.0)),
+        holds: past.holds,
     };
     match past.did {
         Did::Filed(filing) => (out.kind, out.filed) = ("filed", Some(filed_as(&filing))),
@@ -147,9 +148,6 @@ fn answered(books: &Books, past: Past) -> Answered {
         Did::NotSame(with) => (out.kind, out.other) = ("not_same", with.and_then(|t| other(books, Other::Charge(t)))),
         Did::PaidFrom => {}
     }
-    if let Some(shown) = &mut out.other {
-        hide(shown);
-    }
     out
 }
 
@@ -159,9 +157,7 @@ fn answered(books: &Books, past: Past) -> Answered {
 /// `not_there`: there is no such payment.
 pub fn detail(books: &Books, charge: &str, missing: &HashSet<[u8; 32]>) -> Result<DetailView, Code> {
     let row = TransactionId::parse(charge).and_then(|t| books.ledger().row(&t)).ok_or(Code::NotThere)?;
-    let mut tx = tx_view(books, &Names::of(books)?, row);
-    hide(&mut tx.charge);
-    tx.pieces.iter_mut().filter_map(|p| p.partner.as_mut()).for_each(hide);
+    let tx = tx_view(books, &Names::of(books)?, row);
     let printed = Printed { amount: row.printed.to_string(), date: row.made.or(row.posted).map(day_text) };
     let files = books.on_paper(&row.id).map_err(|_| Code::Io)?;
     let history = books.history(&row.id).map_err(|_| Code::Io)?;

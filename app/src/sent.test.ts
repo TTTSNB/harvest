@@ -49,6 +49,7 @@ describe('the filing commands', () => {
     void detail(a);
     void correct(a, { amount: '13.00', date: '2025-06-04' }, 'misread', on);
     void correct(a, { amount: '13.00' }, 'misread', on);
+    void correct(a, { amount: '-13.00' }, 'a refund', on, true);
     expect(calls).toEqual(sent);
   });
 });

@@ -101,6 +101,6 @@ pub async fn category_kind(open: State<'_, Open>, category: String, kind: String
     change(open, Call::CategoryKind { category, kind, on }).await
 }
 #[tauri::command]
-pub async fn correct(open: State<'_, Open>, charge: String, amount: Option<String>, date: Option<String>, reason: String, on: Sorting) -> Result<Done, ()> {
-    change(open, Call::Correct { charge, amount, date, reason, on }).await
+pub async fn correct(open: State<'_, Open>, charge: String, amount: Option<String>, date: Option<String>, reason: String, turned: Option<bool>, on: Sorting) -> Result<Done, ()> {
+    change(open, Call::Correct { charge, amount, date, reason, turned: turned.unwrap_or(false), on }).await
 }

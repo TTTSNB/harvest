@@ -4,6 +4,7 @@
 mod call;
 mod change;
 mod detail;
+mod paper;
 mod views;
 #[cfg(test)]
 mod contract;
@@ -23,6 +24,7 @@ mod detail_tests;
 pub use call::*;
 pub use change::*;
 pub use detail::*;
+pub use paper::*;
 pub use views::*;
 
 use harvest_core::{file::ledger::Books, model::ids::{AccountId, CategoryId}, money::Money, read::Date};
@@ -39,6 +41,7 @@ pub enum Code {
     /// A charge whose papers do not agree.
     Held,
     // Why nothing was done.
+    CountedElsewhere, ZeroAmount, Turned, DayNotPossible,
     NotThere, NameTaken, NotEqual, SameOne, TwoPayments, DaysReversed, ReasonNeeded, SplitSum, OutOfRange, NotOffered,
     RuleThere, EmptyYear, NotStored,
     NameBlank, NameLong, PayeeLong, ReasonLong, NotOnePayment, SuggestionChanged, NotPossible,

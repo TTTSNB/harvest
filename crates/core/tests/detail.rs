@@ -2,8 +2,9 @@
 //! Every value is invented.
 mod common;
 use common::*;
+use oxigraph::model::{NamedNode, Quad};
 use harvest_core::{
-    model::{ids::*, *},
+    model::{ids::*, vocab, *},
     read::{read_table, Reading},
     rows::Region,
 };
@@ -36,7 +37,7 @@ fn each_file_says_where_its_values_stand() {
     let Some(Spot::Page(whole)) = file.whole else { panic!("the row") };
     assert!(whole.page == amount.page && whole.left <= made.left && whole.right >= amount.right);
     assert!(whole.top <= amount.top && whole.bottom >= amount.bottom);
-    assert_eq!(file.read, NOW);
+    assert_eq!(file.read, Some(NOW));
 
     let found = w.model.on_paper(&rows[1].id).expect("reads");
     assert_eq!((found[0].date, found[0].date_at, found[0].amount.cents()), (None, None, 300));
@@ -97,8 +98,8 @@ fn the_answers_about_a_charge_are_all_there() {
     let undo = w.undo(&back);
     let found = w.model.history(&t).expect("reads");
     assert_eq!(found.iter().map(|p| p.number).collect::<Vec<_>>(), [4, 4, 3, 2]);
-    assert_eq!((found[0].reason.as_deref(), found[0].at), (Some("misread"), NOW));
-    assert_eq!(found[2].gone, Some(NOW));
+    assert_eq!((found[0].reason.as_deref(), found[0].at), (Some("misread"), Some(NOW)));
+    assert_eq!(found[2].gone, Some(Some(NOW)));
     assert_eq!(found[3].answer, first.answers[0]);
     let mine = did(&w, &t);
     assert!(mine[..2].contains(&(Did::Amount(money(1_300)), false)) && mine[..2].contains(&(Did::Date(date((2025, 6, 4))), false)));
@@ -188,4 +189,52 @@ fn a_line_taken_out_is_a_payment_of_its_own() {
     assert!(!said.contains("12.50") && !said.contains("1250") && !said.contains("file-1"), "{said}");
     let words = [Did::Amount(money(1)), Did::Date(date((2025, 6, 2))), Did::SamePayment(None), Did::SameMoney(t.clone()), Did::PaidFrom];
     assert_eq!(format!("{words:?}"), "[Amount, Date, SamePayment, SameMoney, PaidFrom]");
+}
+
+/// Takes away what the nodes picked say with one predicate, and says how many there were.
+fn strip(w: &World, predicate: &str, pick: impl Fn(&str) -> bool) -> usize {
+    let store = w.model.records().store();
+    let predicate = NamedNode::new(predicate).expect("an iri");
+    let found: Vec<Quad> = store
+        .quads_for_pattern(None, Some(predicate.as_ref()), None, None)
+        .map(|q| q.expect("reads"))
+        .filter(|q| pick(q.subject.to_string().trim_matches(['<', '>'])))
+        .collect();
+    for quad in &found {
+        store.remove(quad).expect("removes");
+    }
+    found.len()
+}
+
+/// Would fail if records that lack a time, a number, a date's place or a page count showed no
+/// detail at all, or something were made up for the part that is missing.
+#[test]
+fn a_part_that_is_not_stored_is_left_out_and_no_more() {
+    let mut w = World::new();
+    w.add(1, &june(&[on(1_250, (2025, 6, 2))]));
+    let t = w.id(2025, 1_250);
+    let first = w.answer(Decision::File(t.clone(), Filing::Whole(Use::Personal)));
+    w.undo(&first);
+    w.answer(Decision::Amount(t.clone(), money(1_300)));
+
+    let of = |kind: &str| {
+        let under = format!("{}{kind}/", vocab::ID);
+        move |subject: &str| subject.starts_with(&under)
+    };
+    assert!(strip(&w, vocab::PROV_ENDED_AT, of("r")) > 0);
+    assert!(strip(&w, vocab::PROV_ENDED_AT, of("x")) > 0);
+    assert!(strip(&w, vocab::NUMBER, of("x")) > 0);
+    assert!(strip(&w, vocab::PAGE_COUNT, of("d")) > 0);
+    assert!(strip(&w, vocab::REGION, |subject| subject.ends_with("/made")) > 0);
+
+    let found = w.model.on_paper(&t).expect("the file");
+    assert_eq!((found[0].read, found[0].pages, found[0].date_at), (None, None, None));
+    assert_eq!(found[0].date, Some(date((2025, 6, 2))));
+    assert!(found[0].amount_at.is_some() && found[0].whole.is_some());
+    let history = w.model.history(&t).expect("the history");
+    assert_eq!(history.len(), 2);
+    assert!(history.iter().all(|p| p.at.is_none()));
+    // Taken back, on a day that is not stored.
+    let taken: Vec<_> = history.iter().filter(|p| p.gone.is_some()).map(|p| (p.gone, p.holds)).collect();
+    assert_eq!(taken, [(Some(None), false)]);
 }

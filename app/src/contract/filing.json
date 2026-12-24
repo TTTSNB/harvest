@@ -137,6 +137,7 @@
         "amount": "12.50",
         "answer": "urn:harvest:answer/2",
         "at": 259200,
+        "holds": true,
         "kind": "amount",
         "reason": "misread"
       },
@@ -153,6 +154,7 @@
         "answer": "urn:harvest:answer/3",
         "at": 172800,
         "date": "2025-03-05",
+        "holds": true,
         "kind": "same_money",
         "other": {
           "account": "urn:harvest:account/1",
@@ -334,6 +336,18 @@
     },
     {
       "code": "updating"
+    },
+    {
+      "code": "counted_elsewhere"
+    },
+    {
+      "code": "zero_amount"
+    },
+    {
+      "code": "turned"
+    },
+    {
+      "code": "day_not_possible"
     }
   ],
   "rules": [

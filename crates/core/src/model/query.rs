@@ -194,40 +194,73 @@ fn spot(r: Region, export: bool) -> Option<Spot> {
     (r.page > 0 && r.right > r.left && r.bottom > r.top).then_some(Spot::Page(r))
 }
 
-fn time_of(v: View<'_>, node: &NamedNode) -> Result<Time, QueryError> {
-    let at = v.object(node, vocab::PROV_ENDED_AT)?.and_then(|t| lit::read_time(&t));
-    at.ok_or(QueryError::Damaged("a time is missing"))
+/// When it was stored; none where the records do not say, so that no day is made up.
+fn time_of(v: View<'_>, node: &NamedNode) -> Result<Option<Time>, QueryError> {
+    Ok(v.object(node, vocab::PROV_ENDED_AT)?.and_then(|t| lit::read_time(&t)))
 }
 
 /// When the first reading of its file that found this line was made: a newer reader writes the
 /// line anew, after the one it follows.
-fn first_read(v: View<'_>, line: &facts::Line) -> Result<Time, QueryError> {
+fn first_read(v: View<'_>, line: &facts::Line) -> Result<Option<Time>, QueryError> {
     let mut found = vec![];
     for older in facts::chain(v, &line.id)? {
         for (_, reading) in facts::showing(v, &older)? {
             if v.node(&reading, vocab::PROV_USED)?.as_ref() == Some(&line.document) {
-                found.push(time_of(v, &reading)?);
+                found.extend(time_of(v, &reading)?);
             }
         }
     }
-    found.into_iter().min().ok_or(QueryError::Damaged("a line has no reading"))
+    Ok(found.into_iter().min())
 }
 
 /// An answer as it stands in the history, and whether he gave it: what HARVEST stored by itself
-/// is no answer of his.
+/// is no answer of his. Whether it holds is for the caller to say.
 fn past(v: View<'_>, answer: &NamedNode, did: Did) -> Result<(Past, bool), QueryError> {
     let mut gone = None;
     if !v.live(answer)? {
         for undo in v.pointing(vocab::UNDOES, answer)? {
             if v.live(&undo)? {
-                gone = gone.into_iter().chain([time_of(v, &undo)?]).min();
+                let at = time_of(v, &undo)?;
+                gone = Some(gone.flatten().into_iter().chain(at).min());
             }
         }
     }
-    let number = v.int(answer, vocab::NUMBER)?.ok_or(QueryError::Damaged("a number is missing"))?;
+    let number = v.int(answer, vocab::NUMBER)?.unwrap_or_default();
     let his = v.text(answer, vocab::BY)?.as_deref() == Some("owner");
     let answer_id = id(answer, AnswerId::parse)?;
-    Ok((Past { answer: answer_id, number, at: time_of(v, answer)?, reason: v.text(answer, vocab::REASON)?, gone, did }, his))
+    let past = Past { answer: answer_id, number, at: time_of(v, answer)?, reason: v.text(answer, vocab::REASON)?, gone, holds: false, did };
+    Ok((past, his))
+}
+
+/// The filing answer in force for a charge: the one it is filed by, or that sent it back. None
+/// while a split is set aside because the amount is another now.
+fn filing_in_force(v: View<'_>, tx: &NamedNode) -> Result<Option<NamedNode>, QueryError> {
+    if let Some(answer) = v.node(tx, vocab::FILING)? {
+        return Ok(Some(answer));
+    }
+    let Some(answer) = v.winner(tx, class::FILING)? else { return Ok(None) };
+    let sent_back = v.text(&answer, vocab::USE)?.as_deref() == Some("review");
+    Ok(sent_back.then_some(answer))
+}
+
+/// The answer whose amount, or day, the charge has.
+fn mended_by(v: View<'_>, tx: &NamedNode, fact: &str) -> Result<Option<NamedNode>, QueryError> {
+    let mut found = None;
+    for answer in v.answers(tx, class::OVERRIDE)? {
+        if v.object(&answer, fact)?.is_some() {
+            found = Some(answer);
+        }
+    }
+    Ok(found)
+}
+
+/// Amount before day, so that the two of one click keep their places.
+fn rank(did: &Did) -> u8 {
+    match did {
+        Did::Amount(_) => 0,
+        Did::Date(_) => 1,
+        _ => 2,
+    }
 }
 
 /// The pairing answers that name this charge, or are about a line that is or was filed as it.
@@ -339,7 +372,7 @@ pub struct OnPaper {
     pub date: Option<Date>,
     pub date_at: Option<Spot>,
     /// When the line was first read from this file.
-    pub read: Time,
+    pub read: Option<Time>,
 }
 impl fmt::Debug for OnPaper {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -388,10 +421,12 @@ pub struct Past {
     pub answer: AnswerId,
     /// The order of the click that stored it.
     pub number: i64,
-    pub at: Time,
+    pub at: Option<Time>,
     pub reason: Option<String>,
-    /// When the undo that keeps it out was stored.
-    pub gone: Option<Time>,
+    /// Set if it is taken back; within, when.
+    pub gone: Option<Option<Time>>,
+    /// Whether it is what holds now.
+    pub holds: bool,
     pub did: Did,
 }
 impl fmt::Debug for Past {
@@ -593,10 +628,10 @@ impl Model {
             let export = line.paper.export;
             let day = line.made.map(|d| (d, vocab::MADE)).or_else(|| line.posted.map(|d| (d, vocab::POSTED)));
             let date_at = match day {
-                Some((_, fact)) => {
-                    let value = facts::values(v, &line.id)?.remove(fact).ok_or(QueryError::Damaged("a value is missing"))?.0;
-                    facts::region(v, &value)?.and_then(|r| spot(r, export))
-                }
+                Some((_, fact)) => match facts::values(v, &line.id)?.get(fact) {
+                    Some(value) => facts::region(v, &value.0)?.and_then(|r| spot(r, export)),
+                    None => None,
+                },
                 None => None,
             };
             out.push(OnPaper {
@@ -621,21 +656,32 @@ impl Model {
     pub fn history(&self, t: &TransactionId) -> Result<Vec<Past>, QueryError> {
         let (v, tx) = (self.view(), self.charge(t)?);
         let mut out = vec![];
+        let filed = filing_in_force(v, &tx)?;
+        let (amount_of, date_of) = (mended_by(v, &tx, vocab::AMOUNT)?, mended_by(v, &tx, vocab::DATE)?);
+        let held = |mut found: (Past, bool), holds: bool| {
+            found.0.holds = holds;
+            found
+        };
         for answer in v.pointing(vocab::ABOUT, &tx)? {
             if v.is_a(&answer, class::FILING)? {
-                out.push(past(v, &answer, Did::Filed(filing_from(v, &answer)?))?);
+                let holds = filed.as_ref() == Some(&answer);
+                out.push(held(past(v, &answer, Did::Filed(filing_from(v, &answer)?))?, holds));
             } else if v.is_a(&answer, class::OVERRIDE)? {
                 if let Some(amount) = v.money(&answer, vocab::AMOUNT)? {
-                    out.push(past(v, &answer, Did::Amount(amount))?);
+                    out.push(held(past(v, &answer, Did::Amount(amount))?, amount_of.as_ref() == Some(&answer)));
                 }
                 if let Some(day) = v.date(&answer, vocab::DATE)? {
-                    out.push(past(v, &answer, Did::Date(day))?);
+                    out.push(held(past(v, &answer, Did::Date(day))?, date_of.as_ref() == Some(&answer)));
                 }
             } else if v.is_a(&answer, class::PAID_FROM)? {
-                out.push(past(v, &answer, Did::PaidFrom)?);
+                let found = past(v, &answer, Did::PaidFrom)?;
+                let holds = found.0.gone.is_none();
+                out.push(held(found, holds));
             }
         }
-        // "The same money" and "not the same" name two charges, this one on either side.
+        // "The same money" and "not the same" name two charges, this one on either side. Of those
+        // about one pair that are not taken back, the latest holds.
+        let mut pairs = vec![];
         for (near, far) in [(vocab::ABOUT, vocab::WITH), (vocab::WITH, vocab::ABOUT)] {
             for answer in v.pointing(near, &tx)? {
                 let same = v.is_a(&answer, class::SAME_MONEY)?;
@@ -644,16 +690,30 @@ impl Model {
                 }
                 let other = v.node(&answer, far)?.ok_or(QueryError::Damaged("an answer lacks something"))?;
                 let other = id(&other, TransactionId::parse)?;
-                let did = if same { Did::SameMoney(other) } else { Did::NotSame(Some(other)) };
-                out.push(past(v, &answer, did)?);
+                let did = if same { Did::SameMoney(other.clone()) } else { Did::NotSame(Some(other.clone())) };
+                pairs.push((other, past(v, &answer, did)?));
             }
         }
+        let mut latest = BTreeMap::new();
+        for (other, (found, his)) in &pairs {
+            if *his && found.gone.is_none() {
+                let at = latest.entry(other.clone()).or_insert(found.number);
+                *at = found.number.max(*at);
+            }
+        }
+        for (other, found) in pairs {
+            let holds = found.0.gone.is_none() && latest.get(&other) == Some(&found.0.number);
+            out.push(held(found, holds));
+        }
         for answer in pairings(v, &tx)? {
-            out.push(past(v, &answer, paired(v, &tx, &answer)?)?);
+            let line = v.node(&answer, vocab::ABOUT)?.ok_or(QueryError::Damaged("an answer lacks something"))?;
+            let newest = facts::followers(v, &line)?.pop().unwrap_or(line);
+            let holds = facts::answered(v, &newest)?.as_ref() == Some(&answer);
+            out.push(held(past(v, &answer, paired(v, &tx, &answer)?)?, holds));
         }
         out.retain(|p| p.1);
         let mut out: Vec<Past> = out.into_iter().map(|p| p.0).collect();
-        out.sort_by(|a, b| (b.number, &a.answer).cmp(&(a.number, &b.answer)));
+        out.sort_by(|a, b| (b.number, rank(&a.did), &a.answer).cmp(&(a.number, rank(&b.did), &b.answer)));
         Ok(out)
     }
 

@@ -127,7 +127,7 @@ fn is_mark(c: char) -> bool {
 /// A cell as the page may have it. Seven or more digits in a row are cut to "…" and the last
 /// four, and so are twelve or more with up to three marks between them, as a card number is
 /// printed. A date and a time are fewer.
-pub(crate) fn cut(cell: &str) -> String {
+pub(super) fn cut(cell: &str) -> String {
     let chars: Vec<char> = cell.chars().collect();
     let digit = |at: usize| chars.get(at).is_some_and(|c| c.is_numeric());
     let mark = |at: usize| chars.get(at).is_some_and(|&c| is_mark(c));

@@ -53,6 +53,7 @@ pub struct Shown {
     pub amount: String,
     pub account: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub text: Option<String>,
     /// How he has filed it, also where it does not stand so.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -435,6 +436,7 @@ pub struct AppName {
     /// The app's account and the bank's.
     pub app: String,
     pub account: String,
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub carrier: String,
     pub example: Vec<Shown>,
     /// Each pair that could be asked, the app's row first; the first is the example.
@@ -1053,6 +1055,7 @@ pub struct RuleView {
     /// What an undo of the rule names.
     pub answer: String,
     pub charge: String,
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub text: Option<String>,
     pub used: &'static str,
     pub category: Option<String>,
