@@ -299,15 +299,16 @@ fn a_rule_stays_with_the_merchant_and_not_with_the_year() {
 fn a_rule_outlives_a_charge_that_was_put_on_another() {
     let mut t = two();
     let (a, june) = (t.a.clone(), t.shop.clone());
-    // Another paper with one charge, which he then puts on the June one: two files, as that needs.
-    let other = card("1111", Some(MAY.0), MAY.1, &[shop(1_250, (2025, 5, 2), "RIVER HARDWARE SALEM")]);
-    t.w.add_as(3, &other, Account::Existing(a), &[]);
-    let may = t.w.rows(2025).into_iter().find(|r| r.date == date((2025, 5, 2))).expect("the May charge").id;
-    t.w.answer(Decision::Always(may.clone(), Always { used: AlwaysUse::Personal(None), since: date((2025, 1, 1)) }));
-    let line = t.w.model.lines(&may).expect("its lines")[0].0.clone();
+    // The yearly report shows it at another amount. He first says they are two payments, makes a
+    // rule on the report's, and then says that they are one after all.
+    let year = report("1111", 2025, &[shop(1_300, (2025, 6, 2), "RIVER HARDWARE SALEM"), shop(4_000, (2025, 6, 3), "CHECK 1088")]);
+    t.w.add_as(3, &year, Account::Existing(a), &[(Which::Line(1), Pair::Own), (Which::Held(june.clone()), Pair::Own)]);
+    let theirs = t.w.id(2025, 1_300);
+    t.w.answer(Decision::Always(theirs.clone(), Always { used: AlwaysUse::Personal(None), since: date((2025, 1, 1)) }));
+    let line = t.w.model.lines(&theirs).expect("its lines")[0].0.clone();
     t.w.answer(Decision::Pair(line, Pair::With(june)));
     let rules = said(&t.w).rules;
-    assert!(rules.len() == 1 && rules[0].on.id == may);
+    assert!(rules.len() == 1 && rules[0].on.id == theirs);
     assert_eq!(rules[0].on.texts, ["RIVER HARDWARE SALEM"]);
     t.w.settle();
 }
