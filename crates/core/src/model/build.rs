@@ -1,23 +1,27 @@
 //! Builders: one statement, one answer or one undo becomes one change set. A builder reads the model
 //! and writes nothing: it works inside a store transaction that is always rolled back.
 use super::{
-    answer, facts,
+    answer, check, facts,
     ids::*,
     intake,
     lit::{self, Time},
+    same,
+    view::{self, View},
     vocab::{self, class},
     work::Work,
     Model,
 };
 use crate::{
     graph::Change,
+    file::days::NoPaper,
     journal,
     money::Money,
     pdf::PdfError,
-    read::{Date, Method, Reading, Refusal},
+    read::{book::Outcome, Date, Method, Reading, Refusal},
     rows::Region,
 };
-use std::fmt;
+use oxigraph::model::NamedNode;
+use std::{collections::BTreeMap, fmt};
 
 /// Where ids come from: random in the app, counted in tests.
 pub trait Mint {
@@ -45,8 +49,34 @@ pub struct Built {
     pub(super) built_on: i64,
     pub(super) click: Option<ClickId>,
     pub(super) answers: Vec<AnswerId>,
+    pub(super) lone: Vec<Lone>,
 }
+
+/// A payment that one of two files of an account shows and the other does not, on days both cover.
+/// Both count; if it is one payment at two amounts, it counts twice until he says so.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Lone {
+    pub date: Date,
+    pub amount: Money,
+    /// The words its file prints for it.
+    pub text: Option<String>,
+    /// The file that shows it, and the one that does not.
+    pub file: DocumentId,
+    pub other: DocumentId,
+    /// The charge the row is on.
+    pub charge: TransactionId,
+}
+impl fmt::Debug for Lone {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Lone")
+    }
+}
+
 impl Built {
+    /// After a move: what `report-disagrees` would have asked about. Nothing is refused for it.
+    pub fn lone(&self) -> &[Lone] {
+        &self.lone
+    }
     pub fn click(&self) -> Option<&ClickId> {
         self.click.as_ref()
     }
@@ -127,6 +157,8 @@ pub enum Refused {
     Stopped,
     /// A list without a total that he has not said is complete.
     NotProven,
+    /// A spreadsheet: what it turned out to be, with nothing of what is in it.
+    Book(Outcome),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +192,15 @@ impl fmt::Debug for Filing {
     }
 }
 
+/// Which suggestion he accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// He has filed the shop so before, and never otherwise.
+    Usual,
+    /// Only the last time.
+    Once,
+}
+
 #[derive(Clone)]
 pub enum Decision {
     File(TransactionId, Filing),
@@ -168,6 +209,35 @@ pub enum Decision {
     Pair(LineId, Pair),
     /// "This file is not from that account."
     NotAccount(DocumentId, AccountId),
+    Owner(AccountId, super::Owner),
+    /// Whether the business has its own tax return.
+    OwnTaxReturn(bool),
+    PaidFrom(super::PaidFrom),
+    Always(TransactionId, super::Always),
+    Join(TransactionId, TransactionId),
+    /// "Are these the same shop?" answered with no.
+    NotJoined(TransactionId, TransactionId),
+    SameMoney(TransactionId, TransactionId),
+    NotSame(TransactionId, TransactionId),
+    NoStatement(NoPaper),
+    /// 90, 95, 99, or 100 for never.
+    Certainty(u8),
+    /// A filing with who the check was written to.
+    Check(TransactionId, Filing, String),
+    /// A filing he accepted from a suggestion.
+    Offered(TransactionId, Filing, Offer),
+    /// Moved to that account.
+    Moved(TransactionId, AccountId),
+    /// A split whose moved parts say where they went.
+    SplitTo(TransactionId, Vec<(Use, Money, Option<AccountId>)>),
+    /// "This is my workbook of that year"; without a year, "it is not one".
+    PastBook(DocumentId, Option<i32>),
+    /// What a heading of his workbooks means in all of them, by its compared text; without a
+    /// category, "no cost of the business".
+    Heading(String, Option<CategoryId>),
+    /// "Ask me about this charge again": his workbooks say it is that category; without one, he
+    /// said it is personal.
+    AskAgain(TransactionId, Option<CategoryId>),
 }
 
 #[derive(Clone)]
@@ -233,6 +303,26 @@ pub enum BuildError {
     NoSource,
     #[error("a charge on a paper already filed can only be its own")]
     OwnOnly,
+    #[error("a check needs who it was written to")]
+    PayeeNeeded,
+    #[error("those two amounts cannot be one payment")]
+    NotEqual,
+    #[error("those are on the same account")]
+    SameAccount,
+    #[error("the first day is after the last")]
+    DatesReversed,
+    #[error("a rule for this charge from that day is already there")]
+    RuleThere,
+    #[error("a rule from an earlier day stays")]
+    RuleStays,
+    #[error("an upper amount is more than nothing")]
+    NotPositive,
+    #[error("that is not one of the choices")]
+    NotAChoice,
+    #[error("only a whole filing that was suggested can be accepted")]
+    NotOffered,
+    #[error("a workbook is of a year from 1990 to 2999")]
+    YearOutOfRange,
     #[error("there is nothing to undo")]
     NothingToUndo,
     #[error("the system could not supply random numbers")]
@@ -275,6 +365,16 @@ pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context
     }
     let moving: Vec<_> = files.iter().map(|f| intake::document_of(&f.file.sha256)).collect();
     let mut moved = vec![];
+    let papers = facts::papers(work.view()).map_err(|e| (0, e.into()))?;
+    let join = same::joins(work.view(), &papers, &to.node(), &moving).map_err(|e| (0, BuildError::Graph(e.to_string())))?;
+    // The charge of every line before anything moves, to see which of them joined another.
+    let mut before = vec![];
+    for (n, document) in moving.iter().enumerate() {
+        let found = facts::lines_of_document(work.view(), document).map_err(|e| (n, e.into()))?;
+        for line in found {
+            before.push((facts::membership(work.view(), &line).map_err(|e| (n, e.into()))?, line));
+        }
+    }
     for (n, (i, document)) in files.iter().zip(&moving).enumerate() {
         let at = |e: BuildError| (n, e);
         let paper = facts::in_force(work.view(), document).map_err(|e| at(e.into()))?.ok_or_else(|| at(BuildError::NotIn))?;
@@ -289,17 +389,152 @@ pub fn move_change(m: &Model, files: &[Intake], to: &AccountId, cx: &mut Context
             return Err(at(BuildError::OtherReading));
         }
         let intake = Intake { account: Account::Existing(to.clone()), ..*i };
-        let filing = intake::Filing { intake: &intake, document: document.clone(), old: vec![], reason: None, by_amount: m.by_amount(), moving: &moving };
+        let filing = intake::Filing { intake: &intake, document: document.clone(), old: vec![], reason: None, by_amount: m.by_amount(), moving: &moving, join: &join };
         moved.push((n, document, intake::file(&mut work, cx, &filing, m.reader_version).map_err(at)?));
     }
     if moved.is_empty() {
         return Err((0, BuildError::Empty));
     }
+    said_follows(&mut work, cx, &before).map_err(|e| (0, e))?;
     let papers = facts::papers(work.view()).map_err(|e| (0, e.into()))?;
-    for (n, document, lines) in &moved {
-        intake::agrees(work.view(), &papers, document, lines).map_err(|e| (*n, e))?;
+    // Where a report and a list disagree nothing is asked: both rows are counted as before, and
+    // he has said that the account is one. What the records may never hold is still refused.
+    for (n, document, _) in &moved {
+        intake::contradiction(work.view(), &papers, document).map_err(|e| (*n, e))?;
     }
-    Ok(work.finish())
+    let documents: Vec<NamedNode> = moved.iter().map(|m| m.1.clone()).collect();
+    let lone = check::lone_rows(work.view(), &papers, &documents, true).map_err(|e| (0, e.into()))?;
+    let mut built = work.finish();
+    built.lone = lone;
+    Ok(built)
+}
+
+/// How he has filed a charge.
+#[derive(PartialEq, Eq)]
+struct FiledAs {
+    used: String,
+    category: Option<NamedNode>,
+    parts: Vec<(String, Option<NamedNode>, Money)>,
+}
+
+fn filed_as(v: View<'_>, tx: &NamedNode) -> Result<Option<(NamedNode, FiledAs)>, BuildError> {
+    let Some(answer) = v.winner(tx, class::FILING)? else { return Ok(None) };
+    let used = v.text(&answer, vocab::USE)?.ok_or(BuildError::Graph("a filing says nothing".into()))?;
+    let mut parts = vec![];
+    for part in facts::parts(v, &answer)? {
+        let money = v.money(&part, vocab::AMOUNT)?.ok_or(BuildError::Graph("a part has no amount".into()))?;
+        parts.push((v.text(&part, vocab::USE)?.unwrap_or_default(), v.node(&part, vocab::CATEGORY)?, money));
+    }
+    parts.sort_by(|a, b| (&a.0, a.1.as_ref().map(NamedNode::as_str), a.2).cmp(&(&b.0, b.1.as_ref().map(NamedNode::as_str), b.2)));
+    let category = v.node(&answer, vocab::CATEGORY)?;
+    Ok(Some((answer, FiledAs { used, category, parts })))
+}
+
+/// His filing of a charge. "Ask me" is none: it neither goes along nor stands against one.
+fn real_filing(v: View<'_>, tx: &NamedNode) -> Result<Option<(NamedNode, FiledAs)>, BuildError> {
+    Ok(filed_as(v, tx)?.filter(|f| f.1.used != "review"))
+}
+
+/// A figure of his on a charge, with the answer that gave it.
+fn corrected<T>(v: View<'_>, tx: &NamedNode, of: impl Fn(View<'_>, &NamedNode) -> view::Read<Option<T>>) -> Result<Option<(NamedNode, T)>, BuildError> {
+    let mut found = None;
+    for answer in v.answers(tx, class::OVERRIDE)? {
+        if let Some(value) = of(v, &answer)? {
+            found = Some((answer, value));
+        }
+    }
+    Ok(found)
+}
+
+/// A charge that lost every line to another takes there what he said of it: how he filed it, and
+/// the amount and date he corrected, each with its reason. Where the charge that stays says
+/// otherwise, it goes back to review. All of it is part of the click, so that one undo takes it
+/// back.
+fn said_follows(work: &mut Work<'_>, cx: &mut Context, before: &[(NamedNode, NamedNode)]) -> Result<(), BuildError> {
+    let mut joined = BTreeMap::new();
+    for (old, line) in before {
+        if !facts::current_lines(work.view(), old)?.is_empty() {
+            continue;
+        }
+        for follower in facts::followers(work.view(), line)? {
+            let now = facts::membership(work.view(), &follower)?;
+            if now != *old && facts::line(work.view(), &follower)?.current {
+                joined.insert((old.as_str().to_owned(), now.as_str().to_owned()), (old.clone(), now));
+            }
+        }
+    }
+    let mut touched = vec![];
+    for (old, stays) in joined.into_values() {
+        let mut review = false;
+        let amount = corrected(work.view(), &old, |v, a| v.money(a, vocab::AMOUNT))?;
+        let date = corrected(work.view(), &old, |v, a| v.date(a, vocab::DATE))?;
+        if let Some((answer, mine)) = amount {
+            match corrected(work.view(), &stays, |v, a| v.money(a, vocab::AMOUNT))? {
+                Some((_, theirs)) => review |= theirs != mine,
+                None => {
+                    let reason = work.view().text(&answer, vocab::REASON)?;
+                    let copy = work.answer(cx, class::OVERRIDE, Some(&stays), reason.as_deref())?;
+                    work.state(&copy, vocab::AMOUNT, lit::money(mine).ok_or(BuildError::TooLarge)?)?;
+                    touched.push(stays.clone());
+                }
+            }
+        }
+        if let Some((answer, mine)) = date {
+            match corrected(work.view(), &stays, |v, a| v.date(a, vocab::DATE))? {
+                Some((_, theirs)) => review |= theirs != mine,
+                None => {
+                    let reason = work.view().text(&answer, vocab::REASON)?;
+                    let copy = work.answer(cx, class::OVERRIDE, Some(&stays), reason.as_deref())?;
+                    work.state(&copy, vocab::DATE, lit::date(mine))?;
+                    touched.push(stays.clone());
+                }
+            }
+        }
+        let mut copy_of = None;
+        if let Some((answer, mine)) = real_filing(work.view(), &old)? {
+            let reason = work.view().text(&answer, vocab::REASON)?;
+            match real_filing(work.view(), &stays)? {
+                None => copy_of = Some((mine, reason)),
+                // The same, but only the one that leaves says why.
+                Some((theirs_answer, theirs)) if theirs == mine => {
+                    if reason.is_some() && work.view().text(&theirs_answer, vocab::REASON)?.is_none() {
+                        copy_of = Some((mine, reason));
+                    }
+                }
+                Some(_) => review = true,
+            }
+        }
+        if review {
+            let why = match filed_as(work.view(), &stays)? {
+                Some((answer, _)) => work.view().text(&answer, vocab::REASON)?,
+                None => None,
+            };
+            let asked = work.answer(cx, class::FILING, Some(&stays), why.as_deref())?;
+            work.state(&asked, vocab::USE, lit::text("review"))?;
+            touched.push(stays.clone());
+        } else if let Some((mine, reason)) = copy_of {
+            let copy = work.answer(cx, class::FILING, Some(&stays), reason.as_deref())?;
+            work.state(&copy, vocab::USE, lit::text(&mine.used))?;
+            if let Some(category) = mine.category {
+                work.state(&copy, vocab::CATEGORY, category)?;
+            }
+            for (used, category, money) in mine.parts {
+                let part = work.mint(cx, "p")?;
+                work.typed(&part, class::PART)?;
+                work.state(&part, vocab::PART_OF, copy.clone())?;
+                work.state(&part, vocab::AMOUNT, lit::money(money).ok_or(BuildError::TooLarge)?)?;
+                work.state(&part, vocab::USE, lit::text(&used))?;
+                if let Some(category) = category {
+                    work.state(&part, vocab::CATEGORY, category)?;
+                }
+            }
+            touched.push(stays);
+        }
+    }
+    if !touched.is_empty() {
+        work.derive(&[], &touched)?;
+    }
+    Ok(())
 }
 
 /// `None`: nothing new. A filed document with another account given is filed again under it.
@@ -327,7 +562,7 @@ pub fn statement_change(m: &Model, i: &Intake, cx: &mut Context) -> Result<Optio
     if let Some(click) = i.click {
         work.use_click(click.node());
     }
-    let filing = intake::Filing { intake: i, document, old: vec![], reason: None, by_amount: m.by_amount(), moving: &[] };
+    let filing = intake::Filing { intake: i, document, old: vec![], reason: None, by_amount: m.by_amount(), moving: &[], join: &BTreeMap::new() };
     intake::file(&mut work, cx, &filing, m.reader_version)?;
     Ok(Some(work.finish()))
 }
@@ -354,7 +589,7 @@ pub fn replace_change(m: &Model, old: &DocumentId, i: &Intake, reason: Option<&s
     if let Some(click) = i.click {
         work.use_click(click.node());
     }
-    let filing = intake::Filing { intake: i, document, old: olds, reason: reason_of(reason), by_amount: m.by_amount(), moving: &[] };
+    let filing = intake::Filing { intake: i, document, old: olds, reason: reason_of(reason), by_amount: m.by_amount(), moving: &[], join: &BTreeMap::new() };
     intake::file(&mut work, cx, &filing, m.reader_version)?;
     Ok(work.finish())
 }
@@ -388,6 +623,7 @@ impl Refused {
                 PdfError::HiddenText => "hidden-text",
             }
             .to_owned(),
+            Refused::Book(outcome) => outcome.name().to_owned(),
             Refused::Stopped => "reader-stopped".to_owned(),
             Refused::NotProven => "not-proven".to_owned(),
             Refused::WhichAccount => "which-account".to_owned(),
@@ -422,7 +658,7 @@ impl Refused {
     /// A refusal that only a table gets.
     fn of_a_table(&self) -> bool {
         use Refusal as R;
-        matches!(self, Refused::NotProven)
+        matches!(self, Refused::NotProven | Refused::Book(_))
             || matches!(self, Refused::Reader(R::NoRows | R::CutShort | R::BadTable(_) | R::Resaved | R::UnknownWord(_) | R::RowSum(_) | R::BrokenChain(_)))
     }
     fn against(&self) -> Option<&DocumentId> {
@@ -466,10 +702,15 @@ pub fn refused_change(m: &Model, f: &File, why: Refused, cx: &mut Context) -> Re
     Ok(Some(work.finish()))
 }
 
-/// # Errors
-/// The name is blank or taken.
-pub fn category_change(m: &Model, label: &str, kind: CategoryKind, cx: &mut Context) -> Result<(CategoryId, Built), BuildError> {
-    let mut work = Work::new(m)?;
+pub(super) fn kind_word(kind: CategoryKind) -> &'static str {
+    match kind {
+        CategoryKind::Income => "income",
+        CategoryKind::Expense => "expense",
+        CategoryKind::NotCounted => "not-counted",
+    }
+}
+
+pub(super) fn add_category(work: &mut Work<'_>, cx: &mut Context, label: &str, kind: CategoryKind) -> Result<CategoryId, BuildError> {
     let plain = |s: &str| s.trim().to_lowercase();
     if label.trim().is_empty() {
         return Err(BuildError::Empty);
@@ -482,13 +723,15 @@ pub fn category_change(m: &Model, label: &str, kind: CategoryKind, cx: &mut Cont
     let node = work.mint(cx, "c")?;
     work.typed(&node, class::CATEGORY)?;
     work.state(&node, vocab::LABEL, lit::text(label))?;
-    let kind = match kind {
-        CategoryKind::Income => "income",
-        CategoryKind::Expense => "expense",
-        CategoryKind::NotCounted => "not-counted",
-    };
-    work.state(&node, vocab::KIND, lit::text(kind))?;
-    let id = CategoryId::parse(node.as_str()).ok_or(BuildError::Random)?;
+    work.state(&node, vocab::KIND, lit::text(kind_word(kind)))?;
+    CategoryId::parse(node.as_str()).ok_or(BuildError::Random)
+}
+
+/// # Errors
+/// The name is blank or taken.
+pub fn category_change(m: &Model, label: &str, kind: CategoryKind, cx: &mut Context) -> Result<(CategoryId, Built), BuildError> {
+    let mut work = Work::new(m)?;
+    let id = add_category(&mut work, cx, label, kind)?;
     Ok((id, work.finish()))
 }
 

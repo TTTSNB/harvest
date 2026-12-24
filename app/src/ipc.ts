@@ -1,6 +1,20 @@
 // The typed calls into the app. No answer holds the key, a path or a raw error.
 import { invoke } from '@tauri-apps/api/core';
+// The filing questions, and why a filing command did nothing (W2 section 11).
+export type FilingCode =
+  | 'whose_account' | 'whose_card' | 'own_return' | 'pay_or_moved' | 'which_source' | 'route' | 'which_payment' | 'filed_twice'
+  | 'filed_but_moved' | 'not_mine' | 'not_shown' | 'waiting_paper' | 'no_paper' | 'rules_differ' | 'same_shop' | 'payee'
+  | 'split_zero' | 'list_ends' | 'no_more_papers' | 'closed' | 'also_changes' | 'also_changed' | 'held' | 'not_there'
+  | 'name_taken' | 'not_equal' | 'same_one' | 'two_payments' | 'days_reversed' | 'reason_needed' | 'split_sum' | 'out_of_range' | 'not_offered'
+  | 'counted_elsewhere' | 'zero_amount' | 'turned' | 'day_not_possible'
+  | 'rule_there' | 'empty_year' | 'not_stored' | 'name_blank' | 'name_long' | 'payee_long' | 'reason_long' | 'not_one_payment'
+  | 'suggestion_changed' | 'not_possible' | 'fault' | 'app_name' | 'no_name' | 'other_party_perhaps'
+  | 'file_question' | 'waiting_answer' | 'updating';
 export type Code =
+  | FilingCode
+  // Tables that were not read, and what is asked about exports.
+  | 'resaved' | 'cut_short' | 'bad_row' | 'unknown_word' | 'table_sum' | 'no_rows' | 'table_too_large'
+  | 'not_proven' | 'same_account' | 'not_joined' | 'same_days' | 'reads_anew' | 'read_newer'
   // Opening the records, and restore.
   | 'missing' | 'mismatch' | 'unavailable'
   | 'busy' | 'newer' | 'damaged' | 'no_key_possible' | 'io'
@@ -27,7 +41,6 @@ export type AppState = {
   notices: Code[];
   version: string;
   system: System;
-  updates: 'off';
   /** What a restore did, on the answer that opens the records it brought back. */
   restored?: Report;
 };
@@ -80,6 +93,15 @@ export type DocumentRow = {
   /** He put its file back into the inbox; the inbox held it under more than one name. */
   put_back: boolean;
   copy: boolean;
+  /** The row of a table that keeps it out. */
+  row?: number;
+  /** Rows of a counted table that another file shows too, and rows not counted. */
+  known?: number;
+  aside?: number;
+  /** Payments that were not final when the file was made. */
+  pending?: number;
+  /** What was checked, for a file that is counted. */
+  checked?: 'balanced' | 'running' | 'total' | 'listed';
 };
 export type Charge = { id: string; date: string; amount: string; text?: string };
 /** `text`: the words the paper has for the charge. */
@@ -93,15 +115,41 @@ export type Question = {
   files: number;
   accounts: AccountChoice[] | null;
   lines: Asked[] | null;
+  /** The exports it is about. */
+  batch?: ListFile[];
+  /** Two accounts that look like one. */
+  twin?: Alike;
   /** The question as shown, which goes back with the answer. */
   ask: string;
 };
+type End = { date: string; text: string; amount: string };
+/** The figures and both ends of a list that prints no total. No amount has a sign. */
+export type Complete = { rows: number; out: string; into: string; first: End; last: End };
+export type ListFile = { id: string; name: string; ask: string; complete?: Complete };
+export type Alike = { files: string[]; from: AccountChoice; to: AccountChoice; same: number; rows: number; examples: [Charge, Charge][]; others: string[]; moved: number };
+export type FileReply = { id: string; ask: string; count: boolean | null };
 /** `kind`: a layout's id, to be worded. `from`, `to`: the days of its papers. */
 export type AccountChoice = { id: string; ending: string | null; kind?: string; name?: string; from?: string; to?: string };
 export type LineReply = { line: number | null; charge: string | null; one: string | null };
-export type Reply = { account: string } | { replace: boolean } | { lines: LineReply[] } | { one: string | null };
+export type Reply =
+  | { account: string }
+  | { replace: boolean }
+  | { lines: LineReply[] }
+  | { one: string | null }
+  | { files: { account: string | null; files: FileReply[] } }
+  | { same: boolean };
 /** With `question`: nothing was written, and this is what is asked now. */
-export type Done = { click: string | null } | { code: Code; question?: Question };
+export type Done = { click: string | null; changed?: Change[] }
+  /** `file`, and `other` where two are the cause: why "Yes" could not be carried out. */
+  | { code: Code; question?: Question; file?: string; other?: string }
+  /** Some of it was done, as one click, and then `code` stood in the way. */
+  | { click: string; code: Code }
+  /** "Yes" was carried out, and these payments stand on one of the two lists only. */
+  | { click: string; count: number; only: OnlyOne[] };
+/** `charge`: the row's; `may_be`: the rows of the other list it may be. */
+export type OnlyOne = { date: string; amount: string; text?: string; file: string; charge: string; may_be?: Charge[] };
+/** Payments that only this file shows, and the files that cover the same days without them. */
+export type OnlyHere = { only: OnlyOne[]; others: string[] };
 export type Settings = {
   inbox: string;
   watched: string | null;
@@ -133,9 +181,11 @@ export const setEmptyInbox = (on: boolean) => invoke<Settings | { code: Code }>(
 export const questions = () => invoke<Question[]>('questions');
 export const answer = (id: string, ask: string, reply: Reply) => invoke<Done>('answer', { id, ask, answer: reply });
 /** `ask`: of the question he was shown, when counting it takes another file out. */
-export const countAgain = (id: string, ask?: string) => invoke<Done>('count_again', { id, ask });
-export const removeDocument = (id: string) => invoke<Done>('remove_document', { id });
-export const undo = (click: string) => invoke<Done>('undo', { click });
+export const countAgain = (id: string, ask?: string, on?: Sorting) => invoke<Done>('count_again', { id, ask, ...on });
+export const onlyHere = (id: string) => invoke<OnlyHere | null>('only_here', { id });
+/** `on`: the year he is sorting, and what he has read; without it every begun year is asked about. */
+export const removeDocument = (id: string, on?: Sorting) => invoke<Done>('remove_document', { id, ...on });
+export const undo = (click: string, on?: Sorting) => invoke<Done>('undo', { click, ...on });
 export const backupNow = () => invoke<Status>('backup_now');
 export const checkBackup = () => invoke<Status>('check_backup');
 export const dismissDropped = (dismiss: string) => invoke<Status>('dismiss_dropped', { dismiss });
@@ -144,3 +194,177 @@ export const restore = (made: number, typed: string) => invoke<RestoreAnswer>('r
 export const restoreSide = (side: Side) => invoke<RestoreAnswer>('restore_side', { side });
 export const restoreAgain = (without: boolean) => invoke<RestoreAnswer>('restore_again', { without });
 export const restoreStep = () => invoke<{ done: number; of: number }>('restore_step');
+
+// Filing (W2 part D). Amounts are text with two decimals, days `YYYY-MM-DD`.
+/** In `places`, the sign is the ledger's: money paid is positive, money received negative, so a
+ *  category of income stands negative there while `YearView.income` is positive. */
+export type Sum = { count: number; amount: string };
+export type PlaceRef = {
+  kind: 'business' | 'personal' | 'set_aside' | 'moved' | 'twin' | 'other_books' | 'not_final' | 'waiting' | 'held' | 'not_filed' | 'you_and_business' | 'on_the_way'
+    /** Headline figures, only in what a change of a category's kind asks or tells. */
+    | 'income' | 'expenses' | 'own_only';
+  id?: string;
+  name?: string;
+  why?: string;
+};
+/** Money out and money in, never netted. No signs. `count` is of pieces, not of payments: a
+ *  payment split into two of them counts twice. */
+export type OutIn = { count: number; out: string; into: string };
+export type OpenRef = { kind: 'not_over' | 'days' | 'break' | 'whose' | 'document' | 'place'; account?: string; from?: string; to?: string; document?: string; place?: PlaceRef };
+export type CategoryKind = 'income' | 'expense' | 'not_counted';
+export type YearView = {
+  year: number;
+  places: ({ place: PlaceRef } & Sum)[];
+  you_and_business: string;
+  on_the_way: string;
+  /** What is not filed, held or waiting. */
+  open_sum: OutIn;
+  /** The business places by the kind of their category, refunds taken off. */
+  income: string;
+  expenses: string;
+  own_only: OutIn;
+  share: number | null;
+  papers: boolean;
+  sorted: boolean;
+  open: OpenRef[];
+  categories: { id: string; name: string; kind: CategoryKind }[];
+  accounts: { id: string; name: string | null; ending: string | null; layout: string | null }[];
+};
+type Way = 'business' | 'personal' | 'transfer' | 'set_aside';
+export type FiledAs = { used: Way | 'review' | 'split'; category?: string; parts?: { used: Way; category?: string; amount: string }[] };
+/** A note beside a payment. `other_party` without `code`: the account paid is another's; with
+    `other_party_perhaps`: only an equal amount on `account` says so. */
+export type NoteRef = { kind: string; rules?: string[]; category?: string; code?: Code; account?: string };
+/** `notes`: of the lists of work only, the notes of kind `other_party` ("This may be the other party"). */
+export type Shown = { id: string; date: string; amount: string; account: string; text?: string; filed?: FiledAs; notes?: NoteRef[] };
+/** One question. What it has not is absent. */
+export type Item = { code: FilingCode; account?: string; ending?: string; accounts?: string[]; charges?: Shown[]; others?: Shown[]; rules?: string[]; parts?: Shown[];
+  /** Of a route: each open pair, for "No". */
+  pairs?: Shown[][];
+  /** Of `not_shown`: his rule says the account was paid. */
+  by_rule?: boolean;
+  /** Of `held`: the word of `PlaceRef.why`. */
+  why?: string;
+  /** Of `file_question`: the file whose question is open under Documents. */
+  document?: string;
+  /** Of `waiting_answer`: the year that asks it. */
+  year?: number;
+};
+export type UseWord = 'business' | 'personal' | 'set_aside' | 'transfer' | 'review';
+export type Used = { used: UseWord; category?: string; to?: string[] };
+export type Suggest = {
+  kind: 'usual' | 'once' | 'mixed' | 'new';
+  used?: 'business' | 'personal';
+  category?: string;
+  times?: number;
+  ways?: { used: 'business' | 'personal' | 'set_aside' | 'split'; category?: string; times: number }[];
+};
+export type Group = { charges: Shown[]; card?: string; suggestion: Suggest };
+export type Change = { year: number; place: PlaceRef; before: Sum; after: Sum };
+/** Figures that moved without a click of his. `document` is there for `file`, `because` for
+    `account`: the two accounts he is asked about, and how many payments wait. */
+export type Told = {
+  code: 'also_changed'; why: 'file' | 'account'; document?: string; click: string | null; changes: Change[];
+  because?: { account: string; other: string; count: number };
+};
+/** `frees`: at most so many; a payment near the end of the papers waits for the next one. */
+export type AppName = { code: 'app_name'; app: string; account: string; carrier: string; example: Shown[]; pairs: Shown[][]; frees: number };
+export type TodoView = { year: number; app_names: AppName[]; first: Item[]; suggested: Group[]; groups: Group[]; then: Item[]; also_changed: Told[] };
+export type Piece = { place: PlaceRef; amount: string; step: string; partner?: Shown; answer?: string; times?: number };
+export type TxView = Shown & {
+  card?: string;
+  payee?: string;
+  pieces: Piece[];
+  notes: NoteRef[];
+  suggestion: Suggest;
+  offers_always: boolean;
+};
+export type Month = 'covered' | 'part' | 'gap' | 'not_expected' | 'later';
+export type Coverage = {
+  year: number;
+  accounts: { account: string; months: Month[] }[];
+  missing: OpenRef[];
+  list_ends: { code: 'list_ends'; account: string; day: string }[];
+  said: { code: 'no_more_papers' | 'closed'; account: string; from: string; to: string | null }[];
+};
+export type YearSum = { year: number } & Sum;
+export type RuleView = {
+  answer: string;
+  charge: string;
+  text: string | null;
+  used: UseWord;
+  category: string | null;
+  up_to: string | null;
+  since: string;
+  to: string[];
+  filed: YearSum[];
+  otherwise: number;
+};
+/** `replaces`: the rule of his that an "Always" would replace, as the core knows the shop. */
+export type Would = { years: YearSum[]; offered: boolean; same_shop: Item[]; replaces?: { used: Way | 'review'; category?: string } };
+/** Stored; or nothing is, until it is sent again with `seen`; or why not. */
+export type Filed =
+  | { click: string | null; changed: Change[]; id?: string }
+  | { code: 'also_changes'; changes: Change[]; seen: string }
+  | { code: Code; charge?: string };
+export type Read<T> = T | { code: Code };
+/** The year he is sorting, and the other years' figures he has read. */
+export type Sorting = { year: number; seen?: string };
+export type Owns = { account: string; card?: string; choice: 'business' | 'personal' | 'both' | 'other'; name?: string };
+export type Split = { percent: { percent: number; category: string } } | { parts: (Used & { amount: string })[] };
+
+export type Said = {
+  answer: string;
+  kind: 'own_return' | 'owner' | 'paid_from' | 'rule' | 'join' | 'not_joined' | 'same_money' | 'not_same' | 'no_statement';
+  account?: string;
+  card?: string;
+  choice?: 'business' | 'personal' | 'both' | 'other' | 'yes' | 'no';
+  name?: string;
+  charges?: Shown[];
+  to?: string[];
+  not_from?: string[];
+  from?: string;
+  until?: string;
+  /** The click that stored it. */
+  click?: string;
+};
+
+export const year = (year: number) => invoke<Read<YearView>>('year', { year });
+export const todo = (year: number) => invoke<Read<TodoView>>('todo', { year });
+export const transactions = (year: number) => invoke<Read<TxView[]>>('transactions', { year });
+export const coverage = (year: number) => invoke<Read<Coverage>>('coverage', { year });
+export const rules = () => invoke<Read<RuleView[]>>('rules');
+export const would = (charge: string, used: Used, year: number) => invoke<Read<Would>>('would', { charge, used, year });
+export const file = (charges: string[], used: Used, on: Sorting, payee?: string, offered = false) =>
+  invoke<Filed>('file', { charges, used, payee, offered, on });
+export const split = (charges: string[], split: Split, reason: string, on: Sorting) => invoke<Filed>('split', { charges, split, reason, on });
+export const own = (accounts: Owns[], on: Sorting) => invoke<Filed>('own', { accounts, on });
+export const ownReturn = (says: boolean, on: Sorting) => invoke<Filed>('own_return', { says, on });
+export const paidFrom = (source: { charge: string; only_this: boolean; to: string[]; not_from: string[] }, on: Sorting) =>
+  invoke<Filed>('paid_from', { source, on });
+export const always = (charge: string, used: Used, on: Sorting) => invoke<Filed>('always', { charge, used, on });
+export const join = (a: string, b: string, same: boolean, on: Sorting) => invoke<Filed>('join', { a, b, same, on });
+export const sameMoney = (a: string, b: string, on: Sorting) => invoke<Filed>('same_money', { a, b, on });
+export const notSame = (pairs: [string, string][], on: Sorting) => invoke<Filed>('not_same', { pairs, on });
+export const noStatement = (account: string, from: string, to: string | null, on: Sorting) =>
+  invoke<Filed>('no_statement', { account, from, to, on });
+export const rename = (id: string, name: string, on: Sorting) => invoke<Filed>('rename', { id, name, on });
+export const category = (name: string, kind: CategoryKind, on: Sorting) => invoke<Filed>('category', { name, kind, on });
+export const answers = () => invoke<Read<Said[]>>('answers');
+export const years = () => invoke<number[] | { code: Code }>('years');
+/** Takes back answers by their own ids, also ones given long ago. */
+export const takeBack = (answers: string[], on: Sorting) => invoke<Filed>('take_back', { answers, on });
+/** A row that only one of two joined lists shows is the payment `with`. */
+export const thatPayment = (charge: string, other: string, on?: Sorting) =>
+  invoke<Filed>('that_payment', { charge, with: other, ...on });
+/** Stores suggestions he accepts, several uses in one click; one that has changed refuses all. */
+export const accept = (groups: { charges: string[]; used: Used }[], on: Sorting) => invoke<Filed>('accept', { groups, on });
+export const categoryKind = (category: string, kind: CategoryKind, on: Sorting) => invoke<Filed>('category_kind', { category, kind, on });
+/** A screen with something typed and not saved says so; "Update now" asks before it goes. */
+const unfinished = new Map<symbol, string>();
+export function unsaved(screen: string): () => void {
+  const at = Symbol();
+  unfinished.set(at, screen);
+  return () => void unfinished.delete(at);
+}
+export const unsavedScreen = (): string | undefined => unfinished.values().next().value;

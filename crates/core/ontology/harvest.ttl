@@ -8,6 +8,7 @@
     owl:versionInfo "1" .
 
 prov:Entity a owl:Class .
+prov:Agent a owl:Class .
 prov:Activity a owl:Class .
 
 h:Document a owl:Class ;
@@ -84,6 +85,108 @@ h:NotAccount a owl:Class ;
     rdfs:label "not this account" ;
     rdfs:comment "His word that a file is not from an account." ;
     rdfs:subClassOf h:Answer .
+h:Party a owl:Class ;
+    rdfs:label "Party" ;
+    rdfs:comment "Whose books an account is in: a person or a company." ;
+    rdfs:subClassOf prov:Agent .
+h:OwnTaxReturn a owl:Class ;
+    rdfs:label "Own tax return" ;
+    rdfs:comment "His word whether the business has its own tax return." ;
+    rdfs:subClassOf h:Answer .
+h:Ownership a owl:Class ;
+    rdfs:label "Ownership" ;
+    rdfs:comment "Whose an account or a card on it is, and what it is used for." ;
+    rdfs:subClassOf h:Answer .
+h:PaidFrom a owl:Class ;
+    rdfs:label "Paid from" ;
+    rdfs:comment "The accounts that payments listed by an app, or one of them, came from or did not." ;
+    rdfs:subClassOf h:Answer .
+h:Always a owl:Class ;
+    rdfs:label "Always" ;
+    rdfs:comment "Always file the merchant of a charge like this." ;
+    rdfs:subClassOf h:Answer .
+h:Join a owl:Class ;
+    rdfs:label "Join" ;
+    rdfs:comment "The merchants of two charges are one." ;
+    rdfs:subClassOf h:Answer .
+h:SameMoney a owl:Class ;
+    rdfs:label "Same money" ;
+    rdfs:comment "Two papers show one payment." ;
+    rdfs:subClassOf h:Answer .
+h:NotSame a owl:Class ;
+    rdfs:label "Not the same money" ;
+    rdfs:comment "Two papers do not show one payment." ;
+    rdfs:subClassOf h:Answer .
+h:NotJoined a owl:Class ;
+    rdfs:label "Not one merchant" ;
+    rdfs:comment "The merchants of two charges are not one." ;
+    rdfs:subClassOf h:Answer .
+h:NoStatement a owl:Class ;
+    rdfs:label "No statement" ;
+    rdfs:comment "There is nothing more for these days of an account." ;
+    rdfs:subClassOf h:Answer .
+h:FilesFromHistory a owl:Class ;
+    rdfs:label "Files from history" ;
+    rdfs:comment "HARVEST files one side from history." ;
+    rdfs:subClassOf h:Answer .
+h:Certainty a owl:Class ;
+    rdfs:label "Certainty" ;
+    rdfs:comment "How sure HARVEST must be before it files from history." ;
+    rdfs:subClassOf h:Answer .
+h:PastBook a owl:Class ;
+    rdfs:label "Past workbook" ;
+    rdfs:comment "His word that a file is his workbook of a year; without a year, that it is not one." ;
+    rdfs:subClassOf h:Answer .
+h:Heading a owl:Class ;
+    rdfs:label "Heading" ;
+    rdfs:comment "What a heading of his workbooks means in all of them: a category, or no cost of the business." ;
+    rdfs:subClassOf h:Answer .
+h:AskAgain a owl:Class ;
+    rdfs:label "Ask again" ;
+    rdfs:comment "A charge on a card he said is only personal is asked about again, because his workbooks list it as a cost." ;
+    rdfs:subClassOf h:Answer .
+h:year a owl:DatatypeProperty ;
+    rdfs:label "year" ;
+    rdfs:comment "The year of a workbook." .
+h:role a owl:DatatypeProperty ;
+    rdfs:label "role" ;
+    rdfs:comment "business, self or other." .
+h:says a owl:DatatypeProperty ;
+    rdfs:label "says" ;
+    rdfs:comment "yes or no." .
+h:entity a owl:ObjectProperty ;
+    rdfs:label "entity" ;
+    rdfs:comment "The books an account is in." .
+h:usedFor a owl:DatatypeProperty ;
+    rdfs:label "used for" ;
+    rdfs:comment "business, personal or both." .
+h:since a owl:DatatypeProperty ;
+    rdfs:label "since" ;
+    rdfs:comment "The first day an answer holds for." .
+h:notFrom a owl:ObjectProperty ;
+    rdfs:label "not from" ;
+    rdfs:comment "An account the payments did not come from." .
+h:upTo a owl:DatatypeProperty ;
+    rdfs:label "up to" ;
+    rdfs:comment "The largest amount a rule files, without a sign." .
+h:atLeast a owl:DatatypeProperty ;
+    rdfs:label "at least" ;
+    rdfs:comment "How sure HARVEST must be, in percent; 100 is never." .
+h:payee a owl:DatatypeProperty ;
+    rdfs:label "payee" ;
+    rdfs:comment "Who a check was written to." .
+h:offered a owl:DatatypeProperty ;
+    rdfs:label "offered" ;
+    rdfs:comment "He accepted the filing from a suggested list." .
+h:paidBy a owl:ObjectProperty ;
+    rdfs:label "paid by" ;
+    rdfs:comment "An account the payments came from." .
+h:with a owl:ObjectProperty ;
+    rdfs:label "with" ;
+    rdfs:comment "The other charge an answer about a charge names." .
+h:side a owl:DatatypeProperty ;
+    rdfs:label "side" ;
+    rdfs:comment "business or personal." .
 h:fileName a owl:DatatypeProperty ;
     rdfs:label "file name" ;
     rdfs:comment "The name the file had when it was first given." .
@@ -143,7 +246,7 @@ h:from a owl:DatatypeProperty ;
     rdfs:comment "First day of the period." .
 h:to a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ;
     rdfs:label "to" ;
-    rdfs:comment "Last day of a period, or the target of a pairing, account choice or replacement." .
+    rdfs:comment "Last day of a period, or what an answer or a filing points to." .
 h:setAside a owl:DatatypeProperty ;
     rdfs:label "set aside" ;
     rdfs:comment "A row of a table that is not part of the balance." .

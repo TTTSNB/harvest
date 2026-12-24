@@ -1,10 +1,10 @@
 // U1: the Documents screen, driven by the contract files the real types wrote.
 import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import documents from './contract/documents.json';
 import type { DocumentRow } from './ipc';
-import { CODES } from './messages';
+import { CODES, TEXT, codeText } from './messages';
 import { STATUS, backend, opened, quiet, start, type Call } from './testing';
 
 const ROWS = documents as unknown as DocumentRow[];
@@ -34,7 +34,7 @@ describe('the table', () => {
     expect(cells.slice(3)).toEqual(['12', 'Read']);
     expect(within(await table()).getAllByRole('row')).toHaveLength(ROWS.length + 1);
     expect(page()).toContain(`${ROWS.length} files`);
-    expect(within(await rowOf('invented 3.pdf')).getAllByRole('cell')[0]).toHaveTextContent('CSV');
+    expect(within(await rowOf('invented 3.pdf')).getAllByRole('cell')[0]).toHaveTextContent('Table');
   });
 
   it('says so when there are none', async () => {
@@ -58,7 +58,8 @@ describe('the table', () => {
       expect(within(panel()).getByRole('heading', { name: row.name })).toHaveFocus();
       expect(panel()).toHaveTextContent('What this status means');
       expect(panel()).toHaveTextContent('What to do');
-      if (!['which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'].includes(row.code)) expect(panel()).toHaveTextContent(CODES[row.code]);
+      const asked = ['not_proven', 'which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'];
+      if (!asked.includes(row.code)) expect(panel()).toHaveTextContent(codeText(row.code, 'windows', { at: row.row }));
       const inForce = row.code === 'filed';
       expect(within(panel()).queryByRole('button', { name: 'Stop counting' }) !== null).toBe(inForce);
     }
@@ -68,6 +69,64 @@ describe('the table', () => {
     expect(within(await table()).getByRole('button', { name: last })).toHaveFocus();
   });
 
+  it('says how many rows are new, what is not final and what was checked', async () => {
+    await show();
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    expect(panel()).toHaveTextContent('14 rows: 3 were already here, 9 are new. 2 rows are not counted.');
+    expect(panel()).toHaveTextContent('Not final yet: 1. Download a newer file to count it.');
+    expect(panel()).toHaveTextContent('Every row continues the balance. HARVEST cannot tell whether rows are missing before Feb 21, 2025 or after Mar 20, 2025.');
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 1.pdf' }));
+    expect(panel()).not.toHaveTextContent('What was checked');
+  });
+
+  it('says which payments only this file shows, until an undo takes the line away', async () => {
+    const rows = Array.from({ length: 9 }, (_, i) => ({ date: '2025-03-04', amount: i === 8 ? '-5.00' : `${i + 1}.00`, text: `INVENTED SHOP ${i + 1}`, file: 'invented 0.pdf' }));
+    let found: object | null = { only: rows, others: ['invented statement.pdf'] };
+    await show({
+      // New objects at each call, as from the program.
+      documents: () => ROWS.map((r) => ({ ...r })),
+      only_here: () => found,
+      remove_document: () => ({ click: 'urn:harvest:click/7' }),
+      undo: () => {
+        found = null;
+        return { click: 'urn:harvest:click/8' };
+      },
+    });
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    const line = '9 payments are only on this list, although invented statement.pdf covers the same days.';
+    expect(await within(panel()).findByText(line)).toBeInTheDocument();
+    // Every row, in the order given; the rest waits behind a button.
+    expect(within(panel()).getByText('Mar 4, 2025, INVENTED SHOP 1, $1.00')).toBeInTheDocument();
+    expect(panel()).not.toHaveTextContent('INVENTED SHOP 9');
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Show all 9' }));
+    expect(within(panel()).getByText('Mar 4, 2025, INVENTED SHOP 9, $5.00 received')).toBeInTheDocument();
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await vi.waitFor(() => expect(screen.queryByText(line)).not.toBeInTheDocument());
+  });
+
+  it('counts a payment of one list and one of the other once, when he says they are one', async () => {
+    const other = { id: 'urn:harvest:txn/2', date: '2025-03-04', amount: '13.00', text: 'INVENTED SHOP' };
+    const only = [{ date: '2025-03-04', amount: '12.50', text: 'INVENTED SHOP', file: 'invented 0.pdf', charge: 'urn:harvest:txn/1', may_be: [other] }];
+    const calls = await show({
+      only_here: () => ({ only, others: ['invented statement.pdf'] }),
+      that_payment: () => ({
+        click: 'urn:harvest:click/9',
+        changed: [
+          { year: 2024, place: { kind: 'business', id: 'urn:harvest:category/1', name: 'Supplies' }, before: { count: 3, amount: '1210.00' }, after: { count: 2, amount: '1197.00' } },
+          { year: 2025, place: { kind: 'not_filed' }, before: { count: 2, amount: '25.50' }, after: { count: 1, amount: '13.00' } },
+        ],
+      }),
+    });
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    await userEvent.click(await within(panel()).findByRole('button', { name: 'Same payment as Mar 4, 2025, INVENTED SHOP, $13.00. Count $13.00' }));
+    expect(sent(calls, 'that_payment')).toEqual([{ charge: 'urn:harvest:txn/1', with: 'urn:harvest:txn/2', year: 2031 }]);
+    expect(await screen.findByText('Counted once, as $13.00.')).toBeInTheDocument();
+    expect(screen.getByText('This changed 2024: Supplies was $1,210.00, now $1,197.00.')).toBeInTheDocument();
+    expect(screen.getByText('This changed 2025: Not filed was $25.50, now $13.00.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
   it('removes a file that is in force, and Undo brings it back', async () => {
     const calls = await show({ remove_document: () => ({ click: 'urn:harvest:click/7' }), undo: () => ({ click: 'urn:harvest:click/8' }) });
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
@@ -75,18 +134,33 @@ describe('the table', () => {
     await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
     const undo = await screen.findByRole('button', { name: 'Undo' });
     expect(undo).not.toHaveFocus();
-    expect(sent(calls, 'remove_document')).toEqual([{ id: ROWS[0].id }]);
+    expect(sent(calls, 'remove_document')).toEqual([{ id: ROWS[0].id, year: 2031 }]);
     expect(count(calls, 'documents')).toBeGreaterThan(before);
     await userEvent.click(undo);
-    expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/7' }]);
+    expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/7', year: 2031 }]);
     expect(await screen.findByText('Undone.')).toBeInTheDocument();
+  });
+
+  it('says what a removal and its Undo changed, for each year', async () => {
+    const changed = (before: string, after: string) => [
+      { year: 2024, place: { kind: 'personal' }, before: { count: 1, amount: before }, after: { count: 1, amount: after } },
+    ];
+    await show({
+      remove_document: () => ({ click: 'urn:harvest:click/7', changed: changed('10.00', '0.00') }),
+      undo: () => ({ click: 'urn:harvest:click/8', changed: changed('0.00', '10.00') }),
+    });
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
+    expect(await screen.findByText('This changed 2024: Personal was $10.00, now $0.00.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('This changed 2024: Personal was $0.00, now $10.00.')).toBeInTheDocument();
   });
 
   it('says why something was not removed', async () => {
     await show({ remove_document: () => ({ code: 'disk_full' }) });
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
     await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
-    expect(await within(panel()).findByRole('alert')).toHaveTextContent(CODES.disk_full);
+    expect(await within(panel()).findByRole('alert')).toHaveTextContent(TEXT.refusedFull);
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
   });
 });

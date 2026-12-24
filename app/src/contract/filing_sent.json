@@ -1,0 +1,372 @@
+[
+  {
+    "cmd": "year",
+    "args": {
+      "year": 2025
+    }
+  },
+  {
+    "cmd": "todo",
+    "args": {
+      "year": 2025
+    }
+  },
+  {
+    "cmd": "transactions",
+    "args": {
+      "year": 2025
+    }
+  },
+  {
+    "cmd": "coverage",
+    "args": {
+      "year": 2025
+    }
+  },
+  {
+    "cmd": "rules",
+    "args": {}
+  },
+  {
+    "cmd": "answers",
+    "args": {}
+  },
+  {
+    "cmd": "years",
+    "args": {}
+  },
+  {
+    "cmd": "would",
+    "args": {
+      "charge": "urn:harvest:txn/1",
+      "used": {
+        "used": "business",
+        "category": "urn:harvest:category/1"
+      },
+      "year": 2025
+    }
+  },
+  {
+    "cmd": "file",
+    "args": {
+      "charges": [
+        "urn:harvest:txn/1"
+      ],
+      "used": {
+        "used": "personal"
+      },
+      "offered": false,
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "file",
+    "args": {
+      "charges": [
+        "urn:harvest:txn/1"
+      ],
+      "used": {
+        "used": "transfer",
+        "to": [
+          "urn:harvest:account/1"
+        ]
+      },
+      "payee": "Invented Person",
+      "offered": true,
+      "on": {
+        "year": 2025,
+        "seen": "0123456789abcdef"
+      }
+    }
+  },
+  {
+    "cmd": "split",
+    "args": {
+      "charges": [
+        "urn:harvest:txn/1"
+      ],
+      "split": {
+        "percent": {
+          "percent": 5000,
+          "category": "urn:harvest:category/1"
+        }
+      },
+      "reason": "half",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "split",
+    "args": {
+      "charges": [
+        "urn:harvest:txn/1"
+      ],
+      "split": {
+        "parts": [
+          {
+            "used": "business",
+            "category": "urn:harvest:category/1",
+            "amount": "6.25"
+          },
+          {
+            "used": "transfer",
+            "to": [
+              "urn:harvest:account/1"
+            ],
+            "amount": "6.25"
+          }
+        ]
+      },
+      "reason": "two",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "own",
+    "args": {
+      "accounts": [
+        {
+          "account": "urn:harvest:account/1",
+          "choice": "both"
+        },
+        {
+          "account": "urn:harvest:account/1",
+          "card": "8820",
+          "choice": "other",
+          "name": "Invented Holdings"
+        }
+      ],
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "own_return",
+    "args": {
+      "says": true,
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "paid_from",
+    "args": {
+      "source": {
+        "charge": "urn:harvest:txn/1",
+        "only_this": true,
+        "to": [
+          "urn:harvest:account/1"
+        ],
+        "not_from": []
+      },
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "always",
+    "args": {
+      "charge": "urn:harvest:txn/1",
+      "used": {
+        "used": "review"
+      },
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "join",
+    "args": {
+      "a": "urn:harvest:txn/1",
+      "b": "urn:harvest:txn/2",
+      "same": false,
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "same_money",
+    "args": {
+      "a": "urn:harvest:txn/1",
+      "b": "urn:harvest:txn/2",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "not_same",
+    "args": {
+      "pairs": [
+        [
+          "urn:harvest:txn/1",
+          "urn:harvest:txn/2"
+        ]
+      ],
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "no_statement",
+    "args": {
+      "account": "urn:harvest:account/1",
+      "from": "2025-01-01",
+      "to": null,
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "rename",
+    "args": {
+      "id": "urn:harvest:category/1",
+      "name": "Repairs",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "category",
+    "args": {
+      "name": "Supplies",
+      "kind": "expense",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "take_back",
+    "args": {
+      "answers": [
+        "urn:harvest:answer/1"
+      ],
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "that_payment",
+    "args": {
+      "charge": "urn:harvest:txn/1",
+      "with": "urn:harvest:txn/2"
+    }
+  },
+  {
+    "cmd": "accept",
+    "args": {
+      "groups": [
+        {
+          "charges": [
+            "urn:harvest:txn/1"
+          ],
+          "used": {
+            "used": "business",
+            "category": "urn:harvest:category/1"
+          }
+        },
+        {
+          "charges": [
+            "urn:harvest:txn/2"
+          ],
+          "used": {
+            "used": "personal"
+          }
+        }
+      ],
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "category_kind",
+    "args": {
+      "category": "urn:harvest:category/1",
+      "kind": "income",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "detail",
+    "args": {
+      "charge": "urn:harvest:txn/1"
+    }
+  },
+  {
+    "cmd": "correct",
+    "args": {
+      "charge": "urn:harvest:txn/1",
+      "amount": "13.00",
+      "date": "2025-06-04",
+      "reason": "misread",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "correct",
+    "args": {
+      "charge": "urn:harvest:txn/1",
+      "amount": "13.00",
+      "reason": "misread",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "correct",
+    "args": {
+      "charge": "urn:harvest:txn/1",
+      "amount": "-13.00",
+      "reason": "a refund",
+      "turned": true,
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "certainty",
+    "args": {}
+  },
+  {
+    "cmd": "set_certainty",
+    "args": {
+      "at_least": 95,
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "set_certainty",
+    "args": {
+      "at_least": 100,
+      "on": {
+        "year": 2025,
+        "seen": "0123456789abcdef"
+      }
+    }
+  }
+]

@@ -1,5 +1,6 @@
 //! The reader contract and the choice of layout. A reader is a list of what its layout prints; the
 //! walk over the rows in `walk.rs` is the same for all of them.
+pub mod book;
 mod card_year_report;
 mod app_list;
 mod app_month;
@@ -15,7 +16,7 @@ mod two_date_card;
 mod walk;
 
 pub use dates::Date;
-pub use export::{kin, layout_of, printed, read_table, Cell};
+pub use export::{heading_row, kin, layout_of, printed, read_table, Cell};
 pub use prove::prove;
 
 use crate::{

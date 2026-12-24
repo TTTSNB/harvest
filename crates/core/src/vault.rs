@@ -21,7 +21,7 @@ const NEW: &str = "records.harvest.new";
 /// What a set-up of an earlier build can leave. Matched exactly: `records.harvest-wal` holds committed changes.
 const UNFINISHED: [&str; 4] = [NEW, "records.harvest.new-wal", "records.harvest.new-shm", "records.harvest.new-journal"];
 /// Working copies and small files whose unfinished forms are removed at start.
-const WORKING: [&str; 5] = ["backup", "restore", "settings", "seen", "reading"];
+const WORKING: [&str; 6] = ["backup", "restore", "settings", "seen", "reading", "page"];
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 /// Records that a restore moved out of the way, followed by their number.
 const ASIDE: &str = "records.harvest set aside ";
