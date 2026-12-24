@@ -20,22 +20,16 @@ jobs:
       - run: python -c "import os; os.makedirs('app/dist', exist_ok=True); open('app/dist/index.html', 'w').write('<!doctype html>')"
       - run: cargo test --locked --no-fail-fast -p harvest-core --lib --test pdf --test read --test pictures -- --nocapture pdf picture export heading hostile drawing how_long
       - if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p harvest-core --test pdf --test read
-      - if: ${{ !cancelled() }}
-        name: the reader before and after, byte for byte
-        shell: bash
-        run: |
-          git worktree add ../old 7d4b60e
-          cp crates/core/tests/zz_same.rs ../old/crates/core/tests/
-          export SAME_PDFIUM="$PWD/vendor/pdfium/x86_64-pc-windows-msvc/pdfium.dll"
-          export CARGO_TARGET_DIR="$PWD/target"
-          cargo test --locked -p harvest-core --test zz_same -- --nocapture | grep '^SAME' > new.txt
-          (cd ../old && cargo test --locked -p harvest-core --test zz_same -- --nocapture | grep '^SAME') > old.txt
-          echo "files compared: $(wc -l < new.txt)"
-          diff old.txt new.txt && echo "SAME AS BEFORE ... ok"
-      - if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast -p harvest-app -- pictures intake::read intake::tests updates
       - if: ${{ !cancelled() }}
         run: cargo clippy --keep-going --locked -p harvest-core -p harvest-app -p harvest-cli --all-targets -- -D warnings
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p harvest-core --test pictures how_long -- --nocapture
+      - if: ${{ !cancelled() }}
+        run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - if: ${{ !cancelled() }}
+        name: coverage of the core
+        run: cargo llvm-cov --locked -p harvest-core --lib --test pdf --test read --test exports --test rows --test pictures --ignore-filename-regex "core.src.money\.rs|crates.synth."
+      - if: ${{ !cancelled() }}
+        name: coverage of the app
+        run: cargo llvm-cov --locked -p harvest-app --show-missing-lines --ignore-filename-regex "crates.|src-tauri.src.(commands|filing_commands|intake_commands|main|os_store|updates_app|webview|worker|[a-z_]+_tests)\.rs$"

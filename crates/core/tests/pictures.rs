@@ -177,8 +177,9 @@ fn a_picture_does_not_wait_for_a_file() {
     let (go, gone) = mpsc::channel();
     let (answer, answered) = mpsc::channel();
     std::thread::scope(|scope| {
-        let reader = scope.spawn(|| {
-            engine.pages_between(&file, |read| {
+        let bytes = &file;
+        let reader = scope.spawn(move || {
+            engine.pages_between(bytes, |read| {
                 if read == 2 {
                     held.send(()).unwrap();
                     gone.recv().unwrap();
