@@ -488,7 +488,7 @@ fn slow_doc_row(m: &Model, id: DocumentId) -> DocRow {
         method: paper.as_ref().map(|p| if p.export { Method::Table } else { Method::Text }),
         proof: paper.as_ref().map(|p| p.proof),
         // Read the same way: no count is made for it.
-        at: files::refused_at(v, &readings),
+        at: super::files::refused_at(v, &readings),
         id,
     }
 }
