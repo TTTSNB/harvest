@@ -424,6 +424,9 @@ fn the_first_hour_walks_the_list_of_work() {
             } else if let Some(asked) = todo.apps.first() {
                 apps += 1;
                 let [a, b] = asked.example.clone();
+                let again = input.answers.same.contains(&[a.clone(), b.clone()]) || input.answers.not_same.contains(&[a.clone(), b.clone()]);
+                let (first, second) = (h.rows[of(&a)].event, h.rows[of(&b)].event);
+                assert!(!again, "seed {seed}: asked again: {}{}", told(&h, &l, first), told(&h, &l, second));
                 if pairs.contains(&(of(&a), of(&b))) {
                     input.answers.same.push([a, b]);
                 } else {
@@ -890,8 +893,10 @@ fn a_new_year_is_empty_and_money_is_on_the_way() {
     let bank = c.row(CHECK, (2025, 12, 30), 50_000, Kind::Paid, "PAYAPP TRANSFER");
     c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
     assert_eq!(ledger(&c.input).year(2026).expect("a year"), Year::default());
+    let before = ledger(&c.input);
     c.row(PAYAPP, (2026, 1, 2), -50_000, Kind::Transfer, "Moved");
     let l = ledger(&c.input);
+    assert!(before.differs(&l).iter().any(|x| x.year == 2025 && matches!(x.what, What::OnTheWay(..))));
     assert_eq!(l.year(2025).expect("a year").on_the_way, money(50_000));
     assert_eq!(total(&l, 2025, &business()), (0, 0));
     assert_eq!(total(&l, 2026, &business()), (0, 0));
@@ -1217,7 +1222,6 @@ fn money_to_an_account_whose_paper_is_not_there_yet_is_on_the_way() {
     let after = ledger(&c.input);
     assert_eq!(places(&after, &bank), vec![Place::Waiting(account(PAYAPP))]);
     let changed = before.differs(&after);
-    assert!(changed.iter().any(|x| matches!(x.what, What::OnTheWay(..))));
     // What is logged of a change or a year holds no amount but a place's count.
     for x in &changed {
         let text = format!("{x:?}");
