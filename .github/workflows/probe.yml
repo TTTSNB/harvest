@@ -33,4 +33,4 @@ jobs:
       - run: rustup toolchain install && rustup component add llvm-tools-preview
       - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
       - run: python3 tools/fetch_pdfium.py
-      - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli --show-missing-lines --fail-under-file-lines 95 --ignore-filename-regex 'core.src.money\.rs|crates.synth.' 2>&1 | grep -E 'FAILED|panicked|^error|\.rs|^TOTAL' | grep -vE '^ +(Running|Compiling)|^test ' | sed 's/^/COVER /'
+      - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli --show-missing-lines --fail-under-file-lines 95 --ignore-filename-regex 'core.src.money\.rs|crates.synth.' 2>&1 | grep -E 'FAILED|panicked|^error|\.rs|^TOTAL|test result' | grep -vE '^ +(Running|Compiling)|^test ' | sed 's/^/COVER /'

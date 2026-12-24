@@ -197,7 +197,7 @@ fn told(h: &Household, l: &Ledger, event: usize) -> String {
 }
 
 /// A little above what was measured, in 100: nothing answered; sources and routes; and first answers.
-const CEILINGS: [usize; 3] = [100, 100, 100];
+const CEILINGS: [usize; 3] = [51, 47, 14];
 
 /// What he has answered when the rows are looked at.
 #[derive(Clone, Copy, Debug)]
@@ -1055,6 +1055,18 @@ fn asked(c: &Case, t: &TransactionId) {
     let todo = l.todo(2025);
     let listed = todo.groups.iter().flat_map(|g| &g.charges).any(|x| x.0 == *t) || todo.held.contains(t);
     assert!(listed && !l.complete(2025).sorted);
+}
+
+/// An equal amount on another's account, with nothing printed or said, is "perhaps" only near.
+#[test]
+fn a_lone_transfer_is_doubted_only_by_an_equal_amount_a_few_days_off() {
+    for (day, place, notes) in [(5, Place::NotFiled, vec![Note::OtherParty]), (12, Place::Moved, vec![])] {
+        let mut c = with_other();
+        let load = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Moved");
+        c.row(OTHER, (2025, 6, day), 8_000, Kind::Paid, "SHOP ALDER");
+        let l = ledger(&c.input);
+        assert_eq!((places(&l, &load), l.notes(&load)), (vec![place], notes), "the {day}th");
+    }
 }
 
 #[test]

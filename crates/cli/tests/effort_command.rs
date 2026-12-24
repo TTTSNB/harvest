@@ -87,3 +87,44 @@ fn what_cannot_be_counted_is_told_in_fixed_words() {
     assert!(code == Some(0) && out.starts_with("decisions "), "{err}");
     assert_eq!(err, "papers-not-filed 1\n");
 }
+
+/// Two lists that may be one account, a file too large for a table, and a year no paper is of.
+#[test]
+fn odd_folders_are_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let papers = dir.path().join("papers");
+    std::fs::create_dir(&papers).unwrap();
+    let head = "Transaction Date,Transaction Description,Amount\n";
+    for (name, rows) in [
+        ("a.csv", "2025-03-01,SHOP ALDER,- $50.00\n2025-03-09,SHOP BIRCH,- $30.00\n"),
+        ("b.csv", "2025-03-05,SHOP CEDAR,- $20.00\n2025-03-20,SHOP MAPLE,- $10.00\n"),
+    ] {
+        std::fs::write(papers.join(name), format!("{head}{rows}")).unwrap();
+    }
+    std::fs::write(papers.join("large.csv"), head.repeat(21_000_000 / head.len() + 2_000)).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(papers.join("a.csv"), papers.join("link.csv")).unwrap();
+        assert!(Command::new("mkfifo").arg(papers.join("pipe")).status().unwrap().success());
+    }
+    let answers = dir.path().join("answers.tsv");
+    std::fs::write(&answers, "2025-03-01\t5000\tChecking\tSHOP ALDER\tpersonal\t\n").unwrap();
+    let library = library();
+    for year in ["2025", "2019"] {
+        let args = [
+            "--year".as_ref(), year.as_ref(), "--answers".as_ref(), answers.as_os_str(),
+            "--papers".as_ref(), papers.as_os_str(), "--pdfium".as_ref(), library.as_os_str(),
+        ];
+        let (code, out, err) = effort(&args);
+        assert!(code == Some(0) && out.starts_with("decisions "), "{year}: {err}");
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_harvest-cli"))
+        .arg("read")
+        .arg(&papers)
+        .arg("--pdfium")
+        .arg(&library)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("result "));
+}
