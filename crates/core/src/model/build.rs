@@ -689,6 +689,14 @@ pub fn refused_change(m: &Model, f: &File, why: Refused, cx: &mut Context) -> Re
     Ok(Some(work.finish()))
 }
 
+pub(super) fn kind_word(kind: CategoryKind) -> &'static str {
+    match kind {
+        CategoryKind::Income => "income",
+        CategoryKind::Expense => "expense",
+        CategoryKind::NotCounted => "not-counted",
+    }
+}
+
 pub(super) fn add_category(work: &mut Work<'_>, cx: &mut Context, label: &str, kind: CategoryKind) -> Result<CategoryId, BuildError> {
     let plain = |s: &str| s.trim().to_lowercase();
     if label.trim().is_empty() {
@@ -702,12 +710,7 @@ pub(super) fn add_category(work: &mut Work<'_>, cx: &mut Context, label: &str, k
     let node = work.mint(cx, "c")?;
     work.typed(&node, class::CATEGORY)?;
     work.state(&node, vocab::LABEL, lit::text(label))?;
-    let kind = match kind {
-        CategoryKind::Income => "income",
-        CategoryKind::Expense => "expense",
-        CategoryKind::NotCounted => "not-counted",
-    };
-    work.state(&node, vocab::KIND, lit::text(kind))?;
+    work.state(&node, vocab::KIND, lit::text(kind_word(kind)))?;
     CategoryId::parse(node.as_str()).ok_or(BuildError::Random)
 }
 

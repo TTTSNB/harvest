@@ -134,6 +134,14 @@ pub struct OutIn {
     pub into: Money,
 }
 
+impl OutIn {
+    fn piece(&mut self, amount: Money) -> Result<(), QueryError> {
+        self.count = self.count.checked_add(1).ok_or(QueryError::Overflow)?;
+        let side = if amount.cents() < 0 { &mut self.into } else { &mut self.out };
+        add(side, amount.cents().saturating_abs())
+    }
+}
+
 /// The headline figures of a year, made once for the screen and the export.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Totals {
@@ -1186,8 +1194,10 @@ impl Ledger {
 
     /// # Errors
     /// A total is too large.
-    pub fn totals(&self, _y: i32, _kind_of: impl Fn(&CategoryId) -> CategoryKind) -> Result<Totals, QueryError> {
-        Ok(Totals::default())
+    pub fn totals(&self, y: i32, kind_of: impl Fn(&CategoryId) -> CategoryKind) -> Result<Totals, QueryError> {
+        let _ = (y, kind_of);
+        let out = Totals::default();
+        Ok(out)
     }
 
     /// What a figure of a year is made of.

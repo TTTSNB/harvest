@@ -233,12 +233,15 @@ pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
         layout: books.account_papers(id).map(|p| p.kind),
     };
     let place = |(p, sum): (&Place, &(u32, Money))| PlaceSum { place: place_ref(p, &names), count: sum.0, amount: sum.1.to_string() };
+    let kind_of = |c: &CategoryId| categories.iter().find(|x| x.0 == *c).map_or(CategoryKind::NotCounted, |x| x.2);
+    let totals = ledger.totals(year, kind_of).map_err(|_| Code::OutOfRange)?;
+    let apart = |o: harvest_core::file::ledger::OutIn| OutIn { count: o.count, out: o.out.to_string(), into: o.into.to_string() };
     Ok(YearView {
         year,
         places: sums.places.iter().map(place).collect(),
         you_and_business: sums.you_and_business.to_string(),
         on_the_way: sums.on_the_way.to_string(),
-        open_sum: OutIn::default(),
+        open_sum: { let _ = (&totals, apart); OutIn::default() },
         income: String::new(),
         expenses: String::new(),
         own_only: OutIn::default(),
@@ -485,10 +488,17 @@ fn asked_in(ledger: &Ledger, lists: &BTreeMap<i32, Todo>, row: &Row) -> i32 {
     year
 }
 
+/// The word `PlaceRef.why` has for it.
+fn why_word(why: &Why) -> Option<&'static str> {
+    let names = Names { categories: Vec::new(), accounts: Vec::new() };
+    place_ref(&Place::Held(why.clone()), &names).why
+}
+
 /// The question a held charge asks; none where another screen asks it.
 fn held_item(ledger: &Ledger, t: &TransactionId) -> Option<Item> {
     let (place, _, step) = ledger.why(t).into_iter().find(|p| matches!(p.0, Place::Held(_)))?;
     let Place::Held(why) = place else { return None };
+    let word = why_word(&why);
     let code = match &why {
         // `may_repeat` among the questions about files: Documents asks it.
         Why::Model(Held::NotAnswered) => Code::FileQuestion,
@@ -521,6 +531,9 @@ fn held_item(ledger: &Ledger, t: &TransactionId) -> Option<Item> {
     };
     // A row he has refused is not offered again.
     others.retain(|o| !refused(ledger, t, o));
+    let by_rule = code == Code::NotShown && matches!(step, Step::Route(_));
+    let why = word.filter(|_| code == Code::Held);
+    let _ = (by_rule, why);
     Some(Item { account, parts, charges: shown_of(ledger, std::slice::from_ref(t)), others: shown_of(ledger, &others), ..Item::new(code) })
 }
 
@@ -665,6 +678,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     let mut first = once(&mut asked, first);
     for route in first.iter_mut().filter(|i| i.code == Code::Route) {
         route.others.retain(|c| asked.insert(c.id.clone()));
+        route.pairs = open_pairs(ledger, &[]);
     }
     let mut then = once(&mut asked, then);
     for row in ledger.rows(year) {
@@ -695,18 +709,32 @@ fn once(asked: &mut BTreeSet<String>, items: Vec<Item>) -> Vec<Item> {
     items.into_iter().filter_map(keep).collect()
 }
 
+/// Each pair of these charges of a route that is still open, once: "No" is `not_same` of all.
+fn open_pairs(ledger: &Ledger, charges: &[Shown]) -> Vec<Vec<Shown>> {
+    let mut seen = BTreeSet::new();
+    let ids = charges.iter().filter_map(|c| TransactionId::parse(&c.id));
+    ids.flat_map(|t| candidates(ledger, &t).into_iter().map(move |o| [t.clone(), o]))
+        .filter(|[a, b]| seen.insert((a.min(b).clone(), a.max(b).clone())))
+        .map(|pair| shown_of(ledger, &pair))
+        .collect()
+}
+
 /// Nothing that is not counted may be out of sight: what no question above holds is asked alone.
 pub(super) fn left_over(ledger: &Ledger, year: i32, asked: &BTreeSet<String>) -> Vec<Item> {
     let mut out = Vec::new();
     for row in ledger.rows(year).into_iter().filter(|r| !asked.contains(r.id.as_str())) {
         let places = ledger.why(&row.id);
-        let held = places.iter().any(|p| matches!(p.0, Place::Held(_)));
+        let why = places.iter().find_map(|p| match &p.0 {
+            Place::Held(why) => Some(why),
+            _ => None,
+        });
+        let held = why.is_some();
         if !held && !places.iter().any(|p| p.0 == Place::NotFiled) {
             continue;
         }
         // Held without a question of its own: the papers say which.
         let code = if held { Code::Held } else { Code::NoName };
-        let alone = || Item { charges: vec![shown(row)], ..Item::new(code) };
+        let alone = || Item { why: why.and_then(why_word).filter(|_| false), charges: vec![shown(row)], ..Item::new(code) };
         out.push(held_item(ledger, &row.id).unwrap_or_else(alone));
     }
     out
@@ -1062,6 +1090,7 @@ pub fn answers(books: &Books) -> Result<Vec<SaidView>, Code> {
             account: AccountId::parse(about).map(|a| a.as_str().to_owned()),
             charges: shown_of(ledger, &charges),
             from: s.from.map(day_text),
+            click: None,
             until: s.to.map(day_text),
             ..SaidView::default()
         };

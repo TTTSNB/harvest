@@ -267,5 +267,42 @@
       "charge": "urn:harvest:txn/1",
       "with": "urn:harvest:txn/2"
     }
+  },
+  {
+    "cmd": "accept",
+    "args": {
+      "groups": [
+        {
+          "charges": [
+            "urn:harvest:txn/1"
+          ],
+          "used": {
+            "used": "business",
+            "category": "urn:harvest:category/1"
+          }
+        },
+        {
+          "charges": [
+            "urn:harvest:txn/2"
+          ],
+          "used": {
+            "used": "personal"
+          }
+        }
+      ],
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
+    "cmd": "category_kind",
+    "args": {
+      "category": "urn:harvest:category/1",
+      "kind": "income",
+      "on": {
+        "year": 2025
+      }
+    }
   }
 ]

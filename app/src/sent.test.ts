@@ -43,6 +43,8 @@ describe('the filing commands', () => {
     void ipc.category('Supplies', 'expense', on);
     void ipc.takeBack([id('answer', 1)], on);
     void ipc.thatPayment(a, b);
+    void ipc.accept([{ charges: [a], used: { used: 'business', category } }, { charges: [b], used: { used: 'personal' } }], on);
+    void ipc.categoryKind(category, 'income', on);
     expect(calls).toEqual(sent);
   });
 });

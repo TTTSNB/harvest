@@ -5,6 +5,7 @@
       "answer": "urn:harvest:answer/1",
       "card": "8820",
       "choice": "other",
+      "click": "urn:harvest:click/1",
       "from": "2025-01-01",
       "kind": "owner",
       "name": "Invented Holdings"
@@ -353,7 +354,25 @@
             "text": "INVENTED SHOP"
           }
         ],
-        "code": "route"
+        "code": "route",
+        "pairs": [
+          [
+            {
+              "account": "urn:harvest:account/1",
+              "amount": "12.50",
+              "date": "2025-03-04",
+              "id": "urn:harvest:txn/1",
+              "text": "INVENTED SHOP"
+            },
+            {
+              "account": "urn:harvest:account/1",
+              "amount": "12.50",
+              "date": "2025-03-04",
+              "id": "urn:harvest:txn/2",
+              "text": "INVENTED SHOP"
+            }
+          ]
+        ]
       }
     ],
     "groups": [
@@ -497,6 +516,7 @@
       },
       {
         "account": "urn:harvest:account/1",
+        "by_rule": true,
         "charges": [
           {
             "account": "urn:harvest:account/1",
@@ -584,7 +604,8 @@
             "text": "INVENTED SHOP"
           }
         ],
-        "code": "held"
+        "code": "held",
+        "why": "split_differs"
       },
       {
         "account": "urn:harvest:account/1",
@@ -730,6 +751,8 @@
         "name": "Supplies"
       }
     ],
+    "expenses": "1210.00",
+    "income": "2400.00",
     "on_the_way": "0.00",
     "open": [
       {
@@ -739,6 +762,16 @@
         "to": "2025-08-31"
       }
     ],
+    "open_sum": {
+      "count": 3,
+      "into": "3.10",
+      "out": "46.90"
+    },
+    "own_only": {
+      "count": 1,
+      "into": "0.00",
+      "out": "8.00"
+    },
     "papers": false,
     "places": [
       {
