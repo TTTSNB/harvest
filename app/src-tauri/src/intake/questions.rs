@@ -1150,7 +1150,7 @@ impl Intake {
         let done = self.shared.desk.his(move |m| filing::change(m, &ask, Some(year), seen.as_deref(), now));
         let done = done.unwrap_or_else(|| filing::refused(filing::Code::Io));
         match &done {
-            filing::Done::Done { .. } => self.after_his_change(),
+            filing::Done::Stored { .. } => self.after_his_change(),
             filing::Done::Refused { code: filing::Code::Io, .. } => self.shared.set_trouble(Some(Code::Io)),
             _ => {}
         }
