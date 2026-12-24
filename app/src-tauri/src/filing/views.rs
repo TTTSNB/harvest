@@ -512,6 +512,7 @@ fn held_item(ledger: &Ledger, t: &TransactionId) -> Option<Item> {
         Why::NotMine => Code::NotMine,
         Why::NotShown(_) => Code::NotShown,
     };
+    let by_rule = code == Code::NotShown && matches!(step, Step::Route(_));
     let mut others = ledger.others(t);
     if let Step::Pair(with) = step {
         if !others.contains(&with) {
@@ -531,7 +532,6 @@ fn held_item(ledger: &Ledger, t: &TransactionId) -> Option<Item> {
     };
     // A row he has refused is not offered again.
     others.retain(|o| !refused(ledger, t, o));
-    let by_rule = code == Code::NotShown && matches!(step, Step::Route(_));
     let why = word.filter(|_| code == Code::Held);
     let _ = (by_rule, why);
     Some(Item { account, parts, charges: shown_of(ledger, std::slice::from_ref(t)), others: shown_of(ledger, &others), ..Item::new(code) })
