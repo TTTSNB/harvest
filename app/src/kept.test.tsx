@@ -465,6 +465,24 @@ describe('a first read that fails is not taken for "nothing kept"', () => {
     expect(keeper.get().screen).toBe('review');
   });
 
+  it('a second read that answers after the first takes nothing back', async () => {
+    const ends: ((text: string) => void)[] = [];
+    answer = () => new Promise<string>((done) => ends.push(done)) as never;
+    const keeper = createKeeper();
+    void keeper.load();
+    await tick(5000);
+    keeper.go({ screen: 'review' });
+    await tick();
+    expect(ends).toHaveLength(2);
+    ends[0](TEXT);
+    await tick();
+    keeper.setTyped(OTHER, 'note', 'typed between the two');
+    ends[1](TEXT);
+    await tick(5000);
+    expect(keeper.get().screen).toBe('review');
+    expect(draftOf(keeper.get(), OTHER)?.typed.note).toBe('typed between the two');
+  });
+
   it('a damaged text starts empty and is written over', async () => {
     answer = () => '{"version":';
     const keeper = createKeeper();

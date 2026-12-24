@@ -185,6 +185,8 @@ export function createKeeper() {
   let reading: Promise<void> | undefined;
   /** What he did while the kept text could not be read; `null` once it is. */
   let unread: Op[] | null = null;
+  /** The kept text is here: a read begun earlier, that answers late, holds only an older one. */
+  let have = false;
   let top = 0;
   let rows: Asked[] = [];
   const listeners = new Set<() => void>();
@@ -193,16 +195,18 @@ export function createKeeper() {
   function attempt(): Promise<void> {
     return (reading ??= new Promise<void>((done) => {
       const failed = () => {
-        unread ??= [];
+        if (!have) unread ??= [];
         done();
       };
       const limit = setTimeout(failed, READ_LIMIT);
       remembered().then(
         (text) => {
           clearTimeout(limit);
+          if (have) return done();
           // `{code}`: the app could not read the file, which may be whole.
           const old = text === null || isText(text) ? read(text) : null;
           if (!old) return failed();
+          have = true;
           const ops = unread ?? [];
           unread = null;
           first = old;
