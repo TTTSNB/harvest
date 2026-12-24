@@ -156,6 +156,8 @@ fn main() {
         filing_commands::rename,
         filing_commands::category,
         filing_commands::that_payment,
+        filing_commands::accept,
+        filing_commands::category_kind,
         updates_app::update_state,
         updates_app::update_check,
         updates_app::update_install,
@@ -174,8 +176,8 @@ fn main() {
         }))
         .invoke_handler(move |invoke| {
             match updates_app::refuse(gate.load(Ordering::SeqCst), invoke.message.command()) {
-                Some(true) => invoke.resolver.resolve(serde_json::json!({ "code": "wrong_state" })),
-                Some(false) => invoke.resolver.reject("wrong_state"),
+                Some(true) => invoke.resolver.resolve(serde_json::json!({ "code": "updating" })),
+                Some(false) => invoke.resolver.reject("updating"),
                 None => return commands(invoke),
             }
             true

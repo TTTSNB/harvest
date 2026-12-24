@@ -1,7 +1,7 @@
 //! The filing commands: the shells only. What they do is in `intake/filing_calls.rs`, where the
 //! tests reach it.
 use crate::{
-    filing::{Call, Done, Look, Owns, Sorting, Sources, Split, Used},
+    filing::{Accepted, Call, Done, Look, Owns, Sorting, Sources, Split, Used},
     intake_commands::{with, Open},
 };
 use serde_json::Value;
@@ -88,4 +88,12 @@ pub async fn take_back(open: State<'_, Open>, answers: Vec<String>, on: Sorting)
 #[tauri::command]
 pub async fn that_payment(open: State<'_, Open>, charge: String, with: String, year: Option<i32>, seen: Option<String>) -> Result<Done, ()> {
     change(open, Call::ThatPayment { charge, with, year, seen }).await
+}
+#[tauri::command]
+pub async fn accept(open: State<'_, Open>, groups: Vec<Accepted>, on: Sorting) -> Result<Done, ()> {
+    change(open, Call::Accept { groups, on }).await
+}
+#[tauri::command]
+pub async fn category_kind(open: State<'_, Open>, category: String, kind: String, on: Sorting) -> Result<Done, ()> {
+    change(open, Call::CategoryKind { category, kind, on }).await
 }

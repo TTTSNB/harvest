@@ -1,11 +1,20 @@
 //! The filing commands as they run: through intake's one way to the records.
 use super::{
-    engine_tests::{file_reading, june, open, total},
-    fixture::Home,
+    engine,
+    engine_tests::{engine as pages, file_reading, june, open, open_with, total},
+    fixture::{Held, Home},
     questions::Done,
+    Books, Code as Intaken, Desk, Job, Shared,
 };
 use crate::filing::{self, Call, Code, Look, Sorting, Used};
-use std::sync::atomic::Ordering;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+
+/// The records, which an update can close.
+struct Closing(Held, Arc<AtomicBool>);
+impl Books for Closing {
+    fn run(&self, job: Job) -> bool { !self.shut() && self.0.run(job) }
+    fn shut(&self) -> bool { self.1.load(Ordering::SeqCst) }
+}
 
 fn personal() -> Used {
     Used { used: "personal".to_owned(), category: None, to: Vec::new() }
@@ -106,4 +115,69 @@ fn a_command_that_cannot_write_stops_intake_and_says_so() {
         .expect("set");
     assert_eq!(intake.call(file(&charge)), filing::refused(Code::Io));
     assert_eq!(intake.status().pause, Some(super::Code::Io));
+}
+
+/// Would fail if a click or a look during an update read as a fault or as done, or stored anything.
+#[test]
+fn while_an_update_has_the_records_closed_he_is_told_so() {
+    let home = home();
+    let charge = first_charge(&home);
+    let shut = Arc::new(AtomicBool::new(false));
+    let now = Arc::clone(&home.now);
+    let desk = Desk::new(Box::new(Closing(home.held.clone(), Arc::clone(&shut))));
+    let shared = Shared::new(Arc::clone(&home.docs), desk, Box::new(move || now.load(Ordering::SeqCst)));
+    let intake = open_with(&home, shared, engine::on_disk(), Box::new(pages()));
+    let records = home.look(|books| books.records().len());
+    shut.store(true, Ordering::SeqCst);
+    assert_eq!(intake.call(file(&charge)), filing::refused(Code::Updating));
+    let updating = serde_json::json!({ "code": "updating" });
+    assert_eq!(intake.look_up(Look::Todo { year: 2025 }), updating);
+    assert_eq!(intake.look_up(Look::Years {}), updating);
+    let refused = [
+        intake.undo("x"),
+        intake.remove_document("x"),
+        intake.count_again("x", None),
+        intake.answer("x", "x", super::questions::Reply::One(None)),
+    ];
+    for done in refused {
+        assert!(matches!(done, Done::Refused { code: Intaken::Updating }), "{done:?}");
+    }
+    assert!(intake.shared.trouble().is_none());
+    assert_eq!(home.look(|books| books.records().len()), records);
+}
+
+/// Would fail if a click with no year sent moved a year he has begun before he read how, or then
+/// gave him no undo.
+#[test]
+fn with_no_year_sent_a_begun_year_is_still_asked_about() {
+    let home = home();
+    let intake = open(&home);
+    let records = || home.look(|books| books.records().len());
+    let asked = |done: Done| {
+        let Done::Sorting(filing::Done::Also { changes, seen, .. }) = done else { panic!("asks first: {done:?}") };
+        assert!(changes.iter().any(|c| c.year == 2025), "{changes:?}");
+        Some(seen)
+    };
+    let clicked = |done: Done| {
+        let Done::Click { click: Some(click), .. } = done else { panic!("a click to undo: {done:?}") };
+        click
+    };
+    let first = intake.documents()[0].id.clone();
+    let filing::Done::Stored { click: Some(filed), .. } = intake.call(file(&first_charge(&home))) else { panic!("files") };
+    let before = records();
+    let seen = asked(intake.undo(&filed));
+    assert_eq!(records(), before, "nothing is stored");
+    clicked(intake.undo_seen(&filed, seen));
+    intake.call(file(&first_charge(&home)));
+    let before = records();
+    let seen = asked(intake.remove_document(&first));
+    assert_eq!(records(), before);
+    clicked(intake.remove_document_seen(&first, seen));
+    // Another paper of the year, begun; counting the first again changes its figures.
+    file_reading(&home, 2, &june(), None);
+    assert!(matches!(intake.call(file(&first_charge(&home))), filing::Done::Stored { .. }));
+    let before = records();
+    let seen = asked(intake.count_again(&first, None));
+    assert_eq!(records(), before);
+    clicked(intake.count_again_seen(&first, None, None, seen));
 }

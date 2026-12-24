@@ -12,6 +12,10 @@ mod tests;
 mod command_tests;
 #[cfg(test)]
 mod todo_tests;
+#[cfg(test)]
+mod sorting_tests;
+#[cfg(test)]
+mod speed_tests;
 
 pub use call::*;
 pub use change::*;
@@ -42,6 +46,12 @@ pub enum Code {
     NoName,
     /// A note: only an equal amount says that another was paid.
     OtherPartyPerhaps,
+    /// A charge that waits for a question about its file.
+    FileQuestion,
+    /// A charge that a question of another year asks about.
+    WaitingAnswer,
+    /// The records are closed while HARVEST is updated.
+    Updating,
     // With the words the rest of the app has for them.
     WrongState, DiskFull, Io,
 }

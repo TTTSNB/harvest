@@ -25,8 +25,10 @@ pub struct Source {
 /// His answer is "same money" or "not the same" about the two; after the second, the next pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppText {
-    /// The app's row and the bank's.
+    /// The app's row and the bank's, of one amount.
     pub example: [TransactionId; 2],
+    /// Every pair that could be asked, the likeliest first: "none of these" is "not the same" of each.
+    pub pairs: Vec<[TransactionId; 2]>,
     /// The held charges it stands for, none of them in an earlier question. "Yes" frees at most
     /// these: a payment near the end of the papers waits for the next one.
     pub frees: Vec<TransactionId>,
@@ -63,6 +65,14 @@ impl Group {
     }
 }
 
+/// The questions of a year that can hold a row of another year's list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asking {
+    pub sources: Vec<Source>,
+    pub apps: Vec<AppText>,
+    pub routes: Vec<Route>,
+}
+
 /// In the order in which he is asked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Todo {
@@ -91,6 +101,9 @@ fn money_in(places: &[(Place, Money, super::ledger::Step)], wanted: impl Fn(&Pla
     found.peek()?;
     Some(Money::from_cents(found.fold(0i64, i64::saturating_add)))
 }
+
+/// The pairs he has said are not one payment, each both ways round.
+type Refused<'a> = BTreeSet<(&'a TransactionId, &'a TransactionId)>;
 
 /// Charges with the amount of each that is not filed.
 type Open = Vec<(TransactionId, Money)>;
@@ -146,8 +159,15 @@ impl Ledger {
         Some(carrier.as_str().to_owned())
     }
 
-    fn held_row(&self, t: &TransactionId) -> bool {
-        self.stands.get(t).is_some_and(|s| s.pieces.iter().any(|p| matches!(p.0, Place::Held(_))))
+    fn asks_which(&self, t: &TransactionId) -> bool {
+        self.stands.get(t).is_some_and(|s| s.pieces.iter().any(|p| p.0 == Place::Held(Why::WhichPayment)))
+    }
+
+    /// Whether an app payment of this year may be what the bank row shows; not one he has refused.
+    fn has_app_row_of(&self, bank: &TransactionId, year: i32, refused: &Refused) -> bool {
+        let open = self.stands.get(bank).and_then(|s| s.open.as_deref());
+        let may = |t: &TransactionId| !refused.contains(&(t, bank)) && self.behind_row(t).is_some_and(|r| r.date.year == year);
+        open.is_some_and(|l| l.iter().any(may))
     }
 
     /// One question for each app, bank account and carrier that he has not told.
@@ -158,6 +178,8 @@ impl Ledger {
         };
         let same = self.input.answers.same.iter();
         let told: BTreeSet<_> = same.flat_map(|[a, b]| [key(a, b), key(b, a)]).flatten().collect();
+        let not_same = self.input.answers.not_same.iter();
+        let refused: Refused = not_same.flat_map(|[a, b]| [(a, b), (b, a)]).collect();
         // For each: the pairs that could be asked, the likeliest first, and what an answer frees.
         type Asked = (BTreeSet<(bool, i64, TransactionId, TransactionId)>, BTreeSet<TransactionId>);
         let mut found: BTreeMap<(AccountId, AccountId, u32), Asked> = BTreeMap::new();
@@ -166,14 +188,15 @@ impl Ledger {
             let Some((r, others)) = self.behind_row(t).zip(stand.open.as_ref()).filter(|_| asked) else { continue };
             for o in others.iter() {
                 // A cluster shows its whole other side, also a row he has said is not this one.
-                let ruled_out = self.input.answers.not_same.iter().any(|[a, b]| (a, b) == (t, o) || (a, b) == (o, t));
-                let Some(k) = key(t, o).filter(|k| !ruled_out && !told.contains(k)) else { continue };
+                let Some(k) = key(t, o).filter(|k| !refused.contains(&(t, o)) && !told.contains(k)) else { continue };
                 let Some(other) = self.input.rows.get(o) else { continue };
                 let apart = (r.date.number() - other.date.number()).abs();
                 let entry = found.entry(k).or_default();
                 entry.0.insert((other.amount != r.amount, apart, t.clone(), o.clone()));
                 entry.1.insert(t.clone());
-                if self.held_row(o) {
+                // Held for another reason, it has a question of its own; with an app row of its own
+                // year, it is asked there.
+                if self.asks_which(o) && (other.date.year == y || !self.has_app_row_of(o, other.date.year, &refused)) {
                     entry.1.insert(o.clone());
                 }
             }
@@ -183,9 +206,12 @@ impl Ledger {
         let mut out = Vec::new();
         for (pairs, frees) in found {
             let frees: Vec<TransactionId> = frees.into_iter().filter(|t| !covered.contains(t)).collect();
-            let Some((_, _, app, bank)) = pairs.into_iter().next().filter(|_| !frees.is_empty()) else { continue };
+            // Where only unequal amounts are left, each payment is asked singly.
+            let equal = pairs.iter().next().is_some_and(|p| !p.0);
+            let pairs: Vec<[TransactionId; 2]> = pairs.into_iter().map(|p| [p.2, p.3]).collect();
+            let Some(example) = pairs.first().cloned().filter(|_| equal && !frees.is_empty()) else { continue };
             covered.extend(frees.iter().cloned());
-            out.push(AppText { example: [app, bank], frees });
+            out.push(AppText { example, pairs, frees });
         }
         out
     }
@@ -223,15 +249,26 @@ impl Ledger {
         Group { charges, card, suggestion }
     }
 
+    /// The questions of a year, and the charges they stand for.
+    fn questions_of(&self, y: i32) -> (Asking, BTreeSet<TransactionId>) {
+        let mut covered = BTreeSet::new();
+        let sources = self.sources(y, &mut covered);
+        let apps = self.apps(y, &mut covered);
+        let routes = self.routes(y, &mut covered);
+        (Asking { sources, apps, routes }, covered)
+    }
+
+    /// Of the list of work of a year, what another year's list needs: no groups, no suggestions.
+    pub fn asking(&self, y: i32) -> Asking {
+        self.questions_of(y).0
+    }
+
     /// The list of work of a year, in the order of section 10.
     pub fn todo(&self, y: i32) -> Todo {
         let whose = self.whose(y);
         let has_rows = self.input.rows.values().any(|r| r.date.year == y);
         let own_return = has_rows && self.input.answers.own_tax_return.is_none();
-        let mut covered = BTreeSet::new();
-        let sources = self.sources(y, &mut covered);
-        let apps = self.apps(y, &mut covered);
-        let routes = self.routes(y, &mut covered);
+        let (Asking { sources, apps, routes }, covered) = self.questions_of(y);
         let mut merchants: BTreeMap<(u32, Option<String>), Open> = BTreeMap::new();
         let (mut held, mut checks) = (Vec::new(), Vec::new());
         for (t, stand) in self.stands.iter().filter(|s| s.1.year == y) {
