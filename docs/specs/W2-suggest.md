@@ -287,12 +287,12 @@ check_prints_categories              // CLI: a file with the sixth column prints
 
 ## Settled while building
 
-Where a task above leaves something open or can be read in two ways, this holds.
+Where a task above leaves something open or can be read in two ways, this holds; a few entries add to it.
 
 **Merchant names (Task 1).** A name word that contains a digit or is one character long is dropped, so a lone `&` goes. A typographic apostrophe is punctuation. `#0042` is a readable text. A text that still starts with a star after cleaning keeps its whole text as its name. Look-alike characters are not merged.
 
 **Prior and weight (Tasks 2 and 10).** Where the answers cannot decide, the smallest numbers are taken, so that every system gives the same:
-- no merchant has a second answer, and there are answers on both sides: `a : b` is business to personal, the smaller at 0.001, the larger at most 2;
+- no merchant has a second answer, and there are answers on both sides: `a : b` is business to personal, the smaller at 0.001, the larger at most 2. This takes the place of the search. On a very lopsided account of that kind the rare side can then file from the third or fourth answer on, his own two among them;
 - no merchant has a second answer with a category: `K` is 0.02.
 
 **Answers (Tasks 3 and 10).**
@@ -333,7 +333,7 @@ These get exact steps once their prerequisite is on `main`; writing them now wou
 - *Category names in past workbooks* may differ from year to year and from his list. They are matched to his list before they count.
 - *Two merchants he joined* (`Join`) have to count as one here too. The name is worked out inside this module today; `learn`, `suggest` and `answer` need a way to be given it. Task 9 needs the same to compare the two names.
 - *A charge that stops counting*, because it is split, matched, sent back or no longer business, cannot be taken out one at a time. Learning again after each change would settle this and when the prior is fitted; time it first.
-- *Openings that name nobody*, such as `ZELLE PAYMENT TO` or `CHECKCARD`: `file::merchant` skips them and this module does not, so two payees behind one can share a name. Before anything is filed on an account whose statements print them, they are skipped here too.
+- *Openings that name nobody*, such as `ZELLE PAYMENT TO` or `CHECKCARD`: `file::merchant` skips them and this module does not, so two payees behind one can share a name. Until they are skipped here too, this model never files a charge whose name begins with one, on any account.
 **Must test:** undo gives the same percentages; a restart changes no filed charge; an automatic filing never raises an answer count; switching a side off leaves nothing filed on that side.
 
 ### Task 6: Show it on Needs review
