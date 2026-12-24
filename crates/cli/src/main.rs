@@ -1,6 +1,9 @@
 //! `harvest-cli read <path> [--pdfium <library>]` reads statements and exports and prints counts and
 //! pass or fail, and nothing else: no
 //! file name, path, date, amount, account or text reaches either stream.
+//! `harvest-cli suggest-check`: see [`suggest_check`].
+mod suggest_check;
+
 use harvest_core::{
     pdf::Engine,
     read::{layout_of, read, read_table, Proof, Refusal},
@@ -16,7 +19,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: harvest-cli read <path> [--pdfium <library>]";
+const USAGE: &str = "usage: harvest-cli read <path> [--pdfium <library>]\n       harvest-cli suggest-check <file.tsv> --log <file.jsonl>";
 /// A larger PDF is not taken into memory.
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
 /// A larger table is refused by the reader, so it is not taken into memory either.
@@ -26,10 +29,14 @@ fn main() -> ExitCode {
     // A panic message may carry text from a document.
     std::panic::set_hook(Box::new(|_| {}));
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    match run(&args) {
-        Ok(tally) => {
-            print!("{}", tally.report());
-            ExitCode::from(u8::from(!tally.passed()))
+    let ran = match args.split_first() {
+        Some((command, args)) if command == "suggest-check" => suggest_check::run(args).map(|report| (report, true)),
+        _ => run(&args).map(|tally| (tally.report(), tally.passed())),
+    };
+    match ran {
+        Ok((report, passed)) => {
+            print!("{report}");
+            ExitCode::from(u8::from(!passed))
         }
         Err(why) => {
             eprintln!("{why}");
