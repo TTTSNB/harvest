@@ -273,24 +273,46 @@ fn answers_until_nothing_is_held(h: &Household, input: &mut Input) -> (usize, us
     }
 }
 
+/// One true pair for each text the app's payments have at a bank: what his first answers give.
+fn first_answers(h: &Household, input: &mut Input) -> usize {
+    let mut texts = std::collections::BTreeSet::new();
+    for (a, b) in true_pairs(h) {
+        let (app, bank) = (&h.rows[a], &h.rows[b]);
+        if app.speaks == Some(Speaks::Behind) && texts.insert((app.account, bank.account, bank.text.clone())) {
+            input.answers.same.push([id_of(a, 0), id_of(b, 0)]);
+        }
+    }
+    texts.len()
+}
+
 #[test]
 #[ignore = "prints figures"]
 fn how_much_is_held() {
-    for answered in [false, true] {
-        let (mut rows, mut before, mut questions, mut left) = (0, 0, 0, 0);
+    for (answered, taught) in [(false, false), (true, false), (true, true)] {
+        let (mut rows, mut before, mut questions, mut left, mut given) = (0, 0, 0, 0, 0);
+        let mut stuck = String::new();
         for seed in 0..200 {
             let h = home(seed);
             let mut input = input(&h, 0);
             if answered {
                 routes_and_sources(&mut input);
             }
+            if taught {
+                given += first_answers(&h, &mut input);
+            }
             let l = ledger(&input);
             rows += h.rows.len();
             before += (0..h.rows.len()).filter(|&n| held(&l, n).is_some()).count();
-            let (q, l) = answers_until_nothing_is_held(&h, &mut input);
-            (questions, left) = (questions + q, left + l);
+            let (q, still) = answers_until_nothing_is_held(&h, &mut input);
+            (questions, left) = (questions + q, left + still);
+            if still > 0 && stuck.is_empty() {
+                let l = ledger(&input);
+                let n = (0..h.rows.len()).find(|&n| held(&l, n).is_some()).expect("a held row");
+                stuck = format!("seed {seed}\n{}", told(&h, &l, h.rows[n].event));
+            }
         }
-        println!("FIGURES answered {answered}: {rows} rows, {before} held, {questions} questions, {left} left held");
+        println!("FIGURES answered {answered}, first answers {given}: {rows} rows, {before} held, {questions} questions, {left} left held");
+        println!("STUCK {stuck}");
     }
 }
 

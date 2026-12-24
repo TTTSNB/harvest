@@ -635,7 +635,8 @@ fn a_payment_split_over_balance_and_bank_counts_once_by_his_word() {
     let rows = [app_paid(1, 10, 8_000, "x-1010"), bank(2, 11, 5_000)];
     let mut said = Said { endings, ..Said::default() };
     let got = run(&rows, &said);
-    assert_eq!((of(&got, 1), of(&got, 2)), (Some(Link::Alone(Alone::NotShown(vec![account(0)]))), None));
+    // The smaller row may be the part: he is asked.
+    assert_eq!((of(&got, 1), of(&got, 2)), (Some(Link::Open(vec![charge_id(2)].into())), None));
     said.same = vec![[charge_id(2), charge_id(1)]];
     let got = run(&rows, &said);
     assert_eq!(of(&got, 1), pair(2, Relation::Behind, true));
