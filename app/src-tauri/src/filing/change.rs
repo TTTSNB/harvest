@@ -416,8 +416,8 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
     };
     let sorting = || year.ok_or_else(|| refused(Code::NotPossible));
     let answers: Vec<Answer> = match ask {
-        Ask::Accept { groups } => { let _ = accepted(books, groups); return Err(refused(Code::NotPossible)); }
-        Ask::CategoryKind { category, kind } if category.is_empty() => {
+        Ask::Accept { groups } => accepted(books, groups)?,
+        Ask::CategoryKind { category, kind } => {
             return Ok((model::kind_change(books, category, kind_named(kind)?).map_err(bad)?, None));
         }
         Ask::File { charges, used, payee, offered } => {
@@ -455,7 +455,6 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
             let said = NoPaper { account: account_id(account)?, from: date(from)?, to: to.as_deref().map(date).transpose()? };
             vec![Answer { decision: Decision::NoStatement(said), reason: None }]
         }
-        Ask::CategoryKind { .. } => return Err(refused(Code::NotPossible)),
         Ask::Rename { id, name } => return Ok((model::rename_change(books, id, name).map_err(bad)?, None)),
         Ask::Category { name, kind } => {
             let (id, built) = model::category_change(books, name, kind_named(kind)?, cx).map_err(bad)?;

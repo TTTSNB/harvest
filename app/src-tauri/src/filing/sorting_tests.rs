@@ -5,7 +5,11 @@ use super::{
     *,
 };
 use crate::intake::{common, fixture::Home};
-use harvest_core::{file::ledger::Books, read::Kind};
+use harvest_core::{
+    file::ledger::Books,
+    model::{self, Account, Context, Intake, Random},
+    read::Kind,
+};
 
 fn run(books: &mut Books, year: i32, ask: &Ask) -> Done { change(books, ask, Some(year), None, NOW) }
 
@@ -166,7 +170,13 @@ fn one_click_is_named() {
         }
         // Two answers of one click, about rows of two accounts.
         let lines = [shop(1_150, (2024, 6, 2), "RIVER HARDWARE"), shop(600, (2024, 6, 9), "RIVER HARDWARE")];
-        add(books, 3, &common::card("2222", Some((2024, 5, 21)), (2024, 6, 20), &lines));
+        let reading = common::card("2222", Some((2024, 5, 21)), (2024, 6, 20), &lines);
+        let mut mint = Random;
+        let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
+        let file = common::file(3, "other.pdf");
+        let intake = Intake { file, reading: &reading, account: Account::New, pairs: &[], accepted: None, click: None };
+        let built = model::statement_change(books, &intake, &mut cx).expect("builds").expect("new");
+        books.commit(built).expect("commits");
         let other = |cents| {
             let rows = books.ledger().rows(2024);
             let found = rows.iter().find(|r| r.amount.cents() == cents && r.account.as_str() != account);

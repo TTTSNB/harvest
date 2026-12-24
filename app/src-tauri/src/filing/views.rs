@@ -241,10 +241,10 @@ pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
         places: sums.places.iter().map(place).collect(),
         you_and_business: sums.you_and_business.to_string(),
         on_the_way: sums.on_the_way.to_string(),
-        open_sum: { let _ = (&totals, apart); OutIn::default() },
-        income: String::new(),
-        expenses: String::new(),
-        own_only: OutIn::default(),
+        open_sum: apart(totals.open),
+        income: totals.income.to_string(),
+        expenses: totals.expenses.to_string(),
+        own_only: apart(totals.own_only),
         share: sums.share,
         papers: complete.papers,
         sorted: complete.sorted,
@@ -533,8 +533,7 @@ fn held_item(ledger: &Ledger, t: &TransactionId) -> Option<Item> {
     // A row he has refused is not offered again.
     others.retain(|o| !refused(ledger, t, o));
     let why = word.filter(|_| code == Code::Held);
-    let _ = (by_rule, why);
-    Some(Item { account, parts, charges: shown_of(ledger, std::slice::from_ref(t)), others: shown_of(ledger, &others), ..Item::new(code) })
+    Some(Item { account, parts, by_rule, why, charges: shown_of(ledger, std::slice::from_ref(t)), others: shown_of(ledger, &others), ..Item::new(code) })
 }
 
 /// What the list of work of section 10 does not name: rules that differ, papers waited for and
@@ -678,7 +677,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     let mut first = once(&mut asked, first);
     for route in first.iter_mut().filter(|i| i.code == Code::Route) {
         route.others.retain(|c| asked.insert(c.id.clone()));
-        route.pairs = open_pairs(ledger, &[]);
+        route.pairs = open_pairs(ledger, &route.charges);
     }
     let mut then = once(&mut asked, then);
     for row in ledger.rows(year) {
@@ -734,7 +733,7 @@ pub(super) fn left_over(ledger: &Ledger, year: i32, asked: &BTreeSet<String>) ->
         }
         // Held without a question of its own: the papers say which.
         let code = if held { Code::Held } else { Code::NoName };
-        let alone = || Item { why: why.and_then(why_word).filter(|_| false), charges: vec![shown(row)], ..Item::new(code) };
+        let alone = || Item { why: why.and_then(why_word), charges: vec![shown(row)], ..Item::new(code) };
         out.push(held_item(ledger, &row.id).unwrap_or_else(alone));
     }
     out
@@ -1090,7 +1089,7 @@ pub fn answers(books: &Books) -> Result<Vec<SaidView>, Code> {
             account: AccountId::parse(about).map(|a| a.as_str().to_owned()),
             charges: shown_of(ledger, &charges),
             from: s.from.map(day_text),
-            click: None,
+            click: s.click.as_ref().map(|c| c.as_str().to_owned()),
             until: s.to.map(day_text),
             ..SaidView::default()
         };

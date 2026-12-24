@@ -1195,8 +1195,20 @@ impl Ledger {
     /// # Errors
     /// A total is too large.
     pub fn totals(&self, y: i32, kind_of: impl Fn(&CategoryId) -> CategoryKind) -> Result<Totals, QueryError> {
-        let _ = (y, kind_of);
-        let out = Totals::default();
+        let mut out = Totals::default();
+        let pieces = self.stands.values().filter(|s| s.year == y).flat_map(|s| &s.pieces);
+        for (place, amount, _) in pieces {
+            match place {
+                Place::NotFiled | Place::Held(_) | Place::Waiting(_) => out.open.piece(*amount)?,
+                Place::Business(category) => match kind_of(category) {
+                    // Money received is negative: what he paid back is taken off it.
+                    CategoryKind::Income => add(&mut out.income, amount.cents().saturating_neg())?,
+                    CategoryKind::Expense => add(&mut out.expenses, amount.cents())?,
+                    CategoryKind::NotCounted => out.own_only.piece(*amount)?,
+                },
+                _ => {}
+            }
+        }
         Ok(out)
     }
 

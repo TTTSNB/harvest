@@ -206,6 +206,8 @@ const CHANGING: &[&str] = &[
     "category",
     "that_payment",
     "take_back",
+    "accept",
+    "category_kind",
 ];
 /// The same, where the page expects a status and nothing else.
 const STATUS_ONLY: &[&str] = &[

@@ -71,7 +71,9 @@ fn records() -> Home {
                 let mut file = common::file(0, "statement.pdf");
                 file.sha256[..8].copy_from_slice(&(n as u64 + 1).to_be_bytes());
                 let reading = statement(card, index);
-                let intake = Intake { file, reading: &reading, account: Account::ByRule, pairs: &[], accepted: None, click: None };
+                // The first statement of a card opens its account.
+                let account = if index == 0 { Account::New } else { Account::ByRule };
+                let intake = Intake { file, reading: &reading, account, pairs: &[], accepted: None, click: None };
                 let built = model::statement_change(books, &intake, &mut cx).expect("builds").expect("new");
                 commit(books, built);
             }
