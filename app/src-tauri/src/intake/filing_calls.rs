@@ -6,7 +6,8 @@ use harvest_core::file::ledger::Books;
 use serde_json::{json, Value};
 
 fn value<T: serde::Serialize>(read: Result<T, filing::Code>) -> Value {
-    serde_json::to_value(Read::from(read)).unwrap_or_else(|_| json!({ "code": "fault" }))
+    // The answers are plain data: writing them cannot fail.
+    serde_json::to_value(Read::from(read)).unwrap_or_default()
 }
 
 impl Intake {

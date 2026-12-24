@@ -137,6 +137,7 @@ fn token(changes: &[Change]) -> String {
     Sha256::digest(said).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
+// What the commands cannot bring about, such as a missing reason, is `NotPossible` like the rest.
 fn built_code(e: &BuildError) -> Code {
     use BuildError as E;
     match e {
@@ -146,19 +147,17 @@ fn built_code(e: &BuildError) -> Code {
         E::SameFactTwice => Code::SameOne,
         E::SameAccount | E::OtherAccount | E::SameDocument => Code::NotOnePayment,
         E::DatesReversed => Code::DaysReversed,
-        E::ReasonNeeded => Code::ReasonNeeded,
         E::SplitSum { .. } | E::SplitSign | E::SplitTooFew => Code::SplitSum,
         E::SplitZero => Code::SplitZero,
         E::PayeeNeeded => Code::Payee,
-        E::RuleThere | E::RuleStays => Code::RuleThere,
-        E::NotPositive | E::TooLarge => Code::OutOfRange,
-        E::NotOffered => Code::NotOffered,
+        E::RuleThere => Code::RuleThere,
+        E::TooLarge => Code::OutOfRange,
         E::NothingToUndo => Code::WrongState,
         _ => Code::NotPossible,
     }
 }
 
-fn write_code(e: &WriteError) -> Code {
+pub(super) fn write_code(e: &WriteError) -> Code {
     match e {
         WriteError::Journal(e) if e.is_full() => Code::DiskFull,
         WriteError::Rejected(_) => Code::NotStored,
@@ -319,8 +318,7 @@ fn always(books: &Books, charge: &str, used: &Used, year: i32, cx: &mut Context)
         AlwaysUse::Personal(limit) | AlwaysUse::SetAside(limit) => *limit = up_to,
         AlwaysUse::Transfer(_) | AlwaysUse::Review => {}
     }
-    model::always_change(books, &r.id, &rule, &replaces, cx)
-        .map_err(|e| refused(built_code(&e)))
+    model::always_change(books, &r.id, &rule, &replaces, cx).map_err(|e| refused(built_code(&e)))
 }
 
 /// The lines of the one charge join the other, which keeps its amount.

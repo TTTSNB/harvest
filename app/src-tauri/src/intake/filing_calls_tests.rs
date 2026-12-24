@@ -93,3 +93,17 @@ fn a_removal_and_its_undo_say_what_they_changed() {
     let sorted = intake.sorting(filing::Ask::Remove { document: id }, 2025, None);
     assert!(matches!(sorted, Done::Sorting(filing::Done::Stored { .. })), "{sorted:?}");
 }
+
+/// Would fail if a command that could not write left intake filing on, with nothing told him.
+#[test]
+fn a_command_that_cannot_write_stops_intake_and_says_so() {
+    let home = home();
+    let intake = open(&home);
+    let charge = first_charge(&home);
+    rusqlite::Connection::open(home.dir.path().join("records").join("records.harvest"))
+        .expect("opens")
+        .execute_batch("CREATE TRIGGER t BEFORE INSERT ON journal BEGIN SELECT RAISE(IGNORE); END")
+        .expect("set");
+    assert_eq!(intake.call(file(&charge)), filing::refused(Code::Io));
+    assert_eq!(intake.status().pause, Some(super::Code::Io));
+}

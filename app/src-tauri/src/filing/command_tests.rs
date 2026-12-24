@@ -2,8 +2,10 @@
 use super::{tests::{category, charge, code, file, june, shop, used, NOW}, *};
 use crate::intake::{common, fixture::Home};
 use harvest_core::{
-    file::ledger::Books,
-    model::{self, Account, Context, Intake, Random},
+    file::ledger::{Books, Changed, What},
+    model::{self, Account, Context, Intake, Random, WriteError},
+    money::Money,
+    read::Kind,
 };
 
 /// Card 1111 in June 2025 with four charges, and card 2222 with one of the same amount as one.
@@ -263,4 +265,151 @@ fn what_he_types_has_a_length() {
         refused_as(books, split("a".repeat(REASON + 1)), Code::ReasonLong);
         stored(books, split("a".repeat(REASON)));
     });
+}
+
+/// A card with this ending and these lines, filed as an account of its own.
+fn another_card(books: &mut Books, n: u8, ending: &str, lines: &[common::Ln]) {
+    let reading = common::card(ending, Some((2025, 5, 21)), (2025, 6, 20), lines);
+    let mut mint = Random;
+    let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
+    let intake = Intake { file: common::file(n, "card.pdf"), reading: &reading, account: Account::New, pairs: &[], accepted: None, click: None };
+    let built = model::statement_change(books, &intake, &mut cx).expect("builds").expect("new");
+    books.commit(built).expect("commits");
+}
+
+/// Would fail if a charge on hold could not be filed, or filing it left it on hold.
+#[test]
+fn a_charge_on_hold_is_filed_and_counts_as_he_says() {
+    let home = june(&[common::Ln { kind: Kind::Payment, ..shop(-5_000, (2025, 6, 4), "PAYMENT RECEIVED") }]);
+    home.look(|books| {
+        let transfer = common::Ln { kind: Kind::BalanceTransfer, ..shop(5_000, (2025, 6, 3), "BALANCE TRANSFER TO 1111") };
+        another_card(books, 2, "2222", &[transfer]);
+        let held = |books: &Books| {
+            let found = todo(books, 2025).expect("a list");
+            found.then.iter().filter(|i| i.code == Code::FiledButMoved).count()
+        };
+        let moved = id_of(books, "50.00", "BALANCE TRANSFER TO 1111");
+        assert_eq!((places(books, "50.00", "BALANCE TRANSFER TO 1111"), held(books)), (vec!["moved"], 0));
+        stored(books, file(&moved, used("personal", None)));
+        assert_eq!((places(books, "50.00", "BALANCE TRANSFER TO 1111"), held(books)), (vec!["held"], 1));
+        // "Right, do not count it here."
+        stored(books, file(&moved, used("transfer", None)));
+        assert_eq!((places(books, "50.00", "BALANCE TRANSFER TO 1111"), held(books)), (vec!["moved"], 0));
+    });
+}
+
+/// Would fail if a choice he can make were taken for no choice, or an accepted suggestion of the
+/// business, or of a shop never filed, were stored wrongly.
+#[test]
+fn every_choice_of_a_command_is_taken() {
+    let home = two_cards();
+    home.look(|books| {
+        for (name, kind) in [("Rents", "income"), ("Deposits", "not_counted")] {
+            stored(books, Ask::Category { name: name.to_owned(), kind: kind.to_owned() });
+        }
+        let kinds: Vec<_> = year_categories(books);
+        assert_eq!(kinds, ["not_counted", "income"]);
+
+        let mine = account_of(books, "12.50", "PRAIRIE GAS");
+        let owns = |choice: &str| Ask::Own {
+            accounts: vec![Owns { account: mine.clone(), card: None, choice: choice.to_owned(), name: None }],
+        };
+        stored(books, owns("personal"));
+        assert_eq!(places(books, "12.50", "PRAIRIE GAS"), ["personal"]);
+        stored(books, owns("business"));
+        assert_eq!(said(books, "owner").last().and_then(|s| s.choice), Some("business"));
+
+        let supplies = category(books, "Supplies");
+        let business = || used("business", Some(&supplies));
+        let (first, second, third) = (charge(books, 1_250), charge(books, 1_300), charge(books, 1_400));
+        refused_as(books, filing_of(&first, business(), None, true), Code::SuggestionChanged);
+        stored(books, file(&first, business()));
+        stored(books, file(&second, business()));
+        stored(books, filing_of(&third, business(), None, true));
+        assert_eq!(places(books, "14.00", "PRAIRIE GAS"), ["business"]);
+    });
+}
+
+fn year_categories(books: &Books) -> Vec<&'static str> {
+    year(books, 2025).expect("a year").categories.iter().map(|c| c.kind).collect()
+}
+
+/// Would fail if a new rule for moved money forgot the accounts of the old one, a shop could not be
+/// asked about each time, or a second rule for a check were stored beside the first.
+#[test]
+fn rules_for_moved_money_and_for_asking() {
+    let home = two_cards();
+    home.look(|books| {
+        another_card(books, 3, "3333", &[shop(100, (2025, 6, 5), "LAKE LENDING")]);
+        let mine = account_of(books, "12.50", "PRAIRIE GAS");
+        let second = account_of(books, "7.00", "RIVER HARDWARE");
+        let third = account_of(books, "1.00", "LAKE LENDING");
+        let market = id_of(books, "7.00", "COPPER MARKET");
+        let always = |charge: &str, used| Ask::Always { charge: charge.to_owned(), used };
+        let to = |account: &str| Used { used: "transfer".to_owned(), category: None, to: vec![account.to_owned()] };
+        refused_as(books, always(&market, to(&mine)), Code::NotOnePayment);
+        stored(books, always(&market, to(&second)));
+        stored(books, always(&market, to(&third)));
+        let found = rules(books).expect("rules");
+        assert_eq!((found.len(), found[0].to.len()), (1, 2));
+        stored(books, always(&market, used("review", None)));
+        assert_eq!(rules(books).expect("rules")[0].used, "review");
+
+        let check = charge(books, 3_000);
+        stored(books, always(&check, used("review", None)));
+        refused_as(books, always(&check, used("review", None)), Code::RuleThere);
+    });
+}
+
+/// Would fail if one of these were stored, or answered with words of another fault.
+#[test]
+fn what_cannot_be_done_says_why() {
+    let home = two_cards();
+    home.look(|books| {
+        let supplies = category(books, "Supplies");
+        let (first, second) = (charge(books, 1_250), charge(books, 1_300));
+        let theirs = id_of(books, "7.00", "RIVER HARDWARE");
+        refused_as(books, Ask::ThatPayment { charge: first.clone(), with: first.clone() }, Code::SameOne);
+        refused_as(books, Ask::SameMoney { a: first.clone(), b: theirs }, Code::NotEqual);
+
+        let part = |amount: &str| PartOf { used: used("personal", None), amount: amount.to_owned() };
+        let split = |charges: Vec<String>, parts| Ask::Split { charges, split: Split::Parts(parts), reason: "two".to_owned() };
+        refused_as(books, split(vec![first.clone(), second], vec![part("6.25"), part("6.25")]), Code::NotPossible);
+        refused_as(books, split(vec![first.clone()], vec![part("12.50"), part("0.00")]), Code::SplitZero);
+        refused_as(books, split(vec![first.clone()], vec![part("twelve"), part("0.50")]), Code::OutOfRange);
+        let half = Split::Percent { percent: 5_000, category: supplies };
+        refused_as(books, Ask::Split { charges: vec![first], split: half, reason: " ".to_owned() }, Code::ReasonNeeded);
+
+        let account = account_of(books, "12.50", "PRAIRIE GAS");
+        let none = |from: &str| Ask::NoStatement { account: account.clone(), from: from.to_owned(), to: None };
+        refused_as(books, none("2025-02-30"), Code::OutOfRange);
+        refused_as(books, none("soon"), Code::OutOfRange);
+
+        stored(books, none("2025-02-01"));
+        let answer = said(books, "no_statement")[0].answer.clone();
+        stored(books, Ask::TakeBack { answers: vec![answer.clone()] });
+        refused_as(books, Ask::TakeBack { answers: vec![answer] }, Code::WrongState);
+    });
+}
+
+/// Would fail if the two figures beside the places were left out of what changed, or a full disk
+/// were told as another fault.
+#[test]
+fn what_changed_and_why_it_was_not_stored() {
+    let names = Names { categories: Vec::new(), accounts: Vec::new() };
+    let cents = Money::from_cents;
+    let changed = [
+        Changed { year: 2024, what: What::YouAndBusiness(cents(0), cents(500)) },
+        Changed { year: 2025, what: What::OnTheWay(cents(700), cents(0)) },
+    ];
+    let shown = figures(&changed, &names);
+    let found: Vec<_> = shown.iter().map(|c| (c.year, c.place.kind, c.before.amount.as_str(), c.after.amount.as_str())).collect();
+    assert_eq!(found, [(2024, "you_and_business", "0.00", "5.00"), (2025, "on_the_way", "7.00", "0.00")]);
+
+    let full = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
+    let code = super::change::write_code;
+    assert_eq!(code(&WriteError::Journal(full.into())), Code::DiskFull);
+    assert_eq!(code(&WriteError::Rejected(Vec::new())), Code::NotStored);
+    assert_eq!(code(&WriteError::Stale), Code::WrongState);
+    assert_eq!(code(&WriteError::Broken), Code::Io);
 }
