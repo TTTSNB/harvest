@@ -2,8 +2,10 @@
 //! that look like one. Every value is invented.
 use super::{
     engine::{self, Intake},
+    common,
     engine_tests::{engine as pdf_engine, filed, open, open_with, put, states, total, work},
     fixture::Home,
+    questions::Known,
     Code,
 };
 use super::settings::Noted;
@@ -379,6 +381,49 @@ fn a_click_that_fails_halfway_says_so_and_forgets_only_what_is_in() {
 }
 
 #[test]
+fn files_that_wait_for_a_file_that_is_then_left_out_are_asked_again() {
+    static LEFT: AtomicI64 = AtomicI64::new(i64::MAX);
+    let mut home = Home::new();
+    let intake = fills_up!(home, LEFT);
+    let q = three_more(&home, &intake);
+    let first = DocumentId::parse(&q.batch.as_ref().expect("its files")[0].id).expect("a document");
+    LEFT.store(0, Ordering::SeqCst);
+    assert_eq!(intake.answer(&q.id, &q.ask, reply(&q, Some("new"), true)), Done::Refused { code: Code::DiskFull });
+    drop(intake);
+    home.restart();
+    // Left out where its note is not dropped, as after a stop between the two.
+    home.look(|m| {
+        super::write(m, 0, model::Model::commit, |m, cx| model::leave_out_change(m, &first, cx).map(Some)).expect("writes");
+    });
+    let intake = open(&home);
+    settle(&home, &intake);
+    assert_eq!(one_question(&intake, Code::WhichAccount).files, 2);
+    assert_eq!(filed(&home), 1);
+}
+
+#[test]
+fn a_later_file_keeps_its_first_files_account_when_the_first_asks_and_the_disk_is_full() {
+    static LEFT: AtomicI64 = AtomicI64::new(i64::MAX);
+    let home = Home::new();
+    let mut shared = home.shared();
+    // The first is refused by a check, its note is written, and then the disk is full.
+    shared.commit = |m, b| {
+        let left = LEFT.fetch_sub(1, Ordering::SeqCst);
+        if left > 1 { return m.commit(b); }
+        if left == 1 { return Err(model::WriteError::Rejected(vec![])); }
+        if left == 0 { return m.commit(b); }
+        let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
+        Err(model::WriteError::Journal(e.into()))
+    };
+    let intake = open_with(&home, shared, engine::on_disk(), Box::new(pdf_engine()));
+    let q = three_more(&home, &intake);
+    let later = DocumentId::parse(&q.batch.as_ref().expect("its files")[1].id).expect("a document").sha256();
+    LEFT.store(1, Ordering::SeqCst);
+    assert_eq!(intake.answer(&q.id, &q.ask, reply(&q, Some("new"), true)), Done::Refused { code: Code::DiskFull });
+    assert!(matches!(super::locked(&intake.shared.seen).choice(&later).0, Noted::As(_)));
+}
+
+#[test]
 fn a_noted_account_that_is_gone_is_forgotten_and_the_file_asked_again() {
     let home = Home::new();
     let intake = open(&home);
@@ -405,7 +450,8 @@ fn a_yes_that_cannot_be_carried_out_writes_nothing_and_says_so() {
     twice(&home, &intake);
     let q = one_question(&intake, Code::SameAccount);
     REFUSE.store(true, Ordering::SeqCst);
-    assert_eq!(intake.answer(&q.id, &q.ask, Reply::Same(true)), Done::Refused { code: Code::NotJoined });
+    let done = intake.answer(&q.id, &q.ask, Reply::Same(true));
+    assert_eq!(done, Done::NotJoined { code: Code::NotJoined, file: "june again.csv".to_owned(), other: None });
     assert_eq!((accounts_in(&intake).len(), total(&home)), (2, 4_750 + 5_050));
 }
 
@@ -481,7 +527,8 @@ fn a_yes_names_the_payments_that_only_one_list_shows() {
     assert_eq!(total(&home), 1_200 + 1_300 + 700 + 3_015 + 4_050, "all others once");
     let id = |name: &str| intake.documents().into_iter().find(|r| r.name == name).expect("listed").id;
     let here = intake.only_here(&id("june.csv")).expect("kept in the records");
-    assert_eq!((here.count, here.others), (1, vec!["june again.csv".to_owned()]));
+    assert_eq!(here.others, ["june again.csv"]);
+    assert_eq!(here.only.iter().map(|o| o.amount.as_str()).collect::<Vec<_>>(), ["12.00"]);
     click(intake.undo(&yes));
     assert_eq!(intake.only_here(&id("june.csv")), None);
 }
@@ -587,4 +634,48 @@ fn a_yes_while_the_reader_is_stuck_says_the_files_are_not_read_yet() {
     super::locked(&intake.shared.reading).replace(super::read::InHand::begun([0; 32], since));
     assert_eq!(intake.answer(&q.id, &q.ask, Reply::Same(true)), Done::Refused { code: Code::StillReading });
     assert_eq!(accounts_in(&intake).len(), 2);
+}
+
+// ---- why "Yes" could not be carried out ----
+
+/// Two statements of a card that prints no ending, one filed apart: they are asked about.
+fn two_statements(home: &Home, intake: &Arc<Intake>) -> Question {
+    let rows = [common::on(1_250, (2025, 6, 2)), common::on(700, (2025, 6, 9)), common::on(3_015, (2025, 6, 12))];
+    for (n, name, from, to) in [(1, "earlier.pdf", (2025, 5, 21), (2025, 6, 20)), (2, "later.pdf", (2025, 5, 25), (2025, 6, 24))] {
+        let reading = common::card_as(common::CARD, None, Some(from), to, &rows);
+        home.look(|m| {
+            let filing = model::Intake { file: common::file(n, name), reading: &reading, account: model::Account::New, pairs: &[], accepted: None, click: None };
+            super::write(m, 0, model::Model::commit, |m, cx| model::statement_change(m, &filing, cx)).expect("files");
+        });
+        super::locked(&intake.questions.readings).insert([n; 32], Known::of(name, 1_000, reading));
+    }
+    intake.questions.compare.store(true, Ordering::SeqCst);
+    while intake.compare_step() {}
+    one_question(intake, Code::SameAccount)
+}
+
+#[test]
+fn a_yes_that_cannot_be_carried_out_says_which_file_and_why() {
+    for code in [Code::SameDays, Code::ReadsAnew, Code::ReadNewer] {
+        let home = Home::new();
+        let intake = open(&home);
+        let q = two_statements(&home, &intake);
+        let shown = q.twin.as_deref().expect("shown");
+        let (file, other) = (shown.files[0].clone(), shown.others[0].clone());
+        assert_ne!(file, other);
+        match code {
+            // The stored file no longer reads as it was counted.
+            Code::ReadsAnew => {
+                let n: u8 = if file == "earlier.pdf" { 1 } else { 2 };
+                let anew = common::card("1111", Some((2025, 5, 21)), (2025, 6, 20), &[common::on(100, (2025, 6, 2))]);
+                super::locked(&intake.questions.readings).insert([n; 32], Known::of(&file, 1_000, anew));
+            }
+            // This HARVEST is older than the one that counted the file.
+            Code::ReadNewer => home.look(|m| m.pretend_reader_version(0)),
+            _ => {}
+        }
+        let other = (code == Code::SameDays).then_some(other);
+        assert_eq!(intake.answer(&q.id, &q.ask, Reply::Same(true)), Done::NotJoined { code, file, other });
+        assert_eq!(accounts_in(&intake).len(), 2, "nothing moved");
+    }
 }

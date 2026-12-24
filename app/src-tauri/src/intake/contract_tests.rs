@@ -152,9 +152,14 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
             click: "urn:harvest:click/3".to_owned(), count: 6,
             only: vec![OnlyOne { date: "2025-03-04".to_owned(), amount: "12.50".to_owned(), text: printed(), file: "invented.csv".to_owned() }],
         },
+        Done::NotJoined { code: Code::SameDays, file: "invented.pdf".to_owned(), other: Some("invented statement.pdf".to_owned()) },
+        Done::NotJoined { code: Code::ReadsAnew, file: "invented.csv".to_owned(), other: None },
         Done::Changed { code: Code::QuestionChanged, question: Box::new(question(Code::Replaces, Some("earlier.pdf"))) },
     ];
-    let only = OnlyHere { count: 2, others: vec!["invented statement.pdf".to_owned()] };
+    let only = OnlyHere {
+        only: vec![OnlyOne { date: "2025-03-04".to_owned(), amount: "-12.50".to_owned(), text: None, file: "invented.csv".to_owned() }],
+        others: vec!["invented statement.pdf".to_owned()],
+    };
     contract("questions.json", serde_json::json!({ "questions": questions, "done": done, "only": only }));
 
     // What the page sends.

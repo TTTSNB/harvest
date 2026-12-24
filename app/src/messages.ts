@@ -76,7 +76,10 @@ export const CODES: Record<Code, string> = {
   table_too_large: 'This file is too large for HARVEST to read, so nothing from it is counted. Download a shorter time, for example one year, and add that file.',
   not_proven: 'This file prints no total, so HARVEST cannot check it.',
   same_account: 'Are these the same account?',
-  not_joined: 'HARVEST could not join them by itself. Nothing was changed, and some payments may be counted twice. To count them once, open {file} under Documents and choose Stop counting.',
+  not_joined: 'HARVEST could not join them, because of a fault of its own. Nothing was changed, and some payments may be counted twice. Please tell the person who looks after HARVEST.',
+  same_days: '{file} and {other} are two statements for the same days, so HARVEST cannot count them as one account. Nothing was changed, and some payments may be counted twice. Open the one that should not count under Documents and choose Stop counting.',
+  reads_anew: 'HARVEST does not read {file} the way it did when it counted it, so it was not moved. Nothing was changed, and some payments may be counted twice. To count them once, open {file} under Documents and choose Stop counting.',
+  read_newer: '{file} was last read by a newer HARVEST than this one. Nothing was changed. Update HARVEST, then answer again.',
   not_readable: 'Stored safely. HARVEST does not know this kind of file.',
   does_not_add_up: 'Not counted. What was read does not match the totals printed on it. Download a fresh copy and add it.',
   rule: 'Not counted. HARVEST made a mistake with this file. Please tell the person who looks after HARVEST.',
@@ -120,7 +123,7 @@ export function codeText(code: Code, system: System, values: Values = {}): strin
   }
   if (!values.ending && code === 'which_account') text = 'HARVEST cannot tell which account this statement is for. Is it one of these?';
   return say(text, system)
-    .replace('{at}', String(values.at ?? '')).replace('{sheet}', values.sheet ?? '').replace('{file}', values.file ?? 'the file that should not count').replace('{n}', String(values.n ?? ''))
+    .replace('{at}', String(values.at ?? '')).replace('{sheet}', values.sheet ?? '').replaceAll('{file}', values.file ?? 'the file that should not count').replace('{n}', String(values.n ?? ''))
     .replace('{ending}', values.ending ?? '').replace('{name}', values.name ?? 'This file').replace('{other}', values.other ?? 'another file')
     .replace('{when}', values.when ?? '').replace('{days}', String(values.days ?? ''));
 }
@@ -315,7 +318,9 @@ export const TEXT = {
         ? 'Joined. 1 payment is only on one of the two lists. If it is the same payment as another, with another amount, it is counted twice for now. You will find it again in the details of the file.'
         : `Joined. ${n} payments are only on one of the two lists. If one of them is the same payment with another amount, it is counted twice for now. You will find it again in the details of the file.`,
     onlyOne: (day: string, what: string, file: string) => `${day}, ${what}, in ${file}`,
-    andMore: (n: number) => `And ${n} more. Each file's details under Documents say how many.`,
+    andMore: (n: number) => `And ${n} more. Each file's details under Documents list them.`,
+    /** Money that came in keeps its minus and is named so. */
+    moved: (amount: string) => (amount.startsWith('$') ? amount : `${amount} received`),
     twinSides: (from: string, to: string, files: string[], others: string[]) =>
       from === to ? [`In ${listed(files)}`, `In ${listed(others)}`] : [`On ${from}`, `On ${to}`],
     twinYes: 'Yes, it is one account. I downloaded it two ways.',

@@ -1,7 +1,6 @@
 //! One proven statement becomes the nodes of a change set: which account, which charge each line
 //! is, and what has to be asked first.
 use super::{
-    same,
     build::{Account, BuildError, Context, File, Intake, Listing, Pair, Which},
     check,
     facts::{self, Line, Paper},
@@ -35,6 +34,8 @@ pub(super) struct Filing<'a> {
     /// The documents that move to another account in this change: none parts from another, and
     /// what two files may not do is asked once all have moved.
     pub moving: &'a [NamedNode],
+    /// For those: the charge of their new account that each of their charges is one with.
+    pub join: &'a BTreeMap<NamedNode, NamedNode>,
 }
 
 /// What a line of the new reading turns out to be.
@@ -973,20 +974,18 @@ fn fresh(work: &mut Work<'_>, cx: &mut Context, account: &NamedNode) -> Result<N
 /// joined to the charges it showed beside them; each other line keeps its own charge. No rule asks
 /// anything here: he has said that it is one account.
 fn moved(work: &mut Work<'_>, cx: &mut Context, filing: &Filing, against: &Against, placed: &mut [Placed]) -> Result<(), BuildError> {
-    let charges: Vec<Option<NamedNode>> = placed.iter().map(|p| p.keeps.clone().or_else(|| p.parted.clone())).collect();
-    let joined = same::joins(work.view(), against.in_force, &against.account, filing.moving, filing.intake.reading, &charges)
-        .map_err(|e| BuildError::Graph(e.to_string()))?;
-    for (place, joined) in placed.iter_mut().zip(joined) {
+    for place in placed.iter_mut() {
         if place.on.is_some() || place.said.is_some() {
             continue;
         }
-        place.on = Some(match (joined, &place.keeps) {
+        let was = place.keeps.as_ref().or(place.parted.as_ref());
+        place.on = Some(match (was.and_then(|w| filing.join.get(w)), &place.keeps) {
             (Some(tx), _) => {
                 place.rejoined = match &place.follows {
                     Some(old) => facts::answered(work.view(), &old.id)?.is_some(),
                     None => false,
                 };
-                (tx, "day")
+                (tx.clone(), "day")
             }
             (None, Some(own)) => (own.clone(), "follows"),
             (None, None) => (fresh(work, cx, &against.account)?, "new"),

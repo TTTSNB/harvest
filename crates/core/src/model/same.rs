@@ -9,7 +9,7 @@ use super::{
     vocab::{self, class},
     Model, QueryError,
 };
-use crate::read::{Date, Kind, Reading};
+use crate::read::{Date, Kind};
 use oxigraph::model::{NamedNode, NamedNodeRef, NamedOrBlankNode};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -50,8 +50,6 @@ pub struct Twin {
 
 /// One line of a paper as it is compared.
 struct Item {
-    /// The line's place in its reading, where a move asks.
-    at: usize,
     compared: Compared,
     charge: NamedNode,
     /// Holds and pending rows come and go, and a row paid elsewhere has its twin there on purpose.
@@ -111,50 +109,48 @@ fn item(v: View<'_>, id: &NamedNode) -> Result<Item, QueryError> {
     let line = facts::line(v, id)?;
     let counts = !matches!(line.kind, Kind::Hold | Kind::Pending) && v.text(id, vocab::THROUGH)?.is_none();
     let charge = facts::membership(v, id)?;
-    Ok(Item { at: 0, compared: (line.made, line.posted, line.amount.cents()), charge, counts })
+    Ok(Item { compared: (line.made, line.posted, line.amount.cents()), charge, counts })
 }
 
-/// For each line of a file that moves to the account `to`, the charge there it is one with: what
-/// the question counted as the same, each charge taken once. `lines` are the file's, each with the
-/// charge it is on now; `papers` those in force, the moving ones among them.
-pub(super) fn joins(
-    v: View<'_>, papers: &[facts::Paper], to: &NamedNode, moving: &[NamedNode], reading: &Reading, charges: &[Option<NamedNode>],
-) -> Result<Vec<Option<NamedNode>>, QueryError> {
-    let [from, till] = reading.period();
-    let new = iri("urn:harvest:new");
-    let mut mine: Vec<Item> = reading
-        .lines()
-        .iter()
-        .zip(charges)
-        .enumerate()
-        .map(|(at, (line, charge))| Item {
-            at,
-            compared: (line.made.as_ref().map(|d| d.value), line.posted.as_ref().map(|d| d.value), line.amount.value.cents()),
-            charge: charge.clone().unwrap_or_else(|| new.clone()),
-            counts: !matches!(line.kind, Kind::Hold | Kind::Pending) && line.through.is_none(),
-        })
-        .collect();
-    order(&mut mine);
-    let mut there: Vec<&facts::Paper> = papers
-        .iter()
-        .filter(|p| p.account == *to && !moving.contains(&p.document) && p.from <= till && from <= p.to)
-        .collect();
-    there.sort_by(|a, b| a.document.as_str().cmp(b.document.as_str()));
-    let mut theirs = vec![];
-    for paper in there {
-        let mut items = vec![];
-        for id in facts::lines_of_reading(v, &paper.reading)? {
-            items.push(item(v, &id)?);
+/// For the files that move to the account `to`: which charge there each of their charges is one
+/// with. It is what the question counted as the same, but over all the files of the move a charge
+/// there is taken by one charge only, with every line of that one: what were two stay two, and what
+/// was one stays one. `papers` are those in force, the moving ones among them.
+pub(super) fn joins(v: View<'_>, papers: &[facts::Paper], to: &NamedNode, moving: &[NamedNode]) -> Result<BTreeMap<NamedNode, NamedNode>, QueryError> {
+    let mut out: BTreeMap<NamedNode, NamedNode> = BTreeMap::new();
+    let mut taken: HashSet<NamedNode> = HashSet::new();
+    let mut files: Vec<&facts::Paper> = papers.iter().filter(|p| p.account != *to && moving.contains(&p.document)).collect();
+    // By name, so that the order in which the files are given changes nothing.
+    files.sort_by(|a, b| a.document.as_str().cmp(b.document.as_str()));
+    for file in files {
+        let mut mine = vec![];
+        for id in facts::lines_of_reading(v, &file.reading)? {
+            mine.push(item(v, &id)?);
         }
-        order(&mut items);
-        theirs.push((paper.from, paper.to, items));
-    }
-    let others: Vec<Covering> = theirs.iter().map(|t| (t.0, t.1, t.2.as_slice())).collect();
-    let (mine, theirs, pairs) = matched(from, till, &mine, &others);
-    let mut out = vec![None; reading.lines().len()];
-    for (line, pair) in mine.iter().zip(pairs) {
-        if let (Some(place), Some(other)) = (out.get_mut(line.at), pair.and_then(|i| theirs.get(i))) {
-            *place = Some(other.charge.clone());
+        mine.retain(|i| !out.contains_key(&i.charge));
+        order(&mut mine);
+        let mut there: Vec<&facts::Paper> = papers
+            .iter()
+            .filter(|p| p.account == *to && !moving.contains(&p.document) && p.from <= file.to && file.from <= p.to)
+            .collect();
+        there.sort_by(|a, b| a.document.as_str().cmp(b.document.as_str()));
+        let mut theirs = vec![];
+        for paper in there {
+            let mut items = vec![];
+            for id in facts::lines_of_reading(v, &paper.reading)? {
+                items.push(item(v, &id)?);
+            }
+            items.retain(|i| !taken.contains(&i.charge));
+            order(&mut items);
+            theirs.push((paper.from, paper.to, items));
+        }
+        let others: Vec<Covering> = theirs.iter().map(|t| (t.0, t.1, t.2.as_slice())).collect();
+        let (mine, theirs, pairs) = matched(file.from, file.to, &mine, &others);
+        for (line, pair) in mine.iter().zip(pairs) {
+            let Some(other) = pair.and_then(|i| theirs.get(i)) else { continue };
+            if !out.contains_key(&line.charge) && taken.insert(other.charge.clone()) {
+                out.insert(line.charge.clone(), other.charge.clone());
+            }
         }
     }
     Ok(out)

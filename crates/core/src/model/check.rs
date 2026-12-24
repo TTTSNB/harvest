@@ -148,7 +148,7 @@ pub(crate) struct Sides {
     /// charges, and does not count.
     pub anew: bool,
     /// What a statement or a report holds that no paper of the other kind shows.
-    alone: HashMap<NamedNode, Rc<Sided>>,
+    alone: HashMap<(NamedNode, bool), Rc<Sided>>,
     /// For pairs with an export: each line of a reading and the readings that show its charge.
     shown: HashMap<NamedNode, Rc<Whole>>,
 }
@@ -166,6 +166,17 @@ fn spoken(v: View<'_>, line: &NamedNode, document: &NamedNode, anew: bool) -> Re
     }
     let Some(choice) = v.winner(document, class::ACCOUNT_CHOICE)? else { return Ok(true) };
     Ok(v.int(&answer, vocab::NUMBER)? >= v.int(&choice, vocab::NUMBER)?)
+}
+
+/// Whether two papers came to their account by one click: what he said between them before it
+/// still holds.
+fn came_together(v: View<'_>, a: &Paper, b: &Paper) -> Read<bool> {
+    let click = |d: &NamedNode| -> Read<Option<NamedNode>> {
+        let Some(choice) = v.winner(d, class::ACCOUNT_CHOICE)? else { return Ok(None) };
+        v.node(&choice, vocab::CLICK)
+    };
+    let first = click(&a.document)?;
+    Ok(first.is_some() && first == click(&b.document)?)
 }
 
 fn sided(v: View<'_>, in_force: &InForce<'_>, paper: &Paper, anew: bool) -> Read<Sided> {
@@ -192,12 +203,13 @@ fn sided(v: View<'_>, in_force: &InForce<'_>, paper: &Paper, anew: bool) -> Read
 }
 
 impl Sides {
-    fn of(&mut self, v: View<'_>, in_force: &InForce<'_>, paper: &Paper) -> Read<Rc<Sided>> {
-        if let Some(known) = self.alone.get(&paper.reading) {
+    fn of(&mut self, v: View<'_>, in_force: &InForce<'_>, paper: &Paper, anew: bool) -> Read<Rc<Sided>> {
+        let key = (paper.reading.clone(), anew);
+        if let Some(known) = self.alone.get(&key) {
             return Ok(Rc::clone(known));
         }
-        let side = Rc::new(sided(v, in_force, paper, self.anew)?);
-        self.alone.insert(paper.reading.clone(), Rc::clone(&side));
+        let side = Rc::new(sided(v, in_force, paper, anew)?);
+        self.alone.insert(key, Rc::clone(&side));
         Ok(side)
     }
 
@@ -277,7 +289,8 @@ fn lone(v: View<'_>, whole: &Whole, paper: &Paper, other: &Paper, anew: bool) ->
 /// The rule for two papers of one account of which one is an export.
 fn between_exports(v: View<'_>, in_force: &InForce<'_>, sides: &mut Sides, a: &Paper, b: &Paper) -> Read<Vec<Asked>> {
     let (left, right) = (sides.whole(v, in_force, a)?, sides.whole(v, in_force, b)?);
-    let (on_a, on_b) = (lone(v, &left, a, b, sides.anew)?, lone(v, &right, b, a, sides.anew)?);
+    let anew = sides.anew && !came_together(v, a, b)?;
+    let (on_a, on_b) = (lone(v, &left, a, b, anew)?, lone(v, &right, b, a, anew)?);
     let comes_and_goes = |kind: Kind| matches!(kind, Kind::Hold | Kind::Pending);
     let one_charge = |x: &Line, y: &Line| {
         class_of(x.kind) == class_of(y.kind) && x.reference.as_ref().zip(y.reference.as_ref()).is_none_or(|(x, y)| x == y) && same_day(x, y)
@@ -310,7 +323,8 @@ pub(crate) fn disagreements(v: View<'_>, papers: &[Paper], sides: &mut Sides, st
     if statement.export || report.export {
         return between_exports(v, &in_force, sides, statement, report);
     }
-    let (left, right) = (sides.of(v, &in_force, statement)?, sides.of(v, &in_force, report)?);
+    let anew = sides.anew && !came_together(v, statement, report)?;
+    let (left, right) = (sides.of(v, &in_force, statement, anew)?, sides.of(v, &in_force, report, anew)?);
     let late = |d: Date, only_made: bool| only_made && d.number() > statement.to.number() - LATE;
     let core = statement.opening.map_or(statement.to.number() - MONTH, Date::number);
     let others = |line: &Line, side: &Sided| -> Vec<Line> {
@@ -351,7 +365,7 @@ fn words(v: View<'_>, line: &NamedNode) -> Read<Option<String>> {
 }
 
 /// What `report-disagrees` would name between these documents and the papers that meet them, each
-/// line once, by day. `both`: also the lines of the other paper.
+/// line once. `both`: also the lines of the other paper, all by day; else in the order of the paper.
 pub(super) fn lone_rows(v: View<'_>, papers: &[Paper], documents: &[NamedNode], both: bool) -> Read<Vec<super::Lone>> {
     let mut sides = Sides { anew: true, ..Sides::default() };
     let mut found = BTreeMap::new();
@@ -368,7 +382,9 @@ pub(super) fn lone_rows(v: View<'_>, papers: &[Paper], documents: &[NamedNode], 
                 else {
                     continue;
                 };
-                let key = (date.number(), line.amount.cents(), line.id.as_str().to_owned());
+                let place = if both { (0, 0, 0) } else { line.place() };
+                let day = if both { date.number() } else { 0 };
+                let key = (day, place, line.amount.cents(), line.id.as_str().to_owned());
                 found.insert(key, super::Lone { date, amount: line.amount, text: words(v, &line.id)?, file, other });
             }
         }

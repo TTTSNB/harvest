@@ -94,11 +94,16 @@ describe('two accounts that read alike', () => {
     expect(needs()).not.toHaveTextContent('will be counted with');
   });
 
-  it('says which file to stop counting when the two cannot be joined', async () => {
-    await ask(SAME, { code: 'not_joined' });
+  it.each([
+    [{ code: 'same_days', file: 'invented.pdf', other: 'invented other.pdf' }, 'invented.pdf and invented other.pdf are two statements for the same days'],
+    [{ code: 'reads_anew', file: 'invented.csv' }, 'To count them once, open invented.csv under Documents and choose Stop counting.'],
+    [{ code: 'read_newer', file: 'invented.csv' }, 'invented.csv was last read by a newer HARVEST than this one.'],
+    [{ code: 'not_joined', file: 'invented.csv' }, 'because of a fault of its own'],
+  ])('says why the two cannot be joined: %o', async (answer, words) => {
+    await ask(SAME, answer);
     await click(radios(ONE_ACCOUNT)[0]);
     await click(button('Save answer'));
-    expect(await screen.findByText(/some payments may be counted twice\. To count them once, open invented\.pdf under Documents/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
   });
 });
 
@@ -113,7 +118,7 @@ describe('a click that is done in part', () => {
 });
 
 describe('payments that only one of two joined lists shows', () => {
-  const only = [{ date: '2025-03-04', amount: '13.00', text: 'INVENTED SHOP', file: 'invented.csv' }, { date: '2025-03-04', amount: '12.50', file: 'invented.pdf' }];
+  const only = [{ date: '2025-03-04', amount: '13.00', text: 'INVENTED SHOP', file: 'invented.csv' }, { date: '2025-03-04', amount: '-12.50', file: 'invented.pdf' }];
 
   it('are named with the answer, up to five of them, with Undo', async () => {
     await ask(SAME, { click: 'urn:harvest:click/1', count: 7, only });
@@ -123,7 +128,7 @@ describe('payments that only one of two joined lists shows', () => {
     expect(said).toHaveTextContent('it is counted twice for now. You will find it again in the details of the file.');
     const toast = said.closest('[role="status"]')!;
     expect(toast).toHaveTextContent('Mar 4, 2025, INVENTED SHOP, $13.00, in invented.csv');
-    expect(toast).toHaveTextContent('Mar 4, 2025, $12.50, in invented.pdf');
+    expect(toast).toHaveTextContent('Mar 4, 2025, -$12.50 received, in invented.pdf');
     expect(toast).toHaveTextContent('And 5 more.');
     expect(button('Undo')).toBeInTheDocument();
   });

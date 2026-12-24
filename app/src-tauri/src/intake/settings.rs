@@ -88,7 +88,7 @@ pub type Chosen = (Noted, Option<model::Listing>);
 /// Before the name of the document whose account is shared.
 const AS: &str = "of:";
 
-/// What he said of a document that is not filed yet, as it is kept., and his word that a list is complete: its rows and
+/// What he said of a document that is not filed yet, as it is kept, and his word that a list is complete: its rows and
 /// what left him and came in, in cents. Kept so that a restart does not lose his answer.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Said {

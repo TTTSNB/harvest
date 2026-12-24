@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 export type Code =
   // Tables that were not read, and what is asked about exports.
   | 'resaved' | 'cut_short' | 'bad_row' | 'unknown_word' | 'table_sum' | 'no_rows' | 'table_too_large'
-  | 'not_proven' | 'same_account' | 'not_joined'
+  | 'not_proven' | 'same_account' | 'not_joined' | 'same_days' | 'reads_anew' | 'read_newer'
   // Opening the records, and restore.
   | 'missing' | 'mismatch' | 'unavailable'
   | 'busy' | 'newer' | 'damaged' | 'no_key_possible' | 'io'
@@ -129,14 +129,16 @@ export type Reply =
   | { files: { account: string | null; files: FileReply[] } }
   | { same: boolean };
 /** With `question`: nothing was written, and this is what is asked now. */
-export type Done = { click: string | null } | { code: Code; question?: Question }
+export type Done = { click: string | null }
+  /** `file`, and `other` where two are the cause: why "Yes" could not be carried out. */
+  | { code: Code; question?: Question; file?: string; other?: string }
   /** Some of it was done, as one click, and then `code` stood in the way. */
   | { click: string; code: Code }
   /** "Yes" was carried out, and these payments stand on one of the two lists only. */
   | { click: string; count: number; only: OnlyOne[] };
 export type OnlyOne = { date: string; amount: string; text?: string; file: string };
 /** Payments that only this file shows, and the files that cover the same days without them. */
-export type OnlyHere = { count: number; others: string[] };
+export type OnlyHere = { only: OnlyOne[]; others: string[] };
 export type Settings = {
   inbox: string;
   watched: string | null;

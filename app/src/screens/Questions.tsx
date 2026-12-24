@@ -17,13 +17,15 @@ type Props = {
   system: System;
   busy: boolean;
   refused: Code | null;
+  /** The files a refusal is about. */
+  named?: { file?: string; other?: string };
   reply: (reply: ipc.Reply) => void;
   /** Closes the question, with nothing sent. */
   later?: () => void;
 };
 
 export function QuestionForm(props: Props) {
-  const { question, refused, system } = props;
+  const { question, refused, named, system } = props;
   return (
     <div className="question">
       {question.twin ? (
@@ -38,7 +40,7 @@ export function QuestionForm(props: Props) {
         <Lines {...props} />
       )}
       <p className="error" role="alert">
-        {refused && (ASKS.includes(refused) ? T.another : codeText(refused, system, { file: question.twin?.files[0] }))}
+        {refused && (ASKS.includes(refused) ? T.another : codeText(refused, system, named))}
       </p>
     </div>
   );

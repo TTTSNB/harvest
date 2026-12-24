@@ -80,7 +80,8 @@ describe('the table', () => {
   });
 
   it('says which payments only this file shows, until an undo takes the line away', async () => {
-    let found: object | null = { count: 2, others: ['invented statement.pdf'] };
+    const rows = Array.from({ length: 9 }, (_, i) => ({ date: '2025-03-04', amount: i === 8 ? '-5.00' : `${i + 1}.00`, text: `INVENTED SHOP ${i + 1}`, file: 'invented 0.pdf' }));
+    let found: object | null = { only: rows, others: ['invented statement.pdf'] };
     await show({
       // New objects at each call, as from the program.
       documents: () => ROWS.map((r) => ({ ...r })),
@@ -92,8 +93,13 @@ describe('the table', () => {
       },
     });
     await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
-    const line = '2 payments are only on this list, although invented statement.pdf covers the same days.';
+    const line = '9 payments are only on this list, although invented statement.pdf covers the same days.';
     expect(await within(panel()).findByText(line)).toBeInTheDocument();
+    // Every row, in the order given; the rest waits behind a button.
+    expect(within(panel()).getByText('Mar 4, 2025, INVENTED SHOP 1, $1.00')).toBeInTheDocument();
+    expect(panel()).not.toHaveTextContent('INVENTED SHOP 9');
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Show all 9' }));
+    expect(within(panel()).getByText('Mar 4, 2025, INVENTED SHOP 9, -$5.00 received')).toBeInTheDocument();
     await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     await vi.waitFor(() => expect(screen.queryByText(line)).not.toBeInTheDocument());
