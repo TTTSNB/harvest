@@ -80,8 +80,8 @@ fn a_shop_and_its_rule() {
     assert_eq!(ledger.rules_of(&second, date((2025, 1, 2))).len(), 0, "it begins before that day");
     assert_eq!(ledger.rules_of(&dover, date((2025, 1, 1))).len(), 0, "another shop");
     assert!(ledger.offers_always(&first) && ledger.offers_always(&dover));
-    assert!(!ledger.offers_always(&TransactionId::parse(&format!("urn:harvest:t/{}", "0".repeat(32))).expect("an id")));
-    assert_eq!(ledger.alike_shops(&dover), [salem.clone()]);
+    assert!(!ledger.offers_always(&TransactionId::parse(&format!("https://github.com/TTTSNB/harvest/id/t/{}", "0".repeat(32))).expect("an id")));
+    assert_eq!(ledger.alike_shops(&dover), std::slice::from_ref(&salem));
     assert_eq!(ledger.alike_shops(&first), [], "not the shop itself");
 
     let changed = books.set_asked(vec![account]).expect("adds up");
