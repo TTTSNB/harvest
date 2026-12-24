@@ -86,8 +86,8 @@ fn samples() -> serde_json::Value {
             frees: 14,
         }],
         first: vec![
-            item(Code::WhoseAccount),
-            Item { ending: Some(text("8820")), ..item(Code::WhoseCard) },
+            Item { per_year: vec![YearCount { year: 2024, count: 1_188 }, YearCount { year: 2025, count: 1_204 }], ..item(Code::WhoseAccount) },
+            Item { ending: Some(text("8820")), per_year: vec![YearCount { year: 2025, count: 31 }], ..item(Code::WhoseCard) },
             Item::new(Code::OwnReturn),
             Item { ending: Some(text("5678")), ..item(Code::WhichSource) },
             Item { accounts: vec![text("urn:harvest:account/2")], pairs: vec![vec![shown(1), shown(2)]], ..item(Code::Route) },
@@ -301,6 +301,7 @@ fn samples() -> serde_json::Value {
             name: Some(text("Invented Holdings")),
             from: Some(text("2025-01-01")),
             click: Some(text("urn:harvest:click/1")),
+            per_year: vec![YearCount { year: 2025, count: 31 }],
             ..SaidView::default()
         },
         SaidView {

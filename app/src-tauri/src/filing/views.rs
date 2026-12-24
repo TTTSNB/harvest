@@ -283,6 +283,13 @@ pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
 
 // ---- what he is asked ----
 
+/// How many payments of a year, for the questions about whose an account or card is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct YearCount {
+    pub year: i32,
+    pub count: u32,
+}
+
 /// One question of the list of work. What it has not is empty.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Item {
@@ -321,11 +328,16 @@ pub struct Item {
     /// The word for why a charge is held, as `PlaceRef.why`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<&'static str>,
+    /// Of `whose_account` and `whose_card`: how many payments the answer decides about in each year,
+    /// the oldest first, years without any left out. A card's payments are not counted again under
+    /// its account.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub per_year: Vec<YearCount>,
 }
 
 impl Item {
     pub fn new(code: Code) -> Item {
-        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new(), document: None, year: None, pairs: Vec::new(), by_rule: false, why: None }
+        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new(), document: None, year: None, pairs: Vec::new(), by_rule: false, why: None, per_year: Vec::new() }
     }
 }
 
@@ -469,6 +481,19 @@ pub struct TodoView {
     /// Single held charges, checks, rules that differ and papers waited for.
     pub then: Vec<Item>,
     pub also_changed: Vec<Told>,
+}
+
+fn year_counts(found: &[(i32, u32)]) -> Vec<YearCount> {
+    found.iter().map(|&(year, count)| YearCount { year, count }).collect()
+}
+
+/// To each question about whose an account or card is: what the answer decides about, in each year.
+fn reach_of(ledger: &Ledger, items: &mut [Item]) {
+    let mut at: Vec<&mut Item> = items.iter_mut().filter(|i| matches!(i.code, Code::WhoseAccount | Code::WhoseCard)).collect();
+    let asked: Vec<_> = at.iter().filter_map(|i| Some((AccountId::parse(i.account.as_deref()?)?, i.ending.clone(), None))).collect();
+    for (item, found) in at.iter_mut().zip(ledger.reach(&asked)) {
+        item.per_year = year_counts(&found);
+    }
 }
 
 fn whose(account: &AccountId, card: Option<String>) -> Item {
@@ -699,6 +724,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     let asked_in_year: BTreeMap<&str, i32> = rows.iter().flatten().map(|r| (r.id.as_str(), look.asked_in(r))).collect();
     let here = |id: &str| asked_in_year.get(id).is_none_or(|y| *y == year);
     let mut first: Vec<Item> = list.whose.into_iter().map(|(a, card)| whose(&a, card)).collect();
+    reach_of(ledger, &mut first);
     if list.own_return {
         first.push(Item::new(Code::OwnReturn));
     }
@@ -1243,6 +1269,9 @@ pub struct SaidView {
     /// The click that stored it: what one click stored is taken back together.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub click: Option<String>,
+    /// Of an owner: the payments it decides about in each year, as for the question it answered.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub per_year: Vec<YearCount>,
 }
 
 fn owned_words(whose: &Whose) -> &'static str {
@@ -1291,7 +1320,19 @@ pub fn answers(books: &Books) -> Result<Vec<SaidView>, Code> {
         out
     };
     let found = books.standing_answers().map_err(|_| Code::Io)?;
-    Ok(found.into_iter().map(view).collect())
+    let mut out: Vec<SaidView> = found.into_iter().map(view).collect();
+    // What an owner's answer decides about, as for the question it answered.
+    let owners: Vec<usize> = (0..out.len()).filter(|n| out[*n].kind == "owner").collect();
+    let asked: Vec<_> = owners
+        .iter()
+        .filter_map(|n| Some((AccountId::parse(out[*n].account.as_deref()?)?, out[*n].card.clone(), Some(harvest_core::model::ids::AnswerId::parse(&out[*n].answer)?))))
+        .collect();
+    if asked.len() == owners.len() {
+        for (n, found) in owners.into_iter().zip(ledger.reach(&asked)) {
+            out[n].per_year = year_counts(&found);
+        }
+    }
+    Ok(out)
 }
 
 /// The years that have anything in them.

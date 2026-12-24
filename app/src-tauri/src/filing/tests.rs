@@ -151,7 +151,7 @@ fn a_split_that_leaves_nothing_names_the_charge() {
         let supplies = category(books, "Supplies");
         let id = charge(books, 1);
         let split = Split::Percent { percent: 5_000, category: supplies };
-        let ask = Ask::Split { charges: vec![id.clone()], split, reason: "half".to_owned() };
+        let ask = Ask::Split { charges: vec![id.clone()], split, reason: "half".to_owned(), payee: None };
         let done = change(books, &ask, Some(2025), None, NOW);
         assert_eq!(done, Done::Refused { code: Code::SplitZero, charge: Some(id) });
     });
@@ -199,6 +199,37 @@ fn would_names_the_rule_it_replaces_by_the_shop_the_core_knows() {
         let personal = Ask::Always { charge: hardware, used: used("personal", None) };
         assert_eq!(code(&change(books, &personal, Some(2025), None, NOW)), None);
         assert_eq!(replaces(books, &pump), serde_json::json!({ "used": "personal" }));
+    });
+}
+
+/// Would fail if, with two rules of one shop from the same day (his rules can stand so after an
+/// older version), `would` named the older one, or another than the newest that the click takes
+/// back with the rest.
+#[test]
+fn with_two_rules_of_the_same_day_would_names_the_newest_and_the_click_takes_back_both() {
+    use harvest_core::model::{always_change, ids::TransactionId, Always, AlwaysUse, Context, Random};
+    let home = june(&[shop(1_250, (2025, 6, 2), "PRAIRIE GAS"), shop(1_300, (2025, 6, 9), "PRAIRIE GAS")]);
+    home.look(|books| {
+        let supplies = category(books, "Supplies");
+        let id = charge(books, 1_250);
+        let second = TransactionId::parse(&charge(books, 1_300)).expect("an id");
+        let since = harvest_core::read::Date { year: 2025, month: 1, day: 1 };
+        let category_id = harvest_core::model::ids::CategoryId::parse(&supplies).expect("an id");
+        // Two rules from the same day, made on two payments of the shop, the second without replacing the first.
+        let on = [TransactionId::parse(&id).expect("an id"), second];
+        for (t, used) in on.iter().zip([AlwaysUse::Business(category_id, None), AlwaysUse::Personal(None)]) {
+            let mut mint = Random;
+            let mut cx = Context { now: harvest_core::model::lit::Time(NOW), mint: &mut mint };
+            let built = always_change(books, t, &Always { used, since }, &[], &mut cx).expect("builds");
+            books.commit(built).expect("commits");
+        }
+        assert_eq!(rules(books).expect("rules").len(), 2);
+        let named = would(books, &id, &used("business", Some(&supplies)), 2025).expect("would").replaces;
+        assert_eq!(named, Some(Replaced { used: "personal", category: None }), "the later of the two");
+        let ask = Ask::Always { charge: id, used: used("business", Some(&supplies)) };
+        assert_eq!(code(&change(books, &ask, Some(2025), None, NOW)), None);
+        let left = rules(books).expect("rules");
+        assert_eq!((left.len(), left[0].used), (1, "business"), "both older rules are taken back");
     });
 }
 

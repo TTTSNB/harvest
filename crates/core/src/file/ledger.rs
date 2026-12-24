@@ -1314,6 +1314,27 @@ impl Ledger {
         &self.input.answers
     }
 
+    /// How many charges the answer about each of these accounts or cards decides about, by year, the
+    /// oldest first. `asked`: the account, the card (none: the account itself) and the answer that
+    /// stands for it (none: it has none yet). A card's charges are counted under the card only; a
+    /// charge whose card is the account's own ending is the account's. One pass over the charges.
+    pub fn reach(&self, asked: &[(AccountId, Option<String>, Option<AnswerId>)]) -> Vec<Vec<(i32, u32)>> {
+        let mut by_year: Vec<BTreeMap<i32, u32>> = vec![BTreeMap::new(); asked.len()];
+        let mut at: BTreeMap<(&AccountId, Option<&str>), Vec<usize>> = BTreeMap::new();
+        for (n, (account, card, _)) in asked.iter().enumerate() {
+            at.entry((account, card.as_deref())).or_default().push(n);
+        }
+        for r in self.input.rows.values() {
+            let card = second_card(&self.input, r);
+            let Some(list) = at.get(&(&r.account, card)) else { continue };
+            let standing = self.input.answers.owner(&r.account, card, r.date).map(|o| &o.id);
+            for &n in list.iter().filter(|n| asked[**n].2.as_ref() == standing) {
+                *by_year[n].entry(r.date.year).or_insert(0) += 1;
+            }
+        }
+        by_year.into_iter().map(|years| years.into_iter().collect()).collect()
+    }
+
     /// The charges of a year, by day.
     pub fn rows(&self, year: i32) -> Vec<&Row> {
         let mut out: Vec<&Row> = self.input.rows.values().map(|r| &**r).filter(|r| r.date.year == year).collect();

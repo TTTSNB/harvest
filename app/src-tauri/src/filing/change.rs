@@ -62,7 +62,8 @@ pub enum Ask {
     /// How sure HARVEST must be before it files by itself: 90, 95, 99 or 100 (never).
     Certainty { at_least: u8 },
     File { charges: Vec<String>, used: Used, payee: Option<String>, offered: bool },
-    Split { charges: Vec<String>, split: Split, reason: String },
+    /// `payee`: of a check, as with `File`; a business part of a check needs it.
+    Split { charges: Vec<String>, split: Split, reason: String, payee: Option<String> },
     Own { accounts: Vec<Owns> },
     OwnReturn { says: bool },
     PaidFrom { charge: String, only_this: bool, to: Vec<String>, not_from: Vec<String> },
@@ -103,7 +104,11 @@ fn lengths(ask: &Ask) -> Result<(), Code> {
         Ask::Rename { name: n, .. } | Ask::Category { name: n, .. } => name(n),
         Ask::Own { accounts } => accounts.iter().filter(|o| o.choice == "other").try_for_each(|o| name(o.name.as_deref().unwrap_or_default())),
         Ask::File { payee: Some(payee), .. } => text_fits(payee, PAYEE, Code::Payee, Code::PayeeLong),
-        Ask::Split { reason, .. } | Ask::Correct { reason, .. } => text_fits(reason, REASON, Code::ReasonNeeded, Code::ReasonLong),
+        Ask::Split { reason, payee, .. } => {
+            text_fits(reason, REASON, Code::ReasonNeeded, Code::ReasonLong)?;
+            payee.as_deref().map_or(Ok(()), |p| text_fits(p, PAYEE, Code::Payee, Code::PayeeLong))
+        }
+        Ask::Correct { reason, .. } => text_fits(reason, REASON, Code::ReasonNeeded, Code::ReasonLong),
         _ => Ok(()),
     }
 }
@@ -255,7 +260,7 @@ fn share(amount: i64, percent: u32) -> i64 {
     i64::try_from(part).unwrap_or(i64::MAX).saturating_mul(amount.signum())
 }
 
-fn split_of(books: &Books, charge: &str, split: &Split, reason: &str) -> Result<Answer, Done> {
+fn split_of(books: &Books, charge: &str, split: &Split, reason: &str, payee: Option<&str>) -> Result<Answer, Done> {
     let r = row(books, charge)?;
     let parts = match split {
         Split::Percent { percent, category } => {
@@ -279,7 +284,11 @@ fn split_of(books: &Books, charge: &str, split: &Split, reason: &str) -> Result<
             parts.iter().map(part).collect::<Result<_, _>>()?
         }
     };
-    Ok(Answer { decision: Decision::SplitTo(r.id.clone(), parts), reason: Some(reason.to_owned()) })
+    let decision = match payee {
+        Some(payee) => Decision::SplitCheck(r.id.clone(), parts, payee.to_owned()),
+        None => Decision::SplitTo(r.id.clone(), parts),
+    };
+    Ok(Answer { decision, reason: Some(reason.to_owned()) })
 }
 
 /// The other company or person of this name, made if there is none. It changes no figure, so it
@@ -486,11 +495,11 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
         Ask::File { charges, used, payee, offered } => {
             charges.iter().map(|c| filing(books, c, used, payee.as_deref(), *offered)).collect::<Result<_, _>>()?
         }
-        Ask::Split { charges, split, reason } => {
+        Ask::Split { charges, split, reason, payee } => {
             if matches!(split, Split::Parts(_)) && charges.len() != 1 {
                 return Err(refused(Code::NotPossible));
             }
-            charges.iter().map(|c| split_of(books, c, split, reason)).collect::<Result<_, _>>()?
+            charges.iter().map(|c| split_of(books, c, split, reason, payee.as_deref())).collect::<Result<_, _>>()?
         }
         Ask::Own { accounts } => owners(books, accounts, year, cx)?,
         Ask::OwnReturn { says } => vec![Answer { decision: Decision::OwnTaxReturn(*says), reason: None }],

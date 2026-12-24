@@ -1407,3 +1407,41 @@ fn the_headline_figures_keep_the_kinds_and_the_directions_apart() {
     assert_eq!(apart(totals.open), (2, money(10_000), money(10_000)));
     assert_eq!(ledger(&input).totals(2024, kind_of).expect("totals").open.count, 0);
 }
+
+// ---- what "Both" and "Only personal" do to what he filed already ----
+
+/// What he filed himself stays where he put it under either answer, and an answer of "only
+/// personal" files nothing again. But with it the papers of the account are no longer asked for,
+/// whatever he filed for the business on it: a business payment on a missing paper then stands
+/// in the figures with the year reading "all papers are here".
+#[test]
+fn only_personal_leaves_what_he_filed_but_stops_asking_for_the_papers_of_the_account() {
+    let run = |used: UsedFor| {
+        let mut c = Case::new();
+        c.owner(OTHER, Whose::Own(used), None);
+        c.statement(OTHER, (2025, 6, 1), (2025, 6, 30));
+        // A business payment of March, a month no paper of this account covers.
+        let business_filed = c.row(OTHER, (2025, 3, 5), 4_000, Kind::Paid, "SHOP ALDER");
+        file(&mut c.input, &business_filed, cost());
+        let personal_filed = c.row(OTHER, (2025, 6, 5), 1_000, Kind::Paid, "SHOP BIRCH");
+        file(&mut c.input, &personal_filed, filed(Use::Personal));
+        let unfiled = c.row(OTHER, (2025, 6, 8), 2_000, Kind::Paid, "SHOP CEDAR");
+        let l = ledger(&c.input);
+        let done = l.complete(2025);
+        let this = account(OTHER);
+        let missing = done.open.iter().any(|o| matches!(o, Open::Missing(harvest_core::file::days::Missing::Days(a, ..) | harvest_core::file::days::Missing::Break(a, ..)) if *a == this));
+        (
+            [places(&l, &business_filed), places(&l, &personal_filed), places(&l, &unfiled)],
+            total(&l, 2025, &business()),
+            missing,
+        )
+    };
+    let (both, business_total, asked_for_papers) = run(UsedFor::Both);
+    assert_eq!(both, [vec![business()], vec![Place::Personal], vec![Place::NotFiled]]);
+    assert_eq!((business_total, asked_for_papers), ((1, 4_000), true));
+    let (only, business_total, asked_for_papers) = run(UsedFor::Personal);
+    // What he filed stands; what he did not file is now personal by itself.
+    assert_eq!(only, [vec![business()], vec![Place::Personal], vec![Place::Personal]]);
+    assert_eq!(business_total, (1, 4_000), "his business payment still counts");
+    assert!(!asked_for_papers, "but the March paper of the account is no longer asked for");
+}
