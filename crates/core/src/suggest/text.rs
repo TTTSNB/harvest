@@ -88,4 +88,16 @@ mod tests {
             ("Q & Z", Some("Q & Z")), ("&", None), ("&& ''", None), ("* # *", None),
         ] { assert_eq!(merchant_key(raw).as_deref(), key, "{raw}"); }
     }
+
+    #[test]
+    fn holds_the_star_digit_and_symbol_rules() {
+        for (raw, key) in [
+            // A processor's prefix is 2 to 7 letters, with or without a space before the star.
+            ("MARLOWE*CORNER BEAN", Some("CORNER BEAN")), ("TIDEWELL*CORNER BEAN", Some("TIDEWELL")),
+            ("Q *CORNER BEAN", Some("Q *CORNER BEAN")), ("Q7 *CORNER BEAN", Some("Q7 *CORNER BEAN")),
+            // The name ends at the next star, and must come before it for the prefix to be dropped.
+            ("QX *CORNER*BEAN", Some("CORNER")), ("QX *7KQ2*BEAN", Some("QX")),
+            ("204", Some("204")), ("MARLOW+TIDEWELL", Some("MARLOW TIDEWELL")),
+        ] { assert_eq!(merchant_key(raw).as_deref(), key, "{raw}"); }
+    }
 }
