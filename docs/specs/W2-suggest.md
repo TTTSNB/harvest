@@ -38,7 +38,8 @@
 | Chance that the true rate is under `x` | `I_x(alpha, beta)`, the regularized incomplete beta function, with `alpha` = answers for that side + its prior number and `beta` = answers for the other side + the other prior number |
 | Filing settings | each side on or off with its cutoff, and the other four numbers of the row above; all adjustable |
 | Tax category | `(answers in this category + K g) / (business answers + K)` for that merchant; `g` is the category's share over merchants, `K` the fitted weight (Task 10) |
-| Least history | 20 business and 20 personal answers on the account; below that, no percentage |
+| Least history for the percentage | 20 business and 20 personal answers on the account; below that, no percentage |
+| Least history for the category | 20 business charges with a category, over all accounts of the business; personal answers are not needed |
 | Shown range | the likelier side, 50% to 99% |
 | No readable name | nothing with a letter or digit is left after cleaning: each such charge is its own merchant, always "New merchant", never filed |
 
@@ -239,7 +240,7 @@ It comes after Task 4 and can start then; it has the last number so that the oth
 
 **Interfaces, consumes:** `merchant_key`, `below`, `FilingRule`. **Produces:**
 ```rust
-pub struct PastCategory<C> { pub id: String, pub text: String, pub category: C, pub own: bool }   // business charges only
+pub struct PastCategory<C> { pub id: String, pub text: String, pub category: C, pub own: bool }   // business charges only; one split between two categories is left out
 pub struct CategorySuggestion<C> { pub category: C, pub chance: f64, pub answers: u32, pub total: u32, pub own_answers: u32, /* private: K g of this category, and K */ }
 impl<C: Ord + Clone> Categories<C> {
     pub fn learn(list: &[C], past: impl IntoIterator<Item = PastCategory<C>>) -> Option<Categories<C>>;   // list: all his categories, also unused ones; None under 20 answers
@@ -256,10 +257,10 @@ The chance is `(answers in this category + K g) / (business answers + K)`: the c
 - `g`: every merchant gives each category its share of that merchant's answers; add 1 for every category in the list; divide by the sum.
 - `K`: the value with the largest sum over merchants of `sum ln(K g + i) for i < answers in the category`, over all categories, minus `sum ln(K + i) for i < all answers`. Search 61 values evenly spaced in `ln K` from 0.02 to 50; then, starting with a step of one spacing and staying inside, move to the better neighbour, halving the step when neither is better, until it is below 1e-6.
 - `enough`: the same test as for a side, with the business cutoff: the chance, `below(floor, answers + K g, total - answers + K (1 - g))`, answers in all, his own answers. A merchant with two different categories never passes, and nothing passes while the business side is off.
-- One `Categories` serves all accounts of the business, because a merchant's category does not depend on the account that paid.
+- One `Categories` serves all accounts of the business, on the assumption that a merchant's category does not depend on the account that paid. Task 9 checks it.
 - A merchant he has never answered for gets no category, because the shares alone say too little. The learned rule and he himself decide there.
 
-`suggest-check` takes a sixth column, the category of a business charge; it may be empty. For each scored year it prints: business charges with a category, how often the likeliest one was right, the same for always taking the most common category of the earlier years, both again for merchants already seen, the bands 50-70, 70-90 and 90-100% with the average shown and the share right, and how many passed `enough` and were wrong. Here every business charge counts as his own answer once it is scored, and a charge without a suggested category counts as not right. This is a report, with no pass mark.
+`suggest-check` takes a sixth column, the category of a business charge; it may be empty. Names are compared exactly, so they are matched across years before the file is made. The category block has its own least history: a year gets one when the earlier years hold at least 20 business charges with a category, also when that year is skipped for the percentage of business. A file from an account used only for the business therefore still gets its category figures. For each such year it prints: business charges with a category, how often the likeliest one was right, the same for always taking the most common category of the earlier years, both again for merchants already seen, the bands 50-70, 70-90 and 90-100% with the average shown and the share right, and how many passed `enough` and were wrong. Here every business charge counts as his own answer once it is scored, and a charge without a suggested category counts as not right. This is a report, with no pass mark.
 
 - [ ] **Step 1: Write the failing tests**
 ```rust
@@ -274,6 +275,7 @@ enough_needs_his_own_answers         // MARLOW from workbooks alone: false; afte
 undo_restores_the_category           // chances equal bit for bit before answer and after undo
 too_few_answers_give_nothing         // 19 answers: None
 categories_by_hand                   // CLI. Year 1: MARLOW HARDWARE 12 Repairs, TIDEWELL LINEN SUPPLY 10 Supplies, 25 CORNER BEAN CAFE personal. Year 2, one a day: MARLOW Repairs 3 times; TIDEWELL Supplies twice, then Repairs; NOODLE LANTERN Supplies twice. Likeliest right 6 of 8, most common 4 of 8; merchants already seen 6 of 7 and 4 of 7; passed `enough` 2, wrong 1
+categories_without_personal_history  // CLI: three years of business charges only, with categories: each year after the first is named as skipped for the percentage, and its category block is still printed; exit 0
 check_prints_categories              // CLI: a file with the sixth column prints the category block; without it the output is as before; no category name appears in output or log
 ```
 - [ ] **Step 2:** `cargo test --locked -p harvest-core suggest` and `cargo test --locked -p harvest-cli --test suggest_check`. Expected: FAIL.
@@ -287,7 +289,7 @@ check_prints_categories              // CLI: a file with the sixth column prints
 
 `docs/plan/PLAN.md`, G4, says a merchant auto-files only when the lower bound on precision is at least 90% (D21) over at least 150 checked rows and 40 merchants, or he said "always". The filing settings here do not meet that test. The classifier's owner deferred the choice on 2026-12-22 until there are better performance figures: change that sentence, or keep it and leave filing switched off until his own answers meet it. PLAN.md is unchanged. Tasks 1 to 4 file nothing, so they do not depend on the answer, and neither does Task 10. The learned rule, as the fallback, meets G4 before it files anything; until then it only suggests.
 
-Also open: `PLAN.md` D21, and D22 once it is on `main`, give the app one certainty setting that starts at 90%. The cutoffs here start at 95%, as the classifier's owner chose. Before Task 5, the two have to become one setting or stay two.
+Also open: `PLAN.md` D21, and D22 once it is on `main`, give the app one certainty setting that starts at 90%. The cutoffs here start at 95%, as the classifier's owner chose. Before Task 5, the two have to become one setting or stay two. The open pull request for `W2-filing` Part B adds D23, "Suggestions only at first"; once it is on `main` it belongs to this decision too.
 
 ## Later tasks: each needs something that does not exist yet
 
@@ -299,6 +301,7 @@ These get exact steps once their prerequisite is on `main`; writing them now wou
 **To settle when its steps are written:**
 - *When the prior is fitted.* A ledger that is worked out must equal one opened afresh. A prior fitted only at start does not promise that: a restart could file or unfile a charge near the cutoff. Fitting it again after each answer would; time it first.
 - *Workbook rows need the id of their charge.* `W2-filing` section 6 passes them as year, text, side and category, so his new answer could not replace the old label. The rows are to be read from the stored workbook, so the link to the charge is made there.
+- *An account used only for the business* has no percentage of business: his answer about the account settles the side. The model still suggests the category there. Whether a category with enough data then files the charge by itself is open, together with G4.
 - *A side he switched off* must not be filed by the fallback either.
 - *Accepted suggestions* do not count as checked rows of G4 (`W2-filing` marks them `h:offered`).
 - *Category names in past workbooks* may differ from year to year and from his list. They are matched to his list before they count.
