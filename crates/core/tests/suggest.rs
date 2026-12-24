@@ -375,11 +375,17 @@ fn never_files_against_his_answers() {
 }
 
 #[test]
-fn a_tie_names_business() {
-    let mut suggester = learned();
-    answer_times(&mut suggester, NOODLES, true, 1);
-    answer_times(&mut suggester, NOODLES, false, 1);
-    assert_eq!(suggester.suggest(NOODLES).reason_text(), "Business 1 of 2 times");
+fn a_tie_names_the_side_of_the_label() {
+    // 20 charges at one shop of this side, and at four shops of the other: the account leans that other way.
+    for (one_shop, side) in [(true, "Personal"), (false, "Business")] {
+        let spread = (20..40).map(|i| past(i, [CAFE, HARDWARE, PARCEL, Some("88231")][i % 4], !one_shop, Source::Workbook));
+        let rows = (0..20).map(|i| past(i, Some("88204"), one_shop, Source::Workbook)).chain(spread);
+        let mut suggester = Suggester::learn(rows).unwrap();
+        answer_times(&mut suggester, NOODLES, true, 1);
+        answer_times(&mut suggester, NOODLES, false, 1);
+        let suggestion = suggester.suggest(NOODLES);
+        assert_eq!((suggestion.label(), suggestion.reason_text()), (format!("50% likely {side}"), format!("{side} 1 of 2 times")));
+    }
 }
 
 #[test]

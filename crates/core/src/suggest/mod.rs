@@ -103,14 +103,22 @@ impl FilingRule {
 impl Suggestion {
     /// The likelier side and its chance: "56% likely Business". Never 100%, as no record is proof.
     pub fn label(&self) -> String {
-        let (chance, side) = if self.business >= 0.5 { (self.business, "Business") } else { (1.0 - self.business, "Personal") };
+        let (chance, side) = match self.likelier() {
+            Side::Business => (self.business, "Business"),
+            Side::Personal => (1.0 - self.business, "Personal"),
+        };
         format!("{}% likely {side}", (chance * 100.0).round().min(99.0))
     }
-    /// What the chance rests on: "Business 4 of 7 times".
+    /// The side that the label and the reason name; business at exactly one half.
+    fn likelier(&self) -> Side { if self.business >= 0.5 { Side::Business } else { Side::Personal } }
+    /// What the chance rests on, for the side that the label names: "Business 4 of 7 times". It may be the side with
+    /// fewer answers, when most merchants of the account are on it.
     pub fn reason_text(&self) -> String {
         let Reason::Before { business, total } = self.reason else { return "New merchant".to_owned() };
-        let personal = total - business;
-        let (side, answers) = if business >= personal { ("Business", business) } else { ("Personal", personal) };
+        let (side, answers) = match self.likelier() {
+            Side::Business => ("Business", business),
+            Side::Personal => ("Personal", total - business),
+        };
         format!("{side} {answers} of {total} times")
     }
     pub fn answered_both_ways(&self) -> bool {
@@ -274,6 +282,24 @@ mod tests {
     fn label_rounds_to_the_nearest() {
         for (business, label) in [(0.564, "56% likely Business"), (0.436, "56% likely Personal"), (0.497, "50% likely Personal")] {
             assert_eq!(suggestion(business, 0, 0).label(), label, "{business}");
+        }
+    }
+    #[test]
+    fn label_and_reason_name_the_same_side() {
+        let shown = |prior: Prior, business, total| {
+            let suggestion = Suggestion { prior, ..suggestion(prior.chance(business, total), business, total) };
+            (suggestion.label(), suggestion.reason_text())
+        };
+        // By hand: (1 + 1) / (2 + 3) = 0.4, and the same the other way round.
+        assert_eq!(shown(Prior { a: 1.0, b: 2.0 }, 1, 2), ("60% likely Personal".to_owned(), "Personal 1 of 2 times".to_owned()));
+        assert_eq!(shown(Prior { a: 2.0, b: 1.0 }, 1, 2), ("60% likely Business".to_owned(), "Business 1 of 2 times".to_owned()));
+        for (a, b) in [(1.0, 2.0), (2.0, 1.0), (0.5, 0.5), (0.001, 2.0), (2.0, 0.001), (0.3, 1.7), (0.001, 0.004)] {
+            for (business, total) in (1..=20).flat_map(|total| (0..=total).map(move |business| (business, total))) {
+                let (label, reason) = shown(Prior { a, b }, business, total);
+                let side = label.split_once("% likely ").unwrap().1;
+                let answers = if side == "Business" { business } else { total - business };
+                assert_eq!(reason, format!("{side} {answers} of {total} times"), "{a}, {b}: {label}");
+            }
         }
     }
     #[test]
