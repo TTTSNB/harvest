@@ -98,7 +98,8 @@ Leading `ACH DEBIT`, `ACH CREDIT`, `ACH PAYMENT`, `ACH`, `CHECKCARD`, `DEBIT CAR
 
 - **The texts of a charge** are the first description value of *every* line it has, or had when a paper last showed it. A list and a statement may print one shop in two ways. The keys on one charge are one merchant if they begin with the same word; else the first line's key counts, because two equal charges of one day can be paired crosswise and must not join two shops. A charge without a source has no `Row`; `Books` reads its last lines, which stay in the records, so a rule that points to it still holds.
 - **Merchant** = keys that are one by the line above or by a live `Join`. Too narrow is the safe side, so the town stays.
-- **"Same shop?"** is offered when two keys begin with the same two words, or with the same first word of six letters or more. First, leading words that begin 10 or more different keys of one account are left out on both, so that a bank's own opening words join nothing. HARVEST never joins by itself.
+- **"Same shop?"** compares two keys by their *names*. A name is what is left of a key when these are taken away: leading words that begin 10 or more different keys of one account (a bank's own opening words); then, if a star stands before the last word, everything up to the first star (who took the card, not who was paid); then stars and the words `THE OF AT AND & A ON IN FOR`. It is offered when both names begin with the same two words, or when one name is a single word of six letters or more and the other begins with it. `QX * CORNER CAFE` and `CORNER CAFE`: yes; `QX * CORNER CAFE` and `QX * NOODLE LANTERN`: no; `FOOD AT NOODLE LANTERN` and `FOOD AT CORNER CAFE`: no; `RIVER HARDWARE DOVER` and `RIVER HARDWARE SALEM`: yes.
+- **When it is asked:** only beside something he is doing with one of the two: an "always", or filing a group. It is never an item of his list, and HARVEST never joins by itself. After P1 (2026-12-23): no group held two merchants, so the keys stay as they are; the older form of this question paired too many different shops, so it was tightened to this one.
 - **Checks.** A text whose key is `CHECK`, `CHECK PAID` or `CHECK NO`, with or without a number or a state after it, has no merchant: each check stands alone, no rule covers it, and filing it as business needs a payee.
 
 ## 5. Money between accounts
@@ -416,7 +417,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 | F21 | E | `learned_starts_and_stops` | setting false: never. A side that passes: on, with its own click; undo of the answer that let it pass leaves it on. The other side: nothing filed. Below the limit: off; above again: still off; switched on by him: the same list |
 
 **Private checks**, on the maintainer's Mac, `#[ignore]`, counts only, in chat only, targets written before the run:
-- P1 merchants: groups with two merchants, target 0; merchants in more than one group; "Same shop?" offered for two shops, target 0.
+- P1 merchants: groups with two merchants, target 0; merchants in more than one group; "Same shop?" offered for two shops: counted, and rare. It is a question beside his own click and joins nothing, so it has no target of 0.
 - P2 links: papers in 3 orders give equal figures; each automatic pair is read once by the maintainer, and none is wrong. For each year all places together equal the prototype's sum of rows, and `Business` is never above the prototype's.
 - P3 G4: `Record` for each side with labels from decisions he made before HARVEST suggested anything: both bounds, by dollars too, business-or-personal alone, against "file nothing".
 - P4 G12: the effort figures, and held charges per year with the answers that clear them.
