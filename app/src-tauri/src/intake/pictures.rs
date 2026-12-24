@@ -122,7 +122,7 @@ impl Intake {
 /// A cell as the page may have it. Seven or more digits in a row are cut to "…" and the last
 /// four, and so are twelve or more set apart by single spaces or hyphens, as a card number is
 /// printed. A date and a time are fewer.
-fn cut(cell: &str) -> String {
+pub(super) fn cut(cell: &str) -> String {
     let chars: Vec<char> = cell.chars().collect();
     let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
     let apart = |at: usize| matches!(chars.get(at), Some(' ' | '-' | '\u{a0}'));

@@ -62,12 +62,13 @@ struct Turns {
 /// Why this cannot deadlock: a step never takes another one, so nobody waits while holding it, and
 /// dropping the step lets go of it, after a panic too. Whenever it is free somebody waiting may
 /// take it: `reader_next` is set only while a reader waits, and then readers may; else waiting
-/// pictures may, and readers once there are none.
+/// pictures may, and readers once there are none. `pdfium-render` locks around each single call by
+/// itself, only ever inside a step here, so the two locks are always taken in the same order.
 ///
 /// Why nobody starves: a waiting picture goes before the reader's next step, but a picture that
 /// ends while a reader waits hands the next step to the reader. So while both wait they take
-/// turns: a picture waits for at most the one step in hand (never for a file), and pictures asked
-/// for one after another cannot hold the reader up for more than one picture each step.
+/// turns: a picture waits for the step in hand, never for a file (with other pictures ahead of it,
+/// for one reader's step between each), and the reader for one picture between its steps.
 struct Gate {
     turns: Mutex<Turns>,
     free: Condvar,

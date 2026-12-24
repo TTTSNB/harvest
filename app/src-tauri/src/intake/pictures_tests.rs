@@ -3,7 +3,7 @@ use super::{
     engine::{self, Intake},
     engine_tests::{self, engine, open, open_with, put, statement, work},
     fixture::{Held, Home},
-    pictures::{picture_answer, rows_answer, No, Rows},
+    pictures::{cut, picture_answer, rows_answer, No, Rows},
     read::{Pages, Pdfium},
     Books, Desk, Job, Shared,
 };
@@ -73,6 +73,25 @@ fn long_numbers_are_cut() {
     assert_eq!((last.first, last.rows.len()), (15, 7));
     for row in [0, 1, 22, u32::MAX] {
         assert_eq!(intake.table_rows(&csv, row), Err(No::NotThere), "{row}");
+    }
+}
+
+#[test]
+fn a_card_number_is_cut_however_it_is_set_apart() {
+    let marks = [
+        "", " ", "-", "  ", "   ", " - ", ".", "/", "_", "*", "\t", "\u{a0}", "\u{2009}", "\u{202f}", "\u{2010}", "\u{2011}",
+        "\u{2013}", "\u{2014}", " \u{2013} ",
+    ];
+    for mark in marks {
+        let number = ["1111", "2222", "3333", "4444"].join(mark);
+        assert_eq!(cut(&format!("card {number} paid")), "card \u{2026}4444 paid", "{mark:?}");
+    }
+    // Digits of another script are digits too.
+    let wide: String = "1111222233334444".chars().map(|c| char::from_u32(c as u32 - 0x30 + 0xff10).unwrap()).collect();
+    assert_eq!(cut(&wide), format!("\u{2026}{}", &wide[wide.len() - 12..]));
+    // Words between numbers, and more than three marks, keep them apart.
+    for kept in ["12 of 1234 on 03/20/2025", "2025-03-20 14:05:59", "1234    5678    9012", "1,234,567.89", "03/20/2025"] {
+        assert_eq!(cut(kept), kept);
     }
 }
 
