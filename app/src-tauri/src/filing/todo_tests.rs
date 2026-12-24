@@ -309,10 +309,10 @@ fn mixed_household(seed: u64, state: u64) -> Input {
         let t = house::id_of(n, 0);
         let Some(found) = input.rows.get_mut(&t) else { continue };
         let row_of = Arc::make_mut(found);
-        if state >= 2 && (n as u64 + seed) % 7 == 0 {
+        if state >= 2 && (n as u64 + seed).is_multiple_of(7) {
             (row_of.texts, row_of.description) = (vec!["0042".to_owned()], vec!["0042".to_owned()]);
         }
-        if state >= 3 && (n as u64 + seed) % 5 == 0 {
+        if state >= 3 && (n as u64 + seed).is_multiple_of(5) {
             row_of.filing = Some(Filing::Whole(Use::Business(category())));
             row_of.filed_by = Some(answer_id(900));
         }

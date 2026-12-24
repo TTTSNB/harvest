@@ -39,7 +39,6 @@ export type AppState = {
   notices: Code[];
   version: string;
   system: System;
-  updates: 'off';
   /** What a restore did, on the answer that opens the records it brought back. */
   restored?: Report;
 };
@@ -232,6 +231,7 @@ export type Suggest = {
 export type Group = { charges: Shown[]; card?: string; suggestion: Suggest };
 export type Change = { year: number; place: PlaceRef; before: Sum; after: Sum };
 export type Told = { code: 'also_changed'; document: string; click: string | null; changes: Change[] };
+/** `frees`: at most so many; a payment near the end of the papers waits for the next one. */
 export type AppName = { code: 'app_name'; app: string; account: string; carrier: string; example: Shown[]; frees: number };
 export type TodoView = { year: number; app_names: AppName[]; first: Item[]; suggested: Group[]; groups: Group[]; then: Item[]; also_changed: Told[] };
 export type Piece = { place: PlaceRef; amount: string; step: string; partner?: Shown; answer?: string; times?: number };
@@ -317,3 +317,11 @@ export const years = () => invoke<number[] | { code: Code }>('years');
 export const takeBack = (answers: string[], on: Sorting) => invoke<Filed>('take_back', { answers, on });
 /** A row that only one of two joined lists shows is the payment `with`. */
 export const thatPayment = (charge: string, other: string) => invoke<Filed>('that_payment', { charge, with: other });
+/** A screen with something typed and not saved says so; "Update now" asks before it goes. */
+const unfinished = new Map<symbol, string>();
+export function unsaved(screen: string): () => void {
+  const at = Symbol();
+  unfinished.set(at, screen);
+  return () => void unfinished.delete(at);
+}
+export const unsavedScreen = (): string | undefined => unfinished.values().next().value;

@@ -10,6 +10,7 @@ import { NotReady } from './screens/NotReady';
 import { Problem } from './screens/Problem';
 import { Recover } from './screens/Recover';
 import { Setup } from './screens/Setup';
+import { UpdateNote, UpdatesProvider, useAttention } from './screens/Updates';
 import { AppBar } from './shell/AppBar';
 import { Rail, type ScreenId } from './shell/Rail';
 import { StatusBar } from './shell/StatusBar';
@@ -26,7 +27,7 @@ export default function App() {
 
   // A call that does not come back at all shows the same screen as a failed read or write.
   const lost = useCallback(() => {
-    setState((last) => ({ screen: 'problem', code: 'io', notices: [], version: last?.version ?? '', system: last?.system ?? 'windows', updates: 'off' }));
+    setState((last) => ({ screen: 'problem', code: 'io', notices: [], version: last?.version ?? '', system: last?.system ?? 'windows' }));
   }, []);
   const load = useCallback(() => {
     ipc.appState().then(setState, lost);
@@ -62,22 +63,31 @@ export default function App() {
     [load],
   );
 
-  if (!state) return null;
-  switch (state.screen) {
-    case 'first_run':
-      return <Setup system={state.system} printed={printed} onPrint={() => setPrinted(true)} apply={apply} lost={lost} />;
-    case 'needs_code':
-      return <Recover state={state} apply={apply} lost={lost} />;
-    case 'problem':
-      return <Problem state={state} apply={apply} lost={lost} />;
-    case 'open':
-      return <Open state={state} recheck={load} />;
+  return (
+    <UpdatesProvider screen={state?.screen} system={state?.system ?? 'windows'}>
+      {view()}
+    </UpdatesProvider>
+  );
+
+  function view() {
+    if (!state) return null;
+    switch (state.screen) {
+      case 'first_run':
+        return <Setup system={state.system} printed={printed} onPrint={() => setPrinted(true)} apply={apply} lost={lost} />;
+      case 'needs_code':
+        return <Recover state={state} apply={apply} lost={lost} />;
+      case 'problem':
+        return <Problem state={state} apply={apply} lost={lost} />;
+      case 'open':
+        return <Open state={state} recheck={load} />;
+    }
   }
 }
 
 function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
   const [screen, setScreen] = useState<ScreenId>('overview');
   const [status, refresh] = usePoll(ipc.intakeStatus);
+  const attention = useAttention();
   // The records can no longer be written: the app has the problem screen ready.
   const broken = status?.pause === 'io';
   useEffect(() => {
@@ -110,8 +120,9 @@ function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
           </p>
         ))}
         {state.restored && <Restored report={state.restored} system={state.system} />}
+        {screen === 'overview' && <UpdateNote />}
         {screen === 'overview' ? (
-          <Overview go={setScreen} />
+          <Overview go={setScreen} update={attention} />
         ) : screen === 'documents' ? (
           <Documents system={state.system} status={status} refresh={refresh} rows={rows} asked={asked} reload={reload} openSettings={() => setScreen('settings')} />
         ) : screen === 'settings' ? (
@@ -120,7 +131,7 @@ function Open({ state, recheck }: { state: AppState; recheck: () => void }) {
           <NotReady screen={screen} />
         )}
       </main>
-      <StatusBar state={state} status={status} />
+      <StatusBar state={state} status={status} openUpdates={() => setScreen('settings')} />
     </div>
   );
 }

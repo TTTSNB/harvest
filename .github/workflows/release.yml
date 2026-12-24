@@ -27,9 +27,15 @@ jobs:
       - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
       - run: cargo test --locked -p harvest-app -- --include-ignored
       - run: npm --prefix app run tauri -- build --bundles nsis
+      - name: There is exactly one installer
+        run: |
+          $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
+          if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
       - name: Smoke test the installed app
         timeout-minutes: 15
         run: ./app/smoke/windows.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
+      - name: Proof that this is a release build
+        run: ./app/smoke/proof.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
       - name: Name the installer and write its checksum
         run: |
           $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)

@@ -51,14 +51,13 @@ pub struct AppState {
     pub notices: Vec<Code>,
     pub version: &'static str,
     pub system: System,
-    pub updates: &'static str,
     /// What a restore did, on the answer that opens the records it brought back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restored: Option<restoring::Report>,
 }
 impl AppState {
     pub fn new(build: Build, screen: Screen, code: Option<Code>, sheet: Option<String>, notices: Vec<Code>) -> Self {
-        AppState { screen, code, sheet, notices, version: build.version, system: build.system, updates: "off", restored: None }
+        AppState { screen, code, sheet, notices, version: build.version, system: build.system, restored: None }
     }
 }
 
@@ -97,6 +96,8 @@ pub struct Session {
     store: Box<dyn SecretStore>,
     build: Build,
     restoring: restoring::Restoring,
+    /// What an update closed, to be opened again if it is not installed.
+    closed: update::Closed,
 }
 
 /// The problem screen an error leads to.
@@ -116,7 +117,7 @@ fn refused(code: Code) -> Answer { Answer::Refused(Refusal { code, at: None }) }
 
 impl Session {
     pub fn new(dir: PathBuf, store: Box<dyn SecretStore>, build: Build) -> Self {
-        Session { books: None, day: crate::clock::today(), today: crate::clock::today, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default() }
+        Session { books: None, day: crate::clock::today(), today: crate::clock::today, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default(), closed: update::Closed::default() }
     }
 
     pub fn on_open(&mut self, told: OnOpen) { self.on_open = Some(told); }
@@ -258,7 +259,7 @@ pub struct Held;
 
 /// The handle the commands hold. The session lives on its thread and nowhere else.
 #[derive(Clone)]
-pub struct Worker { jobs: mpsc::Sender<Job>, released: Arc<AtomicBool> }
+pub struct Worker { jobs: mpsc::Sender<Job>, released: Arc<AtomicBool>, shut: Arc<AtomicBool> }
 impl Worker {
     pub fn spawn(make: impl FnOnce() -> Session + Send + 'static) -> Worker {
         let (jobs, queue) = mpsc::channel::<Job>();
@@ -266,7 +267,7 @@ impl Worker {
             let mut session = make();
             for job in queue { job(&mut session); }
         });
-        Worker { jobs, released: Arc::default() }
+        Worker { jobs, released: Arc::default(), shut: Arc::default() }
     }
     /// Runs `job` on the worker thread. `None` if that thread has stopped.
     pub async fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Session) -> T + Send + 'static) -> Option<T> {
@@ -285,6 +286,8 @@ impl Worker {
     /// Only what judges an update may call this.
     pub fn release(&self) { self.released.store(true, Ordering::SeqCst); }
     pub fn released(&self) -> bool { self.released.load(Ordering::SeqCst) }
+    /// Set before an update closes the records, lifted once they are open again.
+    pub fn set_shut(&self, shut: bool) { self.shut.store(shut, Ordering::SeqCst); }
     /// Whom to tell of records that open. Sent before any command can be.
     pub fn on_open(&self, told: impl FnMut(Arc<Docs>, StoreId) + Send + 'static) {
         let _ = self.jobs.send(Box::new(|session| session.on_open(Box::new(told))));
@@ -300,10 +303,14 @@ impl Books for Worker {
         self.jobs.send(Box::new(|session| { if let Some(model) = session.model() { job(model); } })).is_ok()
     }
     fn ready(&self) -> bool { self.released() }
+    fn shut(&self) -> bool { self.shut.load(Ordering::SeqCst) }
     fn broken(&self) {
         let _ = self.jobs.send(Box::new(Session::broken));
     }
 }
+
+#[path = "worker_update.rs"]
+mod update;
 
 #[path = "worker_restore.rs"]
 pub mod restoring;

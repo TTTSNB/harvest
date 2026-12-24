@@ -27,7 +27,8 @@ pub struct Source {
 pub struct AppText {
     /// The app's row and the bank's.
     pub example: [TransactionId; 2],
-    /// The held charges it stands for, none of them in an earlier question.
+    /// The held charges it stands for, none of them in an earlier question. "Yes" frees at most
+    /// these: a payment near the end of the papers waits for the next one.
     pub frees: Vec<TransactionId>,
 }
 

@@ -1448,6 +1448,11 @@ impl Books {
     pub fn pretend_reader_version(&mut self, version: u32) {
         self.model.pretend_reader_version(version);
     }
+    /// The same: see [`Model::pretend_since`].
+    #[doc(hidden)]
+    pub fn pretend_since(&mut self, since: fn(&str) -> u32) {
+        self.model.pretend_since(since);
+    }
 
     /// # Errors
     /// The records are damaged, or a total is too large.

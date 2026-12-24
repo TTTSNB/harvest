@@ -22,7 +22,8 @@
     "createUpdaterArtifacts": false,
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },
-      "nsis": { "installMode": "currentUser" }
+      "nsis": { "installMode": "currentUser" },
+      "allowDowngrades": true
     },
     "macOS": { "signingIdentity": "-" }
   }

@@ -24,6 +24,8 @@ impl Intake {
         match &done {
             Some(Done::Stored { .. }) => self.after_his_change(),
             Some(Done::Refused { code: filing::Code::Io, .. }) => self.shared.set_trouble(Some(Code::Io)),
+            // Closed for an update: nothing was run.
+            None if self.shared.desk.shut() => return filing::refused(filing::Code::WrongState),
             // Nothing is known of what a stopped job did, so it is looked at as a change.
             None => self.after_his_change(),
             Some(_) => {}

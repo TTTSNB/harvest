@@ -293,7 +293,6 @@ export const TEXT = {
     diskFull: 'Stopped: the disk is full',
     stuck: 'Stuck on one file',
     version: (v: string) => `Version ${v}`,
-    updates: 'Updates: off',
   },
   needsYou: (name: string, n: number) => `${name}, ${n} ${n === 1 ? 'needs' : 'need'} you`,
   documents: {

@@ -711,7 +711,7 @@ impl Intake {
             let after = made.as_ref().map(|click| then(m, click.as_ref()));
             Ok((made.flatten(), after))
         };
-        let done = self.shared.desk.his(job).unwrap_or(Err(Failure::Broken))?;
+        let done = self.shared.desk.his(job).unwrap_or_else(|| Err(self.why_not_run()))?;
         self.after_his_change();
         Ok(done)
     }
@@ -724,6 +724,11 @@ impl Intake {
             Ok((click, changed)) => Done::Click { click: click.map(|c| c.as_str().to_owned()), changed: changed.unwrap_or_default() },
             Err(failure) => self.finished(Err(failure)),
         }
+    }
+    /// Why a job of his was not run.
+    fn why_not_run(&self) -> Failure {
+        // Closed for an update: refused, and read as `wrong_state`.
+        if self.shared.desk.shut() { Failure::Asked(BuildError::NotIn) } else { Failure::Broken }
     }
     fn finished(&self, done: Result<Option<ClickId>, Failure>) -> Done {
         match done {
@@ -910,7 +915,7 @@ impl Intake {
         }
         let (commit, now) = (self.shared.commit, self.shared.now());
         let Some(filed) = self.shared.desk.his(move |m| file_all(m, now, commit, account, jobs)) else {
-            return self.finished(Err(Failure::Broken));
+            return self.finished(Err(self.why_not_run()));
         };
         // Only what is in, or left out, is done with: what was not reached keeps what he said.
         for sha256 in &filed.done { self.forget(sha256); }

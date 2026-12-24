@@ -1,0 +1,301 @@
+//! A3 and A5 of section 13, against the real worker, journal, intake and backup, asked through the
+//! same code the app uses. Only Windows' part is a stand-in.
+use super::*;
+use crate::{
+    intake::{common, engine::{self, Intake, Which}, read::Pdfium, Code as IntakeCode, Desk, Shared},
+    intake_commands::Open,
+    updates_app::InApp,
+    worker::{Answer, Build, Session, System, Worker},
+};
+use crate::intake::questions::Done;
+use harvest_core::{
+    file::ledger::Books,
+    journal::DataKey,
+    model::{self, lit::Time, Account, Context, Model, State as Doc},
+    slot::StoreId,
+    vault::{SecretStore, Start, StoreError, Vault},
+};
+use std::{
+    io::Write,
+    sync::atomic::{AtomicI64, AtomicUsize},
+};
+
+#[derive(Clone, Default)]
+struct Store(Arc<Mutex<Option<[u8; 32]>>>);
+impl SecretStore for Store {
+    fn load(&self, _: &StoreId) -> Result<Option<DataKey>, StoreError> { Ok(locked(&self.0).map(DataKey::from_bytes)) }
+    fn save(&self, _: &StoreId, key: &DataKey) -> Result<(), StoreError> {
+        *locked(&self.0) = Some(*key.expose());
+        Ok(())
+    }
+}
+
+struct NoNet;
+impl Source for NoNet {
+    fn get(&self, _: &str, _: u64, _: &mut dyn Write, _: &dyn Fn(u64) -> bool) -> Result<(), FetchError> { Err(FetchError::Offline) }
+}
+
+/// An installer that Windows will not start.
+struct Blocked;
+impl Machine for Blocked {
+    fn free(&self, _: &Path) -> Option<u64> { None }
+    fn start(&self, _: &Path) -> Option<Proc> { None }
+    fn at_work(&self, _: Proc) -> Option<bool> { None }
+    fn ask(&self, _: &str) -> bool { false }
+    fn tell(&self, _: &str) {}
+}
+
+struct Real {
+    dir: tempfile::TempDir,
+    worker: Worker,
+    open: Open,
+    store: Store,
+    now: Arc<AtomicI64>,
+}
+
+impl Real {
+    /// New records, and their intake, made as the app makes them. Its threads are not started:
+    /// the tests take the turns, by the given clock.
+    fn new() -> Real {
+        let dir = tempfile::tempdir().expect("a folder");
+        let (records, inbox) = (dir.path().join("records"), dir.path().join("inbox"));
+        fs::create_dir(&inbox).expect("makes");
+        let (store, now) = (Store::default(), Arc::new(AtomicI64::new(1_900_000_000)));
+        let (keys, folder) = (store.clone(), records.clone());
+        let build = Build { version: "0.0.0", system: System::Windows };
+        let worker = Worker::spawn(move || Session::new(folder, Box::new(keys), build));
+        let open = Open::default();
+        let (books, told, clock) = (worker.clone(), Arc::clone(&open), Arc::clone(&now));
+        worker.on_open(move |docs, id| {
+            let clock = Arc::clone(&clock);
+            let shared = Shared::new(docs, Desk::new(Box::new(books.clone())), Box::new(move || clock.load(Ordering::SeqCst)));
+            let pages = Box::new(Pdfium::load(Path::new("no library: the files here are notes")));
+            let _ = told.set(Intake::open(Arc::new(shared), &records, id, Some(&inbox), pages, engine::on_disk()));
+        });
+        let real = Real { dir, worker, open, store, now };
+        real.ask(|s| {
+            let Answer::Setup(setup) = s.setup_begin() else { panic!("set-up starts") };
+            s.setup_finish(&setup.words.join(" "), false);
+        });
+        real
+    }
+
+    fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Session) -> T + Send + 'static) -> T {
+        tauri::async_runtime::block_on(self.worker.ask(job)).expect("the worker runs")
+    }
+    fn model<T: Send + 'static>(&self, job: impl FnOnce(&mut Books) -> T + Send + 'static) -> T {
+        self.ask(|s| job(s.model().expect("open")))
+    }
+    fn intake(&self) -> &Arc<Intake> { self.open.get().expect("the records opened") }
+    fn app(&self) -> InApp {
+        InApp { worker: self.worker.clone(), open: Arc::clone(&self.open), exit: Box::new(|| {}) }
+    }
+    /// How long the journal is, and its head.
+    fn journal(&self) -> (i64, Option<[u8; 32]>) {
+        self.model(|m| {
+            let length = m.records().len();
+            (length, m.head_at(length))
+        })
+    }
+    fn notes(&self, n: usize) {
+        for i in 0..n {
+            fs::write(self.dir.path().join("inbox").join(format!("note {i:02}.txt")), format!("invented note {i}")).expect("writes");
+        }
+    }
+    /// `n` statements in force, each of an account of its own: documents that "Stop counting"
+    /// does write about. A note that nothing has read is only in the queue.
+    fn statements(&self, n: u8) {
+        self.model(move |m| {
+            for i in 0..n {
+                let lines = [common::on(1_000 + i64::from(i), (2025, 6, 2))];
+                let reading = common::card(&format!("{}", 1000 + u32::from(i)), Some((2025, 5, 21)), (2025, 6, 20), &lines);
+                let filing = model::Intake {
+                    file: common::file(i + 1, "paper.pdf"), reading: &reading, account: Account::New,
+                    pairs: &[], accepted: None, click: None,
+                };
+                let mut mint = model::Random;
+                let mut cx = Context { now: Time(1_900_000_000), mint: &mut mint };
+                let built = model::statement_change(m, &filing, &mut cx).expect("builds").expect("something new");
+                m.commit(built).expect("files");
+            }
+        });
+    }
+    /// Every turn once, ten seconds later. `true`: one of them did something.
+    fn turns(&self) -> bool {
+        self.now.fetch_add(10, Ordering::SeqCst);
+        let intake = self.intake();
+        intake.tick();
+        let done = [intake.turn_inbox(), intake.turn_watched(0), intake.turn_reader(), intake.turn_backup(), intake.turn_bin()];
+        done.contains(&true)
+    }
+    fn take_in(&self, files: usize) {
+        self.intake().start();
+        for _ in 0..100 {
+            self.turns();
+            if self.model(|m| m.queue().len()) >= files {
+                break;
+            }
+        }
+    }
+
+    /// An updater of 0.1.2, just installed over 0.1.1, with a way back that will not start.
+    fn updated(&self) -> Updater {
+        let folder = self.dir.path().join("updates");
+        fs::create_dir_all(&folder).expect("makes");
+        let program = b"an invented installer of 0.1.1".to_vec();
+        fs::write(folder.join("Go back to HARVEST 0.1.1.exe"), &program).expect("writes");
+        let version = |text: &str| text.parse::<Version>().expect("a version");
+        let back = Kept { version: version("0.1.1"), size: program.len() as u64, sha256: Sha256::digest(&program).into() };
+        let pending = Pending { from: version("0.1.1"), to: version("0.1.2"), back, screen: "open".to_owned(), starts: 0, going_back: false };
+        Shelf::new(&folder).save(&State { pending: Some(pending), ..State::default() }).expect("saves");
+        let parts = Parts {
+            on: true, running: version("0.1.2"), keys: Vec::new(), base: String::new(), folder: folder.clone(),
+            shelf: Shelf::new(folder), source: Box::new(NoNet),
+        };
+        let now = Arc::clone(&self.now);
+        Updater::new(parts, Box::new(self.app()), Box::new(Blocked), Box::new(move || now.load(Ordering::SeqCst)), Arc::default())
+    }
+
+    /// One hour of the given clock in which nothing may be written and no backup made.
+    fn an_hour_in_which_nothing_is_written(&self, before: (i64, Option<[u8; 32]>), stick: &Path) {
+        for _ in 0..360 {
+            assert!(!self.turns());
+        }
+        assert_eq!(self.journal(), before);
+        assert_eq!(fs::read_dir(stick).expect("lists").count(), 0, "a backup was made");
+        assert_eq!(fs::read_dir(self.dir.path().join("inbox")).expect("lists").count(), 5);
+    }
+}
+
+/// Five files waiting, a backup place chosen, and a model whose next change raises the version.
+fn waiting() -> (Real, tempfile::TempDir) {
+    let real = Real::new();
+    let stick = tempfile::tempdir().expect("a folder");
+    real.intake().choose(Which::Backup, stick.path()).expect("a place");
+    real.notes(5);
+    real.model(|m| m.pretend_since(|_| 2));
+    (real, stick)
+}
+
+/// A5. Would fail if anything but the judge released the worker, or an undone "Go back" did.
+#[test]
+fn a5_an_unproved_start_writes_nothing_until_it_is_proved() {
+    let (real, stick) = waiting();
+    let up = real.updated();
+    let before = real.journal();
+    assert!(up.at_start());
+    assert!(!real.worker.released());
+    real.an_hour_in_which_nothing_is_written(before, stick.path());
+    // "Go back" that does not come about: everything is opened again, and still held.
+    up.go_back().expect("unproved");
+    assert!(up.turn(Duration::ZERO));
+    assert_eq!(up.view().code, Some(Code::InstallerBlocked));
+    real.model(|m| m.pretend_since(|_| 2));
+    real.an_hour_in_which_nothing_is_written(before, stick.path());
+
+    up.drawn();
+    assert!(real.worker.released());
+    real.take_in(5);
+    assert_eq!(real.model(|m| m.queue().len()), 5);
+    assert!(real.journal().0 > before.0);
+    assert!(fs::read_dir(stick.path()).expect("lists").count() > 0, "no backup");
+    // And that was a change an older HARVEST could not have read: the hold was what kept it out.
+    let app = real.app();
+    app.close();
+    app.reopen();
+    assert_eq!(app.screen().map(|s| s.1), Some(Some(worker::Code::Newer)));
+}
+
+#[test]
+fn a5_on_the_problem_screen_nothing_is_ever_taken_in() {
+    let (real, stick) = waiting();
+    let up = real.updated();
+    let before = real.journal();
+    assert!(up.at_start());
+    real.ask(Session::broken);
+    up.drawn();
+    assert!(!real.worker.released());
+    real.an_hour_in_which_nothing_is_written(before, stick.path());
+    // The same files are written as soon as something lets them: the hour had something to stop.
+    real.worker.release();
+    real.take_in(5);
+    assert_eq!(real.model(|m| m.queue().len()), 5);
+    assert!(real.journal().0 > before.0);
+}
+
+/// The plain copy while answers keep coming: each is in the copy or refused. Every document is in
+/// force, so the one thing that can refuse its removal is that the records are closed.
+fn copy_while_answering(with_wal: bool) {
+    let real = Real::new();
+    real.worker.release();
+    real.statements(30);
+    let ids: Vec<String> = real.intake().documents().into_iter().map(|d| d.id).collect();
+    assert_eq!(ids.len(), 30);
+    let written = |done: &Done| matches!(done, Done::Click { click: Some(_), .. });
+    let first = real.intake().remove_document(&ids[0]);
+    assert!(written(&first), "an answer of this kind writes: {first:?}");
+    let records = real.dir.path().join("records");
+    // Another reader keeps the `-wal` from going when the records close.
+    let reader = with_wal.then(|| {
+        let db = rusqlite::Connection::open(records.join("records.harvest")).expect("opens");
+        let _: i64 = db.query_row("SELECT count(*) FROM journal", [], |r| r.get(0)).expect("reads");
+        db
+    });
+    // There is no PDF library here, which is itself a reason to pause: it must stay the only one.
+    let pause = real.intake().status().pause;
+    let app = real.app();
+    let to = real.dir.path().join("internal").join("before 0.1.1");
+    let answered = Arc::new(AtomicUsize::new(0));
+    let (intake, count, sent) = (Arc::clone(real.intake()), Arc::clone(&answered), ids.clone());
+    // The last one is kept back, to be sent once the records are closed.
+    let answering = std::thread::spawn(move || {
+        sent[1..29].iter().map(|id| {
+            let done = intake.remove_document(id);
+            count.fetch_add(1, Ordering::SeqCst);
+            done
+        }).collect::<Vec<_>>()
+    });
+    while answered.load(Ordering::SeqCst) < 4 {
+        std::thread::yield_now();
+    }
+    assert!(app.rest());
+    app.copy_records(&to).expect("copies");
+    let mut done = vec![first];
+    done.extend(answering.join().expect("answers"));
+    done.push(real.intake().remove_document(&ids[29]));
+    let refused = Done::Refused { code: IntakeCode::WrongState };
+    assert_eq!(done.last(), Some(&refused), "{done:?}");
+    assert!(done.iter().filter(|d| written(d)).count() >= 5, "{done:?}");
+    assert!(done.iter().all(|d| *d == refused || written(d)), "{done:?}");
+    assert_eq!(to.join("records.harvest-wal").exists(), with_wal);
+
+    let vault = Vault::acquire(&to).expect("locks");
+    let Ok(Start::Open(opened)) = vault.start(&real.store) else { panic!("the copy opens") };
+    let copy = Model::open(opened.records).expect("a model");
+    let queue = copy.queue();
+    for (id, answer) in ids.iter().zip(&done) {
+        let row = queue.iter().find(|d| d.id.as_str() == id).expect("in the copy");
+        assert_eq!(matches!(row.state, Doc::Out(_)), written(answer), "{id}: {done:?}");
+    }
+    let length = copy.records().len();
+    app.reopen();
+    // The same journal, so the same graph; and nothing was taken to be broken.
+    assert_eq!(real.journal(), (length, copy.head_at(length)));
+    assert_eq!(real.intake().status().pause, pause);
+    // What was refused is taken now: it was the closing that refused it, not the document.
+    for (id, _) in ids.iter().zip(&done).filter(|(_, d)| !written(d)) {
+        let again = real.intake().remove_document(id);
+        assert!(written(&again), "{id}: {again:?}");
+    }
+    drop(reader);
+}
+
+#[test]
+fn a3_answers_during_the_plain_copy_are_in_it_or_refused() {
+    copy_while_answering(false);
+}
+
+#[test]
+fn a3_the_same_with_a_wal_beside_the_records() {
+    copy_while_answering(true);
+}

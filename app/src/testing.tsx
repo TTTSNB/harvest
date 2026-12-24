@@ -6,14 +6,18 @@ import App from './App';
 import { Clock } from './clock';
 import intake from './contract/intake.json';
 import states from './contract/states.json';
+import updates from './contract/updates.json';
 import type { AppState, Status } from './ipc';
 
 export const STATES = states as AppState[];
 export const WORDS = ['abandon', 'amount', 'liar', 'amount', 'expire', 'adjust', 'cage', 'coach'];
 
 export function state(screen: AppState['screen'], more: Partial<AppState> = {}): AppState {
-  return { screen, notices: [], version: '0.0.0', system: 'windows', updates: 'off', ...more };
+  return { screen, notices: [], version: '0.0.0', system: 'windows', ...more };
 }
+
+// The first answer of the contract, as an app whose updates are off gives it.
+export const UPDATES_OFF = { ...updates[0], state: 'off' };
 
 type Args = Record<string, unknown>;
 export type Call = [command: string, args: Args];
@@ -21,8 +25,10 @@ export type Call = [command: string, args: Args];
 export function backend(handlers: Record<string, (args: Args) => unknown>): Call[] {
   const calls: Call[] = [];
   mockIPC((command, args) => {
-    calls.push([command, (args ?? {}) as Args]);
     const answer = handlers[command];
+    // Every page asks these two; a test that says nothing of them does not see them.
+    if (!answer && (command === 'update_state' || command === 'app_drawn')) return UPDATES_OFF;
+    calls.push([command, (args ?? {}) as Args]);
     if (!answer) throw new Error(`unexpected command ${command}`);
     return answer((args ?? {}) as Args);
   });
