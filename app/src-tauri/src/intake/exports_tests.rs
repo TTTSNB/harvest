@@ -2,8 +2,10 @@
 //! that look like one. Every value is invented.
 use super::{
     engine::{self, Intake},
+    common,
     engine_tests::{engine as pdf_engine, filed, open, open_with, put, states, total, work},
     fixture::Home,
+    questions::Known,
     Code,
 };
 use super::settings::Noted;
@@ -632,4 +634,48 @@ fn a_yes_while_the_reader_is_stuck_says_the_files_are_not_read_yet() {
     super::locked(&intake.shared.reading).replace(super::read::InHand::begun([0; 32], since));
     assert_eq!(intake.answer(&q.id, &q.ask, Reply::Same(true)), Done::Refused { code: Code::StillReading });
     assert_eq!(accounts_in(&intake).len(), 2);
+}
+
+// ---- why "Yes" could not be carried out ----
+
+/// Two statements of a card that prints no ending, one filed apart: they are asked about.
+fn two_statements(home: &Home, intake: &Arc<Intake>) -> Question {
+    let rows = [common::on(1_250, (2025, 6, 2)), common::on(700, (2025, 6, 9)), common::on(3_015, (2025, 6, 12))];
+    for (n, name, from, to) in [(1, "earlier.pdf", (2025, 5, 21), (2025, 6, 20)), (2, "later.pdf", (2025, 5, 25), (2025, 6, 24))] {
+        let reading = common::card_as(common::CARD, None, Some(from), to, &rows);
+        home.look(|m| {
+            let filing = model::Intake { file: common::file(n, name), reading: &reading, account: model::Account::New, pairs: &[], accepted: None, click: None };
+            super::write(m, 0, model::Model::commit, |m, cx| model::statement_change(m, &filing, cx)).expect("files");
+        });
+        super::locked(&intake.questions.readings).insert([n; 32], Known::of(name, 1_000, reading));
+    }
+    intake.questions.compare.store(true, Ordering::SeqCst);
+    while intake.compare_step() {}
+    one_question(intake, Code::SameAccount)
+}
+
+#[test]
+fn a_yes_that_cannot_be_carried_out_says_which_file_and_why() {
+    for code in [Code::SameDays, Code::ReadsAnew, Code::ReadNewer] {
+        let home = Home::new();
+        let intake = open(&home);
+        let q = two_statements(&home, &intake);
+        let shown = q.twin.as_deref().expect("shown");
+        let (file, other) = (shown.files[0].clone(), shown.others[0].clone());
+        assert_ne!(file, other);
+        match code {
+            // The stored file no longer reads as it was counted.
+            Code::ReadsAnew => {
+                let n: u8 = if file == "earlier.pdf" { 1 } else { 2 };
+                let anew = common::card("1111", Some((2025, 5, 21)), (2025, 6, 20), &[common::on(100, (2025, 6, 2))]);
+                super::locked(&intake.questions.readings).insert([n; 32], Known::of(&file, 1_000, anew));
+            }
+            // This HARVEST is older than the one that counted the file.
+            Code::ReadNewer => home.look(|m| m.pretend_reader_version(0)),
+            _ => {}
+        }
+        let other = (code == Code::SameDays).then_some(other);
+        assert_eq!(intake.answer(&q.id, &q.ask, Reply::Same(true)), Done::NotJoined { code, file, other });
+        assert_eq!(accounts_in(&intake).len(), 2, "nothing moved");
+    }
 }

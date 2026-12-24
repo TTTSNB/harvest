@@ -1429,6 +1429,7 @@ fn a_payment_at_another_amount_is_named_on_both_sides_and_undo_takes_that_away()
     // The others count once.
     assert_eq!(charges(&w).len(), 5);
     let named: Vec<_> = lone.iter().map(|l| (l.date, l.amount.cents(), l.file.clone(), l.other.clone())).collect();
+    assert_eq!(format!("{:?}", lone[0]), "Lone", "no amount and no name in a log");
     let third = date((2025, 6, 3));
     assert_eq!(named, [(third, 1_250, doc(1), doc(2)), (third, 1_300, doc(2), doc(1))]);
     assert_eq!((only_here(&w, 1), only_here(&w, 2)), (vec![(1_250, doc(2))], vec![(1_300, doc(1))]));
@@ -1714,6 +1715,145 @@ fn ask_me_is_no_filing_that_goes_along_or_stands_against_one() {
         assert_eq!(twelve_fifty(&w, 1).filing, Some(Filing::Whole(Use::Personal)), "leaving: {leaving}");
         w.settle();
     }
+}
+
+// ---- a split, a category and a reason follow too ----
+
+fn filing_of_the_one_left(w: &World) -> Option<Filing> {
+    twelve_fifty(w, 1).filing
+}
+
+#[test]
+fn a_split_and_a_category_follow_a_charge_that_joins_another() {
+    for split in [true, false] {
+        let mut w = World::new();
+        let (list, twin) = two_accounts(&mut w);
+        let fuel = w.category("Fuel", CategoryKind::Expense);
+        let old = twelve_fifty(&w, 2).id;
+        let filing = if split {
+            Filing::Split(vec![(Use::Business(fuel.clone()), money(1_000)), (Use::Personal, money(250))])
+        } else {
+            Filing::Whole(Use::Business(fuel.clone()))
+        };
+        w.answer(Decision::File(old, filing));
+        let click = move_them(&mut w, &twin, &[(2, &list)]);
+        match filing_of_the_one_left(&w) {
+            Some(Filing::Split(parts)) if split => {
+                assert_eq!(parts.len(), 2);
+                assert!(parts.contains(&(Use::Business(fuel.clone()), money(1_000))) && parts.contains(&(Use::Personal, money(250))));
+            }
+            Some(Filing::Whole(Use::Business(c))) if !split => assert_eq!(c, fuel),
+            other => panic!("split {split}: {other:?}"),
+        }
+        assert!(!w.export().contains("\"review\""));
+        w.settle();
+        take_back(&mut w, &click);
+        assert_eq!(filing_of_the_one_left(&w), None);
+    }
+}
+
+/// How many reasons of his the records hold.
+fn reasons(w: &World) -> usize {
+    w.export().matches(&format!("<{}>", vocab::REASON)).count()
+}
+
+#[test]
+fn the_same_filing_on_both_is_no_question_and_a_reason_only_one_gives_follows() {
+    for stays_says_why in [false, true] {
+        let mut w = World::new();
+        let (list, twin) = two_accounts(&mut w);
+        let fuel = w.category("Fuel", CategoryKind::Expense);
+        let (stays, old) = (twelve_fifty(&w, 1).id, twelve_fifty(&w, 2).id);
+        let parts = vec![(Use::Business(fuel.clone()), money(1_000)), (Use::Personal, money(250))];
+        // The same parts, named the other way round.
+        let turned: Vec<_> = parts.iter().rev().cloned().collect();
+        let why = stays_says_why.then(|| "because".into());
+        w.answers(&[Answer { decision: Decision::File(stays, Filing::Split(turned)), reason: why }]);
+        w.answer(Decision::File(old, Filing::Split(parts)));
+        let before = reasons(&w);
+        move_them(&mut w, &twin, &[(2, &list)]);
+        assert!(!w.export().contains("\"review\""), "the two say the same");
+        assert!(matches!(filing_of_the_one_left(&w), Some(Filing::Split(p)) if p.len() == 2));
+        assert_eq!(reasons(&w) - before, usize::from(!stays_says_why), "stays says why: {stays_says_why}");
+        w.settle();
+    }
+}
+
+#[test]
+fn dates_and_amounts_on_both_ask_only_where_they_differ() {
+    for differ in [true, false] {
+        let mut w = World::new();
+        let (list, twin) = two_accounts(&mut w);
+        let (stays, old) = (twelve_fifty(&w, 1).id, twelve_fifty(&w, 2).id);
+        w.answer(Decision::Date(stays, date((2025, 6, if differ { 5 } else { 4 }))));
+        w.answer(Decision::Date(old, date((2025, 6, 4))));
+        move_them(&mut w, &twin, &[(2, &list)]);
+        let row = twelve_fifty(&w, 1);
+        assert_eq!(row.date, date((2025, 6, if differ { 5 } else { 4 })), "the one that stays keeps its date");
+        assert_eq!(w.export().contains("\"review\""), differ);
+        assert_eq!(charges(&w).len(), 4);
+        w.settle();
+    }
+}
+
+// ---- a comparison of two accounts only, and one that records change under ----
+
+#[test]
+fn a_comparison_of_two_accounts_reads_no_other_and_starts_again_when_the_records_change() {
+    let (statement, list) = (statement_of_june(), list_of_june());
+    let mut w = World::new();
+    filed(&mut w, 1, &statement);
+    apart(&mut w, 2, &list);
+    apart(&mut w, 3, &list);
+    let (first, second, third) = (accounts(&w, 1), accounts(&w, 2), accounts(&w, 3));
+    // A file that is stored and not read is compared with nothing.
+    let stored = store_change(&w.model, &file(9, "file-9"), &mut Context { now: NOW, mint: &mut w.mint }).expect("stores").expect("new");
+    w.commit(stored);
+    assert!(twins(&w).iter().any(|t| t.from == third || t.to == third), "all three are alike");
+    let pair = [second.clone(), first.clone()];
+    let run = |w: &World, scan: &mut Scan| while !w.model.scan_on(scan, std::time::Duration::ZERO).expect("reads") {};
+    let mut scan = w.model.scan_of(&pair).expect("begins");
+    run(&w, &mut scan);
+    let found = scan.twins();
+    assert_eq!(found.len(), 1);
+    assert_eq!((&found[0].from, &found[0].to, found[0].moves.clone()), (&second, &first, vec![doc(2)]));
+    // Begun, and then he says the second is not from the first account.
+    let mut scan = w.model.scan_of(&pair).expect("begins");
+    assert!(!w.model.scan_on(&mut scan, std::time::Duration::ZERO).expect("reads"));
+    w.answers(&[Answer { decision: Decision::NotAccount(doc(2), first.clone()), reason: None }]);
+    run(&w, &mut scan);
+    assert!(scan.twins().is_empty(), "his no counts, and the third account is still not read");
+}
+
+#[test]
+fn a_file_with_nothing_final_on_the_shared_days_is_not_asked_about() {
+    let mut w = World::new();
+    filed(&mut w, 1, &june(&[on(1_250, (2025, 6, 2)), on(700, (2025, 6, 9))]));
+    apart(&mut w, 2, &running(&[paid((3, 1), 100, "A1"), paid((6, 2), 1_250, "A2").pending(), paid((6, 9), 700, "A3").pending()]));
+    assert!(alikes(&w).is_empty() && twins(&w).is_empty());
+    w.settle();
+}
+
+#[test]
+fn a_file_that_speaks_for_its_account_does_not_move_with_the_one_asked_about() {
+    let statement = statement_of_june();
+    let alike = card_list(&[((6, 2), 1_250), ((6, 9), 700), ((6, 12), 3_015)]);
+    let unlike = card_list(&[((6, 4), 111), ((6, 5), 222), ((6, 6), 333)]);
+    let mut w = World::new();
+    filed(&mut w, 1, &statement);
+    apart(&mut w, 2, &alike);
+    let other = accounts(&w, 2);
+    let asked = match try_file(&mut w, 3, &unlike, Account::Existing(other.clone()), true, &[]) {
+        Err(BuildError::ReportDisagrees(asked)) => asked,
+        done => panic!("{done:?}"),
+    };
+    let own: Vec<(Which, Pair)> = asked.into_iter().map(|a| (a.0, Pair::Own)).collect();
+    assert!(try_file(&mut w, 3, &unlike, Account::Existing(other.clone()), true, &own).expect("files"));
+    let twin = twins(&w).pop().expect("asked");
+    assert_eq!((&twin.from, twin.moves.clone()), (&other, vec![doc(2)]));
+    move_them(&mut w, &twin, &[(2, &alike)]);
+    assert_eq!((accounts(&w, 2), accounts(&w, 3)), (accounts(&w, 1), other));
+    w.settle();
 }
 
 // ---- E20 ----
