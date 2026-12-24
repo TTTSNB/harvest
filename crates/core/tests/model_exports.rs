@@ -1058,7 +1058,7 @@ fn a_damaged_line_is_not_counted_as_nothing() {
     records.commit(&harvest_core::graph::Change { remove: vec![quad], add: vec![] }).expect("writes");
     let model = Model::open(records).expect("opens");
     let row = model.documents().into_iter().find(|d| d.id == doc(1)).expect("still listed");
-    assert_eq!((row.known, row.pending), (None, None));
+    assert_eq!((row.lines, row.known, row.pending), (1, None, None), "the line is still listed");
     drop(dir);
 }
 
@@ -1760,7 +1760,8 @@ fn reasons(w: &World) -> usize {
 
 #[test]
 fn the_same_filing_on_both_is_no_question_and_a_reason_only_one_gives_follows() {
-    for stays_says_why in [false, true] {
+    // A split always says why; a whole filing need not.
+    for (split, stays_says_why) in [(true, true), (false, true), (false, false)] {
         let mut w = World::new();
         let (list, twin) = two_accounts(&mut w);
         let fuel = w.category("Fuel", CategoryKind::Expense);
@@ -1768,13 +1769,22 @@ fn the_same_filing_on_both_is_no_question_and_a_reason_only_one_gives_follows() 
         let parts = vec![(Use::Business(fuel.clone()), money(1_000)), (Use::Personal, money(250))];
         // The same parts, named the other way round.
         let turned: Vec<_> = parts.iter().rev().cloned().collect();
+        let (there, here) = if split {
+            (Filing::Split(turned), Filing::Split(parts))
+        } else {
+            (Filing::Whole(Use::Business(fuel.clone())), Filing::Whole(Use::Business(fuel)))
+        };
         let why = stays_says_why.then(|| "because".into());
-        w.answers(&[Answer { decision: Decision::File(stays, Filing::Split(turned)), reason: why }]);
-        w.answer(Decision::File(old, Filing::Split(parts)));
+        w.answers(&[Answer { decision: Decision::File(stays, there), reason: why }]);
+        w.answer(Decision::File(old, here));
         let before = reasons(&w);
         move_them(&mut w, &twin, &[(2, &list)]);
         assert!(!w.export().contains("\"review\""), "the two say the same");
-        assert!(matches!(filing_of_the_one_left(&w), Some(Filing::Split(p)) if p.len() == 2));
+        match filing_of_the_one_left(&w) {
+            Some(Filing::Split(p)) => assert!(split && p.len() == 2),
+            Some(Filing::Whole(Use::Business(_))) => assert!(!split),
+            _ => panic!("it is filed as both were"),
+        }
         assert_eq!(reasons(&w) - before, usize::from(!stays_says_why), "stays says why: {stays_says_why}");
         w.settle();
     }
