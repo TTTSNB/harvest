@@ -34,8 +34,10 @@ jobs:
           key: ${{ matrix.os }}-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/core/pdfium.lock') }}
       - run: ${{ matrix.python }} tools/fetch_pdfium.py
       # harvest-update's tests talk to a server of their own on 127.0.0.1, behind the feature `loopback`.
-      - run: cargo clippy --locked -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback --all-targets -- -D warnings
-      - run: cargo test --locked --no-fail-fast -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback
+      - run: cargo clippy --keep-going --locked -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback --all-targets -- -D warnings
+      # The tests run whatever the style check says: one run then shows both.
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p harvest-core -p harvest-synth -p harvest-cli -p harvest-update --features harvest-update/loopback
       # Without it: a release build has no such server's address (one of these must not compile).
       - run: cargo test --locked -p harvest-update --doc
       - run: ${{ matrix.python }} tools/test_release.py
