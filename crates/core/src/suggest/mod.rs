@@ -1,8 +1,11 @@
-//! Suggests business or personal for a charge, from his own past answers at the same merchant.
+//! Suggests business or personal for a charge, and the tax category of a business charge, from his own past
+//! answers at the same merchant.
 
+mod category;
 mod prior;
 mod tail;
 mod text;
+pub use category::{Categories, CategorySuggestion, PastCategory};
 pub use text::merchant_key;
 
 use std::collections::HashMap;
@@ -56,6 +59,17 @@ impl Default for FilingRule {
     }
 }
 
+impl FilingRule {
+    /// Whether a merchant's record is enough to file by, with all its answers alike. `prior`: what is added to
+    /// those answers, and to the ones that differ from them.
+    fn passes(&self, cutoff: Option<f64>, chance: f64, answers: u32, own: u32, prior: (f64, f64)) -> bool {
+        let Some(cutoff) = cutoff else { return false };
+        // Without an answer of his own nothing is filed, whatever the settings.
+        answers >= self.min_answers && own >= self.min_own.max(1) && chance >= cutoff
+            && tail::below(self.floor, f64::from(answers) + prior.0, prior.1) < self.max_below
+    }
+}
+
 impl Suggestion {
     /// The likelier side and its chance: "56% likely Business". Never 100%, as no record is proof.
     pub fn label(&self) -> String {
@@ -75,18 +89,15 @@ impl Suggestion {
     /// The side to file the charge on; `None`: not enough data, so the learned rule is asked.
     pub fn file_as(&self, rule: &FilingRule) -> Option<Side> {
         let Reason::Before { business, total } = self.reason else { return None };
-        // Without an answer of his own nothing is filed, whatever the settings.
-        if self.answered_both_ways() || total < rule.min_answers || self.own_answers < rule.min_own.max(1) {
-            return None;
-        }
-        let (a, b, answers) = (self.prior.a, self.prior.b, f64::from(total));
+        if self.answered_both_ways() { return None; }
+        let Prior { a, b } = self.prior;
         // All his answers are on one side, so only that side can be filed.
-        let (side, cutoff, chance, low_rate) = if business == total {
-            (Side::Business, rule.business, self.business, tail::below(rule.floor, answers + a, b))
+        let (side, cutoff, chance, prior) = if business == total {
+            (Side::Business, rule.business, self.business, (a, b))
         } else {
-            (Side::Personal, rule.personal, 1.0 - self.business, tail::below(rule.floor, answers + b, a))
+            (Side::Personal, rule.personal, 1.0 - self.business, (b, a))
         };
-        (chance >= cutoff? && low_rate < rule.max_below).then_some(side)
+        rule.passes(cutoff, chance, total, self.own_answers, prior).then_some(side)
     }
 }
 
@@ -95,47 +106,66 @@ impl Suggestion {
 pub const LEAST_HISTORY: usize = 20;
 
 /// One answer, with the text of the charge when it was given.
-struct Label { text: String, business: bool }
+struct Label<T> { text: String, value: T }
 
-/// The labels each charge has had, by its id.
-#[derive(Default)]
-struct Labels(HashMap<String, Charge>);
+/// The labels each charge has had, by its id. `T`: what a label says.
+struct Labels<T>(HashMap<String, Charge<T>>);
 
 /// The latest label from a workbook, and all his own answers, the latest last.
-#[derive(Default)]
-struct Charge { workbook: Option<Label>, own: Vec<Label> }
+struct Charge<T> { workbook: Option<Label<T>>, own: Vec<Label<T>> }
 
-impl Charge {
+/// The answers at one merchant, counted. `own`: given in the app.
+trait Tally<T>: Default {
+    fn count(&mut self, value: &T, own: bool);
+    fn uncount(&mut self, value: &T, own: bool);
+}
+
+impl<T> Charge<T> {
     /// The label that counts, and whether it is his own: his latest answer, else the workbook's label.
-    fn counting(&self) -> Option<(&Label, bool)> {
+    fn counting(&self) -> Option<(&Label<T>, bool)> {
         self.own.last().map(|label| (label, true)).or(self.workbook.as_ref().map(|label| (label, false)))
     }
 }
 
-impl Labels {
-    fn add(&mut self, id: String, label: Label, own: bool) {
-        let charge = self.0.entry(id).or_default();
+impl<T> Labels<T> {
+    fn new() -> Labels<T> { Labels(HashMap::new()) }
+    fn add(&mut self, id: String, label: Label<T>, own: bool) {
+        let charge = self.0.entry(id).or_insert_with(|| Charge { workbook: None, own: Vec::new() });
         if own { charge.own.push(label); } else { charge.workbook = Some(label); }
     }
-    /// Takes back his latest answer on this charge.
-    fn undo(&mut self, id: &str) {
-        if let Some(charge) = self.0.get_mut(id) { charge.own.pop(); }
+    fn all_counting(&self) -> impl Iterator<Item = (&Label<T>, bool)> { self.0.values().filter_map(Charge::counting) }
+
+    /// His own answer on a charge. It replaces what the charge counted as in `shops`, which are by merchant key.
+    fn answer(&mut self, shops: &mut HashMap<String, impl Tally<T>>, id: &str, text: &str, value: T) {
+        self.change(shops, id, |labels| labels.add(id.to_owned(), Label { text: text.to_owned(), value }, true));
     }
-    fn counting(&self, id: &str) -> Option<(&Label, bool)> { self.0.get(id)?.counting() }
-    fn all_counting(&self) -> impl Iterator<Item = (&Label, bool)> { self.0.values().filter_map(Charge::counting) }
+    /// Takes back his latest answer on a charge; what it replaced counts again. Without one, nothing changes.
+    fn undo(&mut self, shops: &mut HashMap<String, impl Tally<T>>, id: &str) {
+        self.change(shops, id, |labels| if let Some(charge) = labels.0.get_mut(id) { charge.own.pop(); });
+    }
+    /// Moves the counts from the label that counted before `change` to the one that counts after it.
+    fn change<S: Tally<T>>(&mut self, shops: &mut HashMap<String, S>, id: &str, change: impl FnOnce(&mut Self)) {
+        self.recount(shops, id, S::uncount);
+        change(self);
+        self.recount(shops, id, S::count);
+    }
+    fn recount<S: Tally<T>>(&self, shops: &mut HashMap<String, S>, id: &str, how: fn(&mut S, &T, bool)) {
+        let Some((label, own)) = self.0.get(id).and_then(Charge::counting) else { return };
+        if let Some(key) = merchant_key(&label.text) { how(shops.entry(key).or_default(), &label.value, own); }
+    }
 }
 
 /// Answers at one merchant; `own`: given in the app.
 #[derive(Default)]
 struct Shop { business: u32, total: u32, own: u32 }
 
-impl Shop {
-    fn count(&mut self, business: bool, own: bool) {
+impl Tally<bool> for Shop {
+    fn count(&mut self, &business: &bool, own: bool) {
         self.business += u32::from(business);
         self.total += 1;
         self.own += u32::from(own);
     }
-    fn uncount(&mut self, business: bool, own: bool) {
+    fn uncount(&mut self, &business: &bool, own: bool) {
         self.business -= u32::from(business);
         self.total -= 1;
         self.own -= u32::from(own);
@@ -144,7 +174,8 @@ impl Shop {
 
 /// What his answers on one account say about the next charge there.
 pub struct Suggester {
-    labels: Labels,
+    /// Whether each charge is business.
+    labels: Labels<bool>,
     /// By merchant key. A charge without a readable name is in none of them.
     shops: HashMap<String, Shop>,
     prior: Prior,
@@ -154,18 +185,18 @@ impl Suggester {
     /// Later rows are later answers. For one charge his latest own answer counts, else the latest workbook
     /// label. `None`: too little history on one side for a percentage.
     pub fn learn(past: impl IntoIterator<Item = Past>) -> Option<Suggester> {
-        let mut labels = Labels::default();
-        for Past { id, text, business, own } in past { labels.add(id, Label { text, business }, own); }
+        let mut labels = Labels::new();
+        for Past { id, text, business, own } in past { labels.add(id, Label { text, value: business }, own); }
 
         let mut shops: HashMap<String, Shop> = HashMap::new();
         let mut answers = Vec::new();
         let (mut business, mut personal) = (0, 0);
         for (label, own) in labels.all_counting() {
-            if label.business { business += 1; } else { personal += 1; }
+            if label.value { business += 1; } else { personal += 1; }
             match merchant_key(&label.text) {
-                Some(key) => shops.entry(key).or_default().count(label.business, own),
+                Some(key) => shops.entry(key).or_default().count(&label.value, own),
                 // A shop of its own, with this one answer.
-                None => answers.push((u32::from(label.business), 1)),
+                None => answers.push((u32::from(label.value), 1)),
             }
         }
         if business < LEAST_HISTORY || personal < LEAST_HISTORY { return None; }
@@ -181,21 +212,10 @@ impl Suggester {
     }
     /// His own answer on a charge. It replaces what the charge counted as; the prior stays as it was fitted.
     pub fn answer(&mut self, id: &str, text: &str, business: bool) {
-        self.change(id, |labels| labels.add(id.to_owned(), Label { text: text.to_owned(), business }, true));
+        self.labels.answer(&mut self.shops, id, text, business);
     }
     /// Takes back his latest answer on a charge; what it replaced counts again. Without one, nothing changes.
-    pub fn undo(&mut self, id: &str) { self.change(id, |labels| labels.undo(id)); }
-
-    /// Moves the counts from the label that counted before `change` to the one that counts after it.
-    fn change(&mut self, id: &str, change: impl FnOnce(&mut Labels)) {
-        self.recount(id, Shop::uncount);
-        change(&mut self.labels);
-        self.recount(id, Shop::count);
-    }
-    fn recount(&mut self, id: &str, how: fn(&mut Shop, bool, bool)) {
-        let Some((label, own)) = self.labels.counting(id) else { return };
-        if let Some(key) = merchant_key(&label.text) { how(self.shops.entry(key).or_default(), label.business, own); }
-    }
+    pub fn undo(&mut self, id: &str) { self.labels.undo(&mut self.shops, id); }
 }
 
 #[cfg(test)]

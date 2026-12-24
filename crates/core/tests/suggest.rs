@@ -1,5 +1,5 @@
-//! Suggesting business or personal from past answers. Every shop here is invented.
-use harvest_core::suggest::{FilingRule, Past, Reason, Side, Suggester, Suggestion};
+//! Suggesting business or personal, and the tax category, from past answers. Every shop here is invented.
+use harvest_core::suggest::{Categories, FilingRule, Past, PastCategory, Reason, Side, Suggester, Suggestion};
 
 const HARDWARE: &str = "MARLOW HARDWARE";
 const CAFE: &str = "CORNER BEAN CAFE";
@@ -284,4 +284,240 @@ fn answers_elsewhere_do_not_move_a_new_merchant() {
     answer_times(&mut suggester, PARCEL, true, 30);
     let after = suggester.suggest(NOODLES).business;
     assert!((after - before).abs() <= 1e-12, "{before}, {after}");
+}
+
+const LINEN: &str = "TIDEWELL LINEN SUPPLY";
+const REPAIRS: &str = "Repairs";
+const SUPPLIES: &str = "Supplies";
+const TRAVEL: &str = "Travel";
+const LIST: [&str; 3] = [REPAIRS, SUPPLIES, TRAVEL];
+
+fn past_category(id: impl ToString, text: &str, category: &'static str, own: bool) -> PastCategory<&'static str> {
+    PastCategory { id: id.to_string(), text: text.to_owned(), category, own }
+}
+
+/// Labels from a workbook: `repairs` at the hardware shop, `supplies` at the linen shop; ids from "1".
+fn category_workbook(repairs: usize, supplies: usize) -> Vec<PastCategory<&'static str>> {
+    let labels = std::iter::repeat_n((HARDWARE, REPAIRS), repairs).chain(std::iter::repeat_n((LINEN, SUPPLIES), supplies));
+    (1..).zip(labels).map(|(id, (text, category))| past_category(id, text, category, false)).collect()
+}
+
+fn categories() -> Categories<&'static str> { Categories::learn(&LIST, category_workbook(12, 12)).unwrap() }
+
+/// The chances at each of these shops, bit for bit.
+fn all_chances(categories: &Categories<&'static str>) -> Vec<Vec<(&'static str, u64)>> {
+    [HARDWARE, LINEN, NOODLES, ""].map(|text| categories.chances(text).into_iter().map(|(c, chance)| (c, chance.to_bits())).collect()).into()
+}
+
+#[test]
+fn chances_add_up_to_one() {
+    let mut categories = categories();
+    // The last answer has a category that is not in the list.
+    for (id, category) in [("25", REPAIRS), ("26", SUPPLIES), ("27", "Postage")] { categories.answer(id, PARCEL, category); }
+    for text in [HARDWARE, LINEN, PARCEL, NOODLES, "", "POS DEBIT 0042"] {
+        let chances = categories.chances(text);
+        assert_eq!(chances.len(), if text == PARCEL { 4 } else { 3 }, "{text}: {chances:?}");
+        let sum: f64 = chances.iter().map(|(_, chance)| chance).sum();
+        assert!((sum - 1.0).abs() <= 1e-12, "{text}: {chances:?}");
+        assert!(chances.is_sorted_by(|one, next| one.1 >= next.1), "{text}: {chances:?}");
+    }
+}
+
+#[test]
+fn a_known_merchant_gets_its_category() {
+    let categories = categories();
+    for (text, category) in [(HARDWARE, REPAIRS), ("POS PURCHASE Marlow Hardware #204", REPAIRS), (LINEN, SUPPLIES)] {
+        let suggestion = categories.suggest(text).unwrap();
+        assert_eq!((suggestion.category, suggestion.answers, suggestion.total, suggestion.own_answers), (category, 12, 12, 0));
+        assert!(suggestion.chance > 0.9, "{suggestion:?}");
+        assert_eq!(categories.chances(text)[0], (category, suggestion.chance));
+    }
+}
+
+#[test]
+fn a_new_merchant_gets_none() {
+    let mut categories = categories();
+    assert_eq!(categories.suggest(NOODLES), None);
+    categories.answer("25", NOODLES, REPAIRS);
+    let suggestion = categories.suggest(NOODLES).unwrap();
+    assert_eq!((suggestion.category, suggestion.answers, suggestion.total, suggestion.own_answers), (REPAIRS, 1, 1, 1));
+    categories.undo("25");
+    assert_eq!(categories.suggest(NOODLES), None);
+}
+
+#[test]
+fn a_new_merchant_gets_none_however_common_a_category_is() {
+    // One category has nearly the whole share.
+    let mut rows = category_workbook(20, 0);
+    rows.extend((21..60).map(|id| past_category(id, &format!("{}", 88_000 + id), REPAIRS, false)));
+    let mut categories = Categories::learn(&[REPAIRS, SUPPLIES], rows).unwrap();
+    assert!(categories.chances(NOODLES)[0].1 > 0.9);
+    assert_eq!(categories.suggest(NOODLES), None);
+    // Nor once his only answer there is taken back.
+    categories.answer("60", NOODLES, REPAIRS);
+    categories.undo("60");
+    assert_eq!(categories.suggest(NOODLES), None);
+}
+
+#[test]
+fn a_category_under_half_is_not_suggested() {
+    let mut categories = categories();
+    for (id, category) in [("25", REPAIRS), ("26", SUPPLIES), ("27", TRAVEL)] { categories.answer(id, PARCEL, category); }
+    assert_eq!(categories.suggest(PARCEL), None);
+    categories.answer("28", PARCEL, TRAVEL);
+    assert_eq!(categories.suggest(PARCEL), None, "{:?}", categories.chances(PARCEL));
+    for id in ["29", "30"] { categories.answer(id, PARCEL, TRAVEL); }
+    let suggestion = categories.suggest(PARCEL).unwrap();
+    assert_eq!((suggestion.category, suggestion.answers, suggestion.total), (TRAVEL, 4, 6));
+}
+
+#[test]
+fn ties_are_in_order_of_the_category() {
+    // Both categories have the same share and, at the parcel shop, the same answers: exactly half each.
+    let mut categories = Categories::learn(&[SUPPLIES, REPAIRS], category_workbook(12, 12)).unwrap();
+    categories.answer("25", PARCEL, SUPPLIES);
+    categories.answer("26", PARCEL, REPAIRS);
+    assert_eq!(categories.chances(PARCEL), [(REPAIRS, 0.5), (SUPPLIES, 0.5)]);
+    assert_eq!(categories.suggest(PARCEL).unwrap().category, REPAIRS);
+}
+
+#[test]
+fn equal_shares_are_equal_whatever_the_merchants() {
+    // Each category has 1, 2 and 4 of 7 answers at 20 shops each, so rounding must not tell them apart.
+    let shops = (0..60).map(|i| (format!("{}", 88_000 + i), [[1, 2, 4], [2, 4, 1], [4, 1, 2]][i % 3]));
+    let rows = shops.flat_map(|(text, counts)| LIST.into_iter().zip(counts).flat_map(move |(category, count)| {
+        let text = text.clone();
+        (0..count).map(move |i| past_category(format!("{text} {category} {i}"), &text, category, false))
+    }));
+    let chances = Categories::learn(&LIST, rows).unwrap().chances(NOODLES);
+    assert_eq!(chances.iter().map(|(category, _)| *category).collect::<Vec<_>>(), LIST, "{chances:?}");
+    assert!(chances.iter().all(|(_, chance)| *chance == chances[0].1), "{chances:?}");
+}
+
+#[test]
+fn two_categories_never_enough() {
+    let mut categories = categories();
+    for (id, category) in [("25", REPAIRS), ("26", REPAIRS), ("27", REPAIRS)] { categories.answer(id, HARDWARE, category); }
+    assert!(categories.suggest(HARDWARE).unwrap().enough(&FilingRule::default()));
+    categories.answer("28", HARDWARE, SUPPLIES);
+    let suggestion = categories.suggest(HARDWARE).unwrap();
+    assert_eq!((suggestion.category, suggestion.answers, suggestion.total), (REPAIRS, 15, 16));
+    for business in [0.95, 0.5] {
+        assert!(!suggestion.enough(&FilingRule { business: Some(business), ..FilingRule::default() }), "{business}");
+    }
+}
+
+#[test]
+fn enough_needs_his_own_answers() {
+    let mut categories = categories();
+    let enough = |categories: &Categories<_>| categories.suggest(HARDWARE).unwrap().enough(&FilingRule::default());
+    assert!(!enough(&categories));
+    categories.answer("25", HARDWARE, REPAIRS);
+    assert!(!enough(&categories));
+    categories.answer("26", HARDWARE, REPAIRS);
+    assert!(enough(&categories));
+}
+
+#[test]
+fn undo_restores_the_category() {
+    let mut categories = categories();
+    let before = all_chances(&categories);
+    // Charge 1 has a workbook label; the others are new, one with a category that is not in the list.
+    for (id, text, category) in [("1", HARDWARE, SUPPLIES), ("25", HARDWARE, TRAVEL), ("26", NOODLES, REPAIRS), ("27", LINEN, "Postage")] {
+        categories.answer(id, text, category);
+        assert_ne!(all_chances(&categories), before, "{id}");
+        categories.undo(id);
+        assert_eq!(all_chances(&categories), before, "{id}");
+    }
+    categories.undo("1");
+    assert_eq!(all_chances(&categories), before);
+}
+
+#[test]
+fn a_category_changed_twice_undoes_in_steps() {
+    let mut categories = categories();
+    categories.answer("25", NOODLES, REPAIRS);
+    let repairs = all_chances(&categories);
+    categories.answer("25", NOODLES, SUPPLIES);
+    let suggestion = categories.suggest(NOODLES).unwrap();
+    assert_eq!((suggestion.category, suggestion.answers, suggestion.total), (SUPPLIES, 1, 1));
+    categories.undo("25");
+    assert_eq!(all_chances(&categories), repairs);
+}
+
+#[test]
+fn his_category_replaces_the_workbook_label() {
+    let own = past_category(1, HARDWARE, SUPPLIES, true);
+    let (mut last, mut first) = (category_workbook(12, 12), category_workbook(12, 12));
+    last.push(own.clone());
+    first.insert(0, own);
+    let mut answered = categories();
+    answered.answer("1", HARDWARE, SUPPLIES);
+    for mut categories in [answered, Categories::learn(&LIST, last).unwrap(), Categories::learn(&LIST, first).unwrap()] {
+        let counts = |categories: &Categories<_>| categories.suggest(HARDWARE).map(|s| (s.category, s.answers, s.total, s.own_answers));
+        assert_eq!(counts(&categories), Some((REPAIRS, 11, 12, 1)));
+        categories.undo("1");
+        assert_eq!(counts(&categories), Some((REPAIRS, 12, 12, 0)));
+    }
+}
+
+#[test]
+fn answers_elsewhere_do_not_move_the_shares() {
+    let mut categories = categories();
+    let before = all_chances(&categories);
+    for id in 100..130 { categories.answer(&id.to_string(), PARCEL, if id % 2 == 0 { TRAVEL } else { REPAIRS }); }
+    assert_eq!(all_chances(&categories), before);
+}
+
+#[test]
+fn too_few_answers_give_nothing() {
+    assert!(Categories::learn(&LIST, category_workbook(10, 9)).is_none());
+    assert!(Categories::learn(&LIST, []).is_none());
+    assert!(Categories::learn(&LIST, category_workbook(10, 10)).is_some());
+    // Two labels on one charge are one answer; a charge without a readable name counts like any other.
+    let mut rows = category_workbook(10, 9);
+    rows.push(past_category(1, HARDWARE, SUPPLIES, true));
+    assert!(Categories::learn(&LIST, rows.clone()).is_none());
+    rows.push(past_category("no name", "", SUPPLIES, false));
+    assert!(Categories::learn(&LIST, rows).is_some());
+}
+
+#[test]
+fn a_category_missing_from_the_list_counts_as_listed() {
+    let listed = categories();
+    let mut unlisted = Categories::learn(&[TRAVEL, TRAVEL], category_workbook(12, 12)).unwrap();
+    assert_eq!(all_chances(&unlisted), all_chances(&listed));
+    // Known from a label that his own answer replaced: undo brings it back with its share.
+    let mut rows = category_workbook(12, 12);
+    rows.extend([past_category(25, NOODLES, "Postage", false), past_category(25, NOODLES, REPAIRS, true)]);
+    let mut replaced = Categories::learn(&LIST, rows).unwrap();
+    assert_eq!(replaced.chances(HARDWARE).len(), 4);
+    replaced.undo("25");
+    assert_eq!(replaced.suggest(NOODLES).unwrap().category, "Postage");
+    // New since: suggested where he gave it, and nowhere else.
+    for id in ["26", "27", "28", "29", "30"] { unlisted.answer(id, NOODLES, "Postage"); }
+    let suggestion = unlisted.suggest(NOODLES).unwrap();
+    assert_eq!((suggestion.category, suggestion.answers), ("Postage", 5));
+    assert!(suggestion.enough(&FilingRule::default()), "{suggestion:?}");
+    assert_eq!(unlisted.chances(HARDWARE), listed.chances(HARDWARE));
+}
+
+#[test]
+fn a_charge_without_a_name_gets_no_category() {
+    let mut categories = categories();
+    for id in ["25", "26", "27"] { categories.answer(id, "", REPAIRS); }
+    assert_eq!(categories.suggest(""), None);
+}
+
+#[test]
+fn order_of_category_history_does_not_matter() {
+    let mut rows = category_workbook(12, 12);
+    rows.extend((25..60).map(|id| past_category(id, &format!("{}", 88_000 + id % 7), LIST[id % 3], false)));
+    let forwards = Categories::learn(&LIST, rows.clone()).unwrap();
+    let backwards = Categories::learn(&LIST, rows.into_iter().rev()).unwrap();
+    for text in [HARDWARE, LINEN, NOODLES, "88001"] {
+        for (one, other) in forwards.chances(text).iter().zip(backwards.chances(text)) {
+            assert!(one.0 == other.0 && (one.1 - other.1).abs() <= 1e-12, "{text}: {one:?}, {other:?}");
+        }
+    }
 }
