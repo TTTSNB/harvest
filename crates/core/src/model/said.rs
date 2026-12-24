@@ -253,6 +253,9 @@ fn on_charge(v: View<'_>, tx: &NamedNode) -> Result<Option<OnCharge>, QueryError
             for answer in v.pointing(vocab::TO, tx)? {
                 ids.extend(v.node(&answer, vocab::ABOUT)?);
             }
+            // A line he once said is this charge's own is found both ways.
+            ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+            ids.dedup();
         }
         let mut followed = vec![];
         for id in &ids {
