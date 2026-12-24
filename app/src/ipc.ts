@@ -195,14 +195,19 @@ export const restoreAgain = (without: boolean) => invoke<RestoreAnswer>('restore
 export const restoreStep = () => invoke<{ done: number; of: number }>('restore_step');
 
 // Filing (W2 part D). Amounts are text with two decimals, days `YYYY-MM-DD`.
+/** In `places`, the sign is the ledger's: money paid is positive, money received negative, so a
+ *  category of income stands negative there while `YearView.income` is positive. */
 export type Sum = { count: number; amount: string };
 export type PlaceRef = {
-  kind: 'business' | 'personal' | 'set_aside' | 'moved' | 'twin' | 'other_books' | 'not_final' | 'waiting' | 'held' | 'not_filed' | 'you_and_business' | 'on_the_way';
+  kind: 'business' | 'personal' | 'set_aside' | 'moved' | 'twin' | 'other_books' | 'not_final' | 'waiting' | 'held' | 'not_filed' | 'you_and_business' | 'on_the_way'
+    /** Headline figures, only in what a change of a category's kind asks or tells. */
+    | 'income' | 'expenses' | 'own_only';
   id?: string;
   name?: string;
   why?: string;
 };
-/** Money out and money in, never netted. No signs. */
+/** Money out and money in, never netted. No signs. `count` is of pieces, not of payments: a
+ *  payment split into two of them counts twice. */
 export type OutIn = { count: number; out: string; into: string };
 export type OpenRef = { kind: 'not_over' | 'days' | 'break' | 'whose' | 'document' | 'place'; account?: string; from?: string; to?: string; document?: string; place?: PlaceRef };
 export type CategoryKind = 'income' | 'expense' | 'not_counted';

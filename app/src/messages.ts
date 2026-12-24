@@ -360,6 +360,7 @@ export const TEXT = {
       business: 'The business', personal: 'Personal', set_aside: 'Set aside', moved: 'Moved between accounts', twin: 'Counted once elsewhere',
       other_books: 'Another company’s', not_final: 'Not final yet', waiting: 'Waiting for a statement', held: 'Not counted yet',
       not_filed: 'Not filed', you_and_business: 'Between you and the business', on_the_way: 'On the way',
+      income: 'Income', expenses: 'Business expenses', own_only: 'In your own categories, not counted',
     },
     checkedTitle: 'What was checked',
     checked: {

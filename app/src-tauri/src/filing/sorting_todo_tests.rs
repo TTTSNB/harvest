@@ -17,7 +17,12 @@ fn a_route_names_its_open_pairs() {
     let mut expected = vec![vec![bank.as_str(), load.as_str()], vec![second.as_str(), loaded.as_str()]];
     expected.sort();
     assert_eq!(pairs, expected);
-    c.input.answers.not_same.extend([[bank, load], [second, loaded]]);
+    // "No" to one of the two leaves the other to be asked, alone.
+    c.input.answers.not_same.push([bank.clone(), load.clone()]);
+    let item = asked(&c.todo(), &second);
+    let left: Vec<Vec<&str>> = item.pairs.iter().map(|p| ids_of(p)).collect();
+    assert_eq!(left, [[second.as_str(), loaded.as_str()]]);
+    c.input.answers.not_same.push([second, loaded]);
     assert!(c.todo().first.iter().all(|i| i.code != Code::Route));
 }
 
@@ -49,13 +54,28 @@ fn held_says_why() {
         let item = asked(&c.todo(), &t);
         assert_eq!((item.code, item.why), (Code::Held, Some(word)));
     }
-    // One that has no question of its own: an app's payment whose account is not known.
+    // One that has no question of its own: an app's payment whose account is not known. `todo` asks
+    // it with the app's source, so this is read through a helper that asks nothing first: it proves
+    // the word the backstop gives, not that `todo` says it today.
     let mut c = Case::new();
     let app = c.app_paid((2025, 6, 2), 5_000);
     c.edit(&app, |r| r.through = Some("Elsewhere x-7777".to_owned()));
     let alone = crate::filing::views::all_left_over(&c.ledger(), 2025);
     let item = alone.iter().find(|i| i.charges.iter().any(|x| x.id == app.as_str())).expect("asked alone");
     assert_eq!((item.code, item.why), (Code::Held, Some("which_source")));
+}
+
+/// Would fail if money of a category the list does not know left the figures, or landed in
+/// another, without a word.
+#[test]
+fn a_category_the_list_does_not_know_is_a_fault() {
+    let mut c = Case::new();
+    let t = c.row(CHECK, (2025, 6, 2), 1_000, Kind::Paid, "SHOP ALDER");
+    c.file(&t, Use::Business(category()));
+    let listed = [(category(), "Supplies".to_owned(), CategoryKind::Expense)];
+    let totals = |list: &[(CategoryId, String, CategoryKind)]| crate::filing::views::headline(&c.ledger(), 2025, list);
+    assert_eq!(totals(&listed).map(|t| t.expenses.cents()), Ok(1_000));
+    assert_eq!(totals(&[]).err(), Some(Code::Io));
 }
 
 /// Would fail if a business piece were in two of the headline figures or in none, or a refund were

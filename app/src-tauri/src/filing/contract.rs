@@ -181,7 +181,20 @@ fn samples() -> serde_json::Value {
     let done = vec![
         Done::Stored { click: Some(text("urn:harvest:click/1")), changed: vec![change(2025)], id: None },
         Done::Stored { click: None, changed: vec![], id: Some(text("urn:harvest:category/1")) },
-        Done::Also { code: Code::AlsoChanges, changes: vec![change(2024)], seen: text("0123456789abcdef") },
+        Done::Also {
+            code: Code::AlsoChanges,
+            changes: vec![
+                change(2024),
+                // What a change of a category's kind moves.
+                Change {
+                    year: 2024,
+                    place: PlaceRef { kind: "expenses", ..PlaceRef::default() },
+                    before: Sum { count: 0, amount: text("0.00") },
+                    after: Sum { count: 0, amount: text("1210.00") },
+                },
+            ],
+            seen: text("0123456789abcdef"),
+        },
         Done::Refused { code: Code::SplitZero, charge: Some(text("urn:harvest:txn/1")) },
     ];
     let why = [

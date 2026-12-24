@@ -7,7 +7,7 @@ use super::{
 use crate::intake::{common, fixture::Home};
 use harvest_core::{
     file::ledger::Books,
-    model::{self, Account, Context, Intake, Random},
+    model::{self, ids::TransactionId, Account, Context, Intake, Pair, Random, Undo, Which},
     read::Kind,
 };
 
@@ -70,6 +70,8 @@ fn accept_is_one_click() {
         ] {
             assert_eq!(code(&run(books, 2025, &ask)), Some(why), "{ask:?}");
         }
+        let twice = accept(&[(&gas, business()), (&gas, business())]);
+        assert_eq!(run(books, 2025, &twice), Done::Refused { code: Code::SameOne, charge: Some(gas.clone()) });
         assert_eq!(books.records().len(), records, "nothing is stored");
         assert_eq!(places(books, 2025, &gas), ["not_filed"]);
 
@@ -79,6 +81,86 @@ fn accept_is_one_click() {
         stored(books, 2025, Ask::Undo { click });
         assert_eq!((places(books, 2025, &gas), places(books, 2025, &market)), (vec!["not_filed"], vec!["not_filed"]));
     });
+}
+
+/// The whole click is refused for this payment, which the page still shows as open, and names it.
+fn refused_as_not_open(books: &mut Books, sorting: i32, open: &str, taken: &str) {
+    let records = books.records().len();
+    let ask = accept(&[(open, used("personal", None)), (taken, used("personal", None))]);
+    let done = run(books, sorting, &ask);
+    assert_eq!(done, Done::Refused { code: Code::SuggestionChanged, charge: Some(taken.to_owned()) });
+    assert_eq!(books.records().len(), records, "nothing is stored");
+}
+
+fn gas(cents: i64, day: u8) -> common::Ln { shop(cents, (2025, 6, day), "PRAIRIE GAS") }
+
+/// Would fail if a payment he filed by hand since the page read its list, with the very use its
+/// shop suggests, became one he merely accepted (G4).
+#[test]
+fn accept_refuses_what_he_has_filed_by_hand() {
+    let home = june(&[gas(1_000, 2), gas(1_100, 9), gas(1_200, 16)]);
+    home.look(|books| {
+        stored(books, 2025, file(&charge(books, 1_000), used("personal", None)));
+        let (open, taken) = (charge(books, 1_100), charge(books, 1_200));
+        stored(books, 2025, file(&taken, used("personal", None)));
+        refused_as_not_open(books, 2025, &open, &taken);
+    });
+}
+
+/// Would fail if a payment a rule of his has filed since were filed again by accepting.
+#[test]
+fn accept_refuses_what_a_rule_has_filed() {
+    let home = june(&[gas(1_000, 2), gas(1_100, 9), gas(1_200, 16)]);
+    home.look(|books| {
+        stored(books, 2025, file(&charge(books, 1_000), used("personal", None)));
+        let (open, taken) = (charge(books, 1_100), charge(books, 1_200));
+        let account = books.ledger().rows(2025)[0].account.as_str().to_owned();
+        let own = Owns { account, card: None, choice: "both".to_owned(), name: None };
+        stored(books, 2025, Ask::Own { accounts: vec![own] });
+        stored(books, 2025, Ask::Always { charge: taken.clone(), used: used("personal", None) });
+        assert_eq!(places(books, 2025, &taken), ["personal"]);
+        // The rule took the other too: sent back alone, it is open again.
+        stored(books, 2025, file(&open, used("review", None)));
+        refused_as_not_open(books, 2025, &open, &taken);
+    });
+}
+
+/// Would fail if a payment that a question now holds were filed by accepting: here a yearly report
+/// shows it, and whether it is the same payment has no answer.
+#[test]
+fn accept_refuses_what_has_become_held() {
+    let home = june(&[common::made(800, (2025, 6, 3))]);
+    home.look(|books| {
+        // The shop was filed, and another of it is open, in the year before, which no report is of.
+        let lines = [shop(900, (2024, 6, 10), "PRAIRIE GAS"), shop(950, (2024, 6, 11), "PRAIRIE GAS")];
+        add(books, 2, &common::card("1111", Some((2024, 5, 21)), (2024, 6, 20), &lines));
+        stored(books, 2024, file(&charge_of(books, 2024, 900), used("personal", None)));
+        let open = charge_of(books, 2024, 950);
+        let taken = hold(books, &charge(books, 800));
+        assert_eq!(places(books, 2025, &taken), ["held"]);
+        refused_as_not_open(books, 2024, &open, &taken);
+    });
+}
+
+/// A yearly report that shows this payment, and his word that it is the same one taken back: the
+/// report's payment is held until he answers. Its id.
+fn hold(books: &mut Books, id: &str) -> String {
+    let id = TransactionId::parse(id).expect("an id");
+    let account = books.ledger().row(&id).expect("the row").account.clone();
+    let reading = common::report("1111", 2025, &[common::posted(800, (2025, 6, 5))]);
+    let pairs = [(Which::Line(1), Pair::With(id))];
+    let mut mint = Random;
+    let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
+    let file = common::file(5, "year.pdf");
+    let intake = Intake { file, reading: &reading, account: Account::Existing(account), pairs: &pairs, accepted: None, click: None };
+    let built = model::statement_change(books, &intake, &mut cx).expect("builds").expect("new");
+    let said = built.answers().last().cloned().expect("his word");
+    books.commit(built).expect("commits");
+    let built = model::undo_change(books, Undo::Answers(std::slice::from_ref(&said)), &mut cx).expect("takes it back");
+    books.commit(built).expect("commits");
+    let found = transactions(books, 2025).expect("lists");
+    let held = found.iter().find(|t| t.pieces.iter().any(|p| p.place.kind == "held")).expect("one is held");
+    held.charge.id.clone()
 }
 
 /// Would fail if money out and money in that are not sorted were added into nothing.
@@ -108,6 +190,16 @@ fn kind_of(category: &str, kind: &str) -> Ask {
     Ask::CategoryKind { category: category.to_owned(), kind: kind.to_owned() }
 }
 
+/// Each line of what is asked or told: the year, the figure, before and after.
+fn lines_of(changes: &[Change]) -> Vec<(i32, &'static str, &str, &str)> {
+    changes.iter().map(|c| (c.year, c.place.kind, c.before.amount.as_str(), c.after.amount.as_str())).collect()
+}
+
+fn own_only_of(books: &Books, of: i32) -> (u32, String, String) {
+    let shown = year(books, of).expect("a year").own_only;
+    (shown.count, shown.out, shown.into)
+}
+
 fn figures_of(books: &Books, of: i32) -> (String, String) {
     let shown = year(books, of).expect("a year");
     (shown.income, shown.expenses)
@@ -128,12 +220,13 @@ fn a_kind_can_be_mended() {
         let records = books.records().len();
         let mend = kind_of(&supplies, "expense");
         let Done::Also { changes, seen, .. } = run(books, 2025, &mend) else { panic!("2024 is begun: asked") };
-        let found: Vec<_> = changes.iter().map(|c| (c.year, c.place.name.as_deref(), c.before.amount.as_str(), c.after.amount.as_str())).collect();
-        assert_eq!(found, [(2024, Some("Supplies"), "6.00", "6.00")]);
+        assert_eq!(lines_of(&changes), [(2024, "income", "-6.00", "0.00"), (2024, "expenses", "0.00", "6.00")]);
         assert_eq!(books.records().len(), records, "nothing is stored");
         let Done::Stored { click, changed, .. } = change(books, &mend, Some(2025), Some(&seen), NOW) else { panic!("stored") };
         assert_eq!(click, None);
-        assert_eq!(changed.iter().map(|c| c.year).collect::<Vec<_>>(), [2024, 2025]);
+        let of_2025 = [(2025, "income", "-7.00", "0.00"), (2025, "expenses", "0.00", "7.00")];
+        assert_eq!(lines_of(&changed)[2..], of_2025);
+        assert_eq!(changed.len(), 4);
         assert_eq!(figures_of(books, 2024), ("0.00".to_owned(), "6.00".to_owned()));
         assert_eq!(figures_of(books, 2025), ("0.00".to_owned(), "7.00".to_owned()));
 
@@ -144,6 +237,39 @@ fn a_kind_can_be_mended() {
         assert_eq!(code(&run(books, 2025, &kind_of("nothing", "income"))), Some(Code::NotThere));
         assert_eq!(code(&run(books, 2025, &kind_of(&gone, "income"))), Some(Code::NotThere));
         assert_eq!(code(&run(books, 2025, &kind_of(&supplies, "other"))), Some(Code::NotPossible));
+    });
+}
+
+/// Would fail if a kind changed back did not ask again or restore the figures, a year not begun
+/// were asked about, or money of his own categories did not show where it went.
+#[test]
+fn a_kind_goes_to_the_overview_and_back() {
+    let home = three_years();
+    home.look(|books| {
+        let supplies = category(books, "Supplies");
+        let business = || used("business", Some(&supplies));
+        stored(books, 2025, file(&charge_of(books, 2025, 700), business()));
+        stored(books, 2024, file(&charge_of(books, 2024, 600), business()));
+        // 2026 has pieces of the category, by a rule alone: it is not begun.
+        let account = books.ledger().rows(2025)[0].account.as_str().to_owned();
+        let own = Owns { account, card: None, choice: "both".to_owned(), name: None };
+        stored(books, 2025, Ask::Own { accounts: vec![own] });
+        stored(books, 2026, Ask::Always { charge: charge_of(books, 2026, 800), used: business() });
+
+        let away = kind_of(&supplies, "not_counted");
+        let Done::Also { changes, seen, .. } = run(books, 2025, &away) else { panic!("asked") };
+        assert_eq!(lines_of(&changes), [(2024, "expenses", "6.00", "0.00"), (2024, "own_only", "0.00", "6.00")]);
+        let Done::Stored { changed, .. } = change(books, &away, Some(2025), Some(&seen), NOW) else { panic!("stored") };
+        assert_eq!(years_of(&changed), [2024, 2025, 2026].into());
+        assert_eq!(own_only_of(books, 2024), (1, "6.00".to_owned(), "0.00".to_owned()));
+        assert_eq!(figures_of(books, 2024), ("0.00".to_owned(), "0.00".to_owned()));
+
+        let back = kind_of(&supplies, "expense");
+        let Done::Also { changes, seen, .. } = run(books, 2025, &back) else { panic!("asked again") };
+        assert_eq!(lines_of(&changes), [(2024, "expenses", "0.00", "6.00"), (2024, "own_only", "6.00", "0.00")]);
+        assert_eq!(code(&change(books, &back, Some(2025), Some(&seen), NOW)), None);
+        assert_eq!(own_only_of(books, 2024), (0, "0.00".to_owned(), "0.00".to_owned()));
+        assert_eq!(figures_of(books, 2024), ("0.00".to_owned(), "6.00".to_owned()));
     });
 }
 
