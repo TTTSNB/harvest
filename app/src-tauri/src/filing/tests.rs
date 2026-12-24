@@ -122,7 +122,11 @@ fn a_year_not_begun_is_told_and_not_asked() {
     home.look(|books| {
         let supplies = category(books, "Supplies");
         let id = charge(books, 1_250);
-        // Sorting 2024: 2025 is another year, and he has filed nothing of it.
+        // Sorting 2024: 2025 is another year, and he has filed nothing of it. A rule files only on
+        // an account he has said is his, and that answer is no filing either.
+        let account = books.ledger().rows(2025)[0].account.as_str().to_owned();
+        let own = Owns { account, card: None, choice: "both".to_owned(), name: None };
+        assert_eq!(code(&change(books, &Ask::Own { accounts: vec![own] }, Some(2024), None, NOW)), None);
         let always = Ask::Always { charge: id.clone(), used: used("business", Some(&supplies)) };
         let Done::Stored { changed, .. } = change(books, &always, Some(2024), None, NOW) else { panic!("stored at once") };
         assert!(!changed.is_empty() && changed.iter().all(|c| c.year == 2025), "told: {changed:?}");
