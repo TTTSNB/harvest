@@ -219,7 +219,7 @@ mod tests {
                 add.push(quad(vocab::LABEL, lit::text("Fuel").into()));
                 add.push(quad(vocab::KIND, lit::text("expense").into()));
             }
-            let built = Built { change: Change { remove: vec![], add }, built_on: model.records.len(), click: None, answers: vec![] };
+            let built = Built { change: Change { remove: vec![], add }, built_on: model.records.len(), click: None, answers: vec![], lone: vec![] };
             model.commit(built).expect("commits");
             (model.records.len(), model.version().expect("reads"))
         };
