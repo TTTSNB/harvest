@@ -19,4 +19,10 @@ jobs:
       - if: ${{ !cancelled() }}
         run: cargo test --release --locked -p harvest-core --test ledger how_much_is_held -- --ignored --nocapture
       - if: ${{ !cancelled() }}
+        run: |
+          start=$(date +%s)
+          HARVEST_HOUSEHOLDS=2000 cargo test --release --locked --no-fail-fast -p harvest-core --test ledger --test links 2>&1 | grep -E 'test result|FAILED|panicked|failures|^seed|^Event' | sed 's/^/MANY /'
+          echo "MANY took $(( $(date +%s) - start )) s"
+          cargo test --release --locked -p harvest-core --test ledger_speed -- --ignored --nocapture 2>&1 | grep -E 'percentile|equal amounts|test result|panicked' | sed 's/^/SPEED /'
+      - if: ${{ !cancelled() }}
         run: cargo clippy --keep-going --locked -p harvest-core --all-targets -- -D warnings

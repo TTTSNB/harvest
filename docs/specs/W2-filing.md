@@ -127,7 +127,11 @@ Leading `ACH DEBIT`, `ACH CREDIT`, `ACH PAYMENT`, `ACH`, `CHECKCARD`, `DEBIT CAR
 - for `Behind`, the silent charge is on an account of the known source, or on any account not in `h:notFrom`;
 - no live `NotSame` between them.
 
-It has **evidence** if it is at most 5 days apart and an account is named: for `Behind`, the source is known; for `Load` and `Card`, the silent merchant has a route to the speaker's account, or its text has a word whose digits, without leading `X`, are the ending of that account and of no other.
+**What the bank calls an app's payments.** No paper ties a bank row to an app, so only his word does: every `SameMoney` of a `Behind` row teaches that this bank text (merchant key), on this account, is how this app's payments read there. Two rules follow, and with them a payment paid partly from the app's balance cannot count twice or hide another cost:
+- A `Behind` pair has no evidence without a taught text. An equal amount on a near day under another text is asked: "Which of these is it?"
+- A `Behind` row without a partner is held while a smaller row of the same sign, on its source, within 15 days, stands in no pair: one with a taught text, or any row where none is taught yet for that account. He is shown up to 12, the nearest first.
+
+It has **evidence** if it is at most 5 days apart and an account is named: for `Behind`, the source is known and the text is taught (where texts are taught on that account, a row with another text does not count as named in step 2); for `Load` and `Card`, the silent merchant has a route to the speaker's account, or its text has a word whose digits, without leading `X`, are the ending of that account and of no other.
 
 **Settling**
 1. A live `SameMoney` is a pair, and both leave the search. Both charges must have a source and be able to be candidates (not held by the model, no `Hold`, no `Pending` he has not filed, two accounts), and the amounts must fit; he may join what days and routes would not. For `Behind`, a bank or card row that is *smaller*, of the same sign and on a possible source, also fits: "Part of it was paid from the app's own balance" (a fee taken from the balance, too). The app row counts in full and the smaller row is its twin. An answer that names a charge that is gone is no answer; a charge named in two answers gets neither.
@@ -168,11 +172,13 @@ This replaces the table and points 1 to 4 of `W1-exports` section 7: nothing is 
 1. The charges in force are the same in every order of papers (T8 of `W0-model`, E11 of `W1-exports`), and `settle` depends only on them and his answers.
 2. *Twice* needs both rows of one payment counted. Within 15 days and with equal amounts they are candidates: settled, and one counts at most, or open, and none does. Else a `Behind` row is held, because its source is unknown or its account is covered and shows nothing. A `Load` or `Card` speaker never counts at all.
 3. *Lost* needs a real cost in `Moved` or `Twin`: that takes the paper's own word, his word, or an equal amount within 5 days on an account that a paper or he named. Held and waiting are shown with their amounts.
-4. One case needs his word: a payment paid partly from the app's balance. Its rows differ in amount, so until he says "Part of it was paid from the app's own balance" the app row is held, or, where the papers do not cover the day, counts beside the bank's part.
+4. A payment paid partly from the app's balance needs his word: its rows differ in amount, so the app row is held while the bank's part stands unexplained. What stays open: a second text for the same app on one account, not yet taught, on a part row.
 
 `settle` does not know whose an account is: Part C takes another company's accounts out before it, holds the pairs of `PayOrMoved`, and holds a `Behind` row that has no day.
 
 Tried 2026-12-23 with a draft: 320 invented households, a debit card number no statement shows, bank rows up to 8 days late, many equal round amounts, and each paper left out in turn. When every row that was not held was filed as a cost, no payment counted twice and no real cost was hidden. After one source and two route answers, 72 of 6,711 rows were held; before them, 3,843 of 6,670. The draft gave routes and sources by hand, as his answers would.
+
+With these two rules, on 200 households of three months (the ledger's F9, 19,624 rows): FIGURES_HERE
 
 ## 6. Where a charge stands
 The ledger cuts a charge into *pieces* that sum to its amount in force: one, or the parts of his split, or transfer and fee. Each piece gets the first place that applies:
@@ -391,7 +397,6 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 - Step 8 asks, in this order: his rule, `history::fits` (switched on or not), then `history::suggested` (`Usual` or `Once`) on his own filings. No workbook rows yet.
 - Step 10 files only for a side he has switched on and whose record passes at his limit; a shop with a route or of another company is left to him.
 - Another's account: his rows are settled among themselves first, so another's row takes no partner from them and makes none unclear. A row of his that speaks and found none is settled again against the others' rows only; met there, alone or as one of several, or naming only such an account (an ending in its words or its `through`, the route of its shop, his answer on the source), it is `NotFiled` with that note until he files it or a rule of his does.
-- An app payment is not paired where a smaller bank row near it, which nothing else explains, bears the text the app's payments usually have and the partner does not: part may have come from the app's balance. It is held.
 - Step 10 files nothing while `LEARNED_MAY_START` is false.
 - A checked row of the record is also one he split, set aside, called moved or sent back: it counts as wrong.
 - `preview` names, for each year: each place, "between you and the business", "on the way", what completeness says, and the charges whose notes change.

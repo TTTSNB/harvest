@@ -261,6 +261,14 @@ fn answers_until_nothing_is_held(h: &Household, input: &mut Input) -> (usize, us
                 not_from: vec![],
             }),
             (_, Some(&(a, b))) => input.answers.same.push([id_of(a, 0), id_of(b, 0)]),
+            // A bank row that is no payment of an app: "it is another payment".
+            _ if r.speaks.is_none() => {
+                for (m, other) in h.rows.iter().enumerate() {
+                    if other.speaks.is_some() && other.cents.abs() == r.cents.abs() {
+                        input.answers.not_same.push([id_of(n, 0), id_of(m, 0)]);
+                    }
+                }
+            }
             // No paper shows its other side: it was paid another way.
             _ => input.answers.paid_from.push(links::PaidFrom {
                 number: 501,
