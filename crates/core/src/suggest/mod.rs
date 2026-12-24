@@ -90,8 +90,9 @@ impl Suggestion {
     }
 }
 
-/// The least number of charges answered on each side before a percentage is shown.
-const LEAST_HISTORY: usize = 20;
+/// The least number of business charges, and of personal charges, that [`Suggester::learn`] needs on an account.
+/// With fewer on either side it gives nothing, so no percentage is shown.
+pub const LEAST_HISTORY: usize = 20;
 
 /// One answer, with the text of the charge when it was given.
 struct Label { text: String, business: bool }
@@ -256,6 +257,21 @@ mod tests {
         assert_eq!(suggestion(1.0, 3, 3).file_as(&FilingRule { max_below: 0.0, ..any() }), None);
     }
     #[test]
+    fn a_setting_that_is_no_number_files_nothing() {
+        const NAN: f64 = f64::NAN;
+        for (chance, business, side) in [(1.0, 3, Side::Business), (0.0, 0, Side::Personal)] {
+            let filed = |rule: &FilingRule| suggestion(chance, business, 3).file_as(rule);
+            assert_eq!(filed(&any()), Some(side));
+            let cutoff = match side {
+                Side::Business => FilingRule { business: Some(NAN), ..any() },
+                Side::Personal => FilingRule { personal: Some(NAN), ..any() },
+            };
+            for rule in [cutoff, FilingRule { floor: NAN, ..any() }, FilingRule { max_below: NAN, ..any() }] {
+                assert_eq!(filed(&rule), None, "{side:?}, {rule:?}");
+            }
+        }
+    }
+    #[test]
     fn one_answer_the_other_way_stops_both_sides() {
         for business in [1, 30] {
             for chance in [0.0, 1.0] { assert_eq!(suggestion(chance, business, 31).file_as(&any()), None, "{business}, {chance}"); }
@@ -270,5 +286,18 @@ mod tests {
         let got = Suggester::learn(past).unwrap().prior;
         let want = Prior::fit(&[(30, 30), (0, 21), (1, 2), (1, 1), (1, 1), (0, 1)]);
         assert!((got.a - want.a).abs() <= 1e-12 && (got.b - want.b).abs() <= 1e-12, "{got:?} is not {want:?}");
+    }
+    #[test]
+    fn a_new_merchant_gets_the_share_of_the_prior() {
+        // 2 business shops with 10 charges each, 20 personal shops with one; a shop's name is its number.
+        let past = (0..40).map(|i| Past {
+            id: i.to_string(), text: (88_000 + if i < 20 { i % 2 } else { i }).to_string(), business: i < 20, own: false,
+        });
+        let suggester = Suggester::learn(past).unwrap();
+        let new = suggester.suggest("NOODLE LANTERN");
+        assert_eq!(new.reason, Reason::New);
+        let Prior { a, b } = suggester.prior;
+        assert!((new.business - a / (a + b)).abs() <= 1e-12, "{new:?}");
+        assert!((new.business - 0.5).abs() > 0.1, "{new:?}");
     }
 }
