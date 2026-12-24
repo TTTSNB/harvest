@@ -142,6 +142,14 @@ fn nothing_twice_nothing_lost_with_every_answer() {
     }
 }
 
+/// Payments alike: the cents counted, how many they are, and those with a row held.
+#[derive(Default)]
+struct Alike {
+    counted: i64,
+    payments: i64,
+    shown: i64,
+}
+
 /// (a) with his first answers only: every row filed from the truth, the pairs left to the matcher.
 /// Payments alike in who, from where, year and amount may change places.
 #[test]
@@ -156,17 +164,17 @@ fn every_filing_and_first_answers_count_each_payment_once_or_show_it() {
         }
         let l = ledger(&input);
         // Cents counted, payments, and those with a row held.
-        let mut classes: BTreeMap<(&str, usize, i32, i64), (i64, i64, i64)> = BTreeMap::new();
+        let mut classes: BTreeMap<(&str, usize, i32, i64), Alike> = BTreeMap::new();
         for (event, e) in h.events.iter().enumerate().filter(|e| e.1.meaning == Meaning::Real) {
             let rows: Vec<usize> = (0..h.rows.len()).filter(|&n| h.rows[n].event == event).collect();
             let Some(&first) = rows.first() else { continue };
             let c = classes.entry((e.payee, e.from, h.rows[first].day.0, e.cents)).or_default();
             let pieces = rows.iter().flat_map(|&n| l.why(&id_of(n, 0)));
-            c.0 += pieces.filter(|p| p.0 == business()).map(|p| p.1.cents()).sum::<i64>();
-            c.1 += 1;
-            c.2 += i64::from(rows.iter().any(|&n| held(&l, n).is_some()));
+            c.counted += pieces.filter(|p| p.0 == business()).map(|p| p.1.cents()).sum::<i64>();
+            c.payments += 1;
+            c.shown += i64::from(rows.iter().any(|&n| held(&l, n).is_some()));
         }
-        for (key, (counted, payments, shown)) in classes {
+        for (key, Alike { counted, payments, shown }) in classes {
             let (sign, amount) = (key.3.signum(), key.3.abs());
             if counted * sign > payments * amount || counted * sign < (payments - shown) * amount {
                 failures.push(format!("seed {seed}: {key:?}: {counted} for {payments} payments, {shown} shown"));
@@ -311,34 +319,39 @@ fn answers_until_nothing_is_held(h: &Household, input: &mut Input) -> (usize, us
             return (asked.len(), order.iter().filter(|&&n| held(&l, n).is_some()).count());
         };
         asked.insert((n, source(n)));
-        let r = &h.rows[n];
-        let partner = pairs.iter().find(|p| p.0 == n || p.1 == n);
-        match (held(&l, n), partner) {
-            (Some(Why::WhichSource), _) => input.answers.paid_from.push(links::PaidFrom {
-                number: 500,
-                about: Ok(account(r.account)),
-                through: r.through.clone(),
-                to: vec![account(CHECKING)],
-                not_from: vec![],
-            }),
-            (_, Some(&(a, b))) => input.answers.same.push([id_of(a, 0), id_of(b, 0)]),
-            // A bank row that is no payment of an app: "it is another payment".
-            _ if r.speaks.is_none() => {
-                for (m, other) in h.rows.iter().enumerate() {
-                    if other.speaks.is_some() && other.cents.abs() == r.cents.abs() {
-                        input.answers.not_same.push([id_of(n, 0), id_of(m, 0)]);
-                    }
+        answer(h, &l, &pairs, n, input);
+    }
+}
+
+/// The answer from the truth about a held row.
+fn answer(h: &Household, l: &Ledger, pairs: &[(usize, usize)], n: usize, input: &mut Input) {
+    let r = &h.rows[n];
+    let partner = pairs.iter().find(|p| p.0 == n || p.1 == n);
+    match (held(l, n), partner) {
+        (Some(Why::WhichSource), _) => input.answers.paid_from.push(links::PaidFrom {
+            number: 500,
+            about: Ok(account(r.account)),
+            through: r.through.clone(),
+            to: vec![account(CHECKING)],
+            not_from: vec![],
+        }),
+        (_, Some(&(a, b))) => input.answers.same.push([id_of(a, 0), id_of(b, 0)]),
+        // A bank row that is no payment of an app: "it is another payment".
+        _ if r.speaks.is_none() => {
+            for (m, other) in h.rows.iter().enumerate() {
+                if other.speaks.is_some() && other.cents.abs() == r.cents.abs() {
+                    input.answers.not_same.push([id_of(n, 0), id_of(m, 0)]);
                 }
             }
-            // No paper shows its other side: it was paid another way.
-            _ => input.answers.paid_from.push(links::PaidFrom {
-                number: 501,
-                about: Err(id_of(n, 0)),
-                through: None,
-                to: vec![],
-                not_from: (0..7).map(account).collect(),
-            }),
         }
+        // No paper shows its other side: it was paid another way.
+        _ => input.answers.paid_from.push(links::PaidFrom {
+            number: 501,
+            about: Err(id_of(n, 0)),
+            through: None,
+            to: vec![],
+            not_from: (0..7).map(account).collect(),
+        }),
     }
 }
 
@@ -393,9 +406,11 @@ fn the_first_hour_walks_the_list_of_work() {
         input.answers.own_tax_return = Some(false);
         let pairs = true_pairs(&h);
         let of = |t: &TransactionId| (0..h.rows.len()).find(|&n| id_of(n, 0) == *t).expect("a row");
-        let mut done = false;
+        let (mut done, mut last) = (false, String::new());
         for _ in 0..1_000 {
-            let todo = ledger(&input).todo(2025);
+            let l = ledger(&input);
+            let todo = l.todo(2025);
+            last = format!("{todo:?}");
             if let Some(source) = todo.sources.first() {
                 sources += 1;
                 let on = if source.through.as_deref() == Some(CARD_WORD) { CARD_A } else { CHECKING };
@@ -437,25 +452,13 @@ fn the_first_hour_walks_the_list_of_work() {
                 }
             } else if let Some(t) = todo.held.first() {
                 singles += 1;
-                let n = of(t);
-                match pairs.iter().find(|p| p.0 == n || p.1 == n) {
-                    Some(&(a, b)) if !input.answers.same.contains(&[id_of(a, 0), id_of(b, 0)]) => {
-                        input.answers.same.push([id_of(a, 0), id_of(b, 0)]);
-                    }
-                    // Another payment, or one no paper shows: he files it as it stands.
-                    _ => {
-                        input.answers.paid_from.push(links::PaidFrom { number: 700 + singles, about: Err(t.clone()), through: None, to: vec![], not_from: (0..7).map(account).collect() });
-                        for m in (0..h.rows.len()).filter(|&m| h.rows[m].cents.abs() == h.rows[n].cents.abs() && m != n) {
-                            input.answers.not_same.push([t.clone(), id_of(m, 0)]);
-                        }
-                    }
-                }
+                answer(&h, &l, &pairs, of(t), &mut input);
             } else {
                 done = true;
                 break;
             }
         }
-        assert!(done, "seed {seed}: the list does not come to an end");
+        assert!(done, "seed {seed}: the list does not come to an end: {last:.1500}");
     }
     let per = |n: u32| f64::from(n) / households as f64;
     println!(
