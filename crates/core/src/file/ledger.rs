@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     model::{
-        history_change, history_stop, ids::*, vocab, Always, AlwaysRule, AlwaysUse, Answers, BuildError, Built, Context,
+        history_change, history_stop, ids::*, vocab, Always, AlwaysRule, AlwaysUse, Answers, BuildError, Built, CategoryKind, Context,
         Filing, Held, Model, OnCharge, Owned, QueryError, Row, Use, UsedFor, Whose, WriteError,
     },
     money::Money,
@@ -124,6 +124,35 @@ impl fmt::Debug for Year {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Year({} places)", self.places.len())
     }
+}
+
+/// Money out and money in, kept apart; neither has a sign.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutIn {
+    pub count: u32,
+    pub out: Money,
+    pub into: Money,
+}
+
+impl OutIn {
+    fn piece(&mut self, amount: Money) -> Result<(), QueryError> {
+        self.count = self.count.checked_add(1).ok_or(QueryError::Overflow)?;
+        let side = if amount.cents() < 0 { &mut self.into } else { &mut self.out };
+        add(side, amount.cents().saturating_abs())
+    }
+}
+
+/// The headline figures of a year, made once for the screen and the export.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    /// What is not filed, held or waiting.
+    pub open: OutIn,
+    /// The business places of categories that are only for his own overview.
+    pub own_only: OutIn,
+    /// Money received in the categories of income, what was paid back taken off.
+    pub income: Money,
+    /// Money paid in the categories of costs, refunds taken off.
+    pub expenses: Money,
 }
 
 /// One figure of one year that a change alters, before and after.
@@ -1161,6 +1190,26 @@ impl Ledger {
     /// None; a total that is too large stops the ledger from being made.
     pub fn year(&self, y: i32) -> Result<Year, QueryError> {
         Ok(self.years.get(&y).cloned().unwrap_or_default())
+    }
+
+    /// # Errors
+    /// A total is too large.
+    pub fn totals(&self, y: i32, kind_of: impl Fn(&CategoryId) -> CategoryKind) -> Result<Totals, QueryError> {
+        let mut out = Totals::default();
+        let pieces = self.stands.values().filter(|s| s.year == y).flat_map(|s| &s.pieces);
+        for (place, amount, _) in pieces {
+            match place {
+                Place::NotFiled | Place::Held(_) | Place::Waiting(_) => out.open.piece(*amount)?,
+                Place::Business(category) => match kind_of(category) {
+                    // Money received is negative: what he paid back is taken off it.
+                    CategoryKind::Income => add(&mut out.income, amount.cents().saturating_neg())?,
+                    CategoryKind::Expense => add(&mut out.expenses, amount.cents())?,
+                    CategoryKind::NotCounted => out.own_only.piece(*amount)?,
+                },
+                _ => {}
+            }
+        }
+        Ok(out)
     }
 
     /// What a figure of a year is made of.

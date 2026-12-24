@@ -180,6 +180,8 @@ pub struct Standing {
     pub with: Option<String>,
     pub from: Option<Date>,
     pub to: Option<Date>,
+    /// The click that stored it.
+    pub click: Option<ClickId>,
 }
 
 /// Where the rules of one merchant that begin on one day send its money: `None` for a rule that
@@ -447,6 +449,7 @@ fn standing_of(v: View<'_>) -> Result<Vec<Standing>, QueryError> {
                 with: other.map(|n| n.as_str().to_owned()),
                 from: if dated { says.date(&a.node, vocab::FROM)? } else { None },
                 to: if dated { says.date(&a.node, vocab::TO)? } else { None },
+                click: says.node(&a.node, vocab::CLICK)?.and_then(|n| ClickId::parse(n.as_str())),
             });
         }
     }
@@ -905,6 +908,19 @@ pub fn rename_change(m: &Model, id: &str, name: &str) -> Result<Built, BuildErro
         blank_or_taken(&work, class, name)?;
     }
     work.set(&node, vocab::LABEL, vec![lit::text(name.trim()).into()])?;
+    Ok(work.finish())
+}
+
+/// Another kind for a category: a cost entered as income moves all of it to another total. It is no
+/// answer: he changes it again to take it back.
+///
+/// # Errors
+/// The thing is no category.
+pub fn kind_change(m: &Model, id: &str, kind: CategoryKind) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    let node = CategoryId::parse(id).ok_or(BuildError::Unknown)?.node();
+    is_a(&work, &node, class::CATEGORY)?;
+    work.set(&node, vocab::KIND, vec![lit::text(build::kind_word(kind)).into()])?;
     Ok(work.finish())
 }
 

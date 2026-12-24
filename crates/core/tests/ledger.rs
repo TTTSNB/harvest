@@ -9,11 +9,11 @@ use harvest_core::{
         days::{NoPaper, PaperDays},
         history::{Record, Side, Suggestion},
         merchant,
-        ledger::{Changed, Input, Ledger, Note, Open, Place, Step, What, Why, Year},
+        ledger::{Changed, Input, Ledger, Note, Open, OutIn, Place, Step, What, Why, Year},
         links,
         todo::Group,
     },
-    model::{ids::*, Always, AlwaysRule, AlwaysUse, FilesFromHistory, Filing, Held, Row, Use, UsedFor, Whose},
+    model::{ids::*, Always, AlwaysRule, AlwaysUse, CategoryKind, FilesFromHistory, Filing, Held, Row, Use, UsedFor, Whose},
     money::Money,
     read::Kind,
 };
@@ -1354,3 +1354,29 @@ fn an_answer_about_a_charge_that_is_gone_is_told() {
     assert_eq!(ledger(&c.input).stale(), [(answer_id(5), charge_id(9))]);
 }
 
+
+/// Would fail if money out and in that are not sorted were netted, or a business piece stood in
+/// another headline figure than that of its category's kind.
+#[test]
+fn the_headline_figures_keep_the_kinds_and_the_directions_apart() {
+    let category = |n: u32| CategoryId::parse(&format!("https://github.com/TTTSNB/harvest/id/c/{n:032x}")).expect("an id");
+    let kind_of = |c: &CategoryId| match c {
+        c if *c == category(1) => CategoryKind::Income,
+        c if *c == category(2) => CategoryKind::Expense,
+        _ => CategoryKind::NotCounted,
+    };
+    let mut input = Input::default();
+    input.answers.owned = vec![owned(1, 0, Whose::Own(UsedFor::Both), None, None)];
+    let amounts = [(1, -9_000), (1, 1_000), (2, 5_000), (2, -500), (3, 700), (3, -300), (0, 10_000), (0, -10_000)];
+    for (n, (filed_in, cents)) in amounts.into_iter().enumerate() {
+        let mut r = row(charge_id(n as u64 + 1), 0, (2025, 6, 1 + n as u8), cents, Kind::Paid, "SHOP ALDER");
+        r.filing = (filed_in > 0).then(|| Filing::Whole(Use::Business(category(filed_in))));
+        input.rows.insert(r.id.clone(), Arc::new(r));
+    }
+    let totals = ledger(&input).totals(2025, kind_of).expect("totals");
+    assert_eq!((totals.income, totals.expenses), (money(8_000), money(4_500)));
+    let apart = |o: OutIn| (o.count, o.out, o.into);
+    assert_eq!(apart(totals.own_only), (2, money(700), money(300)));
+    assert_eq!(apart(totals.open), (2, money(10_000), money(10_000)));
+    assert_eq!(ledger(&input).totals(2024, kind_of).expect("totals").open.count, 0);
+}

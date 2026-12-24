@@ -231,3 +231,23 @@ fn a_click_that_needs_a_newer_harvest_keeps_an_older_one_out() {
     drop(books);
     assert!(matches!(Model::open(records(path)), Err(OpenError::Newer(2))));
 }
+
+/// Would fail if an answer did not name its click, or a category's kind could not be mended.
+#[test]
+fn a_click_is_named_and_a_kind_is_mended() {
+    let (mut w, supplies) = june();
+    let said = w.answer(Decision::OwnTaxReturn(true));
+    let found = w.model.standing_answers().expect("reads");
+    assert_eq!(found.last().expect("one").click, said.click);
+    assert!(said.click.is_some());
+
+    let built = kind_change(&w.model, supplies.as_str(), CategoryKind::NotCounted).expect("a change");
+    w.commit(built);
+    let kinds: Vec<_> = w.model.categories().expect("reads").into_iter().map(|c| c.2).collect();
+    assert_eq!(kinds, [CategoryKind::NotCounted]);
+    let account = w.rows(2025)[0].account.clone();
+    for no_category in [account.as_str(), "nothing"] {
+        let refused = kind_change(&w.model, no_category, CategoryKind::Income);
+        assert!(matches!(refused, Err(BuildError::Unknown)));
+    }
+}

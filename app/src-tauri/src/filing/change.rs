@@ -6,7 +6,7 @@ use harvest_core::{
         days::NoPaper,
         history::Side as Suggested,
         history::Suggestion,
-        ledger::{Changed, What},
+        ledger::{Changed, Place, What},
     },
     model::{
         self, ids::{AnswerId, ClickId, DocumentId, PartyId, TransactionId}, AlwaysUse, Answer, BuildError, Built, CategoryKind,
@@ -45,8 +45,18 @@ pub enum Split {
     Parts(Vec<PartOf>),
 }
 
+/// Charges whose suggestion is one use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Accepted {
+    pub charges: Vec<String>,
+    pub used: Used,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask {
+    /// Suggestions he accepts, several uses in one click.
+    Accept { groups: Vec<Accepted> },
+    CategoryKind { category: String, kind: String },
     File { charges: Vec<String>, used: Used, payee: Option<String>, offered: bool },
     Split { charges: Vec<String>, split: Split, reason: String },
     Own { accounts: Vec<Owns> },
@@ -346,6 +356,57 @@ fn that_payment(books: &Books, charge: &str, with: &str) -> Result<Vec<Answer>, 
     Ok(out)
 }
 
+/// The suggestions he accepts. One that has changed refuses all, and is named.
+fn accepted(books: &Books, groups: &[Accepted]) -> Result<Vec<Answer>, Done> {
+    let mut out = Vec::new();
+    for Accepted { charges, used } in groups {
+        // A suggestion is a category or "personal": accepting sends nothing back and moves nothing.
+        if used.used == "review" || !used.to.is_empty() {
+            return Err(refused(Code::NotPossible));
+        }
+        for charge in charges {
+            let in_the_way = |done| match done {
+                Done::Refused { code, charge: None } => Done::Refused { code, charge: Some(charge.clone()) },
+                done => done,
+            };
+            out.push(filing(books, charge, used, None, true).map_err(in_the_way)?);
+        }
+    }
+    Ok(out)
+}
+
+fn kind_named(kind: &str) -> Result<CategoryKind, Done> {
+    match kind {
+        "income" => Ok(CategoryKind::Income),
+        "expense" => Ok(CategoryKind::Expense),
+        "not_counted" => Ok(CategoryKind::NotCounted),
+        _ => Err(refused(Code::NotPossible)),
+    }
+}
+
+/// A category of another kind moves its sum to another total in every year, though it stays in its
+/// own place. The ledger sees nothing of that, so the category's sum in each year stands for the
+/// change, the same before and after: what 5.1 asks about and the note tells.
+fn moved_by_kind(books: &Books, ask: &Ask) -> Result<Vec<Change>, Done> {
+    let Ask::CategoryKind { category, kind } = ask else { return Ok(Vec::new()) };
+    let kind = kind_named(kind)?;
+    let id = CategoryId::parse(category).ok_or_else(|| refused(Code::NotThere))?;
+    if books.categories().map_err(|_| refused(Code::Io))?.iter().any(|c| c.0 == id && c.2 == kind) {
+        return Ok(Vec::new());
+    }
+    let names = Names::of(books).map_err(refused)?;
+    let place = Place::Business(id);
+    let mut out = Vec::new();
+    for year in books.ledger().years() {
+        let sums = books.ledger().year(year).map_err(|_| refused(Code::OutOfRange))?;
+        if let Some(sum) = sums.places.get(&place) {
+            let sum = Sum::of(*sum);
+            out.push(Change { year, place: place_ref(&place, &names), before: sum.clone(), after: sum });
+        }
+    }
+    Ok(out)
+}
+
 /// The change his command asks for, and the id of what it makes.
 fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> Result<(Built, Option<String>), Done> {
     // The core refuses one charge for two statements' payments on different days.
@@ -355,6 +416,10 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
     };
     let sorting = || year.ok_or_else(|| refused(Code::NotPossible));
     let answers: Vec<Answer> = match ask {
+        Ask::Accept { groups } => accepted(books, groups)?,
+        Ask::CategoryKind { category, kind } => {
+            return Ok((model::kind_change(books, category, kind_named(kind)?).map_err(bad)?, None));
+        }
         Ask::File { charges, used, payee, offered } => {
             charges.iter().map(|c| filing(books, c, used, payee.as_deref(), *offered)).collect::<Result<_, _>>()?
         }
@@ -392,13 +457,7 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
         }
         Ask::Rename { id, name } => return Ok((model::rename_change(books, id, name).map_err(bad)?, None)),
         Ask::Category { name, kind } => {
-            let kind = match kind.as_str() {
-                "income" => CategoryKind::Income,
-                "expense" => CategoryKind::Expense,
-                "not_counted" => CategoryKind::NotCounted,
-                _ => return Err(refused(Code::NotPossible)),
-            };
-            let (id, built) = model::category_change(books, name, kind, cx).map_err(bad)?;
+            let (id, built) = model::category_change(books, name, kind_named(kind)?, cx).map_err(bad)?;
             return Ok((built, Some(id.as_str().to_owned())));
         }
         Ask::Undo { click } => {
@@ -436,10 +495,12 @@ fn carry_out(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>
     lengths(ask).map_err(refused)?;
     let (built, id) = build(books, ask, year, cx)?;
     let click = built.click().map(|c| c.as_str().to_owned());
+    let moved = moved_by_kind(books, ask)?;
     if let Some(year) = year {
         let would = books.preview(&built).map_err(|e| refused(preview_code(&e)))?;
         let names = Names::of(books).map_err(refused)?;
         let mut other = figures(&would, &names);
+        other.extend(moved.iter().cloned());
         // Asked first only of a year he has begun (D24); every other change is told afterwards.
         other.retain(|c| c.year != year && books.ledger().begun(c.year));
         let shown = token(&other);
@@ -449,5 +510,7 @@ fn carry_out(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>
     }
     let (_, changed) = books.commit(built).map_err(|e| refused(write_code(&e)))?;
     let names = Names::of(books).map_err(refused)?;
-    Ok(Done::Stored { click, changed: figures(&changed, &names), id })
+    let mut changed = figures(&changed, &names);
+    changed.extend(moved);
+    Ok(Done::Stored { click, changed, id })
 }

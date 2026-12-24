@@ -12,6 +12,10 @@ mod tests;
 mod command_tests;
 #[cfg(test)]
 mod todo_tests;
+#[cfg(test)]
+mod sorting_tests;
+#[cfg(test)]
+mod speed_tests;
 
 pub use call::*;
 pub use change::*;

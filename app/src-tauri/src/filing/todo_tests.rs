@@ -495,3 +495,6 @@ fn a_route_a_refused_row_and_a_files_question() {
     c.edit(&held, |r| r.held = Some(Held::NotAnswered));
     assert_eq!(asked(&c.todo(), &held).code, Code::FileQuestion);
 }
+
+#[path = "sorting_todo_tests.rs"]
+mod sorting;
