@@ -25,6 +25,8 @@ const PROVEN: i64 = 5;
 const NONE: usize = usize::MAX;
 /// No day.
 const NO_DAY: i64 = i64::MIN;
+/// The rows offered for a payment that may have been paid in part.
+const OFFERED: usize = 12;
 
 /// One charge with a source.
 #[derive(Clone)]
@@ -191,14 +193,6 @@ enum Found {
     Open(usize),
 }
 
-/// What tells where a payment behind an app may have been paid in part.
-struct Parts {
-    /// For each app account and merchant of a bank row: how many rows with proof bear it.
-    usual: HashMap<(usize, u32), u32>,
-    /// The bank rows no answer and no candidate takes: account, day, position; sorted.
-    free: Vec<(usize, i64, usize)>,
-}
-
 /// The charges and answers by position.
 struct Table<'a> {
     /// In the order of their ids.
@@ -225,6 +219,9 @@ struct Table<'a> {
     not_same: Vec<(usize, usize)>,
     /// The rows that say they are payments to a card: card, amount, day; sorted.
     paid: Vec<(usize, i64, i64)>,
+    /// What the payments of an app are called at a bank, by his answers: app, bank account,
+    /// merchant.
+    taught: BTreeSet<(usize, usize, u32)>,
 }
 
 fn number(accounts: &[&AccountId], a: &AccountId) -> usize {
@@ -283,6 +280,7 @@ impl<'a> Table<'a> {
             said,
             not_same: Vec::new(),
             paid: Vec::new(),
+            taught: BTreeSet::new(),
             all,
             accounts,
         };
@@ -500,6 +498,72 @@ impl<'a> Table<'a> {
         }
     }
 
+    /// Every pair of his with a payment behind an app says what its bank rows are called.
+    fn learn(&mut self, his: &[Option<Found>]) {
+        for (i, found) in his.iter().enumerate() {
+            let Some(Found::Pair { with, relation: Relation::Behind, speaker: true }) = *found else { continue };
+            if let Some(m) = self.all[with].merchant {
+                self.taught.insert((self.account[i], self.account[with], m));
+            }
+        }
+    }
+
+    /// Whether the text of this bank row is one the payments of this app are known by.
+    fn is_taught(&self, s: usize, t: usize) -> bool {
+        self.all[t].merchant.is_some_and(|m| self.taught.contains(&(self.account[s], self.account[t], m)))
+    }
+
+    /// Whether anything is known of what this app's payments are called at the account of `t`.
+    fn knows(&self, s: usize, t: usize) -> bool {
+        let (app, bank) = (self.account[s], self.account[t]);
+        self.taught.range((app, bank, 0)..=(app, bank, u32::MAX)).next().is_some()
+    }
+
+    /// An app payment without a partner may have been paid in part from the app's balance, the
+    /// rest by a smaller bank row near it. While such a row stands unexplained, he is asked: one
+    /// with the app's text, or any on an account where no text of the app is known.
+    fn part_left_open(&self, found: &mut [Option<Found>], lists: &mut Vec<Vec<usize>>, unknown: &[bool]) {
+        let mut bank: Vec<(usize, i64, usize)> = (0..self.all.len())
+            .filter(|&i| usable(self.all[i]) && silent(Relation::Behind, self.all[i]))
+            .map(|i| (self.account[i], self.day[i], i))
+            .collect();
+        bank.sort_unstable();
+        for s in 0..self.all.len() {
+            let c = self.all[s];
+            let alone = c.speaks == Some(Relation::Behind) && self.head[s] == s && found[s].is_none();
+            if !alone || !usable(c) || unknown[s] {
+                continue;
+            }
+            let Some((source, total)) = self.source(s).zip(self.amount(s)) else { continue };
+            let day = self.day[s];
+            let mut near: Vec<usize> = Vec::new();
+            for &account in &source.known {
+                let from = bank.partition_point(|&(a, d, _)| (a, d) < (account, day - CONSIDERED));
+                let span = bank[from..].iter().take_while(|&&(a, d, _)| a == account && d <= day + CONSIDERED);
+                near.extend(span.map(|x| x.2).filter(|&u| {
+                    let amount = self.all[u].printed.cents();
+                    let smaller = amount.signum() == total.signum() && amount.unsigned_abs() < total.unsigned_abs();
+                    smaller
+                        && !matches!(found[u], Some(Found::Pair { .. }))
+                        && self.account[u] != self.account[s]
+                        && (self.is_taught(s, u) || !self.knows(s, u))
+                        && !self.rows(s).any(|i| self.not_same.binary_search(&(i, u)).is_ok())
+                }));
+            }
+            if near.is_empty() {
+                continue;
+            }
+            // The likeliest first: the nearest, then the largest.
+            near.sort_by_key(|&u| (self.apart(s, u), Reverse(self.all[u].printed.cents().unsigned_abs()), u));
+            near.truncate(OFFERED);
+            near.sort_unstable();
+            for row in self.rows(s) {
+                found[row] = Some(Found::Open(lists.len()));
+            }
+            lists.push(near);
+        }
+    }
+
     fn units(&self, taken: &[Option<Found>]) -> Units {
         let n = self.all.len();
         let mut alone = vec![false; n];
@@ -561,16 +625,21 @@ impl<'a> Table<'a> {
         })
     }
 
-    /// Whether a paper or his word names the speaker's account for this pair.
+    /// Whether a paper or his word names the speaker's account for this pair. A payment behind
+    /// an app whose text is known at an account names no row of that account with another text.
     fn named(&self, s: usize, t: usize) -> bool {
         if self.all[s].speaks == Some(Relation::Behind) {
-            return self.source(s).is_some_and(|x| !x.known.is_empty());
+            let source = self.source(s).is_some_and(|x| !x.known.is_empty());
+            return source && (self.is_taught(s, t) || !self.knows(s, t));
         }
         self.sets[self.named[t]].contains(&self.account[s])
     }
 
+    /// An equal amount on a near day proves a payment behind an app only where the bank's text is
+    /// one he has said the app's payments have.
     fn evidence(&self, s: usize, t: usize) -> bool {
-        self.apart(s, t).is_some_and(|d| d <= PROVEN) && self.named(s, t)
+        let tied = self.all[s].speaks != Some(Relation::Behind) || self.is_taught(s, t);
+        tied && self.apart(s, t).is_some_and(|d| d <= PROVEN) && self.named(s, t)
     }
 
     /// The speakers whose source he has to be asked for, by position. `found`: every candidate.
@@ -645,63 +714,16 @@ impl<'a> Table<'a> {
         !another && card.around(bank - (CONSIDERED - PROVEN)) && covered(card, bank)
     }
 
-    fn parts(&self, units: &Units, edges: &Edges, dropped: &Edges, taken: &[Option<Found>]) -> Parts {
-        let mut proven = BTreeSet::new();
-        for &(s, t) in edges {
-            let speaker = units.first(s);
-            if self.all[speaker].speaks == Some(Relation::Behind) && self.evidence(speaker, units.first(t)) {
-                proven.extend(units.members(t).iter().map(|&i| (self.account[speaker], i)));
-            }
-        }
-        let mut usual = HashMap::new();
-        for (app, i) in proven {
-            if let Some(m) = self.all[i].merchant {
-                *usual.entry((app, m)).or_insert(0) += 1;
-            }
-        }
-        let mut candidate = vec![false; self.all.len()];
-        for &(_, t) in edges.iter().chain(dropped) {
-            units.members(t).iter().for_each(|&i| candidate[i] = true);
-        }
-        let mut free: Vec<(usize, i64, usize)> = (0..self.all.len())
-            .filter(|&i| {
-                let c = self.all[i];
-                taken[i].is_none() && !candidate[i] && usable(c) && silent(Relation::Behind, c)
-            })
-            .map(|i| (self.account[i], self.day[i], i))
-            .collect();
-        free.sort_unstable();
-        Parts { usual, free }
-    }
-
-    /// Whether the app payment `s` may have been paid in part by another row than `t`: a smaller
-    /// row that nothing else explains stands near it, and bears the text the app's payments
-    /// usually have at the bank, which `t` does not. Nothing printed tells the two apart.
-    fn part_left(&self, s: usize, t: usize, parts: &Parts) -> bool {
-        if self.all[s].speaks != Some(Relation::Behind) {
-            return false;
-        }
-        let Some(total) = self.amount(s) else { return false };
-        let often = |i: usize| self.all[i].merchant.and_then(|m| parts.usual.get(&(self.account[s], m))).copied().unwrap_or(0);
-        let (account, day, usual) = (self.account[t], self.day[s], often(t));
-        let from = parts.free.partition_point(|&(a, d, _)| (a, d) < (account, day - PROVEN));
-        let mut near = parts.free[from..].iter().take_while(|&&(a, d, _)| a == account && d <= day + PROVEN);
-        near.any(|&(_, _, u)| {
-            let bank = self.all[u].printed.cents();
-            bank.signum() == total.signum() && bank.unsigned_abs() < total.unsigned_abs() && often(u) > usual
-        })
-    }
-
     /// Step 3 for one cluster: its speakers and its silent charges, each by day and position.
     /// Whether the pairs in order of day can stand.
-    fn settles(&self, left: &[usize], right: &[usize], units: &Units, edges: &[(usize, usize)], days: &[AccountDays<'_>], parts: &Parts) -> bool {
+    fn settles(&self, left: &[usize], right: &[usize], units: &Units, edges: &[(usize, usize)], days: &[AccountDays<'_>]) -> bool {
         let one = |side: &[usize]| side.iter().all(|&i| self.account[i] == self.account[side[0]]);
         let relation = self.all[left[0]].speaks;
         let holds = |(&s, &t): (&usize, &usize)| {
             let close = self.apart(s, t).is_some_and(|d| d <= PROVEN) && edges.binary_search(&(units.of[s], units.of[t])).is_ok();
             let shown = relation != Some(Relation::Behind) || covered(days[self.account[t]], self.day[s]);
             let paid = self.all[s].kind != Kind::PaymentOrCredit || self.may_be_the_payment(days[self.account[s]], s, self.day[t]);
-            close && shown && paid && !self.part_left(s, t, parts)
+            close && shown && paid
         };
         left.len() == right.len()
             && one(left)
@@ -721,7 +743,6 @@ impl<'a> Table<'a> {
         (mut edges, mut dropped): (Edges, Edges),
         days: &[AccountDays<'_>],
     ) -> Vec<Vec<usize>> {
-        let parts = self.parts(units, &edges, &dropped, found);
         fn root(parent: &mut [usize], mut u: usize) -> usize {
             while parent[u] != u {
                 parent[u] = parent[parent[u]];
@@ -759,7 +780,7 @@ impl<'a> Table<'a> {
             for cluster in rows.chunk_by(|a, b| a.0 == b.0) {
                 let mut left: Vec<usize> = cluster.iter().map(|r| r.3).collect();
                 let right = left.split_off(cluster.partition_point(|r| !r.1));
-                if !unproven[cluster[0].0] && self.settles(&left, &right, units, &edges, days, &parts) {
+                if !unproven[cluster[0].0] && self.settles(&left, &right, units, &edges, days) {
                     for (&s, &t) in left.iter().zip(&right) {
                         self.pair(&mut now, s, t);
                         (paired[units.of[s]], paired[units.of[t]]) = (true, true);
@@ -832,9 +853,11 @@ pub fn settle(charges: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transac
     let days: Vec<AccountDays<'_>> = table.accounts.iter().map(|a| cover.of(a)).collect();
     let mut found = vec![None; table.all.len()];
     table.his_pairs(&mut found);
+    table.learn(&found);
     let units = table.units(&found);
     let (edges, dropped, unknown) = table.edges(&units);
-    let lists = table.clusters(&mut found, &units, (edges, dropped), &days);
+    let mut lists = table.clusters(&mut found, &units, (edges, dropped), &days);
+    table.part_left_open(&mut found, &mut lists, &unknown);
     let id = |i: usize| table.all[i].id.clone();
     let lists: Vec<Arc<[TransactionId]>> = lists.iter().map(|l| l.iter().map(|&i| id(i)).collect()).collect();
     let mut out = HashMap::with_capacity(table.all.len());

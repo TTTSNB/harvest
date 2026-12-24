@@ -194,6 +194,19 @@ fn run(charges: &[Charge], said: &Said) -> HashMap<TransactionId, Link> {
     got
 }
 
+/// As `run`, after he has once said which row at each bank was a payment of the app: the rows
+/// that teach it stand in May, numbered from 900.
+fn run_taught(charges: &[Charge], said: &Said, app: usize, banks: &[usize]) -> HashMap<TransactionId, Link> {
+    let (mut charges, mut said) = (charges.to_vec(), said.clone());
+    for &on in banks {
+        let (s, t) = (900 + 2 * on, 901 + 2 * on);
+        charges.push(Charge { account: account(app), day: Some(date(5, 2)), ..app_paid(s, 1, 7_777, "teach") });
+        charges.push(Charge { account: account(on), day: Some(date(5, 3)), ..bank(t, 1, 7_777) });
+        said.same.push([charge_id(s), charge_id(t)]);
+    }
+    run(&charges, &said)
+}
+
 fn of(got: &HashMap<TransactionId, Link>, n: usize) -> Option<Link> {
     got.get(&charge_id(n)).cloned()
 }
@@ -222,7 +235,7 @@ fn a_load_a_transfer_out_and_a_card_payment_move() {
 fn a_payment_behind_the_app_has_one_twin_with_the_same_sign() {
     let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
     for amount in [5_000, -5_000] {
-        let got = run(&[app_paid(1, 10, amount, "Town Bank x-1010"), bank(2, 11, amount)], &said);
+        let got = run_taught(&[app_paid(1, 10, amount, "Town Bank x-1010"), bank(2, 11, amount)], &said, 9, &[0]);
         assert_eq!(of(&got, 1), pair(2, Relation::Behind, true));
         assert_eq!(of(&got, 2), pair(1, Relation::Behind, false));
     }
@@ -231,7 +244,7 @@ fn a_payment_behind_the_app_has_one_twin_with_the_same_sign() {
     assert_eq!(of(&run(&[listed.clone(), bank(2, 11, 5_000)], &said), 1), Some(Link::NoSource));
     let from = PaidFrom { number: 1, about: Ok(account(8)), through: None, to: vec![account(0)], not_from: vec![] };
     let said = Said { paid_from: vec![from], ..Said::default() };
-    assert_eq!(of(&run(&[listed, bank(2, 11, 5_000)], &said), 2), pair(1, Relation::Behind, false));
+    assert_eq!(of(&run_taught(&[listed, bank(2, 11, 5_000)], &said, 8, &[0]), 2), pair(1, Relation::Behind, false));
 }
 
 #[test]
@@ -279,12 +292,12 @@ fn a_fee_inside_a_transfer_out_is_not_at_the_bank() {
 fn a_payment_and_its_fee_row_are_one_speaker() {
     let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
     let part = |n, amount| Charge { reference: Some("R1".to_owned()), ..app_paid(n, 10, amount, "x-1010") };
-    let got = run(&[part(1, 5_000), part(2, 175), bank(3, 11, 5_175)], &said);
+    let got = run_taught(&[part(1, 5_000), part(2, 175), bank(3, 11, 5_175)], &said, 9, &[0]);
     assert_eq!(of(&got, 1), pair(3, Relation::Behind, true));
     assert_eq!(of(&got, 2), pair(3, Relation::Behind, true));
     assert_eq!(of(&got, 3), pair(1, Relation::Behind, false), "the larger row speaks for both");
     // A fee that equals its payment.
-    let got = run(&[part(1, 175), part(2, 175), bank(3, 11, 350)], &said);
+    let got = run_taught(&[part(1, 175), part(2, 175), bank(3, 11, 350)], &said, 9, &[0]);
     assert_eq!(of(&got, 2), pair(3, Relation::Behind, true));
 }
 
@@ -344,7 +357,13 @@ fn an_equal_purchase_at_the_edge_of_the_papers_does_not_stand_in() {
         let got = settle(&[app_paid(1, paid, 4_000, "x-1010"), bank(2, bought, 4_000)], &said, &short);
         assert!(open(&got, 1) && open(&got, 2), "paid on {paid} March");
     }
-    let got = settle(&[app_paid(1, 16, 4_000, "x-1010"), bank(2, 18, 4_000)], &said, &short);
+    let teach = [
+        Charge { day: Some(date(5, 2)), ..app_paid(8, 1, 7_777, "teach") },
+        Charge { day: Some(date(5, 3)), ..bank(9, 1, 7_777) },
+    ];
+    let said = Said { same: vec![[charge_id(8), charge_id(9)]], ..said };
+    let rows = [app_paid(1, 16, 4_000, "x-1010"), bank(2, 18, 4_000), teach[0].clone(), teach[1].clone()];
+    let got = settle(&rows, &said, &short);
     assert_eq!(of(&got, 2), pair(1, Relation::Behind, false), "covered for the 15 days after");
 }
 
@@ -357,6 +376,32 @@ fn a_dropped_candidate_comes_back_when_one_side_of_it_stays_unpaired() {
     let rows = [app(1, 10), bank(2, 15, 4_000), bank(3, 18, 4_000), app(4, 21), bank(5, 23, 4_000)];
     let got = run(&rows, &said);
     assert!((1..=5).all(|n| open(&got, n)), "{got:?}");
+}
+
+/// An equal amount on a near day proves nothing until he has said what the app is called there.
+#[test]
+fn a_payment_behind_the_app_is_asked_until_its_bank_text_is_known() {
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    let rows = [app_paid(1, 10, 5_000, "x-1010"), bank(2, 11, 5_000)];
+    assert!(open(&run(&rows, &said), 1));
+    assert_eq!(of(&run_taught(&rows, &said, 9, &[0]), 1), pair(2, Relation::Behind, true));
+    // Once known, an equal amount under another text is still asked.
+    let other = Charge { merchant: Some(2), ..bank(2, 11, 5_000) };
+    assert!(open(&run_taught(&[rows[0].clone(), other], &said, 9, &[0]), 1));
+}
+
+#[test]
+fn a_smaller_row_that_may_be_a_part_holds_the_app_row() {
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    let app = app_paid(1, 9, 2_500, "x-1010");
+    let half = bank(2, 15, 1_250);
+    // Nothing known: any smaller row.
+    assert_eq!(of(&run(&[app.clone(), half.clone()], &said), 1), Some(Link::Open(vec![charge_id(2)].into())));
+    assert_eq!(of(&run_taught(&[app.clone(), half], &said, 9, &[0]), 1), Some(Link::Open(vec![charge_id(2)].into())));
+    // The text known, a row with another is no part of it.
+    let shop = Charge { merchant: Some(2), ..bank(3, 10, 1_250) };
+    let got = run_taught(&[app, shop], &said, 9, &[0]);
+    assert_eq!(of(&got, 1), Some(Link::Alone(Alone::NotShown(vec![account(0)]))));
 }
 
 // ---- F3: sources and routes
@@ -390,7 +435,7 @@ fn an_unknown_source_holds_every_row_with_its_word_until_answered() {
         not_from: not.iter().map(|&n| account(n)).collect(),
     };
     let said = Said { paid_from: vec![answer(&[0], &[])], ..Said::default() };
-    let got = run(&rows, &said);
+    let got = run_taught(&rows, &said, 9, &[0]);
     assert_eq!(of(&got, 3), pair(1, Relation::Behind, false));
     assert_eq!(of(&got, 2), Some(Link::Alone(Alone::NotShown(vec![account(0)]))));
     // "None of these": the rows count.
@@ -535,7 +580,7 @@ fn a_later_answer_about_one_word_replaces_the_earlier() {
     let other = Charge { account: account(1), ..bank(3, 11, 4_000) };
     let rows = [app_paid(1, 10, 4_000, "x-7777"), bank(2, 11, 4_000), other];
     for answers in [vec![answer(1, &[0], &[]), answer(2, &[1], &[0])], vec![answer(2, &[1], &[0]), answer(1, &[0], &[])]] {
-        let got = run(&rows, &Said { paid_from: answers, ..Said::default() });
+        let got = run_taught(&rows, &Said { paid_from: answers, ..Said::default() }, 9, &[1]);
         assert_eq!(of(&got, 1), pair(3, Relation::Behind, true));
         assert_eq!(of(&got, 2), None);
     }
@@ -550,7 +595,7 @@ fn rows_on_two_possible_accounts_are_asked() {
     let both = PaidFrom { number: 1, about: Ok(account(9)), through: Some("x".to_owned()), to: vec![account(0), account(1)], not_from: vec![] };
     let other = Charge { account: account(1), ..bank(4, 21, 4_000) };
     let rows = [app_paid(1, 10, 4_000, "x"), app_paid(2, 20, 4_000, "x"), bank(3, 11, 4_000), other];
-    let got = run(&rows, &Said { paid_from: vec![both.clone()], ..Said::default() });
+    let got = run_taught(&rows, &Said { paid_from: vec![both.clone()], ..Said::default() }, 9, &[0, 1]);
     assert_eq!(of(&got, 1), pair(3, Relation::Behind, true));
     let close = [app_paid(1, 10, 4_000, "x"), app_paid(2, 11, 4_000, "x"), bank(3, 11, 4_000), Charge { account: account(1), ..bank(4, 12, 4_000) }];
     let got = run(&close, &Said { paid_from: vec![both], ..Said::default() });
@@ -807,7 +852,11 @@ fn kind_of(t: Type) -> Kind {
     }
 }
 
-const TEXTS: [&str; 3] = [hh::CARD_TEXT, hh::APP_TEXT, hh::LOAN_TEXT];
+/// The first three are the ones a route can be said of.
+const TEXTS: [&str; 9] = [
+    hh::CARD_TEXT, hh::APP_TEXT, hh::LOAN_TEXT, "PAYAPP PURCHASE", "PAYLIST DEBIT", "SHOP ALDER", "SHOP BIRCH",
+    "SHOP CEDAR", "SHOP MAPLE",
+];
 
 fn charge_of(n: usize, r: &Row) -> Charge {
     Charge {

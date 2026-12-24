@@ -317,6 +317,10 @@ impl Case {
         c.export(PAYAPP, (2025, 5, 1), (2025, 7, 31));
         c.input.endings.push(("1010".to_owned(), account(CHECK)));
         c.input.own_endings.push((account(CHECK), "1010".to_owned()));
+        // He has once said which bank row was a payment of the app, in an earlier year.
+        let app = c.app_paid((2024, 1, 5), 111);
+        let bank = c.row(CHECK, (2024, 1, 6), 111, Kind::Paid, "PAYAPP PURCHASE");
+        c.input.answers.same.push([app, bank]);
         c
     }
     fn owner(&mut self, on: usize, whose: Whose, since: Option<Day>) {
@@ -890,11 +894,6 @@ fn anothers_row_takes_no_partner_from_his_own() {
 #[test]
 fn a_shop_of_the_same_amount_is_not_taken_for_a_payment_paid_in_part() {
     let mut c = Case::new();
-    // Earlier payments show what the app's payments are called at the bank.
-    for (day, cents) in [(10, 3_000), (20, 4_000)] {
-        c.app_paid((2025, 5, day), cents);
-        c.row(CHECK, (2025, 5, day + 2), cents, Kind::Paid, "PAYAPP PURCHASE");
-    }
     // Half from the balance, half from the bank; and a shop of the whole amount.
     let app = c.app_paid((2025, 6, 3), 2_500);
     let half = c.row(CHECK, (2025, 6, 3), 1_250, Kind::Paid, "PAYAPP PURCHASE");

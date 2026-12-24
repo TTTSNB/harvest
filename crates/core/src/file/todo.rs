@@ -122,6 +122,11 @@ impl Ledger {
         let mut found: BTreeMap<(AccountId, u32), (Vec<TransactionId>, BTreeSet<AccountId>)> = BTreeMap::new();
         for (t, stand) in self.stands.iter().filter(|s| s.1.year == y && !s.1.speaks) {
             let Some(others) = &stand.open else { continue };
+            // What a bank row is for an app payment is asked with the app's row, not as a route.
+            let behind = |o: &TransactionId| self.input.rows.get(o).is_some_and(|r| r.through.is_some() || r.layout == "pay-list");
+            if others.iter().all(behind) {
+                continue;
+            }
             let Some((r, &m)) = self.input.rows.get(t).zip(self.merchants.get(t)) else { continue };
             let entry = found.entry((r.account.clone(), m)).or_default();
             entry.0.push(t.clone());
