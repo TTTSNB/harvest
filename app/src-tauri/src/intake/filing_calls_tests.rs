@@ -84,6 +84,11 @@ fn every_reading_command_answers() {
     assert_eq!(intake.look_up(Look::Rules {}), serde_json::json!([]));
     assert_eq!(intake.look_up(Look::Answers {}), serde_json::json!([]));
     assert_eq!(intake.look_up(Look::Years {}), serde_json::json!([2025]));
+    // The setting is read through the same door, and written by a click like any other.
+    let (setting, on) = (|| intake.look_up(Look::Certainty {}), Sorting { year, seen: None });
+    assert_eq!(setting(), serde_json::json!({ "at_least": 90, "may_start": false }));
+    assert!(matches!(intake.call(Call::SetCertainty { at_least: 99, on }), filing::Done::Stored { .. }));
+    assert_eq!(setting(), serde_json::json!({ "at_least": 99, "may_start": false }));
     assert_eq!(intake.look_up(Look::Year { year: 1999 }), serde_json::json!({ "code": "empty_year" }));
 }
 

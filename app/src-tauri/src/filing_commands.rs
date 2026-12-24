@@ -34,6 +34,9 @@ pub async fn answers(open: State<'_, Open>) -> Result<Value, ()> { look(open, Lo
 pub async fn years(open: State<'_, Open>) -> Result<Value, ()> { look(open, Look::Years {}).await }
 
 #[tauri::command]
+pub async fn certainty(open: State<'_, Open>) -> Result<Value, ()> { look(open, Look::Certainty {}).await }
+
+#[tauri::command]
 pub async fn detail(open: State<'_, Open>, charge: String) -> Result<Value, ()> { look(open, Look::Detail { charge }).await }
 
 #[tauri::command]
@@ -103,4 +106,8 @@ pub async fn category_kind(open: State<'_, Open>, category: String, kind: String
 #[tauri::command]
 pub async fn correct(open: State<'_, Open>, charge: String, amount: Option<String>, date: Option<String>, reason: String, turned: Option<bool>, on: Sorting) -> Result<Done, ()> {
     change(open, Call::Correct { charge, amount, date, reason, turned: turned.unwrap_or(false), on }).await
+}
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_certainty(open: State<'_, Open>, at_least: u8, on: Sorting) -> Result<Done, ()> {
+    change(open, Call::SetCertainty { at_least, on }).await
 }

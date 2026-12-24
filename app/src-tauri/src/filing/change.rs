@@ -59,6 +59,8 @@ pub enum Ask {
     /// Suggestions he accepts, several uses in one click.
     Accept { groups: Vec<Accepted> },
     CategoryKind { category: String, kind: String },
+    /// How sure HARVEST must be before it files by itself: 90, 95, 99 or 100 (never).
+    Certainty { at_least: u8 },
     File { charges: Vec<String>, used: Used, payee: Option<String>, offered: bool },
     Split { charges: Vec<String>, split: Split, reason: String },
     Own { accounts: Vec<Owns> },
@@ -476,6 +478,8 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
     let sorting = || year.ok_or_else(|| refused(Code::NotPossible));
     let answers: Vec<Answer> = match ask {
         Ask::Accept { groups } => accepted(books, groups)?,
+        // The core refuses a number that is not one of the four.
+        Ask::Certainty { at_least } => vec![Answer { decision: Decision::Certainty(*at_least), reason: None }],
         Ask::CategoryKind { category, kind } => {
             return Ok((model::kind_change(books, category, kind_named(kind)?).map_err(bad)?, None));
         }

@@ -25,6 +25,7 @@ pub struct Sources {
 pub enum Call {
     Accept { groups: Vec<Accepted>, on: Sorting },
     CategoryKind { category: String, kind: String, on: Sorting },
+    SetCertainty { at_least: u8, on: Sorting },
     File {
         charges: Vec<String>,
         used: Used,
@@ -76,6 +77,7 @@ impl Call {
         match self {
             Call::Accept { groups, on } => sorted(Ask::Accept { groups }, on),
             Call::CategoryKind { category, kind, on } => sorted(Ask::CategoryKind { category, kind }, on),
+            Call::SetCertainty { at_least, on } => sorted(Ask::Certainty { at_least }, on),
             Call::File { charges, used, payee, offered, on } => sorted(Ask::File { charges, used, payee, offered }, on),
             Call::Split { charges, split, reason, on } => sorted(Ask::Split { charges, split, reason }, on),
             Call::Own { accounts, on } => sorted(Ask::Own { accounts }, on),
@@ -112,4 +114,5 @@ pub enum Look {
     Answers {},
     Years {},
     Detail { charge: String },
+    Certainty {},
 }

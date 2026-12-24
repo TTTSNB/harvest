@@ -13,6 +13,7 @@ fn shown(n: u8) -> Shown {
         account: text("urn:harvest:account/1"),
         text: Some(text("INVENTED SHOP")),
         filed: None,
+        notes: Vec::new(),
     }
 }
 
@@ -92,7 +93,12 @@ fn samples() -> serde_json::Value {
             Item { accounts: vec![text("urn:harvest:account/2")], pairs: vec![vec![shown(1), shown(2)]], ..item(Code::Route) },
         ],
         suggested: vec![GroupView { charges: vec![shown(1)], card: None, suggestion: suggestion.clone() }],
-        groups: vec![GroupView { charges: vec![shown(2)], card: Some(text("8820")), suggestion: mixed }],
+        groups: vec![GroupView {
+            // The other party is named by the payment's own words: no `code`, no account.
+            charges: vec![Shown { notes: vec![NoteRef { kind: "other_party", rules: vec![], category: None, code: None, account: None }], ..shown(2) }],
+            card: Some(text("8820")),
+            suggestion: mixed,
+        }],
         then: vec![
             item(Code::PayOrMoved),
             Item { others: vec![shown(2)], ..item(Code::WhichPayment) },
@@ -258,6 +264,7 @@ fn samples() -> serde_json::Value {
         years: vec![YearSum { year: 2025, count: 14, amount: text("612.40") }],
         offered: true,
         same_shop: vec![Item { account: None, others: vec![shown(2)], ..item(Code::SameShop) }],
+        replaces: Some(Replaced { used: "business", category: Some(text("urn:harvest:category/1")) }),
     };
     let done = vec![
         Done::Stored { click: Some(text("urn:harvest:click/1")), changed: vec![change(2025)], id: None },
@@ -310,6 +317,7 @@ fn samples() -> serde_json::Value {
     serde_json::json!({
         "year": year, "todo": todo, "transactions": transactions, "coverage": coverage, "rules": rules, "would": would,
         "done": done, "refused": why.map(refused), "empty": empty, "answers": said, "years": [2024, 2025], "detail": detail,
+        "certainty": Certainty { at_least: 90, may_start: false },
     })
 }
 
@@ -366,7 +374,7 @@ fn c1_what_the_page_sends_is_what_the_commands_read() {
         assert_eq!(&back.expect("writes"), sample);
         names.insert(sample["cmd"].as_str().expect("a name").to_owned());
     }
-    let all = "accept always answers category category_kind correct coverage detail file join no_statement not_same own own_return paid_from rename rules \
-        same_money split take_back that_payment todo transactions would year years";
+    let all = "accept always answers category category_kind certainty correct coverage detail file join no_statement not_same own own_return paid_from rename rules \
+        same_money set_certainty split take_back that_payment todo transactions would year years";
     assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), all.split_whitespace().collect::<Vec<_>>());
 }
