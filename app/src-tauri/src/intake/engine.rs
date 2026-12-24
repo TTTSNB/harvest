@@ -844,11 +844,15 @@ impl Intake {
     }
     /// The update did not happen: work goes on.
     pub fn resume(&self) {
+        self.shared.page.resume();
         self.resting.store(false, Ordering::SeqCst);
         self.nudge();
     }
     /// An ordinary close: the read in hand does not count against its file.
     pub fn close(&self) {
+        // The page's text is written out; after an update gave the folder up, nothing is.
+        self.write_out();
+        let _ = self.shared.page.hold(Duration::ZERO);
         self.closed.store(true, Ordering::SeqCst);
         self.resting.store(true, Ordering::SeqCst);
         read::close(&self.shared);

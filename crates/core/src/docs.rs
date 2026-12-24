@@ -693,6 +693,18 @@ mod tests {
         assert!(!dir.path().join("seen.new").exists());
     }
 
+    /// Would fail if a file that could not be read were taken for none, and so written over.
+    #[test]
+    fn a_small_file_that_cannot_be_read_is_never_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = store(dir.path());
+        d.keep(Small::Page, b"invented").unwrap();
+        d.files.read = |_, _| Err(io::ErrorKind::PermissionDenied.into());
+        assert_eq!(d.kept(Small::Page), Err(DocError::Io));
+        d.files = FILES;
+        assert_eq!(d.kept(Small::Page), Ok(Some(b"invented".to_vec())));
+    }
+
     #[test]
     fn the_small_files_are_sealed_each_for_its_own_use() {
         let dir = tempfile::tempdir().unwrap();

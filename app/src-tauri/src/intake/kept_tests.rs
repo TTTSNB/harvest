@@ -4,13 +4,13 @@ use super::{
     engine::{self, Intake},
     engine_tests::open_with,
     fixture::Home,
-    not_kept,
     questions::{Done, Known, Reply},
     Code, PAGE_LIMIT,
 };
 use crate::filing::{self, Call, Look, Owns, Sorting, Cause};
-use harvest_core::{docs::DocError, model};
-use std::{fs, path::PathBuf, sync::{atomic::Ordering, Arc}};
+use crate::intake_commands::Or;
+use harvest_core::model;
+use std::{fs, path::PathBuf, sync::{atomic::Ordering, Arc}, time::Duration};
 
 fn open(home: &Home) -> Arc<Intake> {
     let pages = super::read::Pdfium::load(std::path::Path::new("no library: no file is read here"));
@@ -21,19 +21,31 @@ fn file(home: &Home) -> PathBuf { home.dir.path().join("records").join("page.sea
 /// What `kept.ts` writes, as section 9 says; 6b proves that it writes exactly this.
 const KEPT: &str = include_str!("../../../src/contract/kept.json");
 
+/// Keeps the text and waits until it is on disk.
+#[track_caller]
+fn keep(intake: &Intake, text: &str) {
+    assert_eq!(intake.remember_page(text), Ok(()));
+    assert!(intake.shared.page.drain(Duration::from_secs(10)), "not written");
+}
+/// What `remembered` answers the page.
+fn answer(intake: &Intake) -> serde_json::Value {
+    serde_json::to_value(Or::from(intake.remembered_page())).expect("plain")
+}
+fn found(intake: &Intake) -> Option<String> { intake.remembered_page().expect("read") }
+
 #[test]
 fn what_was_remembered_comes_back() {
     let mut home = Home::new();
     let intake = open(&home);
-    assert_eq!(intake.remembered_page(), None, "nothing was kept yet");
-    assert_eq!(intake.remember_page(KEPT), Ok(()));
+    assert_eq!(answer(&intake), serde_json::Value::Null, "nothing was kept yet");
+    keep(&intake, KEPT);
     let sealed = fs::read(file(&home)).expect("a file of its own");
     for typed in ["Invented Person", "half a reas", "Supplies", "12.50", "urn:harvest"] {
         assert!(!sealed.windows(typed.len()).any(|w| w == typed.as_bytes()), "{typed} is readable");
     }
     drop(intake);
     home.restart();
-    assert_eq!(open(&home).remembered_page().as_deref(), Some(KEPT));
+    assert_eq!(found(&open(&home)).as_deref(), Some(KEPT));
     let shape: serde_json::Value = serde_json::from_str(KEPT).expect("JSON");
     assert_eq!(shape["version"], 1);
 }
@@ -43,36 +55,51 @@ fn one_byte_more_than_256_kb_is_refused_and_the_text_before_stands() {
     let home = Home::new();
     let intake = open(&home);
     let most = "é".repeat(PAGE_LIMIT / 2);
-    assert_eq!(intake.remember_page(&most), Ok(()));
+    keep(&intake, &most);
     assert_eq!(intake.remember_page(&format!("{most}x")), Err(Code::TooBig));
-    assert_eq!(intake.remembered_page(), Some(most));
+    assert_eq!(found(&intake), Some(most));
 }
 
 #[test]
 fn a_damaged_file_gives_none_and_the_next_text_mends_it() {
     let home = Home::new();
     let intake = open(&home);
-    assert_eq!(intake.remember_page(KEPT), Ok(()));
+    keep(&intake, KEPT);
     let good = fs::read(file(&home)).expect("reads");
     for bad in [&b"not sealed"[..], &good[..good.len() - 1], &[]] {
         fs::write(file(&home), bad).expect("writes");
-        assert_eq!(intake.remembered_page(), None, "{} bytes", bad.len());
+        assert_eq!(answer(&intake), serde_json::Value::Null, "{} bytes", bad.len());
     }
-    assert_eq!(intake.remember_page("{}"), Ok(()));
-    assert_eq!(intake.remembered_page().as_deref(), Some("{}"));
+    keep(&intake, "{}");
+    assert_eq!(found(&intake).as_deref(), Some("{}"));
+}
+
+/// Would fail if a file that is whole and cannot be read were taken for none, and so written over.
+#[test]
+fn a_read_that_fails_is_said_and_the_old_text_is_there_afterwards() {
+    let home = Home::new();
+    let intake = open(&home);
+    keep(&intake, KEPT);
+    let aside = file(&home).with_extension("aside");
+    fs::rename(file(&home), &aside).expect("moves");
+    fs::create_dir(file(&home)).expect("in the way");
+    assert_eq!(answer(&intake), serde_json::json!({ "code": "io" }));
+    fs::remove_dir(file(&home)).expect("removes");
+    fs::rename(&aside, file(&home)).expect("moves back");
+    assert_eq!(found(&intake).as_deref(), Some(KEPT));
 }
 
 #[test]
-fn a_write_that_fails_is_no_trouble_state() {
+fn a_write_that_fails_keeps_the_text_and_is_no_trouble_state() {
     let home = Home::new();
     let intake = open(&home);
     fs::create_dir(file(&home)).expect("in the way");
-    assert_eq!(intake.remember_page(KEPT), Err(Code::Io));
-    assert_eq!(intake.remembered_page(), None);
-    assert_eq!(intake.status().pause, open(&home).status().pause);
+    assert_eq!(intake.remember_page(KEPT), Ok(()));
+    assert!(!intake.shared.page.drain(Duration::from_millis(100)));
+    assert_eq!(found(&intake).as_deref(), Some(KEPT), "from the box");
     assert_eq!(intake.shared.trouble(), None);
-    assert_eq!(not_kept(DocError::Full), Code::DiskFull);
-    assert_eq!(not_kept(DocError::Io), Code::Io);
+    fs::remove_dir(file(&home)).expect("removes");
+    assert!(intake.shared.page.drain(Duration::from_secs(10)));
     let left: Vec<String> = fs::read_dir(home.dir.path().join("records"))
         .expect("lists")
         .map(|e| e.expect("an entry").file_name().to_string_lossy().into_owned())
@@ -82,20 +109,30 @@ fn a_write_that_fails_is_no_trouble_state() {
 }
 
 #[test]
-fn two_writes_at_once_leave_one_whole_text_and_the_later_one_wins() {
+fn the_later_of_two_texts_is_the_one_that_stands() {
     let home = Home::new();
     let intake = open(&home);
-    let texts: Vec<String> = (b'a'..=b'h').map(|c| char::from(c).to_string().repeat(100_000)).collect();
-    std::thread::scope(|scope| {
-        for text in &texts {
-            let intake = &intake;
-            scope.spawn(move || assert_eq!(intake.remember_page(text), Ok(())));
-        }
-    });
-    let found = intake.remembered_page().expect("one of them");
-    assert!(texts.contains(&found), "a mix of two");
+    for c in 'a'..='h' {
+        assert_eq!(intake.remember_page(&c.to_string().repeat(100_000)), Ok(()));
+    }
     assert_eq!(intake.remember_page("the later"), Ok(()));
-    assert_eq!(intake.remembered_page().as_deref(), Some("the later"));
+    assert_eq!(found(&intake).as_deref(), Some("the later"), "from the box, before it is written");
+    intake.write_out();
+    drop(intake);
+    assert_eq!(found(&open(&home)).as_deref(), Some("the later"));
+}
+
+/// Would fail if closing left the text in the box, or wrote after the folder was given up.
+#[test]
+fn closing_writes_the_box_out_and_nothing_is_written_after() {
+    let home = Home::new();
+    let intake = open(&home);
+    assert_eq!(intake.remember_page(KEPT), Ok(()));
+    intake.close();
+    let written = fs::read(file(&home)).expect("on disk when close returns");
+    assert_eq!(intake.remember_page("typed too late"), Ok(()));
+    assert!(!intake.shared.page.drain(Duration::from_secs(10)));
+    assert_eq!(fs::read(file(&home)).expect("reads"), written);
 }
 
 #[test]

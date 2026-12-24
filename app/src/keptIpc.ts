@@ -27,6 +27,7 @@ export type Kept = {
   clicks: { id: string; at: number; line: string }[];
 };
 
-/** `null`: kept. Else the text kept before stands. */
-export const remember = (text: string) => invoke<{ code: 'too_big' | 'disk_full' | 'io' } | null>('remember', { text });
-export const remembered = () => invoke<string | null>('remembered');
+/** `null`: taken, and the app sees to the disk. Else the text taken before stands. */
+export const remember = (text: string) => invoke<{ code: 'too_big' } | null>('remember', { text });
+/** `io`: a text is there and could not be read now, so it must not be written over. */
+export const remembered = () => invoke<string | null | { code: 'io' }>('remembered');

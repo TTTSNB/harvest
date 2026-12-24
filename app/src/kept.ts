@@ -188,7 +188,7 @@ export function createKeeper() {
     load: () =>
       (loading ??= remembered().then(
         (text) => {
-          kept = first = read(text);
+          if (text === null || typeof text === 'string') kept = first = read(text);
         },
         () => {},
       )),
