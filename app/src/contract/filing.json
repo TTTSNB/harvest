@@ -8,7 +8,13 @@
       "click": "urn:harvest:click/1",
       "from": "2025-01-01",
       "kind": "owner",
-      "name": "Invented Holdings"
+      "name": "Invented Holdings",
+      "per_year": [
+        {
+          "count": 31,
+          "year": 2025
+        }
+      ]
     },
     {
       "answer": "urn:harvest:answer/2",
@@ -31,6 +37,10 @@
       "until": "2025-03-31"
     }
   ],
+  "certainty": {
+    "at_least": 90,
+    "may_start": false
+  },
   "coverage": {
     "accounts": [
       {
@@ -480,7 +490,17 @@
             "text": "INVENTED SHOP"
           }
         ],
-        "code": "whose_account"
+        "code": "whose_account",
+        "per_year": [
+          {
+            "count": 1188,
+            "year": 2024
+          },
+          {
+            "count": 1204,
+            "year": 2025
+          }
+        ]
       },
       {
         "account": "urn:harvest:account/1",
@@ -494,7 +514,13 @@
           }
         ],
         "code": "whose_card",
-        "ending": "8820"
+        "ending": "8820",
+        "per_year": [
+          {
+            "count": 31,
+            "year": 2025
+          }
+        ]
       },
       {
         "code": "own_return"
@@ -557,6 +583,11 @@
             "amount": "12.50",
             "date": "2025-03-04",
             "id": "urn:harvest:txn/2",
+            "notes": [
+              {
+                "kind": "other_party"
+              }
+            ],
             "text": "INVENTED SHOP"
           }
         ],
@@ -877,6 +908,10 @@
   ],
   "would": {
     "offered": true,
+    "replaces": {
+      "category": "urn:harvest:category/1",
+      "used": "business"
+    },
     "same_shop": [
       {
         "charges": [

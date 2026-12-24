@@ -58,6 +58,10 @@ pub struct Shown {
     /// How he has filed it, also where it does not stand so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filed: Option<FiledAs>,
+    /// What the page says above the choices: that the other party may be this payment's. Only the
+    /// lists of work fill it; a payment's own view (`TxView`) has all its notes in its own field.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<NoteRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -113,11 +117,19 @@ pub(super) fn shown(r: &Row) -> Shown {
         account: r.account.as_str().to_owned(),
         text: r.texts.first().cloned(),
         filed: r.filing.as_ref().map(filed_as),
+        notes: Vec::new(),
     }
 }
 
+/// A payment of a list of work: with the note that the other party may be its. Every place that
+/// sends this note sends it through `note`, so that it has one shape.
+fn shown_in(ledger: &Ledger, r: &Row) -> Shown {
+    let others = ledger.notes(&r.id).into_iter().filter(|n| matches!(n, Note::OtherParty | Note::PerhapsOtherParty(_)));
+    Shown { notes: others.map(note).collect(), ..shown(r) }
+}
+
 fn shown_of(ledger: &Ledger, charges: &[TransactionId]) -> Vec<Shown> {
-    charges.iter().filter_map(|t| ledger.row(t)).map(shown).collect()
+    charges.iter().filter_map(|t| ledger.row(t)).map(|r| shown_in(ledger, r)).collect()
 }
 
 fn ids(list: &[AccountId]) -> Vec<String> { list.iter().map(|a| a.as_str().to_owned()).collect() }
@@ -271,6 +283,13 @@ pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
 
 // ---- what he is asked ----
 
+/// How many payments of a year, for the questions about whose an account or card is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct YearCount {
+    pub year: i32,
+    pub count: u32,
+}
+
 /// One question of the list of work. What it has not is empty.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Item {
@@ -309,11 +328,16 @@ pub struct Item {
     /// The word for why a charge is held, as `PlaceRef.why`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<&'static str>,
+    /// Of `whose_account` and `whose_card`: how many payments the answer decides about in each year,
+    /// the oldest first, years without any left out. A card's payments are not counted again under
+    /// its account.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub per_year: Vec<YearCount>,
 }
 
 impl Item {
     pub fn new(code: Code) -> Item {
-        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new(), document: None, year: None, pairs: Vec::new(), by_rule: false, why: None }
+        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new(), document: None, year: None, pairs: Vec::new(), by_rule: false, why: None, per_year: Vec::new() }
     }
 }
 
@@ -387,7 +411,7 @@ pub struct GroupView {
 
 fn group(ledger: &Ledger, g: &Group) -> GroupView {
     let charge = |(t, money): &(TransactionId, Money)| {
-        ledger.row(t).map(|r| Shown { amount: money.to_string(), ..shown(r) })
+        ledger.row(t).map(|r| Shown { amount: money.to_string(), ..shown_in(ledger, r) })
     };
     GroupView { charges: g.charges.iter().filter_map(charge).collect(), card: g.card.clone(), suggestion: suggest(&g.suggestion) }
 }
@@ -457,6 +481,19 @@ pub struct TodoView {
     /// Single held charges, checks, rules that differ and papers waited for.
     pub then: Vec<Item>,
     pub also_changed: Vec<Told>,
+}
+
+fn year_counts(found: &[(i32, u32)]) -> Vec<YearCount> {
+    found.iter().map(|&(year, count)| YearCount { year, count }).collect()
+}
+
+/// To each question about whose an account or card is: what the answer decides about, in each year.
+fn reach_of(ledger: &Ledger, items: &mut [Item]) {
+    let mut at: Vec<&mut Item> = items.iter_mut().filter(|i| matches!(i.code, Code::WhoseAccount | Code::WhoseCard)).collect();
+    let asked: Vec<_> = at.iter().filter_map(|i| Some((AccountId::parse(i.account.as_deref()?)?, i.ending.clone(), None))).collect();
+    for (item, found) in at.iter_mut().zip(ledger.reach(&asked)) {
+        item.per_year = year_counts(&found);
+    }
 }
 
 fn whose(account: &AccountId, card: Option<String>) -> Item {
@@ -687,6 +724,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     let asked_in_year: BTreeMap<&str, i32> = rows.iter().flatten().map(|r| (r.id.as_str(), look.asked_in(r))).collect();
     let here = |id: &str| asked_in_year.get(id).is_none_or(|y| *y == year);
     let mut first: Vec<Item> = list.whose.into_iter().map(|(a, card)| whose(&a, card)).collect();
+    reach_of(ledger, &mut first);
     if list.own_return {
         first.push(Item::new(Code::OwnReturn));
     }
@@ -763,7 +801,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
         let at = asked_in_year.get(row.id.as_str()).copied().unwrap_or(year);
         if at != year && asked.insert(row.id.as_str().to_owned()) {
             let others = shown_of(ledger, &look.candidates(&row.id));
-            then.push(Item { year: Some(at), charges: vec![shown(row)], others, ..Item::new(Code::WaitingAnswer) });
+            then.push(Item { year: Some(at), charges: vec![shown_in(ledger, row)], others, ..Item::new(Code::WaitingAnswer) });
         }
     }
     let mut unasked = |found: &[Group]| -> Vec<GroupView> {
@@ -843,7 +881,7 @@ fn alone(look: &Look, row: &Row) -> Item {
         });
         // Held without a question of its own: the papers say which.
         let code = if why.is_some() { Code::Held } else { Code::NoName };
-        Item { why: why.as_ref().and_then(why_word), charges: vec![shown(row)], ..Item::new(code) }
+        Item { why: why.as_ref().and_then(why_word), charges: vec![shown_in(look.ledger, row)], ..Item::new(code) }
     })
 }
 
@@ -1142,6 +1180,27 @@ pub struct Would {
     pub offered: bool,
     /// "Are these the same shop?", asked only beside what he is doing with one of the two.
     pub same_shop: Vec<Item>,
+    /// The rule of his that this one would replace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<Replaced>,
+}
+
+/// A rule of his, as the sentence "This replaces your rule: always Personal." names it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Replaced {
+    pub used: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+}
+
+fn replaced(used: &AlwaysUse) -> Replaced {
+    match used {
+        AlwaysUse::Business(c, _) => Replaced { used: "business", category: Some(c.as_str().to_owned()) },
+        AlwaysUse::Personal(_) => Replaced { used: "personal", category: None },
+        AlwaysUse::SetAside(_) => Replaced { used: "set_aside", category: None },
+        AlwaysUse::Transfer(_) => Replaced { used: "transfer", category: None },
+        AlwaysUse::Review => Replaced { used: "review", category: None },
+    }
 }
 
 /// # Errors
@@ -1152,7 +1211,7 @@ pub fn would(books: &Books, charge: &str, used: &Used, year: i32) -> Result<Woul
     let row = ledger.row(&t).ok_or(Code::NotThere)?;
     let rule = rule_of(used, year)?;
     let same = |other: TransactionId| Item {
-        charges: vec![shown(row)],
+        charges: vec![shown_in(ledger, row)],
         others: shown_of(ledger, std::slice::from_ref(&other)),
         ..Item::new(Code::SameShop)
     };
@@ -1160,7 +1219,23 @@ pub fn would(books: &Books, charge: &str, used: &Used, year: i32) -> Result<Woul
         years: year_sums(ledger.would(&t, &rule)),
         offered: matches!(rule.used, AlwaysUse::Transfer(_)) || ledger.offers_always(&t),
         same_shop: ledger.alike_shops(&t).into_iter().map(same).collect(),
+        replaces: ledger.rules_of(&t, rule.since).into_iter().max_by_key(|r| (r.always.since, r.number)).map(|r| replaced(&r.always.used)),
     })
+}
+
+// ---- how sure HARVEST must be ----
+
+/// How sure HARVEST must be before it files by itself (D22), and whether it may begin to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Certainty {
+    /// 90, 95, 99, or 100 for "never, only suggest".
+    pub at_least: u8,
+    pub may_start: bool,
+}
+
+/// The one setting: the percentages of the suggest module will read this same number.
+pub fn certainty(books: &Books) -> Certainty {
+    Certainty { at_least: books.ledger().answers().certainty, may_start: harvest_core::file::ledger::LEARNED_MAY_START }
 }
 
 // ---- what he has said ----
@@ -1194,6 +1269,9 @@ pub struct SaidView {
     /// The click that stored it: what one click stored is taken back together.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub click: Option<String>,
+    /// Of an owner: the payments it decides about in each year, as for the question it answered.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub per_year: Vec<YearCount>,
 }
 
 fn owned_words(whose: &Whose) -> &'static str {
@@ -1242,7 +1320,19 @@ pub fn answers(books: &Books) -> Result<Vec<SaidView>, Code> {
         out
     };
     let found = books.standing_answers().map_err(|_| Code::Io)?;
-    Ok(found.into_iter().map(view).collect())
+    let mut out: Vec<SaidView> = found.into_iter().map(view).collect();
+    // What an owner's answer decides about, as for the question it answered.
+    let owners: Vec<usize> = (0..out.len()).filter(|n| out[*n].kind == "owner").collect();
+    let asked: Vec<_> = owners
+        .iter()
+        .filter_map(|n| Some((AccountId::parse(out[*n].account.as_deref()?)?, out[*n].card.clone(), Some(harvest_core::model::ids::AnswerId::parse(&out[*n].answer)?))))
+        .collect();
+    if asked.len() == owners.len() {
+        for (n, found) in owners.into_iter().zip(ledger.reach(&asked)) {
+            out[n].per_year = year_counts(&found);
+        }
+    }
+    Ok(out)
 }
 
 /// The years that have anything in them.

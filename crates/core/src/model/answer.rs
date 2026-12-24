@@ -247,7 +247,7 @@ fn key(decision: &Decision) -> (String, &'static str) {
         format!("{} {}", a.as_str(), b.as_str())
     };
     match decision {
-        Decision::File(t, _) | Decision::Check(t, ..) | Decision::Offered(t, ..) | Decision::Moved(t, _) | Decision::SplitTo(t, _) => one(t.as_str(), "filing"),
+        Decision::File(t, _) | Decision::Check(t, ..) | Decision::Offered(t, ..) | Decision::Moved(t, _) | Decision::SplitTo(t, _) | Decision::SplitCheck(t, ..) => one(t.as_str(), "filing"),
         Decision::Amount(t, _) => one(t.as_str(), "amount"),
         Decision::Date(t, _) => one(t.as_str(), "date"),
         Decision::Pair(l, _) => one(l.as_str(), "pair"),
@@ -375,6 +375,11 @@ pub(super) fn answers(work: &mut Work<'_>, cx: &mut Context, answers: &[Answer])
             Decision::SplitTo(tx, parts) => {
                 let filing = Filing::Split(parts.iter().map(|p| (p.0.clone(), p.1)).collect());
                 filed(work, cx, tx, &filing, Extra { to: parts.iter().map(|p| p.2.as_ref()).collect(), ..Extra::default() })?
+            }
+            Decision::SplitCheck(tx, parts, payee) => {
+                let filing = Filing::Split(parts.iter().map(|p| (p.0.clone(), p.1)).collect());
+                let to = parts.iter().map(|p| p.2.as_ref()).collect();
+                filed(work, cx, tx, &filing, Extra { to, payee: Some(payee), ..Extra::default() })?
             }
             Decision::Amount(tx, money) => {
                 correct(work, cx, &tx.node(), Some(*money), None, reason)?;

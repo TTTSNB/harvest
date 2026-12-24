@@ -102,7 +102,7 @@ fn what_he_files_stands_where_he_put_it() {
         refused_as(books, file(&first, used("nothing", None)), Code::NotPossible);
 
         let percent = |p| Split::Percent { percent: p, category: supplies.clone() };
-        let split = |split, reason: &str| Ask::Split { charges: vec![first.clone()], split, reason: reason.to_owned() };
+        let split = |split, reason: &str| Ask::Split { charges: vec![first.clone()], split, reason: reason.to_owned(), payee: None };
         refused_as(books, split(percent(0), "half"), Code::OutOfRange);
         stored(books, split(percent(5_000), "half"));
         assert_eq!(places(books, "12.50", "PRAIRIE GAS"), ["business", "personal"]);
@@ -260,10 +260,44 @@ fn what_he_types_has_a_length() {
             charges: vec![first.clone()],
             split: Split::Percent { percent: 5_000, category: supplies.clone() },
             reason,
+            payee: None,
         };
         refused_as(books, split(String::new()), Code::ReasonNeeded);
         refused_as(books, split("a".repeat(REASON + 1)), Code::ReasonLong);
         stored(books, split("a".repeat(REASON)));
+    });
+}
+
+/// Would fail if a check could not be split with a business part by naming who it was written to
+/// in the same click, were split without the name, or the name stayed after the undo.
+#[test]
+fn a_check_is_split_when_the_same_click_names_who_it_was_written_to() {
+    let home = two_cards();
+    home.look(|books| {
+        let supplies = category(books, "Supplies");
+        let check = charge(books, 3_000);
+        let split = |payee: Option<&str>| Ask::Split {
+            charges: vec![check.clone()],
+            split: Split::Percent { percent: 5_000, category: supplies.clone() },
+            reason: "half".to_owned(),
+            payee: payee.map(str::to_owned),
+        };
+        let payee_of = |books: &Books| transactions(books, 2025).expect("lists").into_iter().find(|t| t.charge.id == check).and_then(|t| t.payee);
+        refused_as(books, split(None), Code::Payee);
+        refused_as(books, split(Some("  ")), Code::Payee);
+        refused_as(books, split(Some(&"a".repeat(PAYEE + 1))), Code::PayeeLong);
+        assert_eq!(places(books, "30.00", "CHECK 101"), ["not_filed"]);
+        let click = stored(books, split(Some("Invented Person")));
+        assert_eq!((places(books, "30.00", "CHECK 101"), payee_of(books).as_deref()), (vec!["business", "personal"], Some("Invented Person")));
+        stored(books, Ask::Undo { click });
+        assert_eq!((places(books, "30.00", "CHECK 101"), payee_of(books)), (vec!["not_filed"], None));
+        // No business part: no name is needed, as today.
+        let parts = Split::Parts(vec![
+            PartOf { used: used("personal", None), amount: "10.00".to_owned() },
+            PartOf { used: used("set_aside", None), amount: "20.00".to_owned() },
+        ]);
+        stored(books, Ask::Split { charges: vec![check.clone()], split: parts, reason: "two".to_owned(), payee: None });
+        assert_eq!(places(books, "30.00", "CHECK 101"), ["personal", "set_aside"]);
     });
 }
 
@@ -373,12 +407,12 @@ fn what_cannot_be_done_says_why() {
         refused_as(books, Ask::SameMoney { a: first.clone(), b: theirs }, Code::NotEqual);
 
         let part = |amount: &str| PartOf { used: used("personal", None), amount: amount.to_owned() };
-        let split = |charges: Vec<String>, parts| Ask::Split { charges, split: Split::Parts(parts), reason: "two".to_owned() };
+        let split = |charges: Vec<String>, parts| Ask::Split { charges, split: Split::Parts(parts), reason: "two".to_owned(), payee: None };
         refused_as(books, split(vec![first.clone(), second], vec![part("6.25"), part("6.25")]), Code::NotPossible);
         refused_as(books, split(vec![first.clone()], vec![part("12.50"), part("0.00")]), Code::SplitZero);
         refused_as(books, split(vec![first.clone()], vec![part("twelve"), part("0.50")]), Code::OutOfRange);
         let half = Split::Percent { percent: 5_000, category: supplies };
-        refused_as(books, Ask::Split { charges: vec![first], split: half, reason: " ".to_owned() }, Code::ReasonNeeded);
+        refused_as(books, Ask::Split { charges: vec![first], split: half, reason: " ".to_owned(), payee: None }, Code::ReasonNeeded);
 
         let account = account_of(books, "12.50", "PRAIRIE GAS");
         let none = |from: &str| Ask::NoStatement { account: account.clone(), from: from.to_owned(), to: None };

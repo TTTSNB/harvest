@@ -614,3 +614,139 @@ fn todo_of_within_budget() {
 
 #[path = "sorting_todo_tests.rs"]
 mod sorting;
+
+// ---- the note "this may be the other party", sent with the payment ----
+
+const OTHER: usize = 2;
+
+/// `OTHER` belongs to a company that is not his; its statement is there.
+fn with_other() -> Case {
+    let mut c = Case::new();
+    let party = PartyId::parse(&format!("https://github.com/TTTSNB/harvest/id/e/{:032x}", 1)).expect("an id");
+    c.owner(OTHER, Whose::Other(party));
+    c.paper(OTHER, false, (2025, 5, 1), (2025, 7, 31));
+    c.input.endings.push(("9999".to_owned(), account(OTHER)));
+    c
+}
+
+/// Every place of the list where this payment is shown.
+fn shown_everywhere<'a>(view: &'a TodoView, t: &TransactionId) -> Vec<&'a Shown> {
+    let items = view.first.iter().chain(&view.then);
+    let from_items = items.flat_map(|i| i.charges.iter().chain(&i.others).chain(&i.parts));
+    let from_groups = view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges);
+    from_items.chain(from_groups).filter(|s| s.id == t.as_str()).collect()
+}
+
+/// Would fail if the note stayed in `TxView` alone, so that the page had to ask for each payment,
+/// or if a payment without it carried an empty one.
+#[test]
+fn a_payment_that_may_be_the_other_party_says_so_where_it_is_asked() {
+    let mut c = with_other();
+    let load = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Moved");
+    c.row(OTHER, (2025, 6, 5), 8_000, Kind::Paid, "SHOP ALDER");
+    let plain = c.row(CHECK, (2025, 6, 9), 1_900, Kind::Paid, "SHOP BIRCH");
+    let view = c.todo();
+    let found = shown_everywhere(&view, &load);
+    assert!(!found.is_empty(), "the load is asked about");
+    for s in found {
+        let said: Vec<_> = s.notes.iter().map(|n| (n.kind, n.code, n.account.as_deref())).collect();
+        assert_eq!(said, vec![("other_party", Some(Code::OtherPartyPerhaps), Some(account(OTHER).as_str()))]);
+    }
+    assert!(shown_everywhere(&view, &plain).iter().all(|s| s.notes.is_empty()));
+}
+
+/// Would fail if an account that is only named by its ending were told as "perhaps".
+#[test]
+fn a_payment_that_names_the_other_party_says_so_without_an_account() {
+    let mut c = with_other();
+    let named = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Added from x-9999");
+    let view = c.todo();
+    let found = shown_everywhere(&view, &named);
+    assert!(!found.is_empty());
+    for s in found {
+        let said: Vec<_> = s.notes.iter().map(|n| (n.kind, n.code, n.account.as_deref())).collect();
+        assert_eq!(said, vec![("other_party", None, None)]);
+    }
+}
+
+/// Would fail if both sent the note in a shape of their own: the same `NoteRef` stands in the list,
+/// in Transactions and on a payment's page, and a payment's own fields keep one `notes`.
+#[test]
+fn the_note_has_one_shape_everywhere_it_is_sent() {
+    let mut c = with_other();
+    let load = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Moved");
+    c.row(OTHER, (2025, 6, 5), 8_000, Kind::Paid, "SHOP ALDER");
+    let ledger = c.ledger();
+    let view = todo_of(&ledger, 2025);
+    let in_list = shown_everywhere(&view, &load)[0].notes[0].clone();
+    let sent = super::views::note(ledger.notes(&load).into_iter().next().expect("a note"));
+    assert_eq!(in_list, sent);
+    let list = serde_json::to_value(&view).expect("json");
+    let wire = &list["groups"][0]["charges"][0]["notes"][0];
+    assert_eq!(wire["kind"], "other_party");
+    assert_eq!(wire["code"], "other_party_perhaps");
+    assert_eq!(wire["account"], account(OTHER).as_str());
+    assert_eq!(wire, &serde_json::to_value(&sent).expect("json"));
+    // A page that reads `TxView` finds exactly one list under `notes`.
+    let row = ledger.row(&load).expect("the row");
+    let tx = TxView {
+        charge: super::views::shown(row),
+        card: None,
+        payee: None,
+        pieces: Vec::new(),
+        notes: ledger.notes(&load).into_iter().map(super::views::note).collect(),
+        suggestion: suggest(&Suggestion::New),
+        offers_always: false,
+    };
+    let text = serde_json::to_string(&tx).expect("json");
+    assert_eq!(text.matches(r#""notes""#).count(), 1, "{text}");
+}
+
+// ---- how far an answer about an account reaches ----
+
+const THIRD: usize = 3;
+
+fn counts(item: &Item) -> Vec<(i32, u32)> {
+    item.per_year.iter().map(|c| (c.year, c.count)).collect()
+}
+
+/// Would fail if the count were of this year only, left out the older years, counted a card's
+/// payments again under its account, or kept a year with none.
+#[test]
+fn a_question_about_an_account_says_how_many_payments_it_decides_about_in_each_year() {
+    let mut c = Case::new();
+    // 2023: 2, 2024: 1, 2025: 3 on the account itself; 2024: 1 and 2025: 2 on its card 8820; none in 2022.
+    for (year, n) in [(2023, 2), (2024, 1), (2025, 3)] {
+        for i in 0..n {
+            c.row(THIRD, (year, 3, 1 + i as u8), 500 + i64::from(i), Kind::Paid, "SHOP ALDER");
+        }
+    }
+    for (year, n) in [(2024, 1), (2025, 2)] {
+        for i in 0..n {
+            let t = c.row(THIRD, (year, 5, 2 + i as u8), 700 + i64::from(i), Kind::Paid, "SHOP BIRCH");
+            c.edit(&t, |r| r.card = Some("8820".to_owned()));
+        }
+    }
+    let view = c.todo();
+    let of = |code| view.first.iter().find(|i| i.code == code).expect("asked");
+    assert_eq!(counts(of(Code::WhoseAccount)), [(2023, 2), (2024, 1), (2025, 3)]);
+    assert_eq!(counts(of(Code::WhoseCard)), [(2024, 1), (2025, 2)]);
+    // The words on the wire.
+    let wire = serde_json::to_value(of(Code::WhoseCard)).expect("json");
+    assert_eq!(wire["per_year"], serde_json::json!([{ "year": 2024, "count": 1 }, { "year": 2025, "count": 2 }]));
+}
+
+/// Would fail if the answer to the card stopped the account's count at the card's answer, or the
+/// account's answer were counted for the card's payments.
+#[test]
+fn a_card_with_its_own_answer_is_not_counted_under_its_account() {
+    let mut c = Case::new();
+    c.row(THIRD, (2024, 3, 1), 500, Kind::Paid, "SHOP ALDER");
+    let t = c.row(THIRD, (2025, 3, 1), 600, Kind::Paid, "SHOP BIRCH");
+    c.edit(&t, |r| r.card = Some("8820".to_owned()));
+    c.input.answers.owned.push(owned(500, THIRD, Whose::Own(UsedFor::Both), Some("8820"), None));
+    let view = c.todo();
+    let item = view.first.iter().find(|i| i.code == Code::WhoseAccount).expect("asked");
+    assert_eq!(counts(item), [(2024, 1)]);
+    assert!(view.first.iter().all(|i| i.code != Code::WhoseCard), "the card has its answer");
+}

@@ -25,6 +25,7 @@ pub struct Sources {
 pub enum Call {
     Accept { groups: Vec<Accepted>, on: Sorting },
     CategoryKind { category: String, kind: String, on: Sorting },
+    SetCertainty { at_least: u8, on: Sorting },
     File {
         charges: Vec<String>,
         used: Used,
@@ -33,7 +34,14 @@ pub enum Call {
         offered: bool,
         on: Sorting,
     },
-    Split { charges: Vec<String>, split: Split, reason: String, on: Sorting },
+    Split {
+        charges: Vec<String>,
+        split: Split,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payee: Option<String>,
+        on: Sorting,
+    },
     Own { accounts: Vec<Owns>, on: Sorting },
     OwnReturn { says: bool, on: Sorting },
     PaidFrom { source: Sources, on: Sorting },
@@ -76,8 +84,9 @@ impl Call {
         match self {
             Call::Accept { groups, on } => sorted(Ask::Accept { groups }, on),
             Call::CategoryKind { category, kind, on } => sorted(Ask::CategoryKind { category, kind }, on),
+            Call::SetCertainty { at_least, on } => sorted(Ask::Certainty { at_least }, on),
             Call::File { charges, used, payee, offered, on } => sorted(Ask::File { charges, used, payee, offered }, on),
-            Call::Split { charges, split, reason, on } => sorted(Ask::Split { charges, split, reason }, on),
+            Call::Split { charges, split, reason, payee, on } => sorted(Ask::Split { charges, split, reason, payee }, on),
             Call::Own { accounts, on } => sorted(Ask::Own { accounts }, on),
             Call::OwnReturn { says, on } => sorted(Ask::OwnReturn { says }, on),
             Call::PaidFrom { source: Sources { charge, only_this, to, not_from }, on } => {
@@ -112,4 +121,5 @@ pub enum Look {
     Answers {},
     Years {},
     Detail { charge: String },
+    Certainty {},
 }

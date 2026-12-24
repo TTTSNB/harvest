@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import sent from './contract/filing_sent.json';
 import { correct, detail } from './detailIpc';
 import * as ipc from './ipc';
+import { certainty, setCertainty } from './settingsIpc';
 
 const calls: { cmd: string; args: unknown }[] = [];
 vi.mock('@tauri-apps/api/core', () => ({
@@ -32,6 +33,7 @@ describe('the filing commands', () => {
     void ipc.file([a], { used: 'transfer', to: [account] }, { year: 2025, seen: '0123456789abcdef' }, 'Invented Person', true);
     void ipc.split([a], { percent: { percent: 5000, category } }, 'half', on);
     void ipc.split([a], { parts: [{ used: 'business', category, amount: '6.25' }, { used: 'transfer', to: [account], amount: '6.25' }] }, 'two', on);
+    void ipc.split([a], { percent: { percent: 5000, category } }, 'half', on, 'Invented Person');
     void ipc.own([{ account, choice: 'both' }, { account, card: '8820', choice: 'other', name: 'Invented Holdings' }], on);
     void ipc.ownReturn(true, on);
     void ipc.paidFrom({ charge: a, only_this: true, to: [account], not_from: [] }, on);
@@ -50,6 +52,9 @@ describe('the filing commands', () => {
     void correct(a, { amount: '13.00', date: '2025-06-04' }, 'misread', on);
     void correct(a, { amount: '13.00' }, 'misread', on);
     void correct(a, { amount: '-13.00' }, 'a refund', on, true);
+    void certainty();
+    void setCertainty(95, on);
+    void setCertainty(100, { year: 2025, seen: '0123456789abcdef' });
     expect(calls).toEqual(sent);
   });
 });
