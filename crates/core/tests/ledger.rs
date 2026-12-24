@@ -236,8 +236,8 @@ fn held(l: &Ledger, n: usize) -> Option<Why> {
     })
 }
 
-/// He answers one question at a time from the truth, about the first held row not yet asked about,
-/// app rows first. The questions asked, and the rows still held after them.
+/// He answers one question at a time from the truth, about the first held row not yet asked about
+/// (its source is one question, which row is its payment another), app rows first. The questions asked, and the rows still held after them.
 fn answers_until_nothing_is_held(h: &Household, input: &mut Input) -> (usize, usize) {
     let pairs = true_pairs(h);
     let mut order: Vec<usize> = (0..h.rows.len()).collect();
@@ -245,11 +245,12 @@ fn answers_until_nothing_is_held(h: &Household, input: &mut Input) -> (usize, us
     let mut asked = std::collections::BTreeSet::new();
     loop {
         let l = ledger(input);
-        let next = order.iter().find(|&&n| held(&l, n).is_some() && !asked.contains(&n));
+        let source = |n: usize| held(&l, n) == Some(Why::WhichSource);
+        let next = order.iter().find(|&&n| held(&l, n).is_some() && !asked.contains(&(n, source(n))));
         let Some(&n) = next else {
             return (asked.len(), order.iter().filter(|&&n| held(&l, n).is_some()).count());
         };
-        asked.insert(n);
+        asked.insert((n, source(n)));
         let r = &h.rows[n];
         let partner = pairs.iter().find(|p| p.0 == n || p.1 == n);
         match (held(&l, n), partner) {
