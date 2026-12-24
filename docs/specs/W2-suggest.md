@@ -10,7 +10,7 @@
 
 **Tech Stack:** Rust 1.98.1 throughout, no new dependency.
 
-**Spec:** `docs/plan/PLAN.md`: D2, D5, section 3 (Rules, Local model), section 4 items 2, 6, 7 and 12, G4, G7, G10, section 11; `docs/specs/W2-filing.md` sections 1, 6 and 7.
+**Spec:** `docs/plan/PLAN.md`: D2, D5, section 3 (Rules, Local model), section 4 items 2, 6, 7 and 12, G4, G7, G10, section 11; `docs/specs/W2-filing.md` sections 1, 4, 6 and 7.
 
 ## Global Constraints
 
@@ -51,6 +51,8 @@ The least-history value is a cautious default, not a measured one. Answers read 
 3. He changes or undoes an answer: the merchant returns to exactly its earlier percentage (Task 3).
 4. He answers a charge that a past workbook already labelled: only his answer counts, straight away, and undo brings the workbook's label back (Task 3).
 5. A merchant he has only ever answered one way starts to go the other way: the first opposite answer stops automatic filing for it (Task 3).
+6. A merchant with few answers looks one-sided by luck: three answers and a low chance of a low true rate are needed too (Tasks 2, 3).
+7. A business charge whose category is new, or differs between answers: no category files by itself (Task 10).
 
 ## Files
 
@@ -186,7 +188,8 @@ no_answer_of_his_own_never_files         // min_answers 0, min_own 0, both cutof
 a_likely_low_rate_never_files            // MARLOW HARDWARE after two own business answers with max_below 0.0: None
 settings_switch_each_side_off            // business: None stops only Business; personal: None stops only Personal; min_own 3 stops both after two
 ```
-- [ ] **Step 2:** `cargo test --locked -p harvest-core --test suggest`. Expected: FAIL.
+  `label_never_says_0_or_100` is a unit test inside `mod.rs`, because it builds a `Suggestion` directly.
+- [ ] **Step 2:** `cargo test --locked -p harvest-core suggest::` and `cargo test --locked -p harvest-core --test suggest`. Expected: the new tests FAIL.
 - [ ] **Step 3:** Implement, and remove Task 2's two `allow(dead_code)` marks. Keep for each id its text and the labels it has had, so `undo` can go back one step. `undo` on a charge with no own answer changes nothing.
 - [ ] **Step 4:** Run again, then the full CI commands from `.github/workflows/ci.yml`. Expected: PASS, every new file at 95% or more.
 - [ ] **Step 5:** Commit: `Suggest a percentage, the reason for it, and when to file`.
@@ -241,20 +244,22 @@ pub struct CategorySuggestion<C> { pub category: C, pub chance: f64, pub answers
 impl<C: Ord + Clone> Categories<C> {
     pub fn learn(list: &[C], past: impl IntoIterator<Item = PastCategory<C>>) -> Option<Categories<C>>;   // list: all his categories, also unused ones; None under 20 answers
     pub fn chances(&self, text: &str) -> Vec<(C, f64)>;                  // every category, likeliest first, ties in order of C; they add up to 1
-    pub fn suggest(&self, text: &str) -> Option<CategorySuggestion<C>>;  // the likeliest; None when its chance is under 50%
+    pub fn suggest(&self, text: &str) -> Option<CategorySuggestion<C>>;  // the likeliest; None when its chance is under 50%, or when the merchant has no answer at all, workbooks included
     pub fn answer(&mut self, id: &str, text: &str, category: C);         // as in `Suggester`; g and K unchanged
     pub fn undo(&mut self, id: &str);
 }
 impl<C> CategorySuggestion<C> { pub fn enough(&self, rule: &FilingRule) -> bool; }
 ```
+The 50% and the 20 answers are cautious defaults, not measured ones.
+
 The chance is `(answers in this category + K g) / (business answers + K)`: the chance of this category if the charge is business.
 - `g`: every merchant gives each category its share of that merchant's answers; add 1 for every category in the list; divide by the sum.
 - `K`: the value with the largest sum over merchants of `sum ln(K g + i) for i < answers in the category`, over all categories, minus `sum ln(K + i) for i < all answers`. Search 61 values evenly spaced in `ln K` from 0.02 to 50; then, starting with a step of one spacing and staying inside, move to the better neighbour, halving the step when neither is better, until it is below 1e-6.
-- `enough`: the same test as for a side, with the business cutoff: the chance, `below(floor, answers + K g, total - answers + K (1 - g))`, answers in all, his own answers. A merchant with two different categories never passes.
+- `enough`: the same test as for a side, with the business cutoff: the chance, `below(floor, answers + K g, total - answers + K (1 - g))`, answers in all, his own answers. A merchant with two different categories never passes, and nothing passes while the business side is off.
 - One `Categories` serves all accounts of the business, because a merchant's category does not depend on the account that paid.
 - A merchant he has never answered for gets no category, because the shares alone say too little. The learned rule and he himself decide there.
 
-`suggest-check` takes a sixth column, the category of a business charge; it may be empty. For each scored year it prints: business charges with a category, how often the likeliest one was right, the same for always taking the most common category of the earlier years, both again for merchants already seen, the bands 50-70, 70-90 and 90-100% with the average shown and the share right, and how many passed `enough` and were wrong. This is a report, with no pass mark.
+`suggest-check` takes a sixth column, the category of a business charge; it may be empty. For each scored year it prints: business charges with a category, how often the likeliest one was right, the same for always taking the most common category of the earlier years, both again for merchants already seen, the bands 50-70, 70-90 and 90-100% with the average shown and the share right, and how many passed `enough` and were wrong. Here every business charge counts as his own answer once it is scored, and a charge without a suggested category counts as not right. This is a report, with no pass mark.
 
 - [ ] **Step 1: Write the failing tests**
 ```rust
@@ -268,10 +273,11 @@ two_categories_never_enough          // MARLOW after own answers Repairs, Repair
 enough_needs_his_own_answers         // MARLOW from workbooks alone: false; after two own answers Repairs: true
 undo_restores_the_category           // chances equal bit for bit before answer and after undo
 too_few_answers_give_nothing         // 19 answers: None
+categories_by_hand                   // CLI. Year 1: MARLOW HARDWARE 12 Repairs, TIDEWELL LINEN SUPPLY 10 Supplies, 25 CORNER BEAN CAFE personal. Year 2, one a day: MARLOW Repairs 3 times; TIDEWELL Supplies twice, then Repairs; NOODLE LANTERN Supplies twice. Likeliest right 6 of 8, most common 4 of 8; merchants already seen 6 of 7 and 4 of 7; passed `enough` 2, wrong 1
 check_prints_categories              // CLI: a file with the sixth column prints the category block; without it the output is as before; no category name appears in output or log
 ```
 - [ ] **Step 2:** `cargo test --locked -p harvest-core suggest` and `cargo test --locked -p harvest-cli --test suggest_check`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Share the store of labels by id with `Suggester`; do not copy it.
+- [ ] **Step 3:** Implement. Use one generic store type for labels by id in `Suggester` and `Categories`; do not copy its code.
 - [ ] **Step 4:** Run again, then the CI commands. Expected: PASS, every file at 95% or more.
 - [ ] **Step 5:** Commit: `Suggest the tax category`.
 
@@ -295,6 +301,7 @@ These get exact steps once their prerequisite is on `main`; writing them now wou
 - *Workbook rows need the id of their charge.* `W2-filing` section 6 passes them as year, text, side and category, so his new answer could not replace the old label. The rows are to be read from the stored workbook, so the link to the charge is made there.
 - *A side he switched off* must not be filed by the fallback either.
 - *Accepted suggestions* do not count as checked rows of G4 (`W2-filing` marks them `h:offered`).
+- *Category names in past workbooks* may differ from year to year and from his list. They are matched to his list before they count.
 - *Two merchants he joined* (`Join`) have to count as one here too.
 **Must test:** undo gives the same percentages; a restart changes no filed charge; an automatic filing never raises an answer count; switching a side off leaves nothing filed on that side.
 
