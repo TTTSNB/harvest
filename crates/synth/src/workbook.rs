@@ -1249,7 +1249,8 @@ fn line_rows(rng: &mut SplitMix, year: i32) -> Vec<RowPlan<Times>> {
                 9 => (price, 50),
                 10 => (-price, 100),
                 11 => (price, 0),
-                _ => (price, 100 * (1 + i as i64 % 12)),
+                // The twelve other lines: how often 1 to 12.
+                _ => (price, 100 * if i < 8 { i as i64 + 1 } else { i as i64 - 3 }),
             };
             RowPlan { name, day: day_plan(rng, year, i), paid_with: a_card(rng), amount: Times { price, times } }
         })
@@ -1277,10 +1278,16 @@ impl BookPlan {
             amount: InColumn::One { column: count - 1, cents: 7_777 },
         };
         sheets.push(sheet("Once", columns(place(&mut rng), vec![one], None)));
+        let mut again: Option<RowPlan<Times>> = None;
         for words in SHEET_WORDS {
             let title = Some(format!("{words} work"));
-            let kind = SheetKind::Lines { total: place(&mut rng), title, rows: line_rows(&mut rng, year) };
-            sheets.push(sheet(words, kind));
+            let mut rows = line_rows(&mut rng, year);
+            // One payment written on two sheets.
+            match &again {
+                Some(row) => rows[14] = row.clone(),
+                None => again = Some(rows[14].clone()),
+            }
+            sheets.push(sheet(words, SheetKind::Lines { total: place(&mut rng), title, rows }));
         }
         let summary = [SummaryKind::Links, SummaryKind::AlongRows, SummaryKind::TypedCopy][(seed % 3) as usize];
         sheets.push(sheet("Overview", SheetKind::Summary(summary)));
@@ -1421,21 +1428,36 @@ pub fn years(seed: u64, last: i32) -> Years {
             paid_with: None,
             amount: InColumn::One { column: SHOPS_OF[shop].2, cents },
         };
-        let mut entries: Vec<Entry> = all
+        let charges: Vec<(usize, usize)> = all
             .rows
             .iter()
             .enumerate()
             .filter(|(_, r)| r.day.0 == year && r.cents > 0 && matches!(r.kind, Type::Paid | Type::Purchase))
             .filter(|(_, r)| [CHECKING, CARD_A, CARD_B].contains(&r.account) && all.events[r.event].meaning == Meaning::Real)
-            .filter_map(|(i, r)| Some(entry(listed(shop_of[i]?, r.day, r.cents), place[i].into_iter().collect())))
+            .filter_map(|(i, _)| Some((i, shop_of[i]?)))
+            .collect();
+        // A row whose payment is on no paper has an amount no paper of the year shows, so that
+        // nothing can rightly be joined to it.
+        let shown: BTreeSet<i64> = charges.iter().filter(|c| place[c.0].is_some()).map(|c| all.rows[c.0].cents).collect();
+        let mut entries: Vec<Entry> = charges
+            .iter()
+            .filter(|&&(i, _)| place[i].is_some() || !shown.contains(&all.rows[i].cents))
+            .map(|&(i, shop)| entry(listed(shop, all.rows[i].day, all.rows[i].cents), place[i].into_iter().collect()))
             .collect();
         // Paid in cash: on no paper. The oldest year has nothing else.
         for i in 0..if n == 0 { 24 } else { 3 } {
             let day = some_day(&mut rng, year);
-            entries.push(entry(listed(i % 4, day, 100 + rng.below(30_000) as i64), vec![]));
+            let mut cents = 100 + rng.below(30_000) as i64;
+            while shown.contains(&cents) {
+                cents += 1;
+            }
+            entries.push(entry(listed(i % 4, day, cents), vec![]));
         }
         // Left over from the copy: rows of the columns whose headings do not change.
-        let copied = before.iter().filter(|r| matches!(r.amount, InColumn::One { column: 0..3, .. })).take(3);
+        let new = |r: &&RowPlan<InColumn>| {
+            matches!(r.amount, InColumn::One { column: 0..3, cents } if !shown.contains(&cents))
+        };
+        let copied = before.iter().filter(new).take(3);
         entries.extend(copied.cloned().map(|row| Entry { row, paid: vec![], carried: true }));
         before = entries.iter().filter(|e| !e.carried).map(|e| e.row.clone()).collect();
 
@@ -1726,6 +1748,30 @@ mod tests {
     }
 
     #[test]
+    fn names_may_stand_to_the_right_of_the_amounts() {
+        let mut plan = by_hand();
+        let SheetKind::Columns { names, rows, .. } = &mut plan.sheets[0].kind else { unreachable!() };
+        *names = Names::Right;
+        rows[0].paid_with = Some("card 2020".into());
+        let made = make(&BookPlan { traits: vec![T::GrandTotal], ..plan });
+        let first = &made.sheets[0].rows[0];
+        assert_eq!((first.at.left, first.name.as_deref()), (2, Some("ALPHA KILNS")));
+        let text = |left| made.cells.iter().find(|c| c.0 == At { page: 1, left, top: 4 }).map(|c| c.1.as_str());
+        // The grand total on the row of totals, then whom and with what.
+        assert_eq!((text(8), text(9)), (Some("ALPHA KILNS"), Some("card 2020")));
+        assert!(made.cells.contains(&(At { page: 1, left: 7, top: 12 }, "75.20".into())));
+        // One payment written on two sheets is a row of each.
+        let both = make(&BookPlan::seeded(0, 2024));
+        let again = |sheet: usize| {
+            let r = &both.sheets[sheet].rows[14];
+            (r.name.clone(), r.day, r.cents, r.times)
+        };
+        assert_eq!(again(2), again(3));
+        let often: BTreeSet<u32> = both.sheets[2].rows.iter().filter(|r| r.sort == Sort::Payment).map(|r| r.times).collect();
+        assert_eq!(often, (1..=12).collect());
+    }
+
+    #[test]
     fn committed_books_are_what_the_generator_makes() {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/synthetic");
         let books = committed_books();
@@ -1757,6 +1803,13 @@ mod tests {
                     assert!(taken.insert(paid), "one payment, one row");
                     assert_eq!((paper.cents, Some(paper.day)), (row.cents, row.day), "seed {seed}");
                     assert_eq!(paper.day.0, *year);
+                }
+                // No paper of the year shows the amount of a row that paid nothing on them.
+                if join.paid.is_empty() {
+                    let like = |r: &&crate::household::Row| r.day.0 == *year && r.cents == row.cents;
+                    let shops = [SHOPS_OF[0].1, BAKERY, SHOPS_OF[2].1, CAFE_TOWN, STATIONER];
+                    let same = papers.rows.iter().filter(like).filter(|r| shops.contains(&r.text.as_str()));
+                    assert_eq!(same.filter(|r| matches!(r.kind, Type::Paid | Type::Purchase)).count(), 0, "seed {seed}");
                 }
             }
             let count = |book: usize, f: &dyn Fn(&Join) -> bool| family.joins.iter().filter(|j| j.book == book && f(j)).count();
