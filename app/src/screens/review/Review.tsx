@@ -12,7 +12,8 @@ import { Heading } from '../../shell/Frame';
 import type { ScreenProps } from '../props';
 import { useTicks } from './draft';
 import { chargesOf, findRow, idOf, nameOf } from './order';
-import { Unbuilt, type Tools } from './Pane';
+import { Answer } from './Answer';
+import type { Tools } from './Pane';
 import { Queue } from './Queue';
 import { Shop } from './Shop';
 import { Together } from './Together';
@@ -60,7 +61,7 @@ export function Review({ status, go, open, add }: ScreenProps) {
         rows.length ? (
           <>
             <Nothing rows={rows} off={rows.every((r) => offs.get(idOf(r)))} year={year} go={go} />
-            <Desk rows={rows} questions={leftOf(todo.data, later).left} shown={shown} offs={offs} show={show} find={find} year={year} open={open} go={go} />
+            <Desk rows={rows} questions={leftOf(todo.data, later).left} shown={shown} offs={offs} show={show} find={find} year={year} open={open} go={go} add={add} />
           </>
         ) : (
           <Nothing rows={rows} off={false} year={year} go={go} />
@@ -222,10 +223,11 @@ type DeskProps = {
   year: YearView | null;
   open: (charge: string) => void;
   go: ScreenProps['go'];
+  add: ScreenProps['add'];
 };
 
 /** The table and beside it the pane; where both do not fit, one in place of the other. */
-function Desk({ rows, questions, shown, offs, show, find, year, open, go }: DeskProps) {
+function Desk({ rows, questions, shown, offs, show, find, year, open, go, add }: DeskProps) {
   const ticks = useTicks(rows);
   const books = useBooks();
   const drafts = useKept((k) => k.drafts);
@@ -416,7 +418,7 @@ function Desk({ rows, questions, shown, offs, show, find, year, open, go }: Desk
           ) : current.group ? (
             <Shop key={id} row={current} tools={tools} ticks={ticks} gone={(form) => setGone(form ? { id, form } : null)} />
           ) : (
-            <Unbuilt key={id} row={current} tools={tools} />
+            <Answer key={id} row={current} tools={tools} go={go} add={add} gone={(form) => setGone(form ? { id, form } : null)} />
           )}
         </aside>
       )}
