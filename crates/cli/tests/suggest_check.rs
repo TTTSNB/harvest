@@ -139,9 +139,21 @@ fn prints_totals_and_no_names() {
         }
         assert_eq!(got.number(year, "all rows "), 54.0);
         assert_eq!(got.number(year, "without-both-ways rows "), 51.0);
-        assert!(got.number(year, "seconds to learn ") >= 0.0);
+        assert!(got.number(year, "seconds to learn ") > 0.0);
+        assert_eq!(got.number(year, "learned from "), if year == 2024 { 54.0 } else { 108.0 });
     }
     says_nothing_private(&got);
+}
+
+#[test]
+fn says_how_many_years_were_scored() {
+    let first = year(2023, &[(MARLOW, BUSINESS, 5), (CORNER, PERSONAL, 25)]);
+    let skipped = year(2024, &[(MARLOW, BUSINESS, 25)]);
+    for (lines, scored) in [(three_years(), 2), (first_year(), 0), ([first, skipped].concat(), 0)] {
+        let got = check(&lines);
+        assert_eq!(got.code, Some(0));
+        assert!(got.out.ends_with(&format!("\nyears scored {scored}\n")), "{}", got.out);
+    }
 }
 
 #[test]
@@ -165,6 +177,7 @@ fn skips_and_counts_bad_lines() {
     assert_eq!(got.code, Some(0));
     assert!(got.out.contains("skipped lines 4\n"), "{}", got.out);
     assert_eq!(got.figures().replace("skipped lines 4\n", "skipped lines 0\n"), clean.figures());
+    assert!(got.events("stage_end")[0].contains(r#","in":166,"out":162"#), "{}", got.log);
     says_nothing_private(&got);
 }
 
@@ -190,6 +203,33 @@ fn skips_a_year_with_little_history() {
     assert_eq!(skipped.len(), 1, "{}", got.log);
     assert!(skipped[0].contains(r#""took":"year-skipped","year":2024,"business":5,"personal":25"#), "{}", got.log);
     got.log_is_whole();
+    // Nothing was asked in the skipped year, so none of its charges is his answer: of the three he answers
+    // two, and the third is filed.
+    for version in ["mistakes-left", "mistakes-corrected"] {
+        assert_eq!(got.replay(2025, version), [(1, 0), (0, 0)], "{version}");
+    }
+    // What goes into each stage and what comes out; nothing is learned for the skipped year.
+    let learned = [("read", "", 58, 58), ("learn", r#","year":2024"#, 30, 0), ("learn", r#","year":2025"#, 55, 55), ("score", r#","year":2025"#, 3, 3), ("replay", r#","year":2025"#, 3, 3)];
+    let stages = got.events("stage_end");
+    assert_eq!(stages.len(), learned.len(), "{}", got.log);
+    for (line, (name, year, into, out)) in stages.iter().zip(learned) {
+        assert!(line.contains(&format!(r#""stage":"{name}"{year},"s":"#)) && line.contains(&format!(r#","in":{into},"out":{out}"#)), "{name}{year}: {line}");
+    }
+}
+
+/// Charges without a readable name, on both sides: each is a merchant of its own that he never answered, so
+/// no year has them answered both ways, and none is ever filed.
+#[test]
+fn charges_without_a_name_are_scored_and_never_filed() {
+    let unnamed = |y| year(y, &[("0042", BUSINESS, 3), ("0042", PERSONAL, 3), ("", BUSINESS, 2), ("***", PERSONAL, 1)]);
+    let first = year(2023, &[(MARLOW, BUSINESS, 25), (CORNER, PERSONAL, 25), ("0042", BUSINESS, 2), ("0042", PERSONAL, 2)]);
+    let got = check(&[first, unnamed(2024), unnamed(2025)].concat());
+    for year in [2024, 2025] {
+        assert_eq!((got.number(year, "all rows "), got.number(year, "without-both-ways rows ")), (9.0, 9.0));
+        for version in ["mistakes-left", "mistakes-corrected"] {
+            assert_eq!(got.replay(year, version), [(0, 0), (0, 0)], "{year}, {version}");
+        }
+    }
 }
 
 /// By hand. The first year has only one-sided shops, so both prior numbers are the smallest, 0.001.
@@ -217,8 +257,13 @@ fn the_log_tells_the_run() {
     let bytes = three_years().join("\n").len() + 1;
     assert!(start.contains(&format!(r#""version":"{}""#, env!("CARGO_PKG_VERSION"))), "{start}");
     assert!(start.contains(&format!(r#""bytes":{bytes},"lines":162"#)), "{start}");
+    let load: f64 = start.split(r#""load_s":"#).nth(1).expect(start).trim_end_matches('}').parse().unwrap();
+    assert!(load > 0.0, "{start}");
     let stages: Vec<&str> = got.events("stage_end").iter().map(|line| line.split(r#""stage":""#).nth(1).unwrap().split('"').next().unwrap()).collect();
     assert_eq!(stages, ["read", "learn", "score", "replay", "learn", "score", "replay"]);
+    let seconds = |line: &str| line.split(r#""s":"#).nth(1).unwrap().split([',', '}']).next().unwrap().parse::<f64>().unwrap();
+    assert!(got.events("stage_end").into_iter().chain(got.events("run_end")).all(|line| seconds(line) > 0.0), "{}", got.log);
+    assert_eq!(seconds(got.events("stage_end")[1]), got.number(2024, "seconds to learn "));
     // The printed figures are in the log.
     let error = format!(r#""mean_squared_error":{:.6}"#, got.number(2024, "all mean-squared-error "));
     assert!(got.events("stage_end")[2].contains(&error), "{error}: {}", got.log);
@@ -244,14 +289,14 @@ fn the_average_is_of_earlier_years() {
     }
 }
 
-/// A repeated id, a sixth column, a line that is not UTF-8 and line ends of CR LF.
+/// A repeated id, columns after the fifth, a line that is not UTF-8 and line ends of CR LF.
 #[test]
 fn counts_each_reason_to_skip() {
     let lines = three_years();
     let clean = check(&lines);
     let mut bytes = Vec::new();
     for line in &lines {
-        bytes.extend_from_slice(format!("{line}\tMARLOW sixth\r\n").as_bytes());
+        bytes.extend_from_slice(format!("{line}\t\tMARLOW seventh\r\n").as_bytes());
     }
     let good = |id: &str| format!("{id}\t2023-05-05\t62.10\tbusiness\t{MARLOW}");
     // `b1` stood on a line that was skipped, and still occurred before.
@@ -268,6 +313,30 @@ fn counts_each_reason_to_skip() {
     assert!(skipped[0].ends_with(reasons), "{}", got.log);
     assert!(clean.events("branch").is_empty());
     says_nothing_private(&got);
+}
+
+/// The mark some programs put before the first line is not part of the first id.
+#[test]
+fn a_byte_order_mark_is_no_part_of_the_first_id() {
+    let line = format!("1\t2023-05-05\t62.10\tbusiness\t{MARLOW}\n");
+    let got = check_bytes(["\u{feff}", &line, &line].concat().as_bytes());
+    assert!(got.out.starts_with("charges 1\nskipped lines 1\n"), "{}", got.out);
+    assert!(got.events("branch")[0].ends_with(r#""repeated-id":1}"#), "{}", got.log);
+    // At the start of the file only: anywhere else it is part of what stands there.
+    let got = check_bytes([line.as_str(), "\u{feff}", &line].concat().as_bytes());
+    assert!(got.out.starts_with("charges 2\nskipped lines 0\n"), "{}", got.out);
+}
+
+/// With lines that end in CR alone the whole file is one line, and a second charge would vanish in the first.
+#[test]
+fn a_line_that_holds_a_cr_is_skipped() {
+    let line = |id: &str| format!("{id}\t2023-05-05\t62.10\tbusiness\t{MARLOW}");
+    let got = check_bytes([line("1"), line("2")].join("\r").as_bytes());
+    assert_eq!((got.code, got.err.trim_end()), (Some(2), "no line can be read, skipped lines 1"), "{}", got.out);
+    // Only the damaged line is lost, and it has the reason `columns`.
+    let got = check_bytes([line("1"), line("2") + "\r" + &line("3"), line("4")].join("\r\n").as_bytes());
+    assert!(got.out.starts_with("charges 2\nskipped lines 1\n"), "{}", got.out);
+    assert!(got.events("branch")[0].ends_with(r#""took":"lines-skipped","columns":1}"#), "{}", got.log);
 }
 
 #[test]

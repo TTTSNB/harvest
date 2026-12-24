@@ -61,9 +61,11 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
 fn check_file(file: &Path, log: &Path) -> Result<String, Failure> {
     // Only a new file: a slip in the arguments must not empty the file with the charges.
     let mut log = Log::new(File::options().write(true).create_new(true).open(log).map_err(|_| Failure::Log)?);
+    let began = Instant::now();
     let input = contents(file).ok();
+    let loaded = began.elapsed();
     let rule = FilingRule::default();
-    logged(&mut log, input.as_deref(), &rule, |log, input| check(log, input, &rule))
+    logged(&mut log, (input.as_deref(), loaded), &rule, |log, input| check(log, input, &rule))
 }
 
 fn contents(path: &Path) -> io::Result<Vec<u8>> {
@@ -74,11 +76,13 @@ fn contents(path: &Path) -> io::Result<Vec<u8>> {
     std::fs::read(path)
 }
 
-/// Runs `work` between `run_start` and `run_end`, whatever becomes of it. `input`: `None` when the file cannot be read.
+/// Runs `work` between `run_start` and `run_end`, whatever becomes of it. `input`: what the file
+/// holds, `None` when it cannot be read, and the time it took to load.
 fn logged<W: Write>(
-    log: &mut Log<W>, input: Option<&[u8]>, rule: &FilingRule, work: impl FnOnce(&mut Log<W>, &[u8]) -> Result<String, Failure>,
+    log: &mut Log<W>, (input, loaded): (Option<&[u8]>, Duration), rule: &FilingRule,
+    work: impl FnOnce(&mut Log<W>, &[u8]) -> Result<String, Failure>,
 ) -> Result<String, Failure> {
-    log.event("run_start", &settings(input, rule))?;
+    log.event("run_start", &settings(input, loaded, rule))?;
     let result = match input {
         Some(input) => catch_unwind(AssertUnwindSafe(|| work(log, input))).unwrap_or(Err(Failure::Internal)),
         None => Err(Failure::File),
@@ -95,16 +99,17 @@ fn logged<W: Write>(
     result
 }
 
-fn settings(input: Option<&[u8]>, rule: &FilingRule) -> String {
+fn settings(input: Option<&[u8]>, loaded: Duration, rule: &FilingRule) -> String {
     let or_null = |number: Option<String>| number.unwrap_or_else(|| "null".to_owned());
     let FilingRule { business, personal, min_answers, min_own, floor, max_below } = rule;
     format!(
-        r#","version":"{}","filing":{{"business":{},"personal":{},"min_answers":{min_answers},"min_own":{min_own},"floor":{floor},"max_below":{max_below}}},"least_history":{LEAST_HISTORY},"bytes":{},"lines":{}"#,
+        r#","version":"{}","filing":{{"business":{},"personal":{},"min_answers":{min_answers},"min_own":{min_own},"floor":{floor},"max_below":{max_below}}},"least_history":{LEAST_HISTORY},"bytes":{},"lines":{},"load_s":{:.6}"#,
         env!("CARGO_PKG_VERSION"),
         or_null(business.map(|cutoff| cutoff.to_string())),
         or_null(personal.map(|cutoff| cutoff.to_string())),
         or_null(input.map(|input| input.len().to_string())),
         or_null(input.map(|input| lines(input).count().to_string())),
+        loaded.as_secs_f64(),
     )
 }
 
@@ -125,15 +130,17 @@ fn check<W: Write>(log: &mut Log<W>, input: &[u8], rule: &FilingRule) -> Result<
     }
     let mut report = format!("charges {}\nskipped lines {skipped}\n", charges.len());
     let mut answered = Answered::default();
-    let mut start = 0;
+    let (mut start, mut years) = (0, 0);
     for year in charges.chunk_by(|a, b| a.year() == b.year()) {
         let earlier = &charges[..start];
         start += year.len();
         if !earlier.is_empty() {
-            report += &check_year(log, earlier, year, rule, &mut answered)?;
+            let (text, scored) = check_year(log, earlier, year, rule, &mut answered)?;
+            report += &text;
+            years += usize::from(scored);
         }
     }
-    Ok(report)
+    Ok(report + &format!("years scored {years}\n"))
 }
 
 /// The ids of the charges he answered in the years replayed so far, for each version of the replay.
@@ -143,10 +150,11 @@ struct Answered<'a> {
     corrected: HashSet<&'a str>,
 }
 
-/// Business or personal: learns from the `earlier` charges, then scores and replays those of one year.
+/// Business or personal: learns from the `earlier` charges, then scores and replays those of one year. Returns
+/// what to print, and whether the year was scored.
 fn check_year<'a, W: Write>(
     log: &mut Log<W>, earlier: &[Charge], year: &[Charge<'a>], rule: &FilingRule, answered: &mut Answered<'a>,
-) -> Result<String, Failure> {
+) -> Result<(String, bool), Failure> {
     let name = year[0].year();
     let (suggester, seconds) = log.stage("learn", Some(name), earlier.len(), || {
         let suggester = Suggester::learn(earlier.iter().map(|charge| charge.past(false)));
@@ -157,7 +165,7 @@ fn check_year<'a, W: Write>(
     let Some(suggester) = suggester else {
         let personal = earlier.len() - business;
         log.event("branch", &format!(r#","took":"year-skipped","year":{name},"business":{business},"personal":{personal},"needed":{LEAST_HISTORY}"#))?;
-        return Ok(format!("year {name} skipped too-little-history business {business} personal {personal} needed {LEAST_HISTORY}\n"));
+        return Ok((format!("year {name} skipped too-little-history business {business} personal {personal} needed {LEAST_HISTORY}\n"), false));
     };
     let average = business as f64 / earlier.len() as f64;
     let ([all, one_way], _) = log.stage("score", Some(name), year.len(), || {
@@ -170,14 +178,15 @@ fn check_year<'a, W: Write>(
         let figures = format!(r#","mistakes_left":{},"mistakes_corrected":{}"#, filed[0].json(), filed[1].json());
         (filed, year.len(), figures)
     })?;
-    Ok([
+    let text = [
         format!("year {name}\nlearned from {} charges\nseconds to learn {seconds:.6}\n", earlier.len()),
         all.text("all"),
         one_way.text("without-both-ways"),
         left.text("mistakes-left"),
         corrected.text("mistakes-corrected"),
     ]
-    .concat())
+    .concat();
+    Ok((text, true))
 }
 
 struct Charge<'a> {
@@ -214,9 +223,9 @@ fn read(input: &[u8]) -> Input<'_> {
     Input { charges, skipped }
 }
 
-/// The lines without their ends; the last one may have none.
+/// The lines without their ends; the last one may have none. A byte order mark before the first is left out.
 fn lines(input: &[u8]) -> impl Iterator<Item = &[u8]> {
-    input.split_inclusive(|byte| *byte == b'\n').map(|line| {
+    input.strip_prefix(b"\xef\xbb\xbf").unwrap_or(input).split_inclusive(|byte| *byte == b'\n').map(|line| {
         let line = line.strip_suffix(b"\n").unwrap_or(line);
         line.strip_suffix(b"\r").unwrap_or(line)
     })
@@ -227,6 +236,10 @@ fn charge<'a>(line: &'a [u8], seen: &mut HashSet<&'a [u8]>) -> Result<Charge<'a>
     // A second charge with the same id would silently take the place of the first.
     let repeated = !seen.insert(line.split(|byte| *byte == b'\t').next().unwrap_or(line));
     let line = std::str::from_utf8(line).map_err(|_| "not-utf-8")?;
+    // Lines that end in CR alone: what follows would be taken for further columns, and ignored.
+    if line.contains('\r') {
+        return Err("columns");
+    }
     let columns: Vec<&str> = line.split('\t').collect();
     let [id, day, amount, label, text, ..] = columns[..] else { return Err("columns") };
     if repeated {
@@ -552,9 +565,28 @@ mod tests {
         assert!(disk.text().ends_with("\"in\":3,\"out\":2}\n"));
     }
     #[test]
+    fn seconds_are_measured() {
+        let disk = Disk::default();
+        let nap = Duration::from_millis(5);
+        let mut stage = 0.0;
+        logged(&mut Log::new(disk.clone()), (Some(b""), nap), &FilingRule::default(), |log, _| {
+            stage = log.stage("read", None, 0, || {
+                std::thread::sleep(nap);
+                ((), 0, String::new())
+            })?.1;
+            Ok(String::new())
+        })
+        .unwrap();
+        assert!(stage >= nap.as_secs_f64(), "{stage}");
+        let logged: Vec<f64> = disk.text().split(r#""s":"#).skip(1).map(|rest| rest.split([',', '}']).next().unwrap().parse().unwrap()).collect();
+        assert!(disk.text().lines().next().unwrap().ends_with(r#","load_s":0.005000}"#), "{}", disk.text());
+        assert_eq!(logged.len(), 2);
+        assert!(logged.iter().all(|seconds| *seconds >= nap.as_secs_f64()), "{logged:?}");
+    }
+    #[test]
     fn a_panic_still_ends_the_run() {
         let disk = Disk::default();
-        let got = logged(&mut Log::new(disk.clone()), Some(b"MARLOW"), &FilingRule::default(), |_, _| panic!("MARLOW HARDWARE"));
+        let got = logged(&mut Log::new(disk.clone()), (Some(b"MARLOW"), Duration::ZERO), &FilingRule::default(), |_, _| panic!("MARLOW HARDWARE"));
         assert_eq!(got, Err(Failure::Internal));
         let text = disk.text();
         assert!(!text.contains("MARLOW"), "{text}");
@@ -570,7 +602,7 @@ mod tests {
             let (label, text) = if i % 2 == 0 { ("business", "MARLOW HARDWARE") } else { ("personal", "CORNER BEAN CAFE") };
             input += &format!("{i}\t{}-01-01\t1.00\t{label}\t{text}\n", if i < 50 { 2024 } else { 2025 });
         }
-        let run = |log: &mut Log<_>| logged(log, Some(input.as_bytes()), &FilingRule::default(), |log, bytes| check(log, bytes, &FilingRule::default()));
+        let run = |log: &mut Log<_>| logged(log, (Some(input.as_bytes()), Duration::ZERO), &FilingRule::default(), |log, bytes| check(log, bytes, &FilingRule::default()));
         let mut whole = Log::new(Full(1 << 20));
         assert!(run(&mut whole).is_ok());
         let written = (1 << 20) - whole.out.0;
