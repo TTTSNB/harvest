@@ -519,7 +519,8 @@ fn none_of_these_refuses_every_pair_shown() {
         let (one, first) = app_question(books);
         let pairs: Vec<[String; 2]> = one.pairs.iter().map(|[a, b]| [a.id.clone(), b.id.clone()]).collect();
         assert_eq!((pairs.len(), &pairs[0]), (2, &first));
-        stored(books, Ask::NotSame { pairs });
+        let done = run(books, Ask::NotSame { pairs });
+        assert!(matches!(done, Done::Stored { click: Some(_), .. }), "{done:?}");
         assert!(todo(books, 2025).expect("a list").app_names.is_empty());
         assert_eq!(said(books, "not_same").len(), 2);
     });

@@ -3,7 +3,7 @@
 #[path = "../../../../crates/core/tests/common/house.rs"]
 mod house;
 
-use super::*;
+use super::{views::{listed, old}, *};
 use harvest_core::{
     file::{days::{Missing, NoPaper, PaperDays}, history::{Side, Suggestion, Way}, ledger::{Input, Ledger, Note, Open, Place, Step, Why}},
     model::{ids::*, Always, AlwaysRule, AlwaysUse, Filing, Held, Row, Use, UsedFor, Whose},
@@ -285,8 +285,8 @@ fn a_charge_the_bank_gives_no_name_is_asked_alone() {
 
 /// A household with some rows without a name, some filed, and some of its pairs told.
 fn mixed_household(seed: u64, state: u64) -> Input {
-    // Into the next year, so that pairs lie across 31 December.
-    let h = harvest_synth::household::household(seed, 2025, 14, 1);
+    // Into the next year, so that pairs lie across 31 December; in the last state over three years.
+    let h = harvest_synth::household::household(seed, 2025, if state == 6 { 26 } else { 14 }, 1);
     let mut input = house::input(&h, 0);
     if state > 0 {
         house::routes_and_sources(&mut input);
@@ -319,6 +319,21 @@ fn mixed_household(seed: u64, state: u64) -> Input {
         }
         input.answers.own_tax_return = Some(true);
     }
+    if state >= 5 {
+        // Some payments wait for their file's question; some pairs across 31 December are refused.
+        for (n, t) in (0..h.rows.len()).map(|n| (n, house::id_of(n, 0))) {
+            if let Some(row) = input.rows.get_mut(&t).filter(|_| (n as u64 + seed).is_multiple_of(11)) {
+                Arc::make_mut(row).held = Some(Held::NotAnswered);
+            }
+        }
+        let ledger = Ledger::new(input.clone(), date((2027, 3, 1))).expect("a ledger");
+        let mut across: Vec<[TransactionId; 2]> = Vec::new();
+        for row in ledger.rows(2025) {
+            let later = |o: &TransactionId| ledger.row(o).is_some_and(|o| o.date.year != 2025);
+            across.extend(ledger.others(&row.id).into_iter().filter(later).map(|o| [row.id.clone(), o]));
+        }
+        input.answers.not_same.extend(across.into_iter().step_by(2));
+    }
     input
 }
 
@@ -347,6 +362,7 @@ fn lists(ledger: &Ledger) -> (By, BTreeSet<String>, Waiting) {
         let view = todo_of(ledger, year);
         let list = ledger.todo(year);
         assert_eq!(view.app_names.len(), list.apps.len());
+        let shown: BTreeSet<&str> = view.app_names.iter().flat_map(|a| a.pairs.iter().flatten()).map(|s| s.id.as_str()).collect();
         let mut put = |id: &str, by: String| asked.entry(id.to_owned()).or_default().push((year, by));
         for item in view.first.iter().chain(&view.then) {
             for c in &item.charges {
@@ -363,6 +379,7 @@ fn lists(ledger: &Ledger) -> (By, BTreeSet<String>, Waiting) {
         }
         view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges).for_each(|c| put(&c.id, "group".to_owned()));
         let freed: BTreeSet<&str> = list.apps.iter().flat_map(|a| &a.frees).map(|t| t.as_str()).collect();
+        assert!(freed.iter().all(|id| shown.contains(id)), "a question frees a row it does not show");
         freed.iter().for_each(|id| put(id, "app question".to_owned()));
         // A row of another year that waits for this one is settled by the question that offers it.
         let offered: BTreeSet<&str> = view
@@ -374,6 +391,27 @@ fn lists(ledger: &Ledger) -> (By, BTreeSet<String>, Waiting) {
             .filter(|id| waiting.contains(&((*id).to_owned(), year)) && !freed.contains(id))
             .collect();
         offered.iter().for_each(|id| put(id, "offered by the app's row".to_owned()));
+        // One pair is one question: a row that may be nothing but the other is offered by it, and
+        // two that may be nothing but each other are not both asked.
+        let pairs: Vec<(&str, &str)> = view
+            .then
+            .iter()
+            .filter(|i| i.code == Code::WhichPayment && i.charges.len() == 1)
+            .flat_map(|i| i.others.iter().map(move |o| (i.charges[0].id.as_str(), o.id.as_str())))
+            .collect();
+        let only = |of: &str, is: &str| {
+            let t = TransactionId::parse(of).expect("an id");
+            let mut left = ledger.others(&t);
+            left.retain(|o| !ledger.answers().not_same.iter().any(|[a, b]| (a, b) == (&t, o) || (a, b) == (o, &t)));
+            left.len() == 1 && left[0].as_str() == is
+        };
+        for &(charge, other) in &pairs {
+            assert!(!(only(charge, other) && only(other, charge) && pairs.contains(&(other, charge))), "one pair twice: {charge} {other}");
+            let taken = !asked.contains_key(other) && only(other, charge) && !named.contains(other);
+            if taken && ledger.why(&TransactionId::parse(other).expect("an id")).iter().any(|p| p.0 == Place::Held(Why::WhichPayment)) {
+                asked.entry(other.to_owned()).or_default().push((year, "offered by the other row".to_owned()));
+            }
+        }
     }
     (asked, named, waiting)
 }
@@ -398,7 +436,7 @@ fn every_charge_the_totals_leave_out_is_asked_about_exactly_once() {
     // Each kind of fault once, with how many there are and one charge in full.
     let mut wrong: BTreeMap<String, (u32, String)> = BTreeMap::new();
     for seed in 0..20 {
-        for state in 0..5 {
+        for state in 0..7 {
             let ledger = Ledger::new(mixed_household(seed, state), date((2027, 3, 1))).expect("a ledger");
             let (asked, named, waiting) = lists(&ledger);
             let none = Vec::new();
@@ -501,20 +539,25 @@ fn a_route_a_refused_row_and_a_files_question() {
 #[test]
 fn a_row_waits_for_the_year_the_apps_row_is_asked_in() {
     let mut c = Case::new();
-    // He has told both banks' words for this app, so no question about names holds its row.
-    for (cents, text) in [(222, "PAYPAL *SHOP"), (333, "SAVER TRANSFER")] {
-        let said = c.row(CHECK, (2024, 2, 6), cents, Kind::Paid, text);
-        let paid = c.app_paid((2024, 2, 5), cents);
-        c.input.answers.same.push([paid, said]);
-    }
+    // He has told the other bank row's words for this app, so no question about names holds the pair.
+    let said = c.row(CHECK, (2024, 2, 6), 333, Kind::Paid, "SAVER TRANSFER");
+    let paid = c.app_paid((2024, 2, 5), 333);
+    c.input.answers.same.push([paid, said]);
     c.paper(CHECK, false, (2025, 12, 1), (2026, 1, 31));
     c.paper(PAYAPP, true, (2025, 12, 1), (2026, 1, 31));
     let app = c.app_paid((2025, 12, 30), 4_000);
     let moved = c.row(PAYAPP, (2026, 1, 5), -4_000, Kind::Transfer, "Moved");
     let route = c.row(CHECK, (2026, 1, 6), 4_000, Kind::Paid, "SAVER TRANSFER");
-    let bank = c.row(CHECK, (2026, 1, 3), 4_000, Kind::Paid, "PAYPAL *SHOP");
+    let bank = c.row(CHECK, (2026, 1, 3), 4_000, Kind::Paid, "0042");
     c.input.answers.not_same.push([moved, bank.clone()]);
     let ledger = c.ledger();
+    // TEMPORARY: as it was, each year sends him to the other.
+    let waits = |year: i32, of: &TransactionId| {
+        let view = old::todo_of(&ledger, year);
+        view.then.iter().find(|i| i.code == Code::WaitingAnswer && i.charges[0].id == of.as_str()).and_then(|i| i.year)
+    };
+    println!("CIRCLE before: the bank row waits for {:?}, the app's row for {:?}", waits(2026, &bank), waits(2025, &app));
+    assert_eq!((waits(2026, &bank), waits(2025, &app)), (Some(2025), Some(2026)), "the circle as it was");
     let (by, _, waiting) = lists(&ledger);
     let shown = |t: &TransactionId| by.get(t.as_str()).map(|b| b.iter().map(|b| b.0).collect::<Vec<_>>());
     let all: Vec<String> = [&app, &route, &bank].map(|t| told(&ledger, t)).into();
@@ -558,4 +601,21 @@ fn todo_of_within_budget() {
         worst = worst.max(at);
     }
     assert!(worst.as_millis() <= 100, "{worst:?}");
+}
+
+/// TEMPORARY. Would fail if the shared maps gave another list than the scans did.
+#[test]
+fn the_list_is_as_it_was_over_the_households() {
+    let mut looks = 0;
+    for seed in 0..20 {
+        for state in 0..7 {
+            let ledger = Ledger::new(mixed_household(seed, state), date((2027, 3, 1))).expect("a ledger");
+            for year in ledger.years() {
+                let (new, was) = (listed(&ledger, year, false), old::todo_of(&ledger, year));
+                assert_eq!(new, was, "seed {seed} state {state} {year}");
+                looks += 1;
+            }
+        }
+    }
+    println!("COMPARED {looks} lists");
 }

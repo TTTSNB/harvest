@@ -119,7 +119,7 @@ pub async fn answer(open: State<'_, Open>, id: String, ask: String, answer: Repl
 pub async fn remove_document(open: State<'_, Open>, id: String, year: Option<i32>, seen: Option<String>) -> Result<Done, ()> {
     with(&open, move |intake| match year {
         Some(year) => intake.sorting(Ask::Remove { document: id }, year, seen),
-        None => intake.remove_document(&id),
+        None => intake.remove_document_seen(&id, seen),
     }).await
 }
 #[tauri::command]
@@ -127,14 +127,14 @@ pub async fn only_here(open: State<'_, Open>, id: String) -> Result<Option<OnlyH
     with(&open, move |intake| intake.only_here(&id)).await
 }
 #[tauri::command]
-pub async fn count_again(open: State<'_, Open>, id: String, ask: Option<String>) -> Result<Done, ()> {
-    with(&open, move |intake| intake.count_again(&id, ask.as_deref())).await
+pub async fn count_again(open: State<'_, Open>, id: String, ask: Option<String>, year: Option<i32>, seen: Option<String>) -> Result<Done, ()> {
+    with(&open, move |intake| intake.count_again_seen(&id, ask.as_deref(), year, seen)).await
 }
 #[tauri::command]
 pub async fn undo(open: State<'_, Open>, click: String, year: Option<i32>, seen: Option<String>) -> Result<Done, ()> {
     with(&open, move |intake| match year {
         Some(year) => intake.sorting(Ask::Undo { click }, year, seen),
-        None => intake.undo(&click),
+        None => intake.undo_seen(&click, seen),
     }).await
 }
 

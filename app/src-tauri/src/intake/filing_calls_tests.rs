@@ -145,3 +145,39 @@ fn while_an_update_has_the_records_closed_he_is_told_so() {
     assert!(intake.shared.trouble().is_none());
     assert_eq!(home.look(|books| books.records().len()), records);
 }
+
+/// Would fail if a click with no year sent moved a year he has begun before he read how, or then
+/// gave him no undo.
+#[test]
+fn with_no_year_sent_a_begun_year_is_still_asked_about() {
+    let home = home();
+    let intake = open(&home);
+    let records = || home.look(|books| books.records().len());
+    let asked = |done: Done| {
+        let Done::Sorting(filing::Done::Also { changes, seen, .. }) = done else { panic!("asks first: {done:?}") };
+        assert!(changes.iter().any(|c| c.year == 2025), "{changes:?}");
+        Some(seen)
+    };
+    let clicked = |done: Done| {
+        let Done::Click { click: Some(click), .. } = done else { panic!("a click to undo: {done:?}") };
+        click
+    };
+    let first = intake.documents()[0].id.clone();
+    let filing::Done::Stored { click: Some(filed), .. } = intake.call(file(&first_charge(&home))) else { panic!("files") };
+    let before = records();
+    let seen = asked(intake.undo(&filed));
+    assert_eq!(records(), before, "nothing is stored");
+    clicked(intake.undo_seen(&filed, seen));
+    intake.call(file(&first_charge(&home)));
+    let before = records();
+    let seen = asked(intake.remove_document(&first));
+    assert_eq!(records(), before);
+    clicked(intake.remove_document_seen(&first, seen));
+    // Another paper of the year, begun; counting the first again changes its figures.
+    file_reading(&home, 2, &june(), None);
+    assert!(matches!(intake.call(file(&first_charge(&home))), filing::Done::Stored { .. }));
+    let before = records();
+    let seen = asked(intake.count_again(&first, None));
+    assert_eq!(records(), before);
+    clicked(intake.count_again_seen(&first, None, None, seen));
+}
