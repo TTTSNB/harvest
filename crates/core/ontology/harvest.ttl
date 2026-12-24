@@ -133,6 +133,21 @@ h:Certainty a owl:Class ;
     rdfs:label "Certainty" ;
     rdfs:comment "How sure HARVEST must be before it files from history." ;
     rdfs:subClassOf h:Answer .
+h:PastBook a owl:Class ;
+    rdfs:label "Past workbook" ;
+    rdfs:comment "His word that a file is his workbook of a year; without a year, that it is not one." ;
+    rdfs:subClassOf h:Answer .
+h:Heading a owl:Class ;
+    rdfs:label "Heading" ;
+    rdfs:comment "What a heading of his workbooks means in all of them: a category, or no cost of the business." ;
+    rdfs:subClassOf h:Answer .
+h:AskAgain a owl:Class ;
+    rdfs:label "Ask again" ;
+    rdfs:comment "A charge on a card he said is only personal is asked about again, because his workbooks list it as a cost." ;
+    rdfs:subClassOf h:Answer .
+h:year a owl:DatatypeProperty ;
+    rdfs:label "year" ;
+    rdfs:comment "The year of a workbook." .
 h:role a owl:DatatypeProperty ;
     rdfs:label "role" ;
     rdfs:comment "business, self or other." .

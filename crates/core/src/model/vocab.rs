@@ -47,6 +47,7 @@ terms! {
     ROWS = "rows" 1, OUT = "out" 1, INTO = "into" 1,
     MODEL_VERSION_OF = "modelVersion" 1,
     READS = "reads" 1,
+    PAST_BOOK = "PastBook" 1, HEADING = "Heading" 1, ASK_AGAIN = "AskAgain" 1, YEAR = "year" 1,
 }
 
 /// The facts a value node can carry: exactly one of them.
@@ -86,8 +87,13 @@ pub mod class {
     pub const FILES_FROM_HISTORY: &str = super::FILES_FROM_HISTORY;
     pub const CERTAINTY: &str = super::CERTAINTY;
 
-    pub const ALL: [&str; 31] = [
+    pub const PAST_BOOK: &str = super::PAST_BOOK;
+    pub const HEADING: &str = super::HEADING;
+    pub const ASK_AGAIN: &str = super::ASK_AGAIN;
+
+    pub const ALL: [&str; 34] = [
         DOCUMENT, READING, STATEMENT, LINE, VALUE, ACCOUNT, CATEGORY, TRANSACTION, PART, ANSWER, FILING, OVERRIDE, PAIRING, ACCOUNT_CHOICE, REPLACEMENT, REMOVAL, UNDO, ACCEPTANCE, NOT_ACCOUNT,
         PARTY, OWN_TAX_RETURN, OWNERSHIP, PAID_FROM, ALWAYS, JOIN, SAME_MONEY, NOT_SAME, NOT_JOINED, NO_STATEMENT, FILES_FROM_HISTORY, CERTAINTY,
+        PAST_BOOK, HEADING, ASK_AGAIN,
     ];
 }
