@@ -180,10 +180,11 @@ export const setEmptyInbox = (on: boolean) => invoke<Settings | { code: Code }>(
 export const questions = () => invoke<Question[]>('questions');
 export const answer = (id: string, ask: string, reply: Reply) => invoke<Done>('answer', { id, ask, answer: reply });
 /** `ask`: of the question he was shown, when counting it takes another file out. */
-export const countAgain = (id: string, ask?: string) => invoke<Done>('count_again', { id, ask });
+export const countAgain = (id: string, ask?: string, on?: Sorting) => invoke<Done>('count_again', { id, ask, ...on });
 export const onlyHere = (id: string) => invoke<OnlyHere | null>('only_here', { id });
-export const removeDocument = (id: string) => invoke<Done>('remove_document', { id });
-export const undo = (click: string) => invoke<Done>('undo', { click });
+/** `on`: the year he is sorting, and what he has read; without it every begun year is asked about. */
+export const removeDocument = (id: string, on?: Sorting) => invoke<Done>('remove_document', { id, ...on });
+export const undo = (click: string, on?: Sorting) => invoke<Done>('undo', { click, ...on });
 export const backupNow = () => invoke<Status>('backup_now');
 export const checkBackup = () => invoke<Status>('check_backup');
 export const dismissDropped = (dismiss: string) => invoke<Status>('dismiss_dropped', { dismiss });
@@ -334,7 +335,8 @@ export const years = () => invoke<number[] | { code: Code }>('years');
 /** Takes back answers by their own ids, also ones given long ago. */
 export const takeBack = (answers: string[], on: Sorting) => invoke<Filed>('take_back', { answers, on });
 /** A row that only one of two joined lists shows is the payment `with`. */
-export const thatPayment = (charge: string, other: string) => invoke<Filed>('that_payment', { charge, with: other });
+export const thatPayment = (charge: string, other: string, on?: Sorting) =>
+  invoke<Filed>('that_payment', { charge, with: other, ...on });
 /** Stores suggestions he accepts, several uses in one click; one that has changed refuses all. */
 export const accept = (groups: { charges: string[]; used: Used }[], on: Sorting) => invoke<Filed>('accept', { groups, on });
 export const categoryKind = (category: string, kind: CategoryKind, on: Sorting) => invoke<Filed>('category_kind', { category, kind, on });

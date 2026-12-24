@@ -15,6 +15,8 @@ mod contract_tests;
 #[cfg(test)]
 mod filing_calls_tests;
 #[cfg(test)]
+mod pictures_tests;
+#[cfg(test)]
 #[path = "../../../../crates/core/tests/common/mod.rs"]
 pub(crate) mod common;
 mod backups;
@@ -25,6 +27,7 @@ pub mod engine;
 pub mod listing;
 mod places;
 mod filing_calls;
+pub mod pictures;
 pub mod questions;
 pub mod read;
 mod settings;

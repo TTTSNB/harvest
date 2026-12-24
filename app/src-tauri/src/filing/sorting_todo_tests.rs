@@ -53,7 +53,7 @@ fn held_says_why() {
     let mut c = Case::new();
     let app = c.app_paid((2025, 6, 2), 5_000);
     c.edit(&app, |r| r.through = Some("Elsewhere x-7777".to_owned()));
-    let alone = crate::filing::views::left_over(&c.ledger(), 2025, &BTreeSet::new());
+    let alone = crate::filing::views::all_left_over(&c.ledger(), 2025);
     let item = alone.iter().find(|i| i.charges.iter().any(|x| x.id == app.as_str())).expect("asked alone");
     assert_eq!((item.code, item.why), (Code::Held, Some("which_source")));
 }

@@ -5,7 +5,7 @@ use harvest_core::{
         days::{Missing, Month},
         history::{Side, Suggestion, Way},
         ledger::{Ledger, Note, Open, Place, Step, Why},
-        todo::{AppText, Group, Todo},
+        todo::{AppText, Asking, Group, Todo},
     },
     model::{ids::{DocumentId, TransactionId}, Always, AlwaysUse, CategoryKind, Filing, Held, Row, Standing, State, Use, UsedFor, Whose},
 };
@@ -428,65 +428,99 @@ fn whose(account: &AccountId, card: Option<String>) -> Item {
     Item { account: Some(account.as_str().to_owned()), ending: card, ..Item::new(code) }
 }
 
-/// Whether he has said that these two are not one payment.
-fn refused(ledger: &Ledger, a: &TransactionId, b: &TransactionId) -> bool {
-    ledger.answers().not_same.iter().any(|[x, y]| (x, y) == (a, b) || (x, y) == (b, a))
-}
-
-/// The rows he may still take for this charge.
-fn candidates(ledger: &Ledger, t: &TransactionId) -> Vec<TransactionId> {
-    ledger.others(t).into_iter().filter(|o| !refused(ledger, t, o)).collect()
-}
-
 /// A row on an app's list: it says who was paid, and its year asks about a pair.
 fn behind(row: &Row) -> bool {
     row.through.is_some() || row.layout == "pay-list"
 }
 
-/// The year in whose list a charge is asked. One that is not held is asked in its own; a held one
-/// stands under the question whose answer settles it, which may be of the year before or after.
-/// `lists`: the ledger's lists of the years around it.
-fn asked_in(ledger: &Ledger, lists: &BTreeMap<i32, Todo>, row: &Row) -> i32 {
-    let (year, t) = (row.date.year, &row.id);
-    let places = ledger.why(t);
-    if !places.iter().any(|p| matches!(p.0, Place::Held(_))) {
-        return year;
+/// What one look at the list reads again and again, each found once.
+struct Look<'a> {
+    ledger: &'a Ledger,
+    /// The pairs he has said are not one payment, each both ways round.
+    refused: BTreeSet<(&'a TransactionId, &'a TransactionId)>,
+    /// The charges an app question frees, and those a source question holds, each with the year.
+    freed: BTreeSet<(TransactionId, i32)>,
+    sourced: BTreeSet<(TransactionId, i32)>,
+    /// The route charges of a year, and the rows on their other side.
+    routed: BTreeSet<(TransactionId, i32)>,
+    paid: BTreeSet<(TransactionId, i32)>,
+}
+
+impl<'a> Look<'a> {
+    fn new(ledger: &'a Ledger) -> Self {
+        let not_same = ledger.answers().not_same.iter();
+        let refused = not_same.flat_map(|[a, b]| [(a, b), (b, a)]).collect();
+        let none = BTreeSet::new;
+        Look { ledger, refused, freed: none(), sourced: none(), routed: none(), paid: none() }
     }
-    let near = [year - 1, year + 1];
-    let freed = |y: i32| lists.get(&y).is_some_and(|l| l.apps.iter().any(|a| a.frees.contains(t)));
-    let routed = |y: i32| lists.get(&y).is_some_and(|l| l.routes.iter().any(|r| r.charges.contains(t)));
-    // A route that another year's app question has taken its charge from asks nothing of this one.
-    let paid_by_route = |y: i32| {
-        let asks = |c: &&TransactionId| {
-            ![y - 1, y, y + 1].iter().any(|a| lists.get(a).is_some_and(|l| l.apps.iter().any(|q| q.frees.contains(c))))
-        };
-        lists.get(&y).is_some_and(|l| {
-            l.routes.iter().flat_map(|r| &r.charges).filter(asks).any(|c| candidates(ledger, c).contains(t))
-        })
-    };
-    if freed(year) || lists.get(&year).is_some_and(|l| l.sources.iter().any(|s| s.charges.contains(t))) {
-        return year;
+
+    /// The rows he may still take for this charge.
+    fn candidates(&self, t: &TransactionId) -> Vec<TransactionId> {
+        self.ledger.others(t).into_iter().filter(|o| !self.refused.contains(&(t, o))).collect()
     }
-    if let Some(other) = near.into_iter().find(|y| freed(*y)) {
-        return other;
-    }
-    if routed(year) || paid_by_route(year) {
-        return year;
-    }
-    if let Some(other) = near.into_iter().find(|y| paid_by_route(*y)) {
-        return other;
-    }
-    // A pair across the turn of the year is asked in the year of the app's row.
-    if !behind(row) && places.iter().any(|p| p.0 == Place::Held(Why::WhichPayment)) {
-        let found: Vec<&Row> = candidates(ledger, t).iter().filter_map(|o| ledger.row(o)).collect();
-        if let Some(first) = found.first() {
-            let apps_year = first.date.year;
-            if apps_year != year && found.iter().all(|r| behind(r) && r.date.year == apps_year) {
-                return apps_year;
+
+    /// The questions of the years, all taken in before any row is looked up.
+    fn take(&mut self, lists: &BTreeMap<i32, Asking>) {
+        for (&y, list) in lists {
+            // Only what can be shown holds a row.
+            let apps = list.apps.iter().filter(|q| named_by(self.ledger, q).is_some());
+            self.freed.extend(apps.flat_map(|q| &q.frees).map(|t| (t.clone(), y)));
+            self.sourced.extend(list.sources.iter().flat_map(|s| &s.charges).map(|t| (t.clone(), y)));
+        }
+        for (&y, list) in lists {
+            for c in list.routes.iter().flat_map(|r| &r.charges) {
+                self.routed.insert((c.clone(), y));
+                // A route that another year's app question has taken its charge from asks nothing.
+                if !(y - 1..=y + 1).any(|a| self.freed.contains(&(c.clone(), a))) {
+                    let others = self.candidates(c);
+                    self.paid.extend(others.into_iter().map(|o| (o, y)));
+                }
             }
         }
     }
-    year
+
+    /// The year the questions themselves give a charge; none where no question of the years
+    /// around it holds it. One that is not held is asked in its own.
+    fn held_by(&self, row: &Row) -> Option<i32> {
+        let (year, t) = (row.date.year, &row.id);
+        if !self.ledger.why(t).iter().any(|p| matches!(p.0, Place::Held(_))) {
+            return Some(year);
+        }
+        let of = |found: &BTreeSet<(TransactionId, i32)>, y: i32| found.contains(&(t.clone(), y));
+        let near = [year - 1, year + 1];
+        if of(&self.freed, year) || of(&self.sourced, year) {
+            return Some(year);
+        }
+        if let Some(other) = near.into_iter().find(|y| of(&self.freed, *y)) {
+            return Some(other);
+        }
+        if of(&self.routed, year) || of(&self.paid, year) {
+            return Some(year);
+        }
+        near.into_iter().find(|y| of(&self.paid, *y))
+    }
+
+    /// The year in whose list a charge is asked: it stands under the question whose answer settles
+    /// it, which may be of the year before or after.
+    fn asked_in(&self, row: &Row) -> i32 {
+        let year = row.date.year;
+        if let Some(at) = self.held_by(row) {
+            return at;
+        }
+        // A pair across the turn of the year is asked where the app's row is asked: in its own
+        // year, or where a question holds it. Never in two years that wait for each other.
+        if !behind(row) && self.ledger.why(&row.id).iter().any(|p| p.0 == Place::Held(Why::WhichPayment)) {
+            let found: Vec<&Row> = self.candidates(&row.id).iter().filter_map(|o| self.ledger.row(o)).collect();
+            let at = |r: &Row| self.held_by(r).unwrap_or(r.date.year);
+            if let Some(first) = found.first() {
+                let apps_year = at(first);
+                if apps_year != year && found.iter().all(|r| behind(r) && at(r) == apps_year) {
+                    return apps_year;
+                }
+            }
+        }
+        year
+    }
 }
 
 /// The word `PlaceRef.why` has for it.
@@ -496,7 +530,8 @@ fn why_word(why: &Why) -> Option<&'static str> {
 }
 
 /// The question a held charge asks; none where another screen asks it.
-fn held_item(ledger: &Ledger, t: &TransactionId) -> Option<Item> {
+fn held_item(look: &Look, t: &TransactionId) -> Option<Item> {
+    let ledger = look.ledger;
     let (place, _, step) = ledger.why(t).into_iter().find(|p| matches!(p.0, Place::Held(_)))?;
     let Place::Held(why) = place else { return None };
     let word = why_word(&why);
@@ -525,14 +560,14 @@ fn held_item(ledger: &Ledger, t: &TransactionId) -> Option<Item> {
         Why::NotShown(a) => {
             let (equal, mut smaller) = ledger.not_shown_rows(t);
             others.extend(equal);
-            smaller.retain(|o| !refused(ledger, t, o));
+            smaller.retain(|o| !look.refused.contains(&(t, o)));
             parts = shown_of(ledger, &smaller);
             Some(a.as_str().to_owned())
         }
         _ => None,
     };
     // A row he has refused is not offered again.
-    others.retain(|o| !refused(ledger, t, o));
+    others.retain(|o| !look.refused.contains(&(t, o)));
     let why = word.filter(|_| code == Code::Held);
     Some(Item { account, parts, by_rule, why, charges: shown_of(ledger, std::slice::from_ref(t)), others: shown_of(ledger, &others), ..Item::new(code) })
 }
@@ -584,14 +619,20 @@ pub fn todo(books: &Books, year: i32) -> Result<TodoView, Code> {
     Ok(view)
 }
 
-fn app_name(ledger: &Ledger, asked: &AppText) -> Option<AppName> {
+/// The app's account, the bank's and the carrier; none for a question that cannot be shown.
+fn named_by(ledger: &Ledger, asked: &AppText) -> Option<(String, String, String)> {
     let [app, bank] = &asked.example;
     let account_of = |t| ledger.row(t).map(|r| r.account.as_str().to_owned());
+    Some((account_of(app)?, account_of(bank)?, ledger.carrier_words(bank)?))
+}
+
+fn app_name(ledger: &Ledger, asked: &AppText) -> Option<AppName> {
+    let (app, account, carrier) = named_by(ledger, asked)?;
     Some(AppName {
         code: Code::AppName,
-        app: account_of(app)?,
-        account: account_of(bank)?,
-        carrier: ledger.carrier_words(bank)?,
+        app,
+        account,
+        carrier,
         example: shown_of(ledger, &asked.example),
         pairs: asked.pairs.iter().filter_map(|[a, b]| Some([shown(ledger.row(a)?), shown(ledger.row(b)?)])).collect(),
         frees: u32::try_from(asked.frees.len()).unwrap_or(u32::MAX),
@@ -600,14 +641,15 @@ fn app_name(ledger: &Ledger, asked: &AppText) -> Option<AppName> {
 
 /// The list of work from the ledger alone.
 pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
-    let mut lists: BTreeMap<i32, Todo> = (year - 2..=year + 2).map(|y| (y, ledger.todo(y))).collect();
-    let asked_in_year: BTreeMap<String, i32> = [year - 1, year, year + 1]
-        .into_iter()
-        .flat_map(|y| ledger.rows(y))
-        .map(|r| (r.id.as_str().to_owned(), asked_in(ledger, &lists, r)))
-        .collect();
+    let list: Todo = ledger.todo(year);
+    let near = [year - 2, year - 1, year + 1, year + 2];
+    let mut lists: BTreeMap<i32, Asking> = near.into_iter().map(|y| (y, ledger.asking(y))).collect();
+    lists.insert(year, Asking { sources: list.sources.clone(), apps: list.apps.clone(), routes: list.routes.clone() });
+    let mut look = Look::new(ledger);
+    look.take(&lists);
+    let rows = [year - 1, year, year + 1].map(|y| ledger.rows(y));
+    let asked_in_year: BTreeMap<&str, i32> = rows.iter().flatten().map(|r| (r.id.as_str(), look.asked_in(r))).collect();
     let here = |id: &str| asked_in_year.get(id).is_none_or(|y| *y == year);
-    let list = lists.remove(&year).unwrap_or_default();
     let mut first: Vec<Item> = list.whose.into_iter().map(|(a, card)| whose(&a, card)).collect();
     if list.own_return {
         first.push(Item::new(Code::OwnReturn));
@@ -620,7 +662,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     }));
     first.extend(list.routes.iter().map(|r| {
         // His answer about the route settles the rows on its other side too.
-        let other_side: BTreeSet<TransactionId> = r.charges.iter().flat_map(|t| candidates(ledger, t)).collect();
+        let other_side: BTreeSet<TransactionId> = r.charges.iter().flat_map(|t| look.candidates(t)).collect();
         Item {
             account: Some(r.account.as_str().to_owned()),
             accounts: ids(&r.to),
@@ -633,7 +675,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     // Pay or moved is one question for each shop.
     let mut pay: BTreeSet<(AccountId, Option<String>)> = BTreeSet::new();
     for t in list.held.iter().filter(|t| here(t.as_str())) {
-        let Some(item) = held_item(ledger, t) else { continue };
+        let Some(item) = held_item(&look, t) else { continue };
         if item.code == Code::PayOrMoved {
             let Some(row) = ledger.row(t) else { continue };
             let shop = (row.account.clone(), row.texts.first().cloned());
@@ -678,13 +720,13 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     let mut first = once(&mut asked, first);
     for route in first.iter_mut().filter(|i| i.code == Code::Route) {
         route.others.retain(|c| asked.insert(c.id.clone()));
-        route.pairs = open_pairs(ledger, &route.charges);
+        route.pairs = open_pairs(&look, &route.charges);
     }
-    let mut then = once(&mut asked, then);
-    for row in ledger.rows(year) {
+    let mut then = once_each(&look, &mut asked, then);
+    for row in &rows[1] {
         let at = asked_in_year.get(row.id.as_str()).copied().unwrap_or(year);
         if at != year && asked.insert(row.id.as_str().to_owned()) {
-            let others = shown_of(ledger, &candidates(ledger, &row.id));
+            let others = shown_of(ledger, &look.candidates(&row.id));
             then.push(Item { year: Some(at), charges: vec![shown(row)], others, ..Item::new(Code::WaitingAnswer) });
         }
     }
@@ -695,7 +737,18 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
         views
     };
     let (suggested, groups) = (unasked(&list.suggested), unasked(&list.groups));
-    then.extend(left_over(ledger, year, &asked));
+    // Another year sends a row here to be asked: nothing it names as waiting may be missing.
+    let pairs = app_names.iter().flat_map(|a| &a.pairs).flatten();
+    let others = first.iter().chain(&then).filter(|i| matches!(i.code, Code::Route | Code::WhichPayment));
+    let in_sight: BTreeSet<String> = pairs.chain(others.flat_map(|i| &i.others)).map(|s| s.id.clone()).collect();
+    for row in rows[0].iter().chain(&rows[2]) {
+        let id = row.id.as_str();
+        if asked_in_year.get(id) == Some(&year) && !in_sight.contains(id) && asked.insert(id.to_owned()) {
+            let alone = || Item { charges: vec![shown(row)], ..Item::new(Code::Held) };
+            then.push(held_item(&look, &row.id).unwrap_or_else(alone));
+        }
+    }
+    then.extend(left_over(&look, year, &asked));
     TodoView { year, app_names, first, suggested, groups, then, also_changed: Vec::new() }
 }
 
@@ -710,17 +763,44 @@ fn once(asked: &mut BTreeSet<String>, items: Vec<Item>) -> Vec<Item> {
 }
 
 /// Each pair of these charges of a route that is still open, once: "No" is `not_same` of all.
-fn open_pairs(ledger: &Ledger, charges: &[Shown]) -> Vec<Vec<Shown>> {
+fn open_pairs(look: &Look, charges: &[Shown]) -> Vec<Vec<Shown>> {
     let mut seen = BTreeSet::new();
     let ids = charges.iter().filter_map(|c| TransactionId::parse(&c.id));
-    ids.flat_map(|t| candidates(ledger, &t).into_iter().map(move |o| [t.clone(), o]))
+    ids.flat_map(|t| look.candidates(&t).into_iter().map(move |o| [t.clone(), o]))
         .filter(|[a, b]| seen.insert((a.min(b).clone(), a.max(b).clone())))
-        .map(|pair| shown_of(ledger, &pair))
+        .map(|pair| shown_of(look.ledger, &pair))
         .collect()
 }
 
+/// As `once`, and one pair is one question: where the other row may be nothing but this one, the
+/// first of the two keeps it.
+fn once_each(look: &Look, asked: &mut BTreeSet<String>, items: Vec<Item>) -> Vec<Item> {
+    let mut out = Vec::new();
+    for item in items {
+        for item in once(asked, vec![item]) {
+            if let (Code::WhichPayment, [charge]) = (item.code, item.charges.as_slice()) {
+                for other in item.others.iter().filter_map(|o| TransactionId::parse(&o.id)) {
+                    let only = look.candidates(&other);
+                    let held = look.ledger.why(&other).iter().any(|p| p.0 == Place::Held(Why::WhichPayment));
+                    // A row of another year stays with its own list.
+                    let here = look.ledger.row(&other).zip(TransactionId::parse(&charge.id)).is_some_and(|(o, c)| {
+                        let same_year = look.ledger.row(&c).is_some_and(|c| c.date.year == o.date.year);
+                        same_year && only == [c]
+                    });
+                    if held && here {
+                        asked.insert(other.as_str().to_owned());
+                    }
+                }
+            }
+            out.push(item);
+        }
+    }
+    out
+}
+
 /// Nothing that is not counted may be out of sight: what no question above holds is asked alone.
-pub(super) fn left_over(ledger: &Ledger, year: i32, asked: &BTreeSet<String>) -> Vec<Item> {
+fn left_over(look: &Look, year: i32, asked: &BTreeSet<String>) -> Vec<Item> {
+    let ledger = look.ledger;
     let mut out = Vec::new();
     for row in ledger.rows(year).into_iter().filter(|r| !asked.contains(r.id.as_str())) {
         let places = ledger.why(&row.id);
@@ -735,9 +815,15 @@ pub(super) fn left_over(ledger: &Ledger, year: i32, asked: &BTreeSet<String>) ->
         // Held without a question of its own: the papers say which.
         let code = if held { Code::Held } else { Code::NoName };
         let alone = || Item { why: why.and_then(why_word), charges: vec![shown(row)], ..Item::new(code) };
-        out.push(held_item(ledger, &row.id).unwrap_or_else(alone));
+        out.push(held_item(look, &row.id).unwrap_or_else(alone));
     }
     out
+}
+
+/// `left_over` as if nothing had been asked. For tests.
+#[cfg(test)]
+pub(super) fn all_left_over(ledger: &Ledger, year: i32) -> Vec<Item> {
+    left_over(&Look::new(ledger), year, &BTreeSet::new())
 }
 
 
