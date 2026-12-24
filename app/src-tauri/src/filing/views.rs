@@ -135,6 +135,10 @@ pub fn ending_of(through: &str) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlaceSum { pub place: PlaceRef, pub count: u32, pub amount: String }
 
+/// Money out and money in, never netted. No signs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct OutIn { pub count: u32, pub out: String, pub into: String }
+
 /// What keeps a year from being complete.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct OpenRef {
@@ -169,6 +173,13 @@ pub struct YearView {
     pub places: Vec<PlaceSum>,
     pub you_and_business: String,
     pub on_the_way: String,
+    /// What is not filed, held or waiting.
+    pub open_sum: OutIn,
+    /// The business places by the kind of their category, refunds taken off.
+    pub income: String,
+    pub expenses: String,
+    /// The same for categories that are only for his own overview.
+    pub own_only: OutIn,
     pub share: Option<u8>,
     pub papers: bool,
     pub sorted: bool,
@@ -227,6 +238,10 @@ pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
         places: sums.places.iter().map(place).collect(),
         you_and_business: sums.you_and_business.to_string(),
         on_the_way: sums.on_the_way.to_string(),
+        open_sum: OutIn::default(),
+        income: String::new(),
+        expenses: String::new(),
+        own_only: OutIn::default(),
         share: sums.share,
         papers: complete.papers,
         sorted: complete.sorted,
@@ -267,11 +282,20 @@ pub struct Item {
     /// The year whose list asks (`waiting_answer`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub year: Option<i32>,
+    /// Each open pair of a route, for "No" (`not_same`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<Vec<Shown>>,
+    /// A `not_shown` that rests on a route: his rule says the account was paid.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_rule: bool,
+    /// The word for why a charge is held, as `PlaceRef.why`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<&'static str>,
 }
 
 impl Item {
     pub fn new(code: Code) -> Item {
-        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new(), document: None, year: None }
+        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new(), document: None, year: None, pairs: Vec::new(), by_rule: false, why: None }
     }
 }
 
@@ -672,7 +696,7 @@ fn once(asked: &mut BTreeSet<String>, items: Vec<Item>) -> Vec<Item> {
 }
 
 /// Nothing that is not counted may be out of sight: what no question above holds is asked alone.
-fn left_over(ledger: &Ledger, year: i32, asked: &BTreeSet<String>) -> Vec<Item> {
+pub(super) fn left_over(ledger: &Ledger, year: i32, asked: &BTreeSet<String>) -> Vec<Item> {
     let mut out = Vec::new();
     for row in ledger.rows(year).into_iter().filter(|r| !asked.contains(r.id.as_str())) {
         let places = ledger.why(&row.id);
@@ -1008,6 +1032,9 @@ pub struct SaidView {
     pub from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
+    /// The click that stored it: what one click stored is taken back together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub click: Option<String>,
 }
 
 fn owned_words(whose: &Whose) -> &'static str {

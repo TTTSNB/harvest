@@ -1,6 +1,6 @@
 //! What the page sends. The commands build these from their parameters, so that a name the page
 //! gets wrong is found by the test that reads its samples.
-use super::{Ask, Owns, Split, Used};
+use super::{Accepted, Ask, Owns, Split, Used};
 use serde::{Deserialize, Serialize};
 
 /// The year he is sorting, and the other years' figures he has read.
@@ -23,6 +23,8 @@ pub struct Sources {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
 pub enum Call {
+    Accept { groups: Vec<Accepted>, on: Sorting },
+    CategoryKind { category: String, kind: String, on: Sorting },
     File {
         charges: Vec<String>,
         used: Used,
@@ -59,6 +61,8 @@ impl Call {
     pub fn asked(self) -> (Ask, Option<i32>, Option<String>) {
         let sorted = |ask, on: Sorting| (ask, Some(on.year), on.seen);
         match self {
+            Call::Accept { groups, on } => sorted(Ask::Accept { groups }, on),
+            Call::CategoryKind { category, kind, on } => sorted(Ask::CategoryKind { category, kind }, on),
             Call::File { charges, used, payee, offered, on } => sorted(Ask::File { charges, used, payee, offered }, on),
             Call::Split { charges, split, reason, on } => sorted(Ask::Split { charges, split, reason }, on),
             Call::Own { accounts, on } => sorted(Ask::Own { accounts }, on),

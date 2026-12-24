@@ -45,8 +45,18 @@ pub enum Split {
     Parts(Vec<PartOf>),
 }
 
+/// Charges whose suggestion is one use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Accepted {
+    pub charges: Vec<String>,
+    pub used: Used,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask {
+    /// Suggestions he accepts, several uses in one click.
+    Accept { groups: Vec<Accepted> },
+    CategoryKind { category: String, kind: String },
     File { charges: Vec<String>, used: Used, payee: Option<String>, offered: bool },
     Split { charges: Vec<String>, split: Split, reason: String },
     Own { accounts: Vec<Owns> },
@@ -355,6 +365,7 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
     };
     let sorting = || year.ok_or_else(|| refused(Code::NotPossible));
     let answers: Vec<Answer> = match ask {
+        Ask::Accept { .. } | Ask::CategoryKind { .. } => return Err(refused(Code::NotPossible)),
         Ask::File { charges, used, payee, offered } => {
             charges.iter().map(|c| filing(books, c, used, payee.as_deref(), *offered)).collect::<Result<_, _>>()?
         }
