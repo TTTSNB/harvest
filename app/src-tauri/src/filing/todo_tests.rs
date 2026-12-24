@@ -334,6 +334,14 @@ type By = BTreeMap<String, Vec<(i32, String)>>;
 /// charges a year only names as waiting for another's answer.
 fn lists(ledger: &Ledger) -> (By, BTreeSet<String>) {
     let (mut asked, mut named) = (By::new(), BTreeSet::new());
+    // The charges a year names as waiting, and for which year's answer.
+    let waiting: BTreeSet<(String, i32)> = ledger
+        .years()
+        .into_iter()
+        .flat_map(|year| todo_of(ledger, year).then)
+        .filter(|i| i.code == Code::WaitingAnswer)
+        .flat_map(|i| i.charges.into_iter().filter_map(move |c| Some((c.id, i.year?))))
+        .collect();
     for year in ledger.years() {
         let view = todo_of(ledger, year);
         let list = ledger.todo(year);
@@ -353,7 +361,18 @@ fn lists(ledger: &Ledger) -> (By, BTreeSet<String>) {
             }
         }
         view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges).for_each(|c| put(&c.id, "group".to_owned()));
-        list.apps.iter().flat_map(|a| &a.frees).for_each(|t| put(t.as_str(), "app question".to_owned()));
+        let freed: BTreeSet<&str> = list.apps.iter().flat_map(|a| &a.frees).map(|t| t.as_str()).collect();
+        freed.iter().for_each(|id| put(id, "app question".to_owned()));
+        // A row of another year that waits for this one is settled by the question that offers it.
+        let offered: BTreeSet<&str> = view
+            .then
+            .iter()
+            .filter(|i| i.code == Code::WhichPayment)
+            .flat_map(|i| &i.others)
+            .map(|c| c.id.as_str())
+            .filter(|id| waiting.contains(&((*id).to_owned(), year)) && !freed.contains(id))
+            .collect();
+        offered.iter().for_each(|id| put(id, "offered by the app's row".to_owned()));
     }
     (asked, named)
 }
@@ -398,6 +417,8 @@ fn every_charge_the_totals_leave_out_is_asked_about_exactly_once() {
                         "counted, but asked"
                     } else if named.contains(row.id.as_str()) && by.len() != 1 {
                         "named as waiting, asked nowhere"
+                    } else if named.contains(row.id.as_str()) && !by.iter().all(|b| waiting.contains(&(row.id.as_str().to_owned(), b.0))) {
+                        "waits for another year than asks it"
                     } else {
                         ""
                     };
