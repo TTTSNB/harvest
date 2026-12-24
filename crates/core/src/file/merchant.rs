@@ -89,9 +89,10 @@ fn after<'a, 'w>(mut words: &'a [&'w str], leads: impl Fn(&str) -> bool) -> &'a 
     words
 }
 
-/// The apps that name themselves before whom they paid.
+/// The apps that name themselves before whom they paid. Not ZELLE: it pays people from the bank
+/// itself and has no list, so his word about one payee must not speak for the others.
 fn is_app(word: &str) -> bool {
-    matches!(word, "PAYPAL" | "VENMO" | "ZELLE")
+    matches!(word, "PAYPAL" | "VENMO")
 }
 
 /// Who carried the money, as a bank text begins: the app or the processor, whoever was paid. The

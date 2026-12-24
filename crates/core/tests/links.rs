@@ -104,7 +104,9 @@ fn a_carrier_is_who_the_text_begins_with() {
     for (text, wanted) in [
         ("PAYPAL *SHOP CEDAR", Some("PAYPAL")),
         ("ACH DEBIT 99812 VENMO 6035550100", Some("VENMO")),
-        ("ZELLE TO JOHN SMITH", Some("ZELLE")),
+        // It pays people and has no list of its own: the payee, or nobody.
+        ("ZELLE TO JOHN SMITH", Some("JOHN SMITH")),
+        ("ZELLE TO 6035550100", None),
         ("QX *CORNER CAFE", Some("QX")),
         ("PAYAPP PURCHASE 12/23", Some("PAYAPP PURCHASE")),
         ("SHOP CEDAR #12", Some("SHOP CEDAR")),
