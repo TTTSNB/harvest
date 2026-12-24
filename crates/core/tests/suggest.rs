@@ -1,19 +1,19 @@
 //! Suggesting business or personal, and the tax category, from past answers. Every shop here is invented.
-use harvest_core::suggest::{Categories, FilingRule, Past, PastCategory, Reason, Side, Suggester, Suggestion};
+use harvest_core::suggest::{Categories, FilingRule, Past, PastCategory, Reason, Side, Suggester, Suggestion, merchant_key};
 
-const HARDWARE: &str = "MARLOW HARDWARE";
-const CAFE: &str = "CORNER BEAN CAFE";
-const PARCEL: &str = "PIXEL PARCEL CO";
-const NOODLES: &str = "NOODLE LANTERN";
+const HARDWARE: Option<&str> = Some("MARLOW HARDWARE");
+const CAFE: Option<&str> = Some("CORNER BEAN CAFE");
+const PARCEL: Option<&str> = Some("PIXEL PARCEL CO");
+const NOODLES: Option<&str> = Some("NOODLE LANTERN");
 
-fn past(id: impl ToString, text: &str, business: bool, own: bool) -> Past {
-    Past { id: id.to_string(), text: text.to_owned(), business, own }
+fn past(id: impl ToString, merchant: Option<&str>, business: bool, own: bool) -> Past {
+    Past { id: id.to_string(), merchant: merchant.map(str::to_owned), business, own }
 }
 
 /// Labels from a workbook: `business` at the hardware shop, `personal` at the cafe; ids from "1".
 fn workbook(business: usize, personal: usize) -> Vec<Past> {
     let labels = std::iter::repeat_n((HARDWARE, true), business).chain(std::iter::repeat_n((CAFE, false), personal));
-    (1..).zip(labels).map(|(id, (text, business))| past(id, text, business, false)).collect()
+    (1..).zip(labels).map(|(id, (merchant, business))| past(id, merchant, business, false)).collect()
 }
 
 /// 25 hardware, 25 cafe, then the parcel shop with 4 business and 3 personal; ids "1" to "57".
@@ -24,9 +24,9 @@ fn history() -> Vec<Past> {
 
 fn learned() -> Suggester { Suggester::learn(history()).unwrap() }
 
-/// `count` new charges at `text`, all answered the same way in the app.
-fn answer_times(suggester: &mut Suggester, text: &str, business: bool, count: usize) {
-    for i in 0..count { suggester.answer(&format!("{text} {business} {i}"), text, business); }
+/// `count` new charges at `merchant`, all answered the same way in the app.
+fn answer_times(suggester: &mut Suggester, merchant: Option<&str>, business: bool, count: usize) {
+    for i in 0..count { suggester.answer(&format!("{merchant:?} {business} {i}"), merchant, business); }
 }
 
 fn assert_same(got: &Suggestion, want: &Suggestion) {
@@ -57,12 +57,12 @@ fn his_record_is_the_reason() {
 #[test]
 fn answer_then_undo_restores_the_percentage() {
     let mut suggester = learned();
-    for text in [PARCEL, NOODLES] {
-        let before = suggester.suggest(text);
-        suggester.answer("58", text, true);
-        assert!(suggester.suggest(text).business > before.business);
+    for merchant in [PARCEL, NOODLES] {
+        let before = suggester.suggest(merchant);
+        suggester.answer("58", merchant, true);
+        assert!(suggester.suggest(merchant).business > before.business);
         suggester.undo("58");
-        assert_same(&suggester.suggest(text), &before);
+        assert_same(&suggester.suggest(merchant), &before);
     }
 }
 
@@ -120,7 +120,7 @@ fn too_little_history_gives_nothing() {
 fn odd_text_still_gets_a_percentage() {
     let suggester = learned();
     for text in ["", "88231", "面馆"] {
-        let suggestion = suggester.suggest(text);
+        let suggestion = suggester.suggest(merchant_key(text).as_deref());
         assert!(suggestion.business.is_finite(), "{text}: {suggestion:?}");
         let label = suggestion.label();
         let percent: u32 = label.split_once('%').unwrap().0.parse().unwrap();
@@ -131,19 +131,92 @@ fn odd_text_still_gets_a_percentage() {
 #[test]
 fn no_name_no_shared_record() {
     let mut suggester = learned();
-    for id in ["58", "59", "60"] { suggester.answer(id, "", true); }
-    let suggestion = suggester.suggest("");
+    for id in ["58", "59", "60"] { suggester.answer(id, None, true); }
+    let suggestion = suggester.suggest(None);
     assert_eq!((&suggestion.reason, suggestion.own_answers), (&Reason::New, 0));
     assert_eq!(suggestion.file_as(&FilingRule::default()), None);
+}
+
+/// The two lines have the same first three words, and `merchant_key` reads one name in them.
+#[test]
+fn two_payees_named_apart_never_share_answers() {
+    let (alder, birch) = ("ZELLE PAYMENT TO JOHN ALDER", "ZELLE PAYMENT TO JOHN BIRCH");
+    assert_eq!(merchant_key(alder), merchant_key(birch));
+    let mut suggester = learned();
+    let new = suggester.suggest(Some(birch));
+    answer_times(&mut suggester, Some(alder), true, 5);
+    assert_eq!(suggester.suggest(Some(alder)).file_as(&FilingRule::default()), Some(Side::Business));
+    assert_same(&suggester.suggest(Some(birch)), &new);
+    assert_eq!((&new.reason, new.file_as(&FilingRule::default())), (&Reason::New, None));
+
+    let mut categories = categories();
+    for id in ["25", "26", "27"] { categories.answer(id, Some(alder), REPAIRS); }
+    assert_eq!(categories.suggest(Some(alder)).unwrap().total, 3);
+    assert_eq!(categories.suggest(Some(birch)), None);
+    assert_eq!(categories.chances(Some(birch)), categories.chances(NOODLES));
+}
+
+/// Two lines that he said are the same shop: the caller gives both the one name.
+#[test]
+fn two_texts_named_alike_share_their_answers() {
+    let (shop, web) = ("NOODLE LANTERN 0042", "NLANTERN ONLINE ORDER");
+    assert_ne!(merchant_key(shop), merchant_key(web));
+    let joined = |text: &str| if [shop, web].contains(&text) { NOODLES } else { None };
+    let mut suggester = learned();
+    for (id, text) in [("58", shop), ("59", web)] { suggester.answer(id, joined(text), true); }
+    let answered = suggester.suggest(joined(web));
+    assert_eq!((&answered.reason, answered.own_answers), (&Reason::Before { business: 2, total: 2 }, 2));
+    // The same when learned again.
+    let rows = history().into_iter().chain([past(58, joined(shop), true, true), past(59, joined(web), true, true)]);
+    assert_eq!(Suggester::learn(rows).unwrap().suggest(NOODLES).reason, answered.reason);
+
+    let mut categories = categories();
+    for (id, text) in [("25", shop), ("26", web)] { categories.answer(id, joined(text), TRAVEL); }
+    assert_eq!(categories.suggest(joined(shop)).map(|s| (s.category, s.answers, s.total)), Some((TRAVEL, 2, 2)));
+}
+
+/// A name is taken as it is given: nothing in the module reads it as the text of a charge.
+#[test]
+fn a_name_is_not_read_as_text() {
+    let mut suggester = learned();
+    for merchant in ["Marlow Hardware", "MARLOW HARDWARE #204", "0042", "POS DEBIT"].map(Some) {
+        assert_eq!(suggester.suggest(merchant).reason, Reason::New, "{merchant:?}");
+        suggester.answer("58", merchant, true);
+        assert_eq!(suggester.suggest(merchant).reason, Reason::Before { business: 1, total: 1 }, "{merchant:?}");
+        suggester.undo("58");
+    }
+}
+
+#[test]
+fn charges_without_a_merchant_share_nothing() {
+    let mut rows = history();
+    rows.extend([past("a", None, true, true), past("b", None, true, true)]);
+    let mut suggester = Suggester::learn(rows).unwrap();
+    let before = [None, HARDWARE, NOODLES].map(|merchant| suggester.suggest(merchant));
+    assert_eq!((&before[0].reason, before[0].own_answers), (&Reason::New, 0));
+    // Two more without one, a workbook charge that turns out to have none, and all of it taken back.
+    for id in ["58", "59", "1"] { suggester.answer(id, None, false); }
+    assert_same(&suggester.suggest(None), &before[0]);
+    assert_eq!(suggester.suggest(HARDWARE).reason_text(), "Business 24 of 24 times");
+    for id in ["1", "59", "58"] { suggester.undo(id); }
+    for (merchant, want) in [None, HARDWARE, NOODLES].into_iter().zip(&before) { assert_same(&suggester.suggest(merchant), want); }
+
+    let mut categories = categories();
+    let before = all_chances(&categories);
+    for id in ["25", "26", "1"] { categories.answer(id, None, TRAVEL); }
+    assert_eq!(categories.suggest(None), None);
+    assert_eq!(categories.suggest(HARDWARE).unwrap().total, 11);
+    for id in ["1", "26", "25"] { categories.undo(id); }
+    assert_eq!(all_chances(&categories), before);
 }
 
 #[test]
 fn order_of_history_does_not_matter() {
     let forwards = learned();
     let backwards = Suggester::learn(history().into_iter().rev()).unwrap();
-    for text in [HARDWARE, CAFE, PARCEL, NOODLES] {
-        let (one, other) = (forwards.suggest(text).business, backwards.suggest(text).business);
-        assert!((one - other).abs() <= 1e-12, "{text}: {one}, {other}");
+    for merchant in [HARDWARE, CAFE, PARCEL, NOODLES] {
+        let (one, other) = (forwards.suggest(merchant).business, backwards.suggest(merchant).business);
+        assert!((one - other).abs() <= 1e-12, "{merchant:?}: {one}, {other}");
     }
 }
 
@@ -193,7 +266,7 @@ fn a_new_merchant_files_once_it_reaches_the_cutoff() {
 fn no_answer_of_his_own_never_files() {
     let suggester = learned();
     let lax = FilingRule { business: Some(0.5), personal: Some(0.5), min_answers: 0, min_own: 0, ..FilingRule::default() };
-    for text in [NOODLES, HARDWARE] { assert_eq!(suggester.suggest(text).file_as(&lax), None, "{text}"); }
+    for merchant in [NOODLES, HARDWARE] { assert_eq!(suggester.suggest(merchant).file_as(&lax), None, "{merchant:?}"); }
 }
 
 #[test]
@@ -209,7 +282,7 @@ fn settings_switch_each_side_off() {
     let mut suggester = learned();
     answer_times(&mut suggester, HARDWARE, true, 2);
     answer_times(&mut suggester, CAFE, false, 2);
-    let filed = |rule: FilingRule| [HARDWARE, CAFE].map(|text| suggester.suggest(text).file_as(&rule));
+    let filed = |rule: FilingRule| [HARDWARE, CAFE].map(|merchant| suggester.suggest(merchant).file_as(&rule));
     assert_eq!(filed(FilingRule { business: None, ..FilingRule::default() }), [None, Some(Side::Personal)]);
     assert_eq!(filed(FilingRule { personal: None, ..FilingRule::default() }), [Some(Side::Business), None]);
     assert_eq!(filed(FilingRule { min_own: 3, ..FilingRule::default() }), [None, None]);
@@ -256,8 +329,8 @@ fn undo_without_an_answer_of_his_own_changes_nothing() {
 fn an_answer_counts_at_the_shop_it_was_given_for() {
     let mut suggester = learned();
     suggester.answer("58", NOODLES, true);
-    let before = [NOODLES, CAFE].map(|text| suggester.suggest(text));
-    // The same charge, answered again once its text reads differently.
+    let before = [NOODLES, CAFE].map(|merchant| suggester.suggest(merchant));
+    // The same charge, answered again once its shop is known by another name.
     suggester.answer("58", CAFE, false);
     assert_eq!(suggester.suggest(NOODLES).reason, Reason::New);
     assert_eq!(suggester.suggest(CAFE).reason_text(), "Personal 26 of 26 times");
@@ -272,7 +345,7 @@ fn twenty_answers_on_each_side_are_enough() {
     // A charge without a readable name counts like any other.
     for (business, personal) in [(19, 20), (20, 19)] {
         let mut rows = workbook(business, personal);
-        rows.push(past("no name", "", business < personal, false));
+        rows.push(past("no name", None, business < personal, false));
         assert!(Suggester::learn(rows).is_some(), "{business}, {personal}");
     }
 }
@@ -286,27 +359,27 @@ fn answers_elsewhere_do_not_move_a_new_merchant() {
     assert!((after - before).abs() <= 1e-12, "{before}, {after}");
 }
 
-const LINEN: &str = "TIDEWELL LINEN SUPPLY";
+const LINEN: Option<&str> = Some("TIDEWELL LINEN SUPPLY");
 const REPAIRS: &str = "Repairs";
 const SUPPLIES: &str = "Supplies";
 const TRAVEL: &str = "Travel";
 const LIST: [&str; 3] = [REPAIRS, SUPPLIES, TRAVEL];
 
-fn past_category(id: impl ToString, text: &str, category: &'static str, own: bool) -> PastCategory<&'static str> {
-    PastCategory { id: id.to_string(), text: text.to_owned(), category, own }
+fn past_category(id: impl ToString, merchant: Option<&str>, category: &'static str, own: bool) -> PastCategory<&'static str> {
+    PastCategory { id: id.to_string(), merchant: merchant.map(str::to_owned), category, own }
 }
 
 /// Labels from a workbook: `repairs` at the hardware shop, `supplies` at the linen shop; ids from "1".
 fn category_workbook(repairs: usize, supplies: usize) -> Vec<PastCategory<&'static str>> {
     let labels = std::iter::repeat_n((HARDWARE, REPAIRS), repairs).chain(std::iter::repeat_n((LINEN, SUPPLIES), supplies));
-    (1..).zip(labels).map(|(id, (text, category))| past_category(id, text, category, false)).collect()
+    (1..).zip(labels).map(|(id, (merchant, category))| past_category(id, merchant, category, false)).collect()
 }
 
 fn categories() -> Categories<&'static str> { Categories::learn(&LIST, category_workbook(12, 12)).unwrap() }
 
 /// The chances at each of these shops, bit for bit.
 fn all_chances(categories: &Categories<&'static str>) -> Vec<Vec<(&'static str, u64)>> {
-    [HARDWARE, LINEN, NOODLES, ""].map(|text| categories.chances(text).into_iter().map(|(c, chance)| (c, chance.to_bits())).collect()).into()
+    [HARDWARE, LINEN, NOODLES, None].map(|merchant| categories.chances(merchant).into_iter().map(|(c, chance)| (c, chance.to_bits())).collect()).into()
 }
 
 #[test]
@@ -314,23 +387,23 @@ fn chances_add_up_to_one() {
     let mut categories = categories();
     // The last answer has a category that is not in the list.
     for (id, category) in [("25", REPAIRS), ("26", SUPPLIES), ("27", "Postage")] { categories.answer(id, PARCEL, category); }
-    for text in [HARDWARE, LINEN, PARCEL, NOODLES, "", "POS DEBIT 0042"] {
-        let chances = categories.chances(text);
-        assert_eq!(chances.len(), if text == PARCEL { 4 } else { 3 }, "{text}: {chances:?}");
+    for merchant in [HARDWARE, LINEN, PARCEL, NOODLES, None] {
+        let chances = categories.chances(merchant);
+        assert_eq!(chances.len(), if merchant == PARCEL { 4 } else { 3 }, "{merchant:?}: {chances:?}");
         let sum: f64 = chances.iter().map(|(_, chance)| chance).sum();
-        assert!((sum - 1.0).abs() <= 1e-12, "{text}: {chances:?}");
-        assert!(chances.is_sorted_by(|one, next| one.1 >= next.1), "{text}: {chances:?}");
+        assert!((sum - 1.0).abs() <= 1e-12, "{merchant:?}: {chances:?}");
+        assert!(chances.is_sorted_by(|one, next| one.1 >= next.1), "{merchant:?}: {chances:?}");
     }
 }
 
 #[test]
 fn a_known_merchant_gets_its_category() {
     let categories = categories();
-    for (text, category) in [(HARDWARE, REPAIRS), ("POS PURCHASE Marlow Hardware #204", REPAIRS), (LINEN, SUPPLIES)] {
-        let suggestion = categories.suggest(text).unwrap();
+    for (merchant, category) in [(HARDWARE, REPAIRS), (merchant_key("POS PURCHASE Marlow Hardware #204").as_deref(), REPAIRS), (LINEN, SUPPLIES)] {
+        let suggestion = categories.suggest(merchant).unwrap();
         assert_eq!((suggestion.category, suggestion.answers, suggestion.total, suggestion.own_answers), (category, 12, 12, 0));
         assert!(suggestion.chance > 0.9, "{suggestion:?}");
-        assert_eq!(categories.chances(text)[0], (category, suggestion.chance));
+        assert_eq!(categories.chances(merchant)[0], (category, suggestion.chance));
     }
 }
 
@@ -349,7 +422,7 @@ fn a_new_merchant_gets_none() {
 fn a_new_merchant_gets_none_however_common_a_category_is() {
     // One category has nearly the whole share.
     let mut rows = category_workbook(20, 0);
-    rows.extend((21..60).map(|id| past_category(id, &format!("{}", 88_000 + id), REPAIRS, false)));
+    rows.extend((21..60).map(|id| past_category(id, Some(&format!("{}", 88_000 + id)), REPAIRS, false)));
     let mut categories = Categories::learn(&[REPAIRS, SUPPLIES], rows).unwrap();
     assert!(categories.chances(NOODLES)[0].1 > 0.9);
     assert_eq!(categories.suggest(NOODLES), None);
@@ -387,7 +460,7 @@ fn equal_shares_are_equal_whatever_the_merchants() {
     let shops = (0..60).map(|i| (format!("{}", 88_000 + i), [[1, 2, 4], [2, 4, 1], [4, 1, 2]][i % 3]));
     let rows = shops.flat_map(|(text, counts)| LIST.into_iter().zip(counts).flat_map(move |(category, count)| {
         let text = text.clone();
-        (0..count).map(move |i| past_category(format!("{text} {category} {i}"), &text, category, false))
+        (0..count).map(move |i| past_category(format!("{text} {category} {i}"), Some(&text), category, false))
     }));
     let chances = Categories::learn(&LIST, rows).unwrap().chances(NOODLES);
     assert_eq!(chances.iter().map(|(category, _)| *category).collect::<Vec<_>>(), LIST, "{chances:?}");
@@ -423,8 +496,8 @@ fn undo_restores_the_category() {
     let mut categories = categories();
     let before = all_chances(&categories);
     // Charge 1 has a workbook label; the others are new, one with a category that is not in the list.
-    for (id, text, category) in [("1", HARDWARE, SUPPLIES), ("25", HARDWARE, TRAVEL), ("26", NOODLES, REPAIRS), ("27", LINEN, "Postage")] {
-        categories.answer(id, text, category);
+    for (id, merchant, category) in [("1", HARDWARE, SUPPLIES), ("25", HARDWARE, TRAVEL), ("26", NOODLES, REPAIRS), ("27", LINEN, "Postage")] {
+        categories.answer(id, merchant, category);
         assert_ne!(all_chances(&categories), before, "{id}");
         categories.undo(id);
         assert_eq!(all_chances(&categories), before, "{id}");
@@ -478,7 +551,7 @@ fn too_few_answers_give_nothing() {
     let mut rows = category_workbook(10, 9);
     rows.push(past_category(1, HARDWARE, SUPPLIES, true));
     assert!(Categories::learn(&LIST, rows.clone()).is_none());
-    rows.push(past_category("no name", "", SUPPLIES, false));
+    rows.push(past_category("no name", None, SUPPLIES, false));
     assert!(Categories::learn(&LIST, rows).is_some());
 }
 
@@ -505,19 +578,19 @@ fn a_category_missing_from_the_list_counts_as_listed() {
 #[test]
 fn a_charge_without_a_name_gets_no_category() {
     let mut categories = categories();
-    for id in ["25", "26", "27"] { categories.answer(id, "", REPAIRS); }
-    assert_eq!(categories.suggest(""), None);
+    for id in ["25", "26", "27"] { categories.answer(id, None, REPAIRS); }
+    assert_eq!(categories.suggest(None), None);
 }
 
 #[test]
 fn order_of_category_history_does_not_matter() {
     let mut rows = category_workbook(12, 12);
-    rows.extend((25..60).map(|id| past_category(id, &format!("{}", 88_000 + id % 7), LIST[id % 3], false)));
+    rows.extend((25..60).map(|id| past_category(id, Some(&format!("{}", 88_000 + id % 7)), LIST[id % 3], false)));
     let forwards = Categories::learn(&LIST, rows.clone()).unwrap();
     let backwards = Categories::learn(&LIST, rows.into_iter().rev()).unwrap();
-    for text in [HARDWARE, LINEN, NOODLES, "88001"] {
-        for (one, other) in forwards.chances(text).iter().zip(backwards.chances(text)) {
-            assert!(one.0 == other.0 && (one.1 - other.1).abs() <= 1e-12, "{text}: {one:?}, {other:?}");
+    for merchant in [HARDWARE, LINEN, NOODLES, Some("88001")] {
+        for (one, other) in forwards.chances(merchant).iter().zip(backwards.chances(merchant)) {
+            assert!(one.0 == other.0 && (one.1 - other.1).abs() <= 1e-12, "{merchant:?}: {one:?}, {other:?}");
         }
     }
 }

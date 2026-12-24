@@ -233,8 +233,10 @@ struct Charge<'a> {
 
 impl<'a> Charge<'a> {
     fn year(&self) -> &'a str { &self.day[..4] }
+    /// The file names no merchant, so it is read out of the description.
+    fn merchant(&self) -> Option<String> { merchant_key(self.text) }
     fn past(&self, own: bool) -> Past {
-        Past { id: self.id.to_owned(), text: self.text.to_owned(), business: self.business, own }
+        Past { id: self.id.to_owned(), merchant: self.merchant(), business: self.business, own }
     }
 }
 
@@ -337,7 +339,7 @@ struct Band {
 fn score(suggester: &Suggester, year: &[Charge], average: f64) -> [Score; 2] {
     let (mut all, mut one_way) = (Vec::new(), Vec::new());
     for charge in year {
-        let suggestion = suggester.suggest(charge.text);
+        let suggestion = suggester.suggest(charge.merchant().as_deref());
         let row = (suggestion.business, charge.business);
         all.push(row);
         if !suggestion.answered_both_ways() {
@@ -423,7 +425,8 @@ fn replay<'a>(earlier: &[Charge], year: &[Charge<'a>], rule: &FilingRule, correc
     let mut suggester = Suggester::learn(past).expect("the same charges were enough for the score");
     let mut filed = Filed::default();
     for charge in year {
-        if let Some(side) = suggester.suggest(charge.text).file_as(rule) {
+        let merchant = charge.merchant();
+        if let Some(side) = suggester.suggest(merchant.as_deref()).file_as(rule) {
             let wrong = (side == Side::Business) != charge.business;
             let count = match side {
                 Side::Business => &mut filed.business,
@@ -435,7 +438,7 @@ fn replay<'a>(earlier: &[Charge], year: &[Charge<'a>], rule: &FilingRule, correc
                 continue;
             }
         }
-        suggester.answer(charge.id, charge.text, charge.business);
+        suggester.answer(charge.id, merchant.as_deref(), charge.business);
         answered.insert(charge.id);
     }
     filed
@@ -475,7 +478,7 @@ struct Hits {
 /// those of the years before, and gets those of this year. `None`: too few categories in the earlier years.
 fn score_categories<'a>(earlier: &[Charge<'a>], year: &[Charge<'a>], rule: &FilingRule, answered: &mut HashSet<&'a str>) -> Option<CategoryScore> {
     let past = earlier.iter().filter_map(|charge| {
-        Some(PastCategory { id: charge.id.to_owned(), text: charge.text.to_owned(), category: charge.category?, own: answered.contains(charge.id) })
+        Some(PastCategory { id: charge.id.to_owned(), merchant: charge.merchant(), category: charge.category?, own: answered.contains(charge.id) })
     });
     // The file has no list of his categories. One that is new this year stays unknown until it is an answer.
     let mut categories = Categories::learn(&[], past)?;
@@ -484,7 +487,7 @@ fn score_categories<'a>(earlier: &[Charge<'a>], year: &[Charge<'a>], rule: &Fili
     for charge in earlier {
         let Some(category) = charge.category else { continue };
         *counts.entry(category).or_default() += 1;
-        merchants.extend(merchant_key(charge.text));
+        merchants.extend(charge.merchant());
     }
     // Of two as common, the first by name: `max_by_key` takes the last.
     let most_common = counts.iter().rev().max_by_key(|(_, count)| **count).map(|(category, _)| *category);
@@ -493,11 +496,11 @@ fn score_categories<'a>(earlier: &[Charge<'a>], year: &[Charge<'a>], rule: &Fili
     let mut shown = Vec::new();
     for charge in year {
         let Some(category) = charge.category else { continue };
-        let suggestion = categories.suggest(charge.text);
+        let merchant = charge.merchant();
+        let suggestion = categories.suggest(merchant.as_deref());
         let right = suggestion.as_ref().is_some_and(|suggestion| suggestion.category == category);
         let common = most_common == Some(category);
         all.count(right, common);
-        let merchant = merchant_key(charge.text);
         if merchant.as_ref().is_some_and(|merchant| merchants.contains(merchant)) {
             seen.count(right, common);
         }
@@ -508,7 +511,7 @@ fn score_categories<'a>(earlier: &[Charge<'a>], year: &[Charge<'a>], rule: &Fili
                 enough.wrong += usize::from(!right);
             }
         }
-        categories.answer(charge.id, charge.text, category);
+        categories.answer(charge.id, merchant.as_deref(), category);
         answered.insert(charge.id);
         merchants.extend(merchant);
     }

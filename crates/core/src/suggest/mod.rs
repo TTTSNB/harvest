@@ -1,5 +1,9 @@
 //! Suggests business or personal for a charge, and the tax category of a business charge, from his own past
 //! answers at the same merchant.
+//!
+//! The caller says which merchant a charge belongs to; nothing here reads it out of the text. One that knows no
+//! better can use [`merchant_key`]. A label keeps the name it was given with, so once he has said that two shops
+//! are the same, the caller learns again.
 
 mod category;
 mod prior;
@@ -17,7 +21,9 @@ use prior::Prior;
 pub struct Past {
     /// Of the charge.
     pub id: String,
-    pub text: String,
+    /// The shop, as the caller names it: charges with the same name share their answers. `None`: a charge without
+    /// one, such as a check, or a line without a readable name. It is a shop of its own.
+    pub merchant: Option<String>,
     pub business: bool,
     /// Answered in the app, not read from a workbook.
     pub own: bool,
@@ -105,8 +111,8 @@ impl Suggestion {
 /// With fewer on either side it gives nothing, so no percentage is shown.
 pub const LEAST_HISTORY: usize = 20;
 
-/// One answer, with the text of the charge when it was given.
-struct Label<T> { text: String, value: T }
+/// One answer, with the merchant of the charge when it was given.
+struct Label<T> { merchant: Option<String>, value: T }
 
 /// The labels each charge has had, by its id. `T`: what a label says.
 struct Labels<T>(HashMap<String, Charge<T>>);
@@ -135,9 +141,10 @@ impl<T> Labels<T> {
     }
     fn all_counting(&self) -> impl Iterator<Item = (&Label<T>, bool)> { self.0.values().filter_map(Charge::counting) }
 
-    /// His own answer on a charge. It replaces what the charge counted as in `shops`, which are by merchant key.
-    fn answer(&mut self, shops: &mut HashMap<String, impl Tally<T>>, id: &str, text: &str, value: T) {
-        self.change(shops, id, |labels| labels.add(id.to_owned(), Label { text: text.to_owned(), value }, true));
+    /// His own answer on a charge. It replaces what the charge counted as in `shops`, which are by merchant.
+    fn answer(&mut self, shops: &mut HashMap<String, impl Tally<T>>, id: &str, merchant: Option<&str>, value: T) {
+        let label = Label { merchant: merchant.map(str::to_owned), value };
+        self.change(shops, id, |labels| labels.add(id.to_owned(), label, true));
     }
     /// Takes back his latest answer on a charge; what it replaced counts again. Without one, nothing changes.
     fn undo(&mut self, shops: &mut HashMap<String, impl Tally<T>>, id: &str) {
@@ -151,7 +158,7 @@ impl<T> Labels<T> {
     }
     fn recount<S: Tally<T>>(&self, shops: &mut HashMap<String, S>, id: &str, how: fn(&mut S, &T, bool)) {
         let Some((label, own)) = self.0.get(id).and_then(Charge::counting) else { return };
-        if let Some(key) = merchant_key(&label.text) { how(shops.entry(key).or_default(), &label.value, own); }
+        if let Some(merchant) = &label.merchant { how(shops.entry(merchant.clone()).or_default(), &label.value, own); }
     }
 }
 
@@ -176,7 +183,7 @@ impl Tally<bool> for Shop {
 pub struct Suggester {
     /// Whether each charge is business.
     labels: Labels<bool>,
-    /// By merchant key. A charge without a readable name is in none of them.
+    /// By merchant. A charge without one is in none of them.
     shops: HashMap<String, Shop>,
     prior: Prior,
 }
@@ -186,15 +193,15 @@ impl Suggester {
     /// label. `None`: too little history on one side for a percentage.
     pub fn learn(past: impl IntoIterator<Item = Past>) -> Option<Suggester> {
         let mut labels = Labels::new();
-        for Past { id, text, business, own } in past { labels.add(id, Label { text, value: business }, own); }
+        for Past { id, merchant, business, own } in past { labels.add(id, Label { merchant, value: business }, own); }
 
         let mut shops: HashMap<String, Shop> = HashMap::new();
         let mut answers = Vec::new();
         let (mut business, mut personal) = (0, 0);
         for (label, own) in labels.all_counting() {
             if label.value { business += 1; } else { personal += 1; }
-            match merchant_key(&label.text) {
-                Some(key) => shops.entry(key).or_default().count(&label.value, own),
+            match &label.merchant {
+                Some(merchant) => shops.entry(merchant.clone()).or_default().count(&label.value, own),
                 // A shop of its own, with this one answer.
                 None => answers.push((u32::from(label.value), 1)),
             }
@@ -204,15 +211,15 @@ impl Suggester {
         let prior = Prior::fit(&answers);
         Some(Suggester { labels, shops, prior })
     }
-    pub fn suggest(&self, text: &str) -> Suggestion {
-        let shop = merchant_key(text).and_then(|key| self.shops.get(&key));
+    pub fn suggest(&self, merchant: Option<&str>) -> Suggestion {
+        let shop = merchant.and_then(|merchant| self.shops.get(merchant));
         let &Shop { business, total, own } = shop.unwrap_or(&Shop { business: 0, total: 0, own: 0 });
         let reason = if total == 0 { Reason::New } else { Reason::Before { business, total } };
         Suggestion { business: self.prior.chance(business, total), reason, own_answers: own, prior: self.prior }
     }
     /// His own answer on a charge. It replaces what the charge counted as; the prior stays as it was fitted.
-    pub fn answer(&mut self, id: &str, text: &str, business: bool) {
-        self.labels.answer(&mut self.shops, id, text, business);
+    pub fn answer(&mut self, id: &str, merchant: Option<&str>, business: bool) {
+        self.labels.answer(&mut self.shops, id, merchant, business);
     }
     /// Takes back his latest answer on a charge; what it replaced counts again. Without one, nothing changes.
     pub fn undo(&mut self, id: &str) { self.labels.undo(&mut self.shops, id); }
@@ -300,8 +307,8 @@ mod tests {
     #[test]
     fn the_prior_counts_each_shop_once() {
         let charges = [("MARLOW HARDWARE", true, 30), ("CORNER BEAN CAFE", false, 21), ("PIXEL PARCEL CO", true, 1), ("PIXEL PARCEL CO", false, 1), ("", true, 2), ("", false, 1)];
-        let past = charges.iter().flat_map(|&(text, business, count)| (0..count).map(move |i| Past {
-            id: format!("{text} {business} {i}"), text: text.to_owned(), business, own: false,
+        let past = charges.iter().flat_map(|&(name, business, count)| (0..count).map(move |i| Past {
+            id: format!("{name} {business} {i}"), merchant: (!name.is_empty()).then(|| name.to_owned()), business, own: false,
         }));
         let got = Suggester::learn(past).unwrap().prior;
         let want = Prior::fit(&[(30, 30), (0, 21), (1, 2), (1, 1), (1, 1), (0, 1)]);
@@ -311,10 +318,10 @@ mod tests {
     fn a_new_merchant_gets_the_share_of_the_prior() {
         // 2 business shops with 10 charges each, 20 personal shops with one; a shop's name is its number.
         let past = (0..40).map(|i| Past {
-            id: i.to_string(), text: (88_000 + if i < 20 { i % 2 } else { i }).to_string(), business: i < 20, own: false,
+            id: i.to_string(), merchant: Some((88_000 + if i < 20 { i % 2 } else { i }).to_string()), business: i < 20, own: false,
         });
         let suggester = Suggester::learn(past).unwrap();
-        let new = suggester.suggest("NOODLE LANTERN");
+        let new = suggester.suggest(Some("NOODLE LANTERN"));
         assert_eq!(new.reason, Reason::New);
         let Prior { a, b } = suggester.prior;
         assert!((new.business - a / (a + b)).abs() <= 1e-12, "{new:?}");

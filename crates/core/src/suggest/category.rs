@@ -2,14 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::{FilingRule, Label, Labels, Tally, merchant_key};
+use super::{FilingRule, Label, Labels, Tally};
 
 /// The category of one business charge answered before. A charge split between two categories is left out.
 #[derive(Clone)]
 pub struct PastCategory<C> {
     /// Of the charge.
     pub id: String,
-    pub text: String,
+    /// As in [`Past::merchant`](super::Past::merchant).
+    pub merchant: Option<String>,
     pub category: C,
     /// Answered in the app, not read from a workbook.
     pub own: bool,
@@ -74,7 +75,7 @@ impl<C: Ord + Clone> Tally<C> for Shop<C> {
 pub struct Categories<C> {
     /// The category of each charge.
     labels: Labels<C>,
-    /// By merchant key. A charge without a readable name is in none of them.
+    /// By merchant. A charge without one is in none of them.
     shops: HashMap<String, Shop<C>>,
     /// Each category's share over the merchants; together 1.
     shares: BTreeMap<C, f64>,
@@ -90,33 +91,33 @@ impl<C: Ord + Clone> Categories<C> {
     pub fn learn(list: &[C], past: impl IntoIterator<Item = PastCategory<C>>) -> Option<Categories<C>> {
         let mut all: BTreeSet<C> = list.iter().cloned().collect();
         let mut labels = Labels::new();
-        for PastCategory { id, text, category, own } in past {
+        for PastCategory { id, merchant, category, own } in past {
             all.insert(category.clone());
-            labels.add(id, Label { text, value: category }, own);
+            labels.add(id, Label { merchant, value: category }, own);
         }
 
         let mut shops: HashMap<String, Shop<C>> = HashMap::new();
-        let mut nameless = Vec::new();
+        let mut alone = Vec::new();
         for (label, own) in labels.all_counting() {
-            match merchant_key(&label.text) {
-                Some(key) => shops.entry(key).or_default().count(&label.value, own),
+            match &label.merchant {
+                Some(merchant) => shops.entry(merchant.clone()).or_default().count(&label.value, own),
                 // A shop of its own, with this one answer.
                 None => {
                     let mut shop = Shop::default();
                     shop.count(&label.value, own);
-                    nameless.push(shop);
+                    alone.push(shop);
                 }
             }
         }
-        let every: Vec<&Shop<C>> = shops.values().chain(&nameless).collect();
+        let every: Vec<&Shop<C>> = shops.values().chain(&alone).collect();
         if every.iter().map(|shop| shop.total).sum::<u32>() < LEAST_CATEGORY_HISTORY { return None; }
         let shares = shares(all, &every);
         let weight = fit(&shares, &every);
         Some(Categories { labels, shops, shares, weight })
     }
     /// Every category with its chance at this merchant, likeliest first, ties in order of `C`. Together 1.
-    pub fn chances(&self, text: &str) -> Vec<(C, f64)> {
-        match merchant_key(text).and_then(|key| self.shops.get(&key)) {
+    pub fn chances(&self, merchant: Option<&str>) -> Vec<(C, f64)> {
+        match merchant.and_then(|merchant| self.shops.get(merchant)) {
             Some(shop) => self.chances_at(shop),
             None => self.chances_at(&Shop::default()),
         }
@@ -136,8 +137,8 @@ impl<C: Ord + Clone> Categories<C> {
     fn added(&self, category: &C) -> f64 { self.weight * self.shares.get(category).copied().unwrap_or(0.0) }
 
     /// The likeliest category; `None`: none reaches 50%, or he has never answered for this merchant.
-    pub fn suggest(&self, text: &str) -> Option<CategorySuggestion<C>> {
-        let shop = self.shops.get(&merchant_key(text)?).filter(|shop| shop.total > 0)?;
+    pub fn suggest(&self, merchant: Option<&str>) -> Option<CategorySuggestion<C>> {
+        let shop = self.shops.get(merchant?).filter(|shop| shop.total > 0)?;
         let (category, chance) = self.chances_at(shop).into_iter().next()?;
         if chance < LEAST_CHANCE { return None; }
         let (answers, added) = (shop.answers(&category), self.added(&category));
@@ -146,7 +147,9 @@ impl<C: Ord + Clone> Categories<C> {
     /// His own answer on a charge. It replaces what the charge counted as; the shares and their weight stay as
     /// they were learned. A category they do not have yet has a share of 0 until the next [`Categories::learn`]:
     /// it is among the chances only at a merchant with an answer for it.
-    pub fn answer(&mut self, id: &str, text: &str, category: C) { self.labels.answer(&mut self.shops, id, text, category); }
+    pub fn answer(&mut self, id: &str, merchant: Option<&str>, category: C) {
+        self.labels.answer(&mut self.shops, id, merchant, category);
+    }
     /// Takes back his latest answer on a charge; what it replaced counts again. Without one, nothing changes.
     pub fn undo(&mut self, id: &str) { self.labels.undo(&mut self.shops, id); }
 }
@@ -273,8 +276,8 @@ mod tests {
     }
     fn mixed_shares() -> BTreeMap<&'static str, f64> { shares([REPAIRS, SUPPLIES, TRAVEL].into(), &mixed().iter().collect::<Vec<_>>()) }
 
-    fn past(id: impl ToString, text: &str, category: &'static str) -> PastCategory<&'static str> {
-        PastCategory { id: id.to_string(), text: text.to_owned(), category, own: false }
+    fn past(id: impl ToString, merchant: Option<&str>, category: &'static str) -> PastCategory<&'static str> {
+        PastCategory { id: id.to_string(), merchant: merchant.map(str::to_owned), category, own: false }
     }
     /// A merchant with 3 answers, two of them his own, all in this category; 2 and 1 are added.
     fn suggestion(chance: f64) -> CategorySuggestion<&'static str> {
@@ -293,7 +296,7 @@ mod tests {
             shares: [(REPAIRS, 0.5), (SUPPLIES, 0.5)].into(),
             weight: 1.0,
         };
-        let chances = categories.chances("MARLOW HARDWARE");
+        let chances = categories.chances(Some("MARLOW HARDWARE"));
         assert_eq!((chances[0].0, chances[1].0), (REPAIRS, SUPPLIES));
         close(chances[0].1, 0.5625, 1e-12);
         close(chances[0].1, Prior { a: 0.5, b: 0.5 }.chance(4, 7), 1e-12);
@@ -309,8 +312,8 @@ mod tests {
     #[test]
     fn a_charge_without_a_name_is_a_merchant_of_its_own() {
         // One merchant with 17 Repairs, one with 1 Repairs and 1 Supplies, and two without a name.
-        let mut rows: Vec<_> = (0..17).map(|id| past(id, "MARLOW HARDWARE", REPAIRS)).collect();
-        rows.extend([past(17, "PIXEL PARCEL CO", REPAIRS), past(18, "PIXEL PARCEL CO", SUPPLIES), past(19, "", SUPPLIES), past(20, "POS DEBIT 0042", SUPPLIES)]);
+        let mut rows: Vec<_> = (0..17).map(|id| past(id, Some("MARLOW HARDWARE"), REPAIRS)).collect();
+        rows.extend([past(17, Some("PIXEL PARCEL CO"), REPAIRS), past(18, Some("PIXEL PARCEL CO"), SUPPLIES), past(19, None, SUPPLIES), past(20, None, SUPPLIES)]);
         let categories = Categories::learn(&[REPAIRS, SUPPLIES], rows).unwrap();
         close(categories.shares[REPAIRS], 2.5 / 6.0, 1e-12);
         close(categories.shares[SUPPLIES], 3.5 / 6.0, 1e-12);
@@ -417,7 +420,7 @@ mod tests {
                 shares: [(REPAIRS, repairs), (SUPPLIES, 1.0 - repairs)].into(),
                 weight,
             };
-            let suggestion = categories.suggest("MARLOW HARDWARE").unwrap();
+            let suggestion = categories.suggest(Some("MARLOW HARDWARE")).unwrap();
             let enough = |max_below| suggestion.enough(&FilingRule { floor: 0.5, max_below, ..any() });
             assert!(enough(low_rate + 1e-9), "{suggestion:?}");
             assert!(!enough(low_rate - 1e-9), "{suggestion:?}");
