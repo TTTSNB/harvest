@@ -177,3 +177,34 @@ fn the_books_answer_what_the_app_reads() {
     books.pretend_reader_version(VERSION + 1);
     assert_eq!(books.into_model().transactions(2025).expect("lists").len(), 4);
 }
+
+/// Would fail if a rule, "sent back" or an answer about an account began a year, if a filing, a
+/// split or an accepted suggestion of his did not, or if a filing taken back still counted.
+#[test]
+fn a_year_is_begun_by_a_filing_of_his_own() {
+    let (mut w, supplies) = june();
+    let (first, second) = (w.id(2025, 1_250), w.id(2025, 700));
+    let always = Always { used: AlwaysUse::Personal(None), since: date((2025, 1, 1)) };
+    let built = always_change(&w.model, &first, &always, &[], &mut Context { now: NOW, mint: &mut w.mint }).expect("a rule");
+    w.commit(built);
+    w.answer(Decision::File(second.clone(), Filing::Review));
+    let World { dir: _dir, model, mut mint } = w;
+    let mut books = Books::open(model, date((2026, 3, 1))).expect("opens");
+    assert!(!books.ledger().begun(2025), "an account answer, a rule and \"sent back\"");
+
+    let filings = [
+        Decision::File(second.clone(), Filing::Whole(Use::Business(supplies.clone()))),
+        Decision::SplitTo(second.clone(), vec![(Use::Personal, money(300), None), (Use::Business(supplies), money(400), None)]),
+        Decision::Offered(second, Filing::Whole(Use::Personal), Offer::Once),
+    ];
+    for decision in filings {
+        let answer = Answer { decision, reason: Some("because".into()) };
+        let built = answer_change(&books, &[answer], &mut Context { now: NOW, mint: &mut mint }).expect("answers");
+        let click = built.click().cloned().expect("a click");
+        books.commit(built).expect("commits");
+        assert!(books.ledger().begun(2025) && !books.ledger().begun(2024));
+        let built = undo_change(&books, Undo::Click(&click), &mut Context { now: NOW, mint: &mut mint }).expect("undoes");
+        books.commit(built).expect("commits");
+        assert!(!books.ledger().begun(2025), "taken back");
+    }
+}
