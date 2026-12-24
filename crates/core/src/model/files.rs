@@ -243,16 +243,26 @@ impl Model {
 
     /// What the papers in force say of an account.
     pub fn account_papers(&self, account: &ids::AccountId) -> Option<AccountPapers> {
-        let node = account.node();
-        let papers = facts::papers(view::View(self.records.store(), None)).ok()?;
-        let own: Vec<_> = papers.into_iter().filter(|p| p.account == node).collect();
-        let newest = own.iter().max_by_key(|p| p.to)?;
-        Some(AccountPapers {
-            kind: newest.layout.clone(),
-            ending: newest_ending(&own),
-            from: own.iter().map(|p| p.from).min()?,
-            to: newest.to,
-        })
+        self.accounts_papers(std::slice::from_ref(account)).pop().flatten()
+    }
+
+    /// [`Model::account_papers`] of each of these accounts. The papers are read once for all: the
+    /// year's figures are looked at after each click, and one reading for each account was most of
+    /// their time.
+    pub fn accounts_papers(&self, accounts: &[ids::AccountId]) -> Vec<Option<AccountPapers>> {
+        let Ok(papers) = facts::papers(view::View(self.records.store(), None)) else { return accounts.iter().map(|_| None).collect() };
+        let of = |account: &ids::AccountId| {
+            let node = account.node();
+            let own: Vec<_> = papers.iter().filter(|p| p.account == node).cloned().collect();
+            let newest = own.iter().max_by_key(|p| p.to)?;
+            Some(AccountPapers {
+                kind: newest.layout.clone(),
+                ending: newest_ending(&own),
+                from: own.iter().map(|p| p.from).min()?,
+                to: newest.to,
+            })
+        };
+        accounts.iter().map(of).collect()
     }
 
     /// The description a paper prints for a charge, row by row; `None` if no paper prints one.

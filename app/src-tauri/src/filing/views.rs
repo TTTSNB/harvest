@@ -226,11 +226,12 @@ pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
         };
         CategoryRef { id: id.as_str().to_owned(), name, kind }
     };
-    let account = |(id, name): &(AccountId, Option<String>)| AccountRef {
+    let ids: Vec<AccountId> = names.accounts.iter().map(|a| a.0.clone()).collect();
+    let account = |((id, name), papers): (&(AccountId, Option<String>), Option<harvest_core::model::AccountPapers>)| AccountRef {
         id: id.as_str().to_owned(),
         name: name.clone(),
-        ending: books.account_ending(id),
-        layout: books.account_papers(id).map(|p| p.kind),
+        ending: papers.as_ref().and_then(|p| p.ending.clone()),
+        layout: papers.map(|p| p.kind),
     };
     let place = |(p, sum): (&Place, &(u32, Money))| PlaceSum { place: place_ref(p, &names), count: sum.0, amount: sum.1.to_string() };
     let kind_of = |c: &CategoryId| categories.iter().find(|x| x.0 == *c).map_or(CategoryKind::NotCounted, |x| x.2);
@@ -249,7 +250,7 @@ pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
         papers: complete.papers,
         sorted: complete.sorted,
         open: complete.open.iter().map(|o| open_ref(o, &names)).collect(),
-        accounts: names.accounts.iter().map(account).collect(),
+        accounts: names.accounts.iter().zip(books.accounts_papers(&ids)).map(account).collect(),
         categories: categories.into_iter().map(category).collect(),
     })
 }

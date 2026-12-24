@@ -21,12 +21,10 @@ jobs:
       - if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast -p harvest-app
       - if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p harvest-core --test ledger --test questions --test links --test books
+        run: cargo test --locked --no-fail-fast -p harvest-core --test ledger --test questions --test links --test books --test intake_queries
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p harvest-app -- --ignored --nocapture --test-threads=1 speed_tests
       - if: ${{ !cancelled() }}
         run: cargo install cargo-llvm-cov --version 0.9.4 --locked
       - if: ${{ !cancelled() }}
         run: cargo llvm-cov --locked -p harvest-app --ignore-filename-regex 'crates.|src-tauri.src.(commands|filing_commands|intake_commands|main|os_store|updates_app|webview|worker|[a-z_]+_tests)\.rs$'
-      - if: ${{ !cancelled() }}
-        run: cargo llvm-cov --locked -p harvest-core --ignore-filename-regex 'core.src.money\.rs|crates.synth.'

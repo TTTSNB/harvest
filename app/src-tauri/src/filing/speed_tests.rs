@@ -115,8 +115,8 @@ fn a_click_within_budget() {
             first.entry(row.texts.first().cloned()).or_insert_with(|| row.id.as_str().to_owned());
         }
         let used = |n: usize| Used {
-            used: if n % 2 == 0 { "business" } else { "personal" }.to_owned(),
-            category: (n % 2 == 0).then(|| supplies.clone()),
+            used: if n.is_multiple_of(2) { "business" } else { "personal" }.to_owned(),
+            category: n.is_multiple_of(2).then(|| supplies.clone()),
             to: Vec::new(),
         };
         let shops: Vec<String> = first.into_values().collect();
@@ -127,7 +127,7 @@ fn a_click_within_budget() {
         println!("speed: {} payments of 2025 in {CARDS} accounts", books.ledger().rows(2025).len());
 
         p95("todo", 20, |_| drop(todo(books, 2025).expect("a list")));
-        p95("year", 20, |_| drop(year(books, 2025).expect("a year")));
+        let year_took = p95("year", 20, |_| drop(year(books, 2025).expect("a year")));
         let open: Vec<String> = books.ledger().rows(2025).iter().filter(|r| r.filing.is_none()).map(|r| r.id.as_str().to_owned()).collect();
         let personal = used(1);
         p95("would", 20, |_| drop(would(books, &open[0], &personal, 2025).expect("would")));
@@ -172,8 +172,9 @@ fn a_click_within_budget() {
         times.sort_unstable();
         println!("speed: accept of 300, then todo and year: 10 runs, median {:?}, slowest {:?}", times[5], times[9]);
 
-        // `todo`, `year` and `would` are printed beside them; their budgets are not this test's.
+        // `todo` and `would` are printed beside them; their budgets are not this test's.
         let over = over(&[
+            ("year", year_took, 60),
             ("a click until the note stands", click_took, 600),
             ("accept of 300 until the note stands", times[9], 2_000),
         ]);
