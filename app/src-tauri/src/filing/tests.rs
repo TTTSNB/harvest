@@ -125,7 +125,7 @@ fn a_year_not_begun_is_told_and_not_asked() {
         // Sorting 2024: 2025 is another year, and he has filed nothing of it.
         let always = Ask::Always { charge: id.clone(), used: used("business", Some(&supplies)) };
         let Done::Stored { changed, .. } = change(books, &always, Some(2024), None, NOW) else { panic!("stored at once") };
-        assert!(!changed.is_empty() && changed.iter().all(|c| c.year == 2025), "told");
+        assert!(!changed.is_empty() && changed.iter().all(|c| c.year == 2025), "told: {changed:?}");
         // Only a rule has filed it: still not begun.
         let market = file(&charge(books, 700), used("personal", None));
         let Done::Stored { click: Some(click), .. } = change(books, &market, Some(2024), None, NOW) else { panic!("stored at once") };

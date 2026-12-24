@@ -194,7 +194,7 @@ fn a_year_is_begun_by_a_filing_of_his_own() {
 
     let filings = [
         Decision::File(second.clone(), Filing::Whole(Use::Business(supplies.clone()))),
-        Decision::SplitTo(second.clone(), vec![(Use::Personal, money(300)), (Use::Business(supplies), money(400))]),
+        Decision::SplitTo(second.clone(), vec![(Use::Personal, money(300), None), (Use::Business(supplies), money(400), None)]),
         Decision::Offered(second, Filing::Whole(Use::Personal), Offer::Once),
     ];
     for decision in filings {
