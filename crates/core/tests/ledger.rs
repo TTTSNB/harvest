@@ -509,6 +509,13 @@ fn an_unknown_carrier_is_one_question_for_all_its_rows() {
     let mut no = c.input.clone();
     no.answers.not_same.push(rows[0].clone());
     assert_eq!(ledger(&no).todo(2025).apps[0].example, rows[1]);
+    // Two rows of one cluster: the one he rules out is not put to him again.
+    let near = c.row(CHECK, (2025, 6, 2), 5_000, Kind::Paid, "TRANSFER TO SAVINGS");
+    let mut ruled = c.input.clone();
+    ruled.answers.not_same.push([rows[0][0].clone(), near.clone()]);
+    let asked = ledger(&ruled).todo(2025).apps;
+    assert!(asked.iter().all(|a| a.example != [rows[0][0].clone(), near.clone()]));
+    c.input.rows.remove(&near);
     c.input.answers.same.push(rows[0].clone());
     let l = ledger(&c.input);
     assert!(l.todo(2025).apps.is_empty());

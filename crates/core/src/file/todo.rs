@@ -153,7 +153,9 @@ impl Ledger {
             let asked = stand.pieces.iter().any(|p| p.0 == Place::Held(Why::WhichPayment));
             let Some((r, others)) = self.behind_row(t).zip(stand.open.as_ref()).filter(|_| asked) else { continue };
             for o in others.iter() {
-                let Some(k) = key(t, o).filter(|k| !told.contains(k)) else { continue };
+                // A cluster shows its whole other side, also a row he has said is not this one.
+                let ruled_out = self.input.answers.not_same.iter().any(|[a, b]| (a, b) == (t, o) || (a, b) == (o, t));
+                let Some(k) = key(t, o).filter(|k| !ruled_out && !told.contains(k)) else { continue };
                 let Some(other) = self.input.rows.get(o) else { continue };
                 let apart = (r.date.number() - other.date.number()).abs();
                 let entry = found.entry(k).or_default();
