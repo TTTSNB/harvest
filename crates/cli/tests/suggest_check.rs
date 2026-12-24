@@ -9,6 +9,11 @@ const MARLOW: &str = "MARLOW HARDWARE";
 const CORNER: &str = "CORNER BEAN CAFE";
 const PIXEL: &str = "PIXEL PARCEL CO";
 const NOODLE: &str = "NOODLE LANTERN";
+const TIDEWELL: &str = "TIDEWELL LINEN SUPPLY";
+const REPAIRS: &str = "Repairs";
+const SUPPLIES: &str = "Supplies";
+const TRAVEL: &str = "Travel";
+const NONE: &str = "";
 const BUSINESS: bool = true;
 const PERSONAL: bool = false;
 
@@ -21,6 +26,13 @@ fn year(year: u32, charges: &[(&str, bool, usize)]) -> Vec<String> {
             format!("{year}{i:03}\t{year}-{:02}-{:02}\t62.10\t{label}\t{text}", i / 28 + 1, i % 28 + 1)
         })
         .collect()
+}
+
+/// The same with a sixth column, the category.
+fn year_with(of: u32, charges: &[(&str, bool, &str, usize)]) -> Vec<String> {
+    let plain: Vec<_> = charges.iter().map(|&(text, business, _, count)| (text, business, count)).collect();
+    let categories = charges.iter().flat_map(|&(_, _, category, count)| std::iter::repeat_n(category, count));
+    year(of, &plain).into_iter().zip(categories).map(|(line, category)| format!("{line}\t{category}")).collect()
 }
 
 /// 25 charges on each side, each at a shop of its own side.
@@ -57,6 +69,10 @@ impl Checked {
         let block = self.year(year);
         let line = block.lines().find_map(|line| line.strip_prefix(name)).unwrap_or_else(|| panic!("no {name}: {block}"));
         line.split_whitespace().next().unwrap().parse().unwrap()
+    }
+    /// What is printed about the categories, over all years.
+    fn categories(&self) -> String {
+        self.out.lines().filter(|line| line.starts_with("categories ")).map(|line| format!("{line}\n")).collect()
     }
     /// The replay of `year`: filed and wrong on the business side, then on the personal side.
     fn replay(&self, year: u32, version: &str) -> [(u32, u32); 2] {
@@ -120,7 +136,7 @@ fn check(lines: &[String]) -> Checked {
 
 fn says_nothing_private(got: &Checked) {
     let said = [got.out.as_str(), &got.err, &got.log].concat();
-    for word in ["MARLOW", "CORNER", "PIXEL", "NOODLE", "62.10", "invented-charges", "run.jsonl", "2023000", "2024001", "panic"] {
+    for word in ["MARLOW", "CORNER", "PIXEL", "NOODLE", "TIDEWELL", "Repairs", "Supplies", "Travel", "62.10", "invented-charges", "run.jsonl", "2023000", "2024001", "panic"] {
         assert!(!said.contains(word), "{word}: {said}");
     }
 }
@@ -337,6 +353,11 @@ fn a_line_that_holds_a_cr_is_skipped() {
     let got = check_bytes([line("1"), line("2") + "\r" + &line("3"), line("4")].join("\r\n").as_bytes());
     assert!(got.out.starts_with("charges 2\nskipped lines 1\n"), "{}", got.out);
     assert!(got.events("branch")[0].ends_with(r#""took":"lines-skipped","columns":1}"#), "{}", got.log);
+    // Also with a sixth column before the CR: the category would take in what follows.
+    let got = check_bytes([line("1"), line("2") + "\t" + REPAIRS + "\r" + &line("3"), line("4")].join("\r\n").as_bytes());
+    assert!(got.out.starts_with("charges 2\nskipped lines 1\n"), "{}", got.out);
+    assert!(got.events("branch")[0].ends_with(r#""took":"lines-skipped","columns":1}"#), "{}", got.log);
+    says_nothing_private(&got);
 }
 
 #[test]
@@ -376,6 +397,8 @@ fn scoring_learns_nothing_within_the_year() {
     assert!(block.contains("all accuracy 0.000000 correct 0\n"), "{block}");
     assert!(block.contains("all band 50-70 rows 3 average-chance 0.500000 business-share 0.000000\n"), "{block}");
     assert_eq!(got.number(2024, "all mean-squared-error "), 0.25);
+    // Nor do the first two make it a shop answered both ways.
+    assert_eq!(got.number(2024, "without-both-ways rows "), 3.0);
 }
 
 /// PIXEL was answered one way in the first year and the other way in the second. It is left out only from
@@ -487,4 +510,151 @@ fn a_log_that_cannot_be_written_is_an_error() {
     std::fs::write(&missing, &text).unwrap();
     let got = checked(&missing, &missing);
     assert_eq!((got.code, got.log), (Some(2), text));
+}
+
+/// By hand. Both shops of the first year have one category, so the shares are 1/2 each and their weight is the
+/// smallest, 0.02: at a shop with n answers, all alike, the chance is (n + 0.01) / (n + 0.02).
+/// MARLOW is right 3 times, and passes the third time, with two answers of his own. TIDEWELL is right twice; the
+/// third passes and is wrong. NOODLE is new, then right. Repairs is the most common: right at MARLOW and once at
+/// TIDEWELL.
+#[test]
+fn categories_by_hand() {
+    let first = year_with(2023, &[(MARLOW, BUSINESS, REPAIRS, 12), (TIDEWELL, BUSINESS, SUPPLIES, 10), (CORNER, PERSONAL, NONE, 25)]);
+    let second = year_with(2024, &[(MARLOW, BUSINESS, REPAIRS, 3), (TIDEWELL, BUSINESS, SUPPLIES, 2), (TIDEWELL, BUSINESS, REPAIRS, 1), (NOODLE, BUSINESS, SUPPLIES, 2)]);
+    let got = check(&[first, second].concat());
+    assert_eq!((got.code, got.err.as_str()), (Some(0), ""));
+    let block = "\
+categories learned from 22 charges
+categories all rows 8 likeliest-right 6 share 0.750000 most-common-right 4 share 0.500000
+categories already-seen rows 7 likeliest-right 6 share 0.857143 most-common-right 4 share 0.571429
+categories band 50-70 rows 0 average-chance none share-right none
+categories band 70-90 rows 0 average-chance none share-right none
+categories band 90-100 rows 7 average-chance 0.997878 share-right 0.857143
+categories enough passed 2 wrong 1
+";
+    assert_eq!(got.categories(), block);
+    assert!(got.year(2024).contains(block), "{}", got.out);
+    let stage = *got.events("stage_end").last().unwrap();
+    assert!(stage.contains(r#""stage":"categories","year":2024,"s":"#), "{stage}");
+    let figures = r#","in":8,"out":8,"learned_from":22,"all":{"rows":8,"likeliest_right":6,"most_common_right":4},"already_seen":{"rows":7,"likeliest_right":6,"most_common_right":4},"bands":[{"band":"50-70","rows":0,"average_chance":null,"share_right":null},{"band":"70-90","rows":0,"average_chance":null,"share_right":null},{"band":"90-100","rows":7,"average_chance":0.997878,"share_right":0.857143}],"enough":{"passed":2,"wrong":1}}"#;
+    assert!(stage.ends_with(figures), "{stage}");
+    got.log_is_whole();
+    says_nothing_private(&got);
+}
+
+/// An account used only for the business. What was scored in the second year is his own answer in the third,
+/// so MARLOW passes there from the first charge on.
+#[test]
+fn categories_without_personal_history() {
+    let of = |y, count| year_with(y, &[(MARLOW, BUSINESS, REPAIRS, count)]);
+    let got = check(&[of(2023, 20), of(2024, 3), of(2025, 2)].concat());
+    assert_eq!((got.code, got.err.as_str()), (Some(0), ""));
+    let block = |learned: usize, rows: usize, passed: usize| format!("\
+categories learned from {learned} charges
+categories all rows {rows} likeliest-right {rows} share 1.000000 most-common-right {rows} share 1.000000
+categories already-seen rows {rows} likeliest-right {rows} share 1.000000 most-common-right {rows} share 1.000000
+categories band 50-70 rows 0 average-chance none share-right none
+categories band 70-90 rows 0 average-chance none share-right none
+categories band 90-100 rows {rows} average-chance 1.000000 share-right 1.000000
+categories enough passed {passed} wrong 0
+");
+    let want = format!("\
+charges 25
+skipped lines 0
+year 2024 skipped too-little-history business 20 personal 0 needed 20
+{}year 2025 skipped too-little-history business 23 personal 0 needed 20
+{}years scored 0
+", block(20, 3, 1), block(23, 2, 2));
+    assert_eq!(got.out, want);
+    got.log_is_whole();
+}
+
+#[test]
+fn check_prints_categories() {
+    let with = |category: &str| {
+        let of = |y| year_with(y, &[(MARLOW, BUSINESS, category, 25), (CORNER, PERSONAL, NONE, 25), (PIXEL, BUSINESS, category, 1), (PIXEL, PERSONAL, NONE, 2)]);
+        check(&[of(2023), of(2024), of(2025)].concat())
+    };
+    let of = |y| year(y, &[(MARLOW, BUSINESS, 25), (CORNER, PERSONAL, 25), (PIXEL, BUSINESS, 1), (PIXEL, PERSONAL, 2)]);
+    let (named, empty, five) = (with(REPAIRS), with(NONE), check(&[of(2023), of(2024), of(2025)].concat()));
+    assert_eq!(five.code, Some(0));
+    assert_eq!(empty.figures(), five.figures());
+    for year in [2024, 2025] { assert_eq!(named.number(year, "categories all rows "), 26.0); }
+    // The block is all that is new, in the output and in the log.
+    let without: String = named.figures().lines().filter(|line| !line.starts_with("categories ")).map(|line| format!("{line}\n")).collect();
+    assert_eq!(without, five.figures());
+    let events = |got: &Checked| got.log.lines().filter(|line| !line.contains(r#""stage":"categories""#)).count();
+    assert_eq!((events(&named), named.events("stage_end").len()), (events(&five), five.events("stage_end").len() + 2));
+    for got in [&empty, &five] { assert!(!got.out.contains("categor") && !got.log.contains("categor"), "{}{}", got.out, got.log); }
+    for got in [&named, &empty, &five] { says_nothing_private(got); }
+}
+
+/// The second year has 19 charges to learn from, the third 20. What was not scored is not his own answer.
+#[test]
+fn a_year_with_few_categories_says_so() {
+    let of = |y, count| year_with(y, &[(MARLOW, BUSINESS, REPAIRS, count)]);
+    let first = [of(2023, 19), year_with(2023, &[(CORNER, PERSONAL, NONE, 25)]).into_iter().map(|line| format!("p{line}")).collect()].concat();
+    let got = check(&[first, of(2024, 1), of(2025, 3)].concat());
+    assert!(got.out.contains("needed 20\ncategories skipped too-little-history charges 19\nyear 2025\n"), "{}", got.out);
+    assert!(got.year(2025).contains("categories learned from 20 charges\n"), "{}", got.out);
+    assert!(got.year(2025).contains("categories enough passed 1 wrong 0\n"), "{}", got.out);
+    let branch = got.events("branch");
+    assert!(branch.last().unwrap().ends_with(r#""took":"categories-skipped","year":2024,"charges":19}"#), "{}", got.log);
+    assert!(got.log.contains(r#","in":1,"out":0,"learned_from":19}"#), "{}", got.log);
+    got.log_is_whole();
+}
+
+/// Neither a personal charge with a category nor a business charge without one is learned from, scored or seen.
+#[test]
+fn only_business_charges_with_a_category_count() {
+    let first = year_with(2023, &[(MARLOW, BUSINESS, REPAIRS, 20), (CORNER, PERSONAL, SUPPLIES, 30), (PIXEL, BUSINESS, NONE, 5)]);
+    let second = year_with(2024, &[(CORNER, PERSONAL, SUPPLIES, 2), (PIXEL, BUSINESS, NONE, 2), (CORNER, BUSINESS, REPAIRS, 1), (PIXEL, BUSINESS, REPAIRS, 1), (MARLOW, BUSINESS, REPAIRS, 1)]);
+    let got = check(&[first, second].concat());
+    let block = got.year(2024);
+    assert!(block.contains("categories learned from 20 charges\ncategories all rows 3 likeliest-right 1 share 0.333333 most-common-right 3 "), "{block}");
+    assert!(block.contains("categories already-seen rows 1 likeliest-right 1 "), "{block}");
+    assert!(got.events("stage_end").last().unwrap().contains(r#","in":7,"out":3,"learned_from":20,"#), "{}", got.log);
+    // Only personal charges have one: as without the column.
+    let got = check(&[year_with(2023, &[(CORNER, PERSONAL, SUPPLIES, 30)]), year_with(2024, &[(MARLOW, BUSINESS, NONE, 3)])].concat());
+    assert!(!got.out.contains("categor") && !got.log.contains("categor"), "{}{}", got.out, got.log);
+}
+
+/// The most common category is that of the earlier years; of two as common, the first by name.
+#[test]
+fn the_most_common_category_is_of_earlier_years() {
+    let first = year_with(2023, &[(TIDEWELL, BUSINESS, SUPPLIES, 10), (MARLOW, BUSINESS, REPAIRS, 10)]);
+    let got = check(&[first, year_with(2024, &[(TIDEWELL, BUSINESS, SUPPLIES, 3), (MARLOW, BUSINESS, REPAIRS, 1)])].concat());
+    assert!(got.categories().contains("categories all rows 4 likeliest-right 4 share 1.000000 most-common-right 1 share 0.250000\n"), "{}", got.out);
+}
+
+/// Each charge without a readable name is a merchant of its own, so none is ever seen before.
+#[test]
+fn a_charge_without_a_name_has_no_category_to_suggest() {
+    let of = |y| year_with(y, &[(MARLOW, BUSINESS, REPAIRS, 20), ("0042", BUSINESS, REPAIRS, 3)]);
+    let got = check(&[of(2023), of(2024)].concat());
+    assert!(got.categories().contains("categories all rows 23 likeliest-right 20 "), "{}", got.out);
+    assert!(got.categories().contains("categories already-seen rows 20 likeliest-right 20 "), "{}", got.out);
+}
+
+/// PIXEL has three categories, so none reaches 50%: it was seen, but nothing is suggested and no band has it.
+/// `Repairs` and `REPAIRS` are two categories. The shares are over the four of the first year, not over all in the file:
+/// that gives MARLOW a chance of 0.976375, worked out with SciPy.
+#[test]
+fn names_are_compared_exactly_and_the_unsure_has_none() {
+    let first = year_with(2023, &[(MARLOW, BUSINESS, REPAIRS, 20), (PIXEL, BUSINESS, "A", 2), (PIXEL, BUSINESS, "B", 2), (PIXEL, BUSINESS, "C", 2)]);
+    let second = year_with(2024, &[(PIXEL, BUSINESS, "A", 1), (MARLOW, BUSINESS, "REPAIRS", 1), (NOODLE, BUSINESS, TRAVEL, 1)]);
+    let got = check(&[first, second].concat());
+    let block = got.categories();
+    assert!(block.contains("categories all rows 3 likeliest-right 0 share 0.000000 most-common-right 0 share 0.000000\n"), "{block}");
+    assert!(block.contains("categories already-seen rows 2 "), "{block}");
+    assert!(block.contains("categories band 90-100 rows 1 average-chance 0.976375 share-right 0.000000\n"), "{block}");
+}
+
+/// A year that has none of its own still gets its block, without figures.
+#[test]
+fn a_year_without_categories_has_no_figures() {
+    let got = check(&[year_with(2023, &[(MARLOW, BUSINESS, REPAIRS, 20)]), year_with(2024, &[(MARLOW, BUSINESS, NONE, 2)])].concat());
+    assert!(got.categories().contains("categories all rows 0 likeliest-right 0 share none most-common-right 0 share none\n"), "{}", got.out);
+    assert!(got.categories().ends_with("categories enough passed 0 wrong 0\n"), "{}", got.out);
+    assert!(!got.log.contains("NaN") && !got.log.contains("none"), "{}", got.log);
 }

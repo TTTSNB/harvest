@@ -1,12 +1,13 @@
 //! `harvest-cli suggest-check <file.tsv> --log <file.jsonl>` replays past charges year by year and prints how
-//! good the percentages and the automatic filing would have been: totals only. No description, id, path or
-//! amount reaches the output or the log.
+//! good the percentages, the automatic filing and the tax categories would have been: totals only. No
+//! description, id, path, amount or category reaches the output or the log.
 //!
 //! The file has no header and tab-separated columns: id, date (`2025-03-04`), amount, `business` or
-//! `personal`, description. Further columns are ignored.
+//! `personal`, description, and the tax category of a business charge. The last may be empty or left out;
+//! further columns are ignored.
 use harvest_core::{
     money::Money,
-    suggest::{FilingRule, Past, Side, Suggester, LEAST_HISTORY},
+    suggest::{merchant_key, Categories, FilingRule, Past, PastCategory, Side, Suggester, LEAST_HISTORY},
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -130,6 +131,8 @@ fn check<W: Write>(log: &mut Log<W>, input: &[u8], rule: &FilingRule) -> Result<
     }
     let mut report = format!("charges {}\nskipped lines {skipped}\n", charges.len());
     let mut answered = Answered::default();
+    // Without a category in the whole file there is nothing to say about them.
+    let categories = charges.iter().any(|charge| charge.category.is_some());
     let (mut start, mut years) = (0, 0);
     for year in charges.chunk_by(|a, b| a.year() == b.year()) {
         let earlier = &charges[..start];
@@ -138,16 +141,21 @@ fn check<W: Write>(log: &mut Log<W>, input: &[u8], rule: &FilingRule) -> Result<
             let (text, scored) = check_year(log, earlier, year, rule, &mut answered)?;
             report += &text;
             years += usize::from(scored);
+            if categories {
+                report += &check_categories(log, earlier, year, rule, &mut answered.categories)?;
+            }
         }
     }
     Ok(report + &format!("years scored {years}\n"))
 }
 
-/// The ids of the charges he answered in the years replayed so far, for each version of the replay.
+/// The ids of the charges he answered in the years replayed so far, for each version of the replay, and of those
+/// whose category was scored.
 #[derive(Default)]
 struct Answered<'a> {
     left: HashSet<&'a str>,
     corrected: HashSet<&'a str>,
+    categories: HashSet<&'a str>,
 }
 
 /// Business or personal: learns from the `earlier` charges, then scores and replays those of one year. Returns
@@ -189,12 +197,32 @@ fn check_year<'a, W: Write>(
     Ok((text, true))
 }
 
+/// The tax category: learns from the `earlier` charges, then scores those of one year. Returns what to print.
+fn check_categories<'a, W: Write>(
+    log: &mut Log<W>, earlier: &[Charge<'a>], year: &[Charge<'a>], rule: &FilingRule, answered: &mut HashSet<&'a str>,
+) -> Result<String, Failure> {
+    let name = year[0].year();
+    let learned = earlier.iter().filter(|charge| charge.category.is_some()).count();
+    let (score, _) = log.stage("categories", Some(name), year.len(), || {
+        let score = score_categories(earlier, year, rule, answered);
+        let (rows, figures) = score.as_ref().map_or((0, String::new()), |score| (score.all.rows, score.json()));
+        (score, rows, format!(r#","learned_from":{learned}{figures}"#))
+    })?;
+    let Some(score) = score else {
+        log.event("branch", &format!(r#","took":"categories-skipped","year":{name},"charges":{learned}"#))?;
+        return Ok(format!("categories skipped too-little-history charges {learned}\n"));
+    };
+    Ok(format!("categories learned from {learned} charges\n") + &score.text())
+}
+
 struct Charge<'a> {
     id: &'a str,
     /// `2025-03-04`, so that the order of the texts is the order of the days.
     day: &'a str,
     business: bool,
     text: &'a str,
+    /// Of a business charge, when the file gives one.
+    category: Option<&'a str>,
 }
 
 impl<'a> Charge<'a> {
@@ -254,7 +282,8 @@ fn charge<'a>(line: &'a [u8], seen: &mut HashSet<&'a [u8]>) -> Result<Charge<'a>
         "personal" => false,
         _ => return Err("label"),
     };
-    Ok(Charge { id, day, business, text })
+    let category = columns.get(5).copied().filter(|category| business && !category.is_empty());
+    Ok(Charge { id, day, business, text, category })
 }
 
 /// Whether this is a day of the calendar, written `2025-03-04`, in the years 1900 to 2999, as `harvest-core` reads dates.
@@ -316,10 +345,6 @@ impl Score {
     /// `rows`: the chance of business shown, and whether the charge was business.
     fn of(rows: &[(f64, bool)], average: f64) -> Score {
         let right = rows.iter().filter(|(chance, business)| (*chance >= 0.5) == *business).count();
-        let bands = std::array::from_fn(|i| {
-            let band: Vec<_> = rows.iter().copied().filter(|(chance, _)| STARTS.iter().filter(|start| chance >= *start).count() == i).collect();
-            Band { rows: band.len(), chance: mean(&band, |chance, _| chance), share: mean(&band, |_, was| was) }
-        });
         Score {
             rows: rows.len(),
             error: mean(rows, |chance, was| (chance - was).powi(2)),
@@ -328,7 +353,7 @@ impl Score {
             accuracy: (!rows.is_empty()).then(|| right as f64 / rows.len() as f64),
             chance: mean(rows, |chance, _| chance),
             share: mean(rows, |_, was| was),
-            bands,
+            bands: bands(rows),
         }
     }
     fn text(&self, part: &str) -> String {
@@ -354,7 +379,15 @@ impl Score {
     }
 }
 
-/// The mean of `value`, which gets the chance, and 1 for a business charge or 0.
+/// `rows`: the chance shown, and whether it came true.
+fn bands(rows: &[(f64, bool)]) -> [Band; 6] {
+    std::array::from_fn(|i| {
+        let band: Vec<_> = rows.iter().copied().filter(|(chance, _)| STARTS.iter().filter(|start| chance >= *start).count() == i).collect();
+        Band { rows: band.len(), chance: mean(&band, |chance, _| chance), share: mean(&band, |_, was| was) }
+    })
+}
+
+/// The mean of `value`, which gets the chance, and 1 where it came true or 0.
 fn mean(rows: &[(f64, bool)], value: impl Fn(f64, f64) -> f64) -> Option<f64> {
     let sum: f64 = rows.iter().map(|&(chance, business)| value(chance, f64::from(u8::from(business)))).sum();
     (!rows.is_empty()).then(|| sum / rows.len() as f64)
@@ -364,7 +397,7 @@ fn shown(number: Option<f64>, none: &str) -> String {
     number.map_or_else(|| none.to_owned(), |number| format!("{number:.6}"))
 }
 
-/// Charges filed on one side without asking him, and how many of them belong on the other.
+/// Charges filed without asking him, or that would be, and how many of them wrongly.
 #[derive(Default)]
 struct Count {
     filed: usize,
@@ -410,6 +443,108 @@ impl Filed {
     fn json(&self) -> String {
         let side = |count: &Count| format!(r#"{{"filed":{},"wrong":{}}}"#, count.filed, count.wrong);
         format!(r#"{{"business":{},"personal":{}}}"#, side(&self.business), side(&self.personal))
+    }
+}
+
+/// How good the suggested categories of some business charges were.
+struct CategoryScore {
+    all: Hits,
+    /// At merchants with an answer before, in the earlier years or this one.
+    seen: Hits,
+    /// Of the charges that got a suggestion: its chance is never below 50%.
+    bands: [Band; 6],
+    /// The suggestions that were enough to file by.
+    enough: Count,
+}
+
+/// How often the suggested category was the right one, and the most common one of the earlier years.
+#[derive(Default)]
+struct Hits {
+    rows: usize,
+    likeliest: usize,
+    most_common: usize,
+}
+
+/// One year in date order. Once a charge is scored, its category is his own answer; `answered` holds the ids of
+/// those of the years before, and gets those of this year. `None`: too few categories in the earlier years.
+fn score_categories<'a>(earlier: &[Charge<'a>], year: &[Charge<'a>], rule: &FilingRule, answered: &mut HashSet<&'a str>) -> Option<CategoryScore> {
+    let past = earlier.iter().filter_map(|charge| {
+        Some(PastCategory { id: charge.id.to_owned(), text: charge.text.to_owned(), category: charge.category?, own: answered.contains(charge.id) })
+    });
+    // The file has no list of his categories. One that is new this year stays unknown until it is an answer.
+    let mut categories = Categories::learn(&[], past)?;
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut merchants = HashSet::new();
+    for charge in earlier {
+        let Some(category) = charge.category else { continue };
+        *counts.entry(category).or_default() += 1;
+        merchants.extend(merchant_key(charge.text));
+    }
+    // Of two as common, the first by name: `max_by_key` takes the last.
+    let most_common = counts.iter().rev().max_by_key(|(_, count)| **count).map(|(category, _)| *category);
+
+    let (mut all, mut seen, mut enough) = (Hits::default(), Hits::default(), Count::default());
+    let mut shown = Vec::new();
+    for charge in year {
+        let Some(category) = charge.category else { continue };
+        let suggestion = categories.suggest(charge.text);
+        let right = suggestion.as_ref().is_some_and(|suggestion| suggestion.category == category);
+        let common = most_common == Some(category);
+        all.count(right, common);
+        let merchant = merchant_key(charge.text);
+        if merchant.as_ref().is_some_and(|merchant| merchants.contains(merchant)) {
+            seen.count(right, common);
+        }
+        if let Some(suggestion) = suggestion {
+            shown.push((suggestion.chance, right));
+            if suggestion.enough(rule) {
+                enough.filed += 1;
+                enough.wrong += usize::from(!right);
+            }
+        }
+        categories.answer(charge.id, charge.text, category);
+        answered.insert(charge.id);
+        merchants.extend(merchant);
+    }
+    Some(CategoryScore { all, seen, bands: bands(&shown), enough })
+}
+
+impl Hits {
+    fn count(&mut self, likeliest: bool, most_common: bool) {
+        self.rows += 1;
+        self.likeliest += usize::from(likeliest);
+        self.most_common += usize::from(most_common);
+    }
+    fn text(&self, part: &str) -> String {
+        let Hits { rows, likeliest, most_common } = *self;
+        let share = |right: usize| shown((rows > 0).then(|| right as f64 / rows as f64), "none");
+        format!("categories {part} rows {rows} likeliest-right {likeliest} share {} most-common-right {most_common} share {}\n", share(likeliest), share(most_common))
+    }
+    fn json(&self) -> String {
+        format!(r#"{{"rows":{},"likeliest_right":{},"most_common_right":{}}}"#, self.rows, self.likeliest, self.most_common)
+    }
+}
+
+impl CategoryScore {
+    /// The bands from 50% on, with their names.
+    fn upper_bands(&self) -> impl Iterator<Item = (&str, &Band)> { BANDS.into_iter().zip(&self.bands).skip(3) }
+    fn text(&self) -> String {
+        let show = |number| shown(number, "none");
+        let mut text = self.all.text("all") + &self.seen.text("already-seen");
+        for (name, band) in self.upper_bands() {
+            text += &format!("categories band {name} rows {} average-chance {} share-right {}\n", band.rows, show(band.chance), show(band.share));
+        }
+        text + &format!("categories enough passed {} wrong {}\n", self.enough.filed, self.enough.wrong)
+    }
+    fn json(&self) -> String {
+        let show = |number| shown(number, "null");
+        let bands: Vec<String> = self.upper_bands().map(|(name, band)| {
+            format!(r#"{{"band":"{name}","rows":{},"average_chance":{},"share_right":{}}}"#, band.rows, show(band.chance), show(band.share))
+        }).collect();
+        format!(
+            r#","all":{},"already_seen":{},"bands":[{}],"enough":{{"passed":{},"wrong":{}}}"#,
+            self.all.json(), self.seen.json(), bands.join(","), self.enough.filed, self.enough.wrong,
+        )
     }
 }
 
