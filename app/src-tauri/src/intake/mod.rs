@@ -16,6 +16,8 @@ mod contract_tests;
 #[path = "../../../../crates/core/tests/common/mod.rs"]
 mod common;
 mod backups;
+#[cfg(test)]
+mod before_update_tests;
 mod emptying;
 pub mod engine;
 pub mod listing;

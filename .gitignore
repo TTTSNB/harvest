@@ -11,3 +11,4 @@ __pycache__/
 /vendor/
 # Written by the app build on every run.
 /app/src-tauri/gen/
+app/coverage/

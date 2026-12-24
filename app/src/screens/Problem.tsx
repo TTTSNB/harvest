@@ -5,6 +5,7 @@ import type { AppState } from '../ipc';
 import { TEXT, codeText } from '../messages';
 import { Frame, Heading } from '../shell/Frame';
 import { Restore } from './Restore';
+import { UpdateBlock } from './Updates';
 
 /** Where the records cannot be opened and a backup may bring them back. */
 const RESTORABLE = ['damaged', 'no_key_possible', 'records_gone'];
@@ -40,6 +41,8 @@ export function Problem({ state, apply, lost }: { state: AppState; apply: Apply;
           {codeText(state.code ?? 'io', state.system)}
         </p>
       </div>
+      {/* Another copy is using the records: no update. */}
+      {state.code !== 'busy' && <UpdateBlock />}
       <div className="actions">
         {restorable && (
           <button type="button" className="button" onClick={() => setRestoring(true)}>

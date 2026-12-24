@@ -21,8 +21,7 @@ check() { # <package> <exactly these, sorted, space between>
 }
 
 check harvest-core ''
-# The app gets 'native-tls schannel ureq' when it takes in harvest-update (Part B changes this line).
-check harvest-app ''
+check harvest-app 'native-tls schannel ureq'
 # Also proves that the list above finds what is there.
 check harvest-update 'native-tls schannel ureq'
 exit "$failed"

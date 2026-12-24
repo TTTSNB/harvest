@@ -51,14 +51,13 @@ pub struct AppState {
     pub notices: Vec<Code>,
     pub version: &'static str,
     pub system: System,
-    pub updates: &'static str,
     /// What a restore did, on the answer that opens the records it brought back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restored: Option<restoring::Report>,
 }
 impl AppState {
     pub fn new(build: Build, screen: Screen, code: Option<Code>, sheet: Option<String>, notices: Vec<Code>) -> Self {
-        AppState { screen, code, sheet, notices, version: build.version, system: build.system, updates: "off", restored: None }
+        AppState { screen, code, sheet, notices, version: build.version, system: build.system, restored: None }
     }
 }
 
@@ -94,6 +93,8 @@ pub struct Session {
     store: Box<dyn SecretStore>,
     build: Build,
     restoring: restoring::Restoring,
+    /// What an update closed, to be opened again if it is not installed.
+    closed: update::Closed,
 }
 
 /// The problem screen an error leads to.
@@ -113,7 +114,7 @@ fn refused(code: Code) -> Answer { Answer::Refused(Refusal { code, at: None }) }
 
 impl Session {
     pub fn new(dir: PathBuf, store: Box<dyn SecretStore>, build: Build) -> Self {
-        Session { model: None, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default() }
+        Session { model: None, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default(), closed: update::Closed::default() }
     }
 
     pub fn on_open(&mut self, told: OnOpen) { self.on_open = Some(told); }
@@ -290,6 +291,9 @@ impl Books for Worker {
         let _ = self.jobs.send(Box::new(Session::broken));
     }
 }
+
+#[path = "worker_update.rs"]
+mod update;
 
 #[path = "worker_restore.rs"]
 pub mod restoring;

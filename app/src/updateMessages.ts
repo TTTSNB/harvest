@@ -1,0 +1,46 @@
+// The wording of updates. Written for Windows; `say` turns it into the Mac's.
+import type { UpdateCode } from './updateIpc';
+
+export const UPDATE_CODES: Record<UpdateCode, string> = {
+  offline: 'HARVEST could not reach GitHub, where its updates are kept. Check the internet connection and try again.',
+  not_genuine: 'This update does not carry the right signature, so HARVEST did not install it. Nothing was changed. Please tell the person who looks after HARVEST.',
+  by_hand: 'This update has to be installed by hand. Please ask the person who looks after HARVEST.',
+  gave_up: 'HARVEST {version} could not be installed twice, so HARVEST will not try it again. You can go on working. Please tell the person who looks after HARVEST.',
+  disk_full: 'There is not enough free space for the update. Free 1 GB, then try again.',
+  no_way_back: 'HARVEST could not fetch the installer of the version you have now, which it keeps in case the new one does not work. Nothing was changed. Try again tomorrow. If it says this again, tell the person who looks after HARVEST.',
+  still_busy: 'HARVEST is still reading a file. Try again in a few minutes. If it says this again, close HARVEST and open it again; it will then skip that file, and you can update.',
+  backup_needed: 'The backup did not work: {reason} You can also go on with a copy of your records on this PC.',
+  installer_blocked: 'Windows or your virus scanner did not let the installer start. HARVEST was not changed. Try again; if it happens twice, tell the person who looks after HARVEST.',
+  not_installed: 'The update was not installed. You still have HARVEST {version}, and your records are as they were.',
+  went_back: 'You are back on HARVEST {version}. The next update will be offered when it is ready.',
+  back_missing: 'The installer of the version before is missing. Please call the person who looks after HARVEST.',
+};
+
+export const UPDATE_TEXT = {
+  title: 'Updates',
+  running: (v: string) => `You have HARVEST ${v}.`,
+  checked: (when: string) => `Last checked ${when}.`,
+  never: 'Not checked yet.',
+  checkNow: 'Check now',
+  checking: 'Looking for a new version.',
+  offer: (version: string, date: string) => `HARVEST ${version}, ${date}`,
+  size: (megabytes: number) => `${megabytes} MB to download.`,
+  now: 'Update now',
+  what: 'It makes a backup, installs, and opens again. This takes a few minutes. You can wait as long as you like.',
+  copyOnly: 'Use a copy on this PC instead',
+  downloading: (percent: number) => `Downloading: ${percent}%`,
+  installing: 'Installing. HARVEST will close and open again by itself.',
+  installingTitle: 'Updating HARVEST',
+  unfinished: (screen: string) => `You have not finished ${screen}. Finish it first, or update and type it again.`,
+  anyway: 'Update and type it again',
+  cancel: 'Finish it first',
+  updated: (v: string) => `HARVEST was updated to ${v}.`,
+  ok: 'OK',
+  goBack: (v: string) => `Go back to HARVEST ${v}`,
+  ready: (v: string) => `HARVEST ${v} is ready. See what changed.`,
+  barNone: 'Updates: none waiting',
+  barReady: 'Update ready',
+  barLate: (date: string) => `Updates: last checked ${date}`,
+  barNever: 'Updates: never checked',
+  barOff: 'Updates: off',
+};

@@ -30,7 +30,6 @@ export type AppState = {
   notices: Code[];
   version: string;
   system: System;
-  updates: 'off';
   /** What a restore did, on the answer that opens the records it brought back. */
   restored?: Report;
 };
@@ -182,3 +181,12 @@ export const restore = (made: number, typed: string) => invoke<RestoreAnswer>('r
 export const restoreSide = (side: Side) => invoke<RestoreAnswer>('restore_side', { side });
 export const restoreAgain = (without: boolean) => invoke<RestoreAnswer>('restore_again', { without });
 export const restoreStep = () => invoke<{ done: number; of: number }>('restore_step');
+
+/** A screen with something typed and not saved says so; "Update now" asks before it goes. */
+const unfinished = new Map<symbol, string>();
+export function unsaved(screen: string): () => void {
+  const at = Symbol();
+  unfinished.set(at, screen);
+  return () => void unfinished.delete(at);
+}
+export const unsavedScreen = (): string | undefined => unfinished.values().next().value;

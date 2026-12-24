@@ -273,6 +273,8 @@ Tests make throwaway keys at run time; the crate `minisign` 0.10 is a dev-depend
 
 # Part B: app
 
+**Settled while building:** `Updates` also has `reason` (why the backup did not work, a code of `W1-intake`), and there is a code `back_missing` for a "Go back" file that is gone. A failed go-back does not count as a failed install. If the pending way back is missing from disk, the installer of that version is fetched again. The smoke test chooses no backup place (that takes the system's window), so E1 goes through "Use a copy on this PC instead" and checks `internal/before 0.0.1`.
+
 ## 9. Files, permissions, commands
 | File | Content |
 |---|---|
