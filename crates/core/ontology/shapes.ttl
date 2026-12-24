@@ -730,6 +730,42 @@ s:CertaintyAtLeast a sh:PropertyShape ; sh:path h:atLeast ;
 s:CertaintyAbout a sh:PropertyShape ; sh:path h:about ;
     sh:maxCount 0 ;
     sh:message "This answer is about nothing." .
+s:PastBook a sh:NodeShape ;
+    sh:targetClass h:PastBook ;
+    sh:property s:PastBookAbout, s:PastBookYear ;
+    sh:message "This answer is not in order." .
+s:PastBookAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Document ;
+    sh:message "This answer is about one file." .
+s:PastBookYear a sh:PropertyShape ; sh:path h:year ;
+    sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 1990 ; sh:maxInclusive 2999 ;
+    sh:message "The year is from 1990 to 2999." .
+s:Heading a sh:NodeShape ;
+    sh:targetClass h:Heading ;
+    sh:property s:HeadingText, s:HeadingCategory, s:HeadingAbout ;
+    sh:message "This answer is not in order." .
+s:HeadingText a sh:PropertyShape ; sh:path h:text ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
+    sh:message "A heading has its text." .
+s:HeadingCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:maxCount 1 ; sh:class h:Category ;
+    sh:message "A heading means one category, or none." .
+s:HeadingAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:maxCount 0 ;
+    sh:message "This answer is about nothing." .
+s:AskAgain a sh:NodeShape ;
+    sh:targetClass h:AskAgain ;
+    sh:property s:AskAgainAbout, s:AskAgainCategory, s:AskAgainBy ;
+    sh:message "This answer is not in order." .
+s:AskAgainAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:class h:Transaction ;
+    sh:message "This answer is about one charge." .
+s:AskAgainCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:maxCount 1 ; sh:class h:Category ;
+    sh:message "The workbooks say one category, or he said personal." .
+s:AskAgainBy a sh:PropertyShape ; sh:path h:by ;
+    sh:in ( "owner" "workbook" ) ;
+    sh:message "He or HARVEST asked again." .
 s:FilingTo a sh:NodeShape ;
     sh:targetClass h:Filing ;
     sh:targetClass h:Part ;
@@ -767,6 +803,8 @@ s:NotByHistory a sh:NodeShape ;
     sh:targetClass h:NotSame ;
     sh:targetClass h:NoStatement ;
     sh:targetClass h:Certainty ;
+    sh:targetClass h:PastBook ;
+    sh:targetClass h:Heading ;
     sh:property s:ByAPerson ;
     sh:message "Only HARVEST's own filing from history is written by history." .
 s:ByAPerson a sh:PropertyShape ; sh:path h:by ;

@@ -17,7 +17,7 @@ use crate::{
     journal,
     money::Money,
     pdf::PdfError,
-    read::{Date, Method, Reading, Refusal},
+    read::{book::Outcome, Date, Method, Reading, Refusal},
     rows::Region,
 };
 use oxigraph::model::NamedNode;
@@ -157,6 +157,8 @@ pub enum Refused {
     Stopped,
     /// A list without a total that he has not said is complete.
     NotProven,
+    /// A spreadsheet: what it turned out to be, with nothing of what is in it.
+    Book(Outcome),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,6 +230,14 @@ pub enum Decision {
     Moved(TransactionId, AccountId),
     /// A split whose moved parts say where they went.
     SplitTo(TransactionId, Vec<(Use, Money, Option<AccountId>)>),
+    /// "This is my workbook of that year"; without a year, "it is not one".
+    PastBook(DocumentId, Option<i32>),
+    /// What a heading of his workbooks means in all of them, by its compared text; without a
+    /// category, "no cost of the business".
+    Heading(String, Option<CategoryId>),
+    /// "Ask me about this charge again": his workbooks say it is that category; without one, he
+    /// said it is personal.
+    AskAgain(TransactionId, Option<CategoryId>),
 }
 
 #[derive(Clone)]
@@ -311,6 +321,8 @@ pub enum BuildError {
     NotAChoice,
     #[error("only a whole filing that was suggested can be accepted")]
     NotOffered,
+    #[error("a workbook is of a year from 1990 to 2999")]
+    YearOutOfRange,
     #[error("there is nothing to undo")]
     NothingToUndo,
     #[error("the system could not supply random numbers")]
@@ -611,6 +623,7 @@ impl Refused {
                 PdfError::HiddenText => "hidden-text",
             }
             .to_owned(),
+            Refused::Book(outcome) => outcome.name().to_owned(),
             Refused::Stopped => "reader-stopped".to_owned(),
             Refused::NotProven => "not-proven".to_owned(),
             Refused::WhichAccount => "which-account".to_owned(),
@@ -645,7 +658,7 @@ impl Refused {
     /// A refusal that only a table gets.
     fn of_a_table(&self) -> bool {
         use Refusal as R;
-        matches!(self, Refused::NotProven)
+        matches!(self, Refused::NotProven | Refused::Book(_))
             || matches!(self, Refused::Reader(R::NoRows | R::CutShort | R::BadTable(_) | R::Resaved | R::UnknownWord(_) | R::RowSum(_) | R::BrokenChain(_)))
     }
     fn against(&self) -> Option<&DocumentId> {

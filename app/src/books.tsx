@@ -5,7 +5,7 @@ import { useToday } from './clock';
 import * as ipc from './ipc';
 import type { AppName, Code, Coverage, Group, Item, RuleView, Said, TodoView, TxView, YearView } from './ipc';
 import { useKeeper, type Keeper } from './kept';
-import type { KeptKey } from './keptIpc';
+import type { KeptKey, Later } from './keptIpc';
 
 export type Looks = { year: YearView; todo: TodoView; transactions: TxView[]; coverage: Coverage; rules: RuleView[]; answers: Said[] };
 export type Look = keyof Looks;
@@ -46,10 +46,17 @@ export function questionsOf(todo: TodoView): Row[] {
   ];
 }
 
+/** Put off, unless its shop has a payment it did not have then; `since`: how many such. */
+export function putOff(row: Row, later: Later[]): { off: boolean; since: number } {
+  const entry = later.find((l) => l.code === row.code && l.first === row.first);
+  const since = entry?.seen ? row.charges.filter((c) => !entry.seen!.includes(c)).length : 0;
+  return { off: !!entry && since === 0, since };
+}
+
 /** How many questions are left, and how many of them he has put off. The suggested shops are one. */
-export function leftOf(todo: TodoView, later: KeptKey[]): { left: number; off: number } {
+export function leftOf(todo: TodoView, later: Later[]): { left: number; off: number } {
   const rows = questionsOf(todo);
-  const put = (row: Row) => later.some((k) => k.code === row.code && k.first === row.first);
+  const put = (row: Row) => putOff(row, later).off;
   const shops = rows.filter((r) => r.section === 3);
   const others = rows.filter((r) => r.section !== 3);
   const all = shops.length ? [shops.every(put), ...others.map(put)] : others.map(put);
@@ -66,7 +73,8 @@ type Slot = {
   watchers: number;
 };
 /** `arrived`: years that new papers brought since the screens were opened, until he has seen it. */
-type State = { year: number; years: number[]; waiting: boolean; cause: 'click' | 'files'; arrived: number[] };
+/** `papers`: the years that have any, newest first; `years` has also this one and the chosen one. */
+type State = { year: number; years: number[]; papers: number[]; waiting: boolean; cause: 'click' | 'files'; arrived: number[] };
 
 /** How long a look is waited for. A click must not stay without its note because a list hangs. */
 const LIMIT = 8000;
@@ -93,7 +101,7 @@ function createBooks(keeper: Keeper, today: number, broken: () => void) {
   let started = false;
   /** The year at the top is settled: before that nothing is read for it. */
   let ready = !!keeper.get().year;
-  let state: State = { year: keeper.get().year || today, years: [], waiting: false, cause: 'click', arrived: [] };
+  let state: State = { year: keeper.get().year || today, years: [], papers: [], waiting: false, cause: 'click', arrived: [] };
 
   const emit = () => listeners.forEach((listener) => listener());
   function set(part: Partial<State>) {
@@ -154,6 +162,8 @@ function createBooks(keeper: Keeper, today: number, broken: () => void) {
     if (Array.isArray(answer)) {
       const before = known;
       known = answer;
+      const papers = [...answer].sort((a, b) => b - a);
+      if (papers.join() !== state.papers.join()) state = { ...state, papers };
       // Once: afterwards the year does not move by itself.
       if (!chosen && !keeper.get().year) {
         const newest = [...answer].sort((a, b) => b - a);

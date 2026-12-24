@@ -5,7 +5,7 @@ use common::*;
 use harvest_core::{
     file::ledger::{Books, Changed, Complete, Note, Place, What, Year},
     model::{ids::*, *},
-    read::{read_table, Kind, Reading},
+    read::{book::Outcome, read_table, Kind, Reading},
 };
 use harvest_synth::household::{self as house, household, Household, Type};
 use std::collections::{BTreeMap, BTreeSet};
@@ -428,4 +428,35 @@ fn a_new_day_alone_moves_no_figure() {
         }
     }
     assert!(completeness > 0, "the days went by unnoticed");
+}
+
+/// K15: a workbook he has dropped in is no gap in a year, and a spreadsheet nobody knows is.
+#[test]
+fn a_known_workbook_is_no_gap() {
+    let Home { mut w, .. } = home(11);
+    let open_papers = |w: &World| {
+        let model = Model::open(records(w.path())).expect("opens");
+        let books = Books::open(model, date(TODAY)).expect("opens");
+        YEARS.iter().map(|&y| books.ledger().complete(y).open.iter().filter(|o| matches!(o, harvest_core::file::ledger::Open::Document(_))).count()).collect::<Vec<_>>()
+    };
+    let store = |w: &mut World, n: u8, why: Refused| {
+        let name = format!("book-{n}.xlsx");
+        let f = File { media_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ..file(n, &name) };
+        let built = refused_change(&w.model, &f, why, &mut Context { now: NOW, mint: &mut w.mint }).expect("builds").expect("new");
+        w.commit(built);
+    };
+    let base = open_papers(&w);
+    assert_eq!(base, [0, 0, 0], "nothing waits");
+    store(&mut w, 100, Refused::Book(Outcome::Past));
+    store(&mut w, 101, Refused::Book(Outcome::Blank));
+    assert_eq!(open_papers(&w), base, "known workbooks leave every year as it was");
+    for (n, outcome, name) in [(100, Outcome::Past, "past-workbook"), (101, Outcome::Blank, "blank-workbook")] {
+        assert_eq!(outcome.name(), name);
+        assert!(matches!(w.model.document(&doc(n)), Ok(State::Refused { name: stored, .. }) if stored == name));
+    }
+    assert!(w.export().contains("#method> \"table\""), "stored as a table");
+    store(&mut w, 102, Refused::Book(Outcome::Other));
+    assert_eq!(open_papers(&w), [1, 1, 1], "an unknown spreadsheet may hold payments");
+    store(&mut w, 103, Refused::Book(Outcome::Old));
+    assert_eq!(open_papers(&w), [2, 2, 2], "so may one that must be saved again");
 }
