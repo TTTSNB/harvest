@@ -119,6 +119,8 @@ async function update(page) {
 
 const refused = (page, text) => block(page).getByRole('alert').filter({ hasText: text }).waitFor();
 
+const unchangedVersion = (page) => block(page).getByText('You have HARVEST 0.0.1.').waitFor();
+
 async function negative() {
   const app = await launch();
   await setUp(app.page);
@@ -126,7 +128,7 @@ async function negative() {
   const b = readFileSync(installer('0.0.2'));
   const unchanged = async (what) => {
     assert.ok(running('harvest'), `E2: the app has gone after ${what}`);
-    await block(app.page).getByText('You have HARVEST 0.0.1.').waitFor();
+    await unchangedVersion(app.page);
   };
 
   execFileSync(process.execPath, [signer, 'signer', 'generate', '--ci', '-w', otherKey], { stdio: 'ignore' });
@@ -162,21 +164,19 @@ async function stopped() {
     const done = new Promise((r) => watcher.once('exit', r));
     await update(app.page);
     await done;
-    const from = Date.now();
-    try { await until('the app to have ended', () => !running('harvest'), 60); console.log(`ended after ${Date.now() - from} ms`); }
-    catch (e) {
-      console.log('DIAG still running', (Date.now() - from), 'ms');
-      try { console.log('DIAG state', JSON.stringify(state())); } catch (x) { console.log('DIAG no state', String(x)); }
-      try { console.log('DIAG page', (await Promise.race([app.page.locator('body').innerText(), sleep(8000).then(() => 'no answer in 8 s')])).slice(0, 1500)); } catch (x) { console.log('DIAG page gone', String(x).slice(0, 300)); }
-      try { console.log('DIAG processes', powershell("Get-CimInstance Win32_Process | Where-Object { $_.Name -like '*harvest*' -or $_.CommandLine -like '*tttsnb.harvest*' } | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CreationDate)\" }")); } catch (x) { console.log(String(x)); }
-      try { console.log('DIAG threads', powershell("(Get-Process harvest).Threads | ForEach-Object { \"$($_.Id) $($_.ThreadState) $($_.WaitReason) $($_.TotalProcessorTime.TotalMilliseconds)\" }")); } catch (x) { console.log(String(x)); }
-      try { console.log('DIAG windows', powershell("Get-Process harvest | ForEach-Object { \"$($_.MainWindowTitle) responding=$($_.Responding)\" }")); } catch (x) { console.log(String(x)); }
-      throw e;
-    }
-    await app.browser.close().catch(() => {});
+    // Stopped so soon that Windows could not even start it, the app stays open and says so.
+    const blocked = block(app.page).getByText('did not let the installer start');
+    const how = await until('the app to have ended, or to say that the installer was blocked', async () =>
+      !running('harvest') ? 'ended' : (await blocked.count().catch(() => 0)) > 0 && 'blocked');
+    console.log(`${how} after the installer was stopped`);
+    if (how === 'blocked') {
+      await unchangedVersion(app.page);
+      await close(app);
+    } else await app.browser.close().catch(() => {});
     app = await launch();
     await overview(app.page);
-    await app.page.getByText('The update was not installed. You still have HARVEST 0.0.1').waitFor();
+    if (how === 'ended') await app.page.getByText('The update was not installed. You still have HARVEST 0.0.1').waitFor();
+    assert.equal(state().failed?.count, time, `E4: the installer stopped at once is counted (${how})`);
     if (time === 2) {
       await settings(app.page);
       await button(block(app.page), 'Check now').click();
