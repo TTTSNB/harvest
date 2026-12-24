@@ -11,5 +11,6 @@ pub mod read;
 pub mod rows;
 pub mod recovery;
 pub mod slot;
+pub mod suggest;
 pub mod table;
 pub mod vault;
