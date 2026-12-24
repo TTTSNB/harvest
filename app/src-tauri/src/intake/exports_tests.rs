@@ -540,8 +540,12 @@ fn a_yes_names_the_payments_that_only_one_list_shows() {
 fn this_is_that_payment_counts_a_row_of_one_list_once() {
     let home = Home::new();
     let intake = open(&home);
-    let card = card_list(&[(6, 2, 1_200, "RIVER HARDWARE"), (6, 9, 700, "COPPER MARKET")]);
-    let bank = "Transaction Date,Transaction Description,Amount\n2025-06-02,RIVER HARDWARE,- $13.00\n2025-06-09,COPPER MARKET,- $7.00\n";
+    // Four of five are the same, so the accounts look like one.
+    let card = card_list(&[
+        (6, 2, 1_200, "RIVER HARDWARE"), (6, 9, 700, "COPPER MARKET"), (6, 12, 800, "COPPER MARKET"),
+        (6, 16, 900, "COPPER MARKET"), (6, 20, 1_100, "COPPER MARKET"),
+    ]);
+    let bank = "Transaction Date,Transaction Description,Amount\n2025-06-02,RIVER HARDWARE,- $13.00\n2025-06-09,COPPER MARKET,- $7.00\n2025-06-12,COPPER MARKET,- $8.00\n2025-06-16,COPPER MARKET,- $9.00\n2025-06-20,COPPER MARKET,- $11.00\n";
     for (name, bytes) in [("june.csv", card.as_slice()), ("june again.csv", bank.as_bytes())] {
         drop_in(&home, &intake, &[(name, bytes)]);
         let q = one_question(&intake, Code::NotProven);
@@ -562,9 +566,9 @@ fn this_is_that_payment_counts_a_row_of_one_list_once() {
         assert!(matches!(done, filing::Done::Stored { .. }), "{done:?}");
         let rows = books.ledger().rows(2025);
         let found: Vec<_> = rows.iter().map(|r| (r.amount.cents(), r.held.is_some())).collect();
-        assert_eq!(found, [(1_300, false), (700, false)]);
+        assert_eq!(found, [(1_300, false), (700, false), (800, false), (900, false), (1_100, false)]);
     });
-    assert_eq!(total(&home), 1_300 + 700);
+    assert_eq!(total(&home), 1_300 + 700 + 800 + 900 + 1_100);
     assert_eq!(intake.only_here(&june).map_or(0, |here| here.only.len()), 0);
 }
 
