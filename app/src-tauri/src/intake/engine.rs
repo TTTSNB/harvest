@@ -832,7 +832,6 @@ impl Intake {
 
     /// For the updater: nothing new is taken, and what is in hand is finished. `false`: not quiet
     /// within `longest`.
-    #[allow(dead_code)] // Only an updater calls this, and there is none yet.
     pub fn rest(&self, longest: Duration) -> bool {
         self.resting.store(true, Ordering::SeqCst);
         let began = Instant::now();
@@ -844,7 +843,6 @@ impl Intake {
         true
     }
     /// The update did not happen: work goes on.
-    #[allow(dead_code)] // As `rest`.
     pub fn resume(&self) {
         self.resting.store(false, Ordering::SeqCst);
         self.nudge();

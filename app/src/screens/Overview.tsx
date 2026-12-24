@@ -43,7 +43,7 @@ function Empty({ name, columns, text }: { name: string; columns: string[]; text:
   );
 }
 
-export function Overview({ go }: { go: (to: ScreenId) => void }) {
+export function Overview({ go, update }: { go: (to: ScreenId) => void; update?: string }) {
   const { year } = useToday();
   return (
     <div className="screen">
@@ -135,7 +135,13 @@ export function Overview({ go }: { go: (to: ScreenId) => void }) {
         </div>
         <div className="column">
           <Panel title={T.attention}>
-            <p className="empty">{T.noAttention}</p>
+            {update ? (
+              <button type="button" className="link update-line" onClick={() => go('settings')}>
+                {update}
+              </button>
+            ) : (
+              <p className="empty">{T.noAttention}</p>
+            )}
           </Panel>
           <Panel title={T.forms}>
             <Empty name="forms" columns={T.formColumns} text={T.noForms} />

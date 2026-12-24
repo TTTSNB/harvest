@@ -14,8 +14,10 @@ mod exports_tests;
 mod contract_tests;
 #[cfg(test)]
 #[path = "../../../../crates/core/tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 mod backups;
+#[cfg(test)]
+mod before_update_tests;
 mod emptying;
 pub mod engine;
 pub mod listing;
@@ -75,6 +77,8 @@ pub trait Books: Send + Sync {
     fn run_now(&self, job: Job) -> bool { self.run(job) }
     /// Whether intake may write yet: not while an update is unproved.
     fn ready(&self) -> bool { true }
+    /// The records are closed for an update: a job not taken is refused, nothing is broken.
+    fn shut(&self) -> bool { false }
     /// The records can no longer be written: the problem screen.
     fn broken(&self) {}
 }
@@ -101,6 +105,7 @@ impl Desk {
         answered.recv().ok()
     }
     pub fn ready(&self) -> bool { self.books.ready() }
+    pub fn shut(&self) -> bool { self.books.shut() }
     pub fn broken(&self) { self.books.broken() }
 }
 

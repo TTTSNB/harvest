@@ -1,0 +1,431 @@
+[
+  {
+    "state": "idle",
+    "running": "0.0.1",
+    "last_check": null,
+    "late": false,
+    "offer": null,
+    "percent": null,
+    "code": null,
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": null,
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "downloading",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": 40,
+    "code": null,
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "off",
+    "running": "0.0.1",
+    "last_check": null,
+    "late": false,
+    "offer": null,
+    "percent": null,
+    "code": null,
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "checking",
+    "running": "0.0.1",
+    "last_check": null,
+    "late": false,
+    "offer": null,
+    "percent": null,
+    "code": null,
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "backing_up",
+    "running": "0.0.1",
+    "last_check": null,
+    "late": false,
+    "offer": null,
+    "percent": null,
+    "code": null,
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "installing",
+    "running": "0.0.1",
+    "last_check": null,
+    "late": false,
+    "offer": null,
+    "percent": null,
+    "code": null,
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "offline",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "not_genuine",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "by_hand",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "gave_up",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "disk_full",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "no_way_back",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "still_busy",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "backup_needed",
+    "reason": "backup_full",
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "installer_blocked",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "not_installed",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "went_back",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "back_missing",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "could_not_prepare",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "ready",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": false,
+    "offer": {
+      "version": "0.0.2",
+      "made": "2031-03-09",
+      "megabytes": 6,
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "percent": null,
+    "code": "copy_failed",
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "idle",
+    "running": "0.0.1",
+    "last_check": 1900000000,
+    "late": true,
+    "offer": null,
+    "percent": null,
+    "code": null,
+    "reason": null,
+    "note": null,
+    "back": null,
+    "going_back": false
+  },
+  {
+    "state": "installing",
+    "running": "0.0.1",
+    "last_check": null,
+    "late": false,
+    "offer": null,
+    "percent": null,
+    "code": null,
+    "reason": null,
+    "note": null,
+    "back": "0.0.0",
+    "going_back": true
+  },
+  {
+    "state": "idle",
+    "running": "0.0.1",
+    "last_check": null,
+    "late": false,
+    "offer": null,
+    "percent": null,
+    "code": null,
+    "reason": null,
+    "note": {
+      "version": "0.0.1",
+      "notes": [
+        "Invented note with <b> in it."
+      ]
+    },
+    "back": "0.0.0",
+    "going_back": false
+  }
+]

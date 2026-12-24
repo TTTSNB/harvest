@@ -1619,12 +1619,16 @@ name = "harvest-app"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "base64 0.23.1",
  "harvest-core",
  "harvest-synth",
+ "harvest-update",
  "keyring-core",
+ "minisign",
  "rfd",
  "rusqlite",
  "same-file",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

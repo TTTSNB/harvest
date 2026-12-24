@@ -320,3 +320,8 @@ progress { display: block; width: 100%; height: 6px; margin: 2px 0 4px; accent-c
   .drop .hint, .status-bar:not(:focus) > .lock { display: none; }
 }
 .rival { display: flex; flex-direction: column; gap: 8px; }
+
+/* An update: the screens stay, out of sight, while it installs. */
+.update-keep { display: contents; }
+.update-keep[hidden] { display: none; }
+.update-line { margin: 10px 12px; align-self: flex-start; text-align: left; }
