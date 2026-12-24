@@ -1,7 +1,7 @@
 //! From a file seen to a document stored and read (`docs/specs/W1-intake.md`, part B). No name,
 //! path or content goes into a log or an error.
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -13,6 +13,8 @@ mod exports_tests;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
+mod filing_calls_tests;
+#[cfg(test)]
 #[path = "../../../../crates/core/tests/common/mod.rs"]
 pub(crate) mod common;
 mod backups;
@@ -22,12 +24,18 @@ mod emptying;
 pub mod engine;
 pub mod listing;
 mod places;
+mod filing_calls;
 pub mod questions;
 pub mod read;
 mod settings;
 mod take;
 
-use harvest_core::{docs::Docs, model::{self, ids::ClickId, BuildError, Built, Context, Model, Rule, WriteError}};
+use harvest_core::{
+    docs::Docs,
+    file::ledger,
+    model::{self, ids::{ClickId, DocumentId}, BuildError, Built, Context, Model, Rule, WriteError},
+};
+use crate::filing;
 use serde::{Deserialize, Serialize};
 use settings::Seen;
 use std::{collections::HashSet, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex, MutexGuard, PoisonError}};
@@ -68,7 +76,8 @@ pub enum Code {
     StillReading, QuestionChanged,
 }
 
-pub type Job = Box<dyn FnOnce(&mut Model) + Send>;
+/// A job on the open records: they read as a `Model` does, and only `ledger::Books` writes.
+pub type Job = Box<dyn FnOnce(&mut ledger::Books) + Send>;
 /// Who holds the open records: the worker. `false`: it is gone.
 pub trait Books: Send + Sync {
     /// Runs an intake job; `false`: it was not taken.
@@ -92,14 +101,14 @@ pub struct Desk {
 impl Desk {
     pub fn new(books: Box<dyn Books>) -> Desk { Desk { books, one: Mutex::new(()) } }
     /// Runs `job` on the records and waits. `None`: the worker is gone.
-    pub fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Model) -> T + Send + 'static) -> Option<T> {
+    pub fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut ledger::Books) -> T + Send + 'static) -> Option<T> {
         let _one = locked(&self.one);
         let (answer, answered) = mpsc::channel();
         if !self.books.run(contained(job, answer)) { return None; }
         answered.recv().ok()
     }
     /// The same for something he asked: it does not wait behind intake's own turn.
-    pub fn his<T: Send + 'static>(&self, job: impl FnOnce(&mut Model) -> T + Send + 'static) -> Option<T> {
+    pub fn his<T: Send + 'static>(&self, job: impl FnOnce(&mut ledger::Books) -> T + Send + 'static) -> Option<T> {
         let (answer, answered) = mpsc::channel();
         if !self.books.run_now(contained(job, answer)) { return None; }
         answered.recv().ok()
@@ -110,7 +119,7 @@ impl Desk {
 }
 
 /// A job that panics answers nothing, and the thread that holds the records goes on.
-fn contained<T: Send + 'static>(job: impl FnOnce(&mut Model) -> T + Send + 'static, answer: mpsc::Sender<T>) -> Job {
+fn contained<T: Send + 'static>(job: impl FnOnce(&mut ledger::Books) -> T + Send + 'static, answer: mpsc::Sender<T>) -> Job {
     Box::new(move |m| {
         if let Ok(done) = catch_unwind(AssertUnwindSafe(|| job(m))) { let _ = answer.send(done); }
     })
@@ -141,8 +150,10 @@ pub struct Shared {
     pub in_hand: Mutex<Option<String>>,
     /// The read in hand.
     pub reading: Mutex<Option<read::InHand>>,
-    /// `Model::commit`; tests make it fail.
+    /// `ledger::Books::commit`; tests make it fail.
     pub commit: Commit,
+    /// Papers that changed a year they are not of, for him to be told. Kept until the app closes.
+    pub told: Mutex<Vec<filing::Told>>,
 }
 impl Shared {
     pub fn new(docs: Arc<Docs>, desk: Desk, clock: Box<dyn Fn() -> i64 + Send + Sync>) -> Shared {
@@ -152,9 +163,18 @@ impl Shared {
             Err(settings::Kept::Damaged) => (Seen::default(), false, true),
         };
         let (seen, seen_unread, seen_lost) = (Mutex::new(seen), AtomicBool::new(unread), AtomicBool::new(lost));
-        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit: Model::commit }
+        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit, told: Mutex::default() }
     }
     pub fn now(&self) -> i64 { (self.clock)() }
+    /// Notes what a paper changed of the years it is not of. A paper is filed in the background,
+    /// so he is told after, with what takes it back.
+    pub fn tell(&self, told: Option<filing::Told>) {
+        if let Some(told) = told {
+            let mut all = locked(&self.told);
+            all.retain(|t| t.document != told.document);
+            all.push(told);
+        }
+    }
     /// Keeps `seen`. It only saves reading, except for the dropped files, which is why a list
     /// that has not been read is never written over.
     pub fn save_seen(&self, seen: &Seen) {
@@ -207,13 +227,29 @@ pub enum Failure {
     Broken,
 }
 
-pub type Commit = fn(&mut Model, Built) -> Result<i64, WriteError>;
+pub type Commit = fn(&mut ledger::Books, Built) -> Result<i64, WriteError>;
+
+/// The one way anything is written.
+pub fn commit(books: &mut ledger::Books, built: Built) -> Result<i64, WriteError> {
+    books.commit(built).map(|done| done.0)
+}
+
+/// What the paper just committed changed of the years it is not of.
+pub(crate) fn other_years(books: &ledger::Books, document: &DocumentId, click: Option<&ClickId>) -> Option<filing::Told> {
+    let row = books.rows_of(std::slice::from_ref(document)).into_iter().next()?;
+    let [from, to] = row.period?;
+    let names = filing::Names::of(books).ok()?;
+    let mut changes = filing::figures(books.last_changed(), &names);
+    changes.retain(|c| c.year < from.year || c.year > to.year);
+    let click = click.map(|c| c.as_str().to_owned());
+    (!changes.is_empty()).then(|| filing::Told { code: filing::Code::AlsoChanged, document: document.as_str().to_owned(), click, changes })
+}
 
 /// Builds one change and commits it; `None`: there was nothing new. Else the click to undo, if the
 /// change holds his answer. A change that went stale is
 /// built again, once.
 pub fn write(
-    m: &mut Model,
+    m: &mut ledger::Books,
     now: i64,
     commit: Commit,
     build: impl Fn(&Model, &mut Context) -> Result<Option<Built>, BuildError>,

@@ -63,6 +63,8 @@ pub struct Lone {
     /// The file that shows it, and the one that does not.
     pub file: DocumentId,
     pub other: DocumentId,
+    /// The charge the row is on.
+    pub charge: TransactionId,
 }
 impl fmt::Debug for Lone {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

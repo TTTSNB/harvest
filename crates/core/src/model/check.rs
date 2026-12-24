@@ -385,7 +385,9 @@ pub(super) fn lone_rows(v: View<'_>, papers: &[Paper], documents: &[NamedNode], 
                 let place = if both { (0, 0, 0) } else { line.place() };
                 let day = if both { date.number() } else { 0 };
                 let key = (day, place, line.amount.cents(), line.id.as_str().to_owned());
-                found.insert(key, super::Lone { date, amount: line.amount, text: words(v, &line.id)?, file, other });
+                let tx = super::facts::membership(v, &line.id)?;
+                let Some(charge) = super::ids::TransactionId::parse(tx.as_str()) else { continue };
+                found.insert(key, super::Lone { date, amount: line.amount, text: words(v, &line.id)?, file, other, charge });
             }
         }
     }

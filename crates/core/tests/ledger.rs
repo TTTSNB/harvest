@@ -505,6 +505,7 @@ fn an_unknown_carrier_is_one_question_for_all_its_rows() {
     let todo = ledger(&c.input).todo(2025);
     assert_eq!((todo.apps.len(), todo.held.len(), todo.routes.len()), (1, 0, 0));
     assert_eq!((todo.apps[0].example.clone(), todo.apps[0].frees.len()), (rows[0].clone(), 4));
+    assert_eq!(ledger(&c.input).carrier_words(&rows[0][1]).as_deref(), Some("PAYPAL"));
     // "Not the same": the next pair is the example.
     let mut no = c.input.clone();
     no.answers.not_same.push(rows[0].clone());
@@ -683,6 +684,22 @@ fn a_filed_pending_payment_counts_once() {
     let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP PURCHASE");
     let l = ledger(&c.input);
     assert_eq!((places(&l, &app), places(&l, &bank)), (vec![business()], vec![Place::Twin]));
+}
+
+#[test]
+fn the_rows_to_pick_where_a_paper_does_not_show_a_payment() {
+    let mut c = Case::new();
+    let app = c.app_paid((2025, 6, 2), 5_000);
+    let same = c.row(CHECK, (2025, 6, 22), 5_000, Kind::Paid, "SHOP BIRCH");
+    let near = c.row(CHECK, (2025, 6, 3), 1_200, Kind::Paid, "SHOP CEDAR");
+    let far = c.row(CHECK, (2025, 6, 9), 1_300, Kind::Paid, "SHOP MAPLE");
+    c.row(CHECK, (2025, 6, 25), 900, Kind::Paid, "SHOP ALDER");
+    c.row(CHECK, (2025, 6, 4), 9_000, Kind::Paid, "SHOP ALDER");
+    c.row(CHECK, (2025, 6, 4), -700, Kind::Paid, "SHOP ALDER");
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &app), vec![Place::Held(Why::NotShown(account(CHECK)))]);
+    assert_eq!(l.not_shown_rows(&app), (vec![same], vec![near, far]));
+    assert!(l.years().contains(&2025) && l.years().contains(&2024));
 }
 
 // ---- rows 1, 3, 7 and 11 ----
@@ -1051,7 +1068,8 @@ fn with_other() -> Case {
 /// His row stands as money he has to say something of.
 fn asked(c: &Case, t: &TransactionId) {
     let l = ledger(&c.input);
-    assert_eq!((places(&l, t), l.notes(t)), (vec![Place::NotFiled], vec![Note::OtherParty]));
+    assert_eq!(places(&l, t), vec![Place::NotFiled]);
+    assert!(matches!(l.notes(t)[..], [Note::OtherParty | Note::PerhapsOtherParty(_)]));
     let todo = l.todo(2025);
     let listed = todo.groups.iter().flat_map(|g| &g.charges).any(|x| x.0 == *t) || todo.held.contains(t);
     assert!(listed && !l.complete(2025).sorted);
@@ -1060,7 +1078,7 @@ fn asked(c: &Case, t: &TransactionId) {
 /// An equal amount on another's account, with nothing printed or said, is "perhaps" only near.
 #[test]
 fn a_lone_transfer_is_doubted_only_by_an_equal_amount_a_few_days_off() {
-    for (day, place, notes) in [(5, Place::NotFiled, vec![Note::OtherParty]), (12, Place::Moved, vec![])] {
+    for (day, place, notes) in [(5, Place::NotFiled, vec![Note::PerhapsOtherParty(account(OTHER))]), (12, Place::Moved, vec![])] {
         let mut c = with_other();
         let load = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Moved");
         c.row(OTHER, (2025, 6, day), 8_000, Kind::Paid, "SHOP ALDER");
@@ -1083,6 +1101,7 @@ fn a_load_from_anothers_account_is_asked_for() {
     let mut named = with_other();
     let app_only = load(&mut named, "Added from x-9999");
     asked(&named, &app_only);
+    assert_eq!(ledger(&named.input).notes(&app_only), vec![Note::OtherParty], "an ending names it");
     // He says the account is his: the money moved, and the change says so.
     let mut own = there.input.clone();
     own.answers.owned.push(owned(90, OTHER, Whose::Own(UsedFor::Both), None, None));

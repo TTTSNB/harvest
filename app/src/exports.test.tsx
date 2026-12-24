@@ -112,7 +112,7 @@ describe('a click that is done in part', () => {
     await ask(ONE, { click: 'urn:harvest:click/1', code: 'disk_full' });
     await click(radios(YES)[0]);
     await click(button('Save answer'));
-    expect(await screen.findByText(codeText('disk_full', 'windows'))).toBeInTheDocument();
+    expect(await screen.findByText(TEXT.refusedFull)).toBeInTheDocument();
     expect(button('Undo')).toBeInTheDocument();
   });
 });

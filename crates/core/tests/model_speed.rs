@@ -292,3 +292,25 @@ fn the_ledger_starts_within_budget() {
     let factor = if std::env::var_os("CI").is_some() { 3.6 } else { 1.0 };
     assert!(took.as_secs_f64() <= 1.5 * factor, "{took:?}");
 }
+
+/// W2 Part D: a paper is taken in while he waits for the screen, its ledger with it.
+#[test]
+#[ignore = "release only: builds 12,000 charges"]
+fn one_more_statement_with_its_ledger() {
+    let mut w = World::new();
+    records_of_years(&mut w);
+    let World { dir: _dir, model, mut mint } = w;
+    let today = harvest_core::read::Date { year: 2026, month: 3, day: 1 };
+    let mut books = harvest_core::file::ledger::Books::open(model, today).expect("opens");
+    let left_out: Vec<(usize, Reading)> = (0..CARDS)
+        .flat_map(|c| LEFT_OUT.map(move |i| (c * MONTHS + i, statement(c, i))))
+        .collect();
+    let taken = timed("a statement taken in, ledger included", 1, left_out.len() - 1, |i| {
+        let (n, reading) = &left_out[i];
+        let intake = Intake { file: file_number(*n), reading, account: Account::ByRule, pairs: &[], accepted: None, click: None };
+        let cx = &mut Context { now: NOW, mint: &mut mint };
+        let built = statement_change(&books, &intake, cx).expect("builds").expect("new");
+        books.commit(built).expect("commits");
+    });
+    assert!(taken.p95.as_secs_f64() * 1_000.0 <= 300.0 * factor(), "over 300 ms: {:?}", taken.p95);
+}

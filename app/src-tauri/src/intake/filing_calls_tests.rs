@@ -1,0 +1,109 @@
+//! The filing commands as they run: through intake's one way to the records.
+use super::{
+    engine_tests::{file_reading, june, open, total},
+    fixture::Home,
+    questions::Done,
+};
+use crate::filing::{self, Call, Code, Look, Sorting, Used};
+use std::sync::atomic::Ordering;
+
+fn personal() -> Used {
+    Used { used: "personal".to_owned(), category: None, to: Vec::new() }
+}
+
+fn home() -> Home {
+    let home = Home::new();
+    file_reading(&home, 1, &june(), None);
+    home
+}
+
+fn first_charge(home: &Home) -> String {
+    home.look(|books| books.ledger().rows(2025)[0].id.as_str().to_owned())
+}
+
+fn file(charge: &str) -> Call {
+    let on = Sorting { year: 2025, seen: None };
+    Call::File { charges: vec![charge.to_owned()], used: personal(), payee: None, offered: false, on }
+}
+
+/// Would fail if a filing command left intake's questions and comparisons as they were, or one
+/// that stored nothing set them going.
+#[test]
+fn after_a_filing_the_records_are_looked_at_again() {
+    let home = home();
+    let intake = open(&home);
+    let charge = first_charge(&home);
+    intake.shared.changed.store(false, Ordering::SeqCst);
+    let refused = intake.call(file("nothing"));
+    assert_eq!(refused, filing::refused(Code::NotThere));
+    assert!(!intake.shared.changed.load(Ordering::SeqCst));
+    let done = intake.call(file(&charge));
+    assert!(matches!(done, filing::Done::Stored { .. }), "{done:?}");
+    assert!(intake.shared.changed.load(Ordering::SeqCst));
+}
+
+/// Would fail if a panic in one command stopped the thread that holds the records.
+#[test]
+fn a_panic_is_one_refused_step() {
+    let home = home();
+    let intake = open(&home);
+    let done = intake.his_filing(|_| panic!("an invented fault"));
+    assert_eq!(done, filing::refused(Code::Fault));
+    assert_eq!(intake.his_reading(|_| panic!("an invented fault")), serde_json::json!({ "code": "fault" }));
+    let done = intake.call(file(&first_charge(&home)));
+    assert!(matches!(done, filing::Done::Stored { .. }), "{done:?}");
+}
+
+/// Would fail if a reading command answered another's question.
+#[test]
+fn every_reading_command_answers() {
+    let home = home();
+    let intake = open(&home);
+    let charge = first_charge(&home);
+    let year = 2025;
+    let looks = [
+        (Look::Year { year }, "you_and_business"),
+        (Look::Todo { year }, "also_changed"),
+        (Look::Transactions { year }, "offers_always"),
+        (Look::Coverage { year }, "list_ends"),
+        (Look::Would { charge, used: personal(), year }, "same_shop"),
+    ];
+    for (look, has) in looks {
+        let said = intake.look_up(look).to_string();
+        assert!(said.contains(has), "{said}");
+    }
+    assert_eq!(intake.look_up(Look::Rules {}), serde_json::json!([]));
+    assert_eq!(intake.look_up(Look::Answers {}), serde_json::json!([]));
+    assert_eq!(intake.look_up(Look::Years {}), serde_json::json!([2025]));
+    assert_eq!(intake.look_up(Look::Year { year: 1999 }), serde_json::json!({ "code": "empty_year" }));
+}
+
+/// Would fail if a removal or an undo on the Documents screen changed figures without saying so.
+#[test]
+fn a_removal_and_its_undo_say_what_they_changed() {
+    let home = home();
+    let intake = open(&home);
+    let id = intake.documents()[0].id.clone();
+    let before = total(&home);
+    let Done::Click { click: Some(click), changed } = intake.remove_document(&id) else { panic!("removes") };
+    assert!(changed.iter().any(|c| c.year == 2025 && c.place.kind == "not_filed" && c.after.count == 0), "{changed:?}");
+    let Done::Click { changed, .. } = intake.undo(&click) else { panic!("undoes") };
+    assert!(changed.iter().any(|c| c.place.kind == "not_filed" && c.before.count == 0), "{changed:?}");
+    assert_eq!(total(&home), before);
+    let sorted = intake.sorting(filing::Ask::Remove { document: id }, 2025, None);
+    assert!(matches!(sorted, Done::Sorting(filing::Done::Stored { .. })), "{sorted:?}");
+}
+
+/// Would fail if a command that could not write left intake filing on, with nothing told him.
+#[test]
+fn a_command_that_cannot_write_stops_intake_and_says_so() {
+    let home = home();
+    let intake = open(&home);
+    let charge = first_charge(&home);
+    rusqlite::Connection::open(home.dir.path().join("records").join("records.harvest"))
+        .expect("opens")
+        .execute_batch("CREATE TRIGGER t BEFORE INSERT ON journal BEGIN SELECT RAISE(IGNORE); END")
+        .expect("set");
+    assert_eq!(intake.call(file(&charge)), filing::refused(Code::Io));
+    assert_eq!(intake.status().pause, Some(super::Code::Io));
+}
