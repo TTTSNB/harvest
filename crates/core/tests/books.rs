@@ -3,12 +3,12 @@
 mod common;
 use common::*;
 use harvest_core::{
-    file::ledger::{Books, Changed, Place},
+    file::ledger::{Books, Changed, Complete, Note, Place, What, Year},
     model::{ids::*, *},
     read::{read_table, Kind, Reading},
 };
 use harvest_synth::household::{self as house, household, Household, Type};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const YEARS: [i32; 3] = [2024, 2025, 2026];
 const TODAY: Day = (2026, 3, 1);
@@ -127,6 +127,10 @@ struct Run {
     mint: Counted,
     random: Random,
     clicks: Vec<ClickId>,
+    /// Files put in after the books were opened.
+    papers: u8,
+    /// The kinds of change a builder accepted.
+    drawn: BTreeSet<usize>,
 }
 
 impl Run {
@@ -134,7 +138,7 @@ impl Run {
         let Home { w, category } = home(seed);
         let World { dir, model, mint } = w;
         let books = Books::open(model, date(TODAY)).expect("opens");
-        (dir, Run { books, category, mint, random: Random(seed), clicks: vec![] })
+        (dir, Run { books, category, mint, random: Random(seed), clicks: vec![], papers: 100, drawn: BTreeSet::new() })
     }
 
     fn rows(&self) -> Vec<Row> {
@@ -146,6 +150,24 @@ impl Run {
         answer_change(self.books.model(), &answers, &mut Context { now: NOW, mint: &mut self.mint }).ok()
     }
 
+    /// A further list on an account he has, with a row of an amount and day already there, so
+    /// that charges meet.
+    fn add_paper(&mut self, like: &Row) -> Option<Built> {
+        self.papers = self.papers.checked_add(1)?;
+        let (y, m, d) = (like.date.year, like.date.month, like.date.day);
+        let cents = like.amount.cents();
+        let sign = if cents > 0 { "- " } else { "+ " };
+        let text = format!("Transaction Date,Transaction Description,Amount\n{y}-{m:02}-{d:02},ADDED {},{sign}${}\n", self.papers, plain(cents.abs()));
+        let reading = table(&text);
+        let out = money(cents.max(0));
+        let into = money((-cents).max(0));
+        let name = format!("file-{}", self.papers);
+        let accepted = Some(Listing { rows: 1, out, into, ends: [1, 1] });
+        let account = Account::Existing(like.account.clone());
+        let intake = Intake { file: file(self.papers, &name), reading: &reading, account, pairs: &[], accepted, click: None };
+        statement_change(self.books.model(), &intake, &mut Context { now: NOW, mint: &mut self.mint }).ok().flatten()
+    }
+
     /// A change that a builder accepts, or none this time.
     fn change(&mut self) -> Option<Built> {
         let rows = self.rows();
@@ -155,8 +177,17 @@ impl Run {
         let a = &rows[self.random.below(rows.len())];
         let b = &rows[self.random.below(rows.len())];
         let (t, u) = (a.id.clone(), b.id.clone());
+        let kind = self.random.below(19);
+        let built = self.change_of(kind, a, b, t, u);
+        if built.is_some() {
+            self.drawn.insert(kind);
+        }
+        built
+    }
+
+    fn change_of(&mut self, kind: usize, a: &Row, b: &Row, t: TransactionId, u: TransactionId) -> Option<Built> {
         let whole = |used| Decision::File(t.clone(), Filing::Whole(used));
-        match self.random.below(14) {
+        match kind {
             0 => {
                 let used = Use::Business(self.category.clone());
                 self.answer(whole(used))
@@ -187,6 +218,32 @@ impl Run {
                 let d = documents[self.random.below(documents.len())].id.clone();
                 remove_change(self.books.model(), &d, None, &mut Context { now: NOW, mint: &mut self.mint }).ok()
             }
+            13 => self.add_paper(a),
+            14 => {
+                let half = money(a.amount.cents() / 2);
+                let rest = money(a.amount.cents() - a.amount.cents() / 2);
+                let parts = vec![(Use::Personal, half), (Use::Business(self.category.clone()), rest)];
+                self.answer(Decision::File(t, Filing::Split(parts)))
+            }
+            15 => {
+                let line = self.books.model().lines(&t).ok()?.first()?.0.clone();
+                let pair = if self.random.below(2) == 0 { Pair::Own } else { Pair::With(u) };
+                self.answer(Decision::Pair(line, pair))
+            }
+            16 => {
+                let used = AlwaysUse::Transfer(vec![b.account.clone()]);
+                self.answer(Decision::Always(t, Always { used, since: date((2024, 1, 1)) }))
+            }
+            17 => {
+                let used = [UsedFor::Business, UsedFor::Personal, UsedFor::Both][self.random.below(3)];
+                // The invented statements print no card; the answer is one that names one.
+                let owner = Owner { whose: Whose::Own(used), card: Some(house::SECOND_CARD.to_owned()), since: None };
+                self.answer(Decision::Owner(a.account.clone(), owner))
+            }
+            18 => {
+                let owner = Owner { whose: Whose::Business(UsedFor::Business), card: None, since: None };
+                self.answer(Decision::Owner(a.account.clone(), owner))
+            }
             _ => {
                 let through = a.through.clone();
                 let said = PaidFrom { about: Ok(a.account.clone()), through, to: vec![b.account.clone()], not_from: vec![] };
@@ -213,26 +270,56 @@ impl Run {
         panic!("no builder accepts anything");
     }
 
-    fn figures(&self) -> Vec<(i32, Place, (u32, i64))> {
-        let mut out = vec![];
-        for y in YEARS {
-            let places = self.books.ledger().year(y).expect("a year").places;
-            out.extend(places.into_iter().map(|(p, (n, sum))| (y, p, (n, sum.cents()))));
-        }
-        out
+    /// Every figure of every year, as he can see it.
+    fn figures(&self) -> Figures {
+        let ledger = self.books.ledger();
+        let rows = self.rows();
+        YEARS
+            .iter()
+            .map(|&y| {
+                let ids = rows.iter().filter(|r| r.date.year == y).map(|r| r.id.clone());
+                let notes = ids.map(|t| (t.clone(), ledger.notes(&t))).filter(|n| !n.1.is_empty()).collect();
+                (y, ledger.year(y).expect("a year"), ledger.complete(y), notes)
+            })
+            .collect()
     }
 }
 
+type Figures = Vec<(i32, Year, Complete, BTreeMap<TransactionId, Vec<Note>>)>;
+
 /// What differs between two lists of figures, as `commit` names it.
-fn differences(before: &[(i32, Place, (u32, i64))], after: &[(i32, Place, (u32, i64))]) -> Vec<Changed> {
-    let keys: BTreeSet<(i32, Place)> = before.iter().chain(after).map(|f| (f.0, f.1.clone())).collect();
-    let of = |list: &[(i32, Place, (u32, i64))], k: &(i32, Place)| {
-        list.iter().find(|f| f.0 == k.0 && f.1 == k.1).map_or((0, money(0)), |f| (f.2 .0, money(f.2 .1)))
-    };
-    keys.iter()
-        .map(|k| Changed { year: k.0, place: k.1.clone(), before: of(before, k), after: of(after, k) })
-        .filter(|c| c.before != c.after)
-        .collect()
+fn differences(before: &Figures, after: &Figures) -> Vec<Changed> {
+    let mut out = vec![];
+    for ((year, a, was, noted), (_, b, is, notes)) in before.iter().zip(after) {
+        let year = *year;
+        // A year with no charge has nothing to say.
+        if a.places.is_empty() && b.places.is_empty() {
+            continue;
+        }
+        let mut add = |what| out.push(Changed { year, what });
+        let places: BTreeSet<&Place> = a.places.keys().chain(b.places.keys()).collect();
+        for p in places {
+            let of = |y: &Year| y.places.get(p).copied().unwrap_or((0, money(0)));
+            if of(a) != of(b) {
+                add(What::Place(p.clone(), of(a), of(b)));
+            }
+        }
+        if a.you_and_business != b.you_and_business {
+            add(What::YouAndBusiness(a.you_and_business, b.you_and_business));
+        }
+        if a.on_the_way != b.on_the_way {
+            add(What::OnTheWay(a.on_the_way, b.on_the_way));
+        }
+        if was != is {
+            add(What::Complete(was.clone(), is.clone()));
+        }
+        let charges: BTreeSet<&TransactionId> = noted.keys().chain(notes.keys()).collect();
+        let differ: Vec<TransactionId> = charges.into_iter().filter(|t| noted.get(t) != notes.get(t)).cloned().collect();
+        if !differ.is_empty() {
+            add(What::Notes(differ));
+        }
+    }
+    out
 }
 
 #[test]
@@ -246,6 +333,10 @@ fn other_years_are_named() {
         let (_, changed) = run.books.commit(built).expect("commits");
         assert_eq!(told, changed, "step {step}");
         assert_eq!(differences(&before, &run.figures()), changed, "step {step}");
+        let fresh = run.books.afresh().expect("reads");
+        for y in YEARS {
+            assert!(run.books.ledger().year(y).expect("a year") == fresh.year(y).expect("a year"), "step {step}, {y}");
+        }
     }
 }
 
@@ -290,5 +381,8 @@ fn the_ledger_never_lags() {
         run.books.commit(built).expect("commits");
         let fresh = run.books.afresh().expect("reads");
         assert!(run.books.ledger().same(&fresh), "step {step}");
+    }
+    for kind in 13..19 {
+        assert!(run.drawn.contains(&kind), "no change of kind {kind}");
     }
 }

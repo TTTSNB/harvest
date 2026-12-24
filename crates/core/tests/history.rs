@@ -216,6 +216,16 @@ fn a_row_the_rule_would_file_otherwise_is_wrong() {
 }
 
 #[test]
+fn a_row_he_split_moved_or_sent_back_is_wrong_where_the_rule_would_file_it() {
+    for other in [Filing::Split(vec![(Use::Personal, Money::from_cents(1_000)), (Use::Transfer, Money::from_cents(1_000))]), Filing::Whole(Use::Transfer), Filing::Whole(Use::SetAside), Filing::Review] {
+        let mut shop = year_of(2024, 3, &personal());
+        shop.push(filed(date(2025, 2, 1), 2_000, personal()));
+        shop.push(filed(date(2025, 2, 2), 2_000, other));
+        assert_eq!(record(&[shop], false), Record { rows: 2, wrong: 1, shops: 1, shops_wrong: 1 });
+    }
+}
+
+#[test]
 fn accepted_suggestions_are_never_checked_rows() {
     // 150 rows over two years of which 100 were accepted from the list: 50 checked rows.
     let merchants: Vec<Vec<Filed>> = (0..25)

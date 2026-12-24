@@ -390,6 +390,11 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 - An account with an open "same account?" question is told to the books (`Books::set_asked`); the worker of Part D does that after each scan.
 - Step 8 asks, in this order: his rule, `history::fits` (switched on or not), then `history::suggested` (`Usual` or `Once`) on his own filings. No workbook rows yet.
 - Step 10 files only for a side he has switched on and whose record passes at his limit; a shop with a route or of another company is left to him.
+- Another's account: his rows are settled among themselves first, so another's row takes no partner from them and makes none unclear. A row of his that speaks and found none is settled again against the others' rows only; met there, alone or as one of several, or naming only such an account (an ending in its words or its `through`, the route of its shop, his answer on the source), it is `NotFiled` with that note until he files it or a rule of his does.
+- An app payment is not paired where a smaller bank row near it, which nothing else explains, bears the text the app's payments usually have and the partner does not: part may have come from the app's balance. It is held.
+- Step 10 files nothing while `LEARNED_MAY_START` is false.
+- A checked row of the record is also one he split, set aside, called moved or sent back: it counts as wrong.
+- `preview` names, for each year: each place, "between you and the business", "on the way", what completeness says, and the charges whose notes change.
 - A split whose parts that did not move add up to the transfer fee is not `FiledButMoved`.
 - `Year.you_and_business` is a part of `Moved`: what went from the business to him, net.
 - `Books::afresh` and `Ledger::same` are hidden hooks for tests.

@@ -8,7 +8,7 @@ use harvest_core::{
     file::{
         days::{NoPaper, PaperDays},
         history::{Record, Side, Suggestion},
-        ledger::{Input, Ledger, Note, Open, Place, Step, Why, Year},
+        ledger::{Changed, Input, Ledger, Note, Open, Place, Step, What, Why, Year},
         links,
         todo::Group,
     },
@@ -676,6 +676,7 @@ fn with_history(shops: u32) -> (Case, TransactionId) {
 fn switch_on(input: &mut Input, since: Day) -> AnswerId {
     let id = answer_id(800);
     input.answers.files_from_history.push(FilesFromHistory { id: id.clone(), business: false, since: date(since) });
+    input.learned_may_file = true;
     id
 }
 
@@ -705,6 +706,118 @@ fn the_learned_rule_needs_its_record_its_limit_and_its_day() {
     assert_eq!(left(39, 90, (2025, 1, 1)), vec![Place::NotFiled]);
     assert_eq!(left(40, 100, (2025, 1, 1)), vec![Place::NotFiled]);
     assert_eq!(left(40, 90, (2025, 7, 1)), vec![Place::NotFiled]);
+}
+
+#[test]
+fn nothing_is_filed_from_history_while_it_may_not_start() {
+    let (mut c, new) = with_history(40);
+    switch_on(&mut c.input, (2025, 1, 1));
+    c.input.learned_may_file = false;
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &new), l.learned(2025)), (vec![Place::NotFiled], vec![]));
+}
+
+// ---- another's account ----
+
+/// `OTHER` belongs to a company that is not his.
+fn with_other() -> Case {
+    let mut c = Case::new();
+    let party = PartyId::parse(&format!("https://github.com/TTTSNB/harvest/id/e/{:032x}", 1)).expect("an id");
+    c.owner(OTHER, Whose::Other(party), None);
+    c.statement(OTHER, (2025, 5, 1), (2025, 7, 31));
+    c.input.endings.push(("9999".to_owned(), account(OTHER)));
+    c
+}
+
+/// His row stands as money he has to say something of.
+fn asked(c: &Case, t: &TransactionId) {
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, t), l.notes(t)), (vec![Place::NotFiled], vec![Note::OtherParty]));
+    let todo = l.todo(2025);
+    let listed = todo.groups.iter().flat_map(|g| &g.charges).any(|x| x.0 == *t) || todo.held.contains(t);
+    assert!(listed && !l.complete(2025).sorted);
+}
+
+#[test]
+fn a_load_from_anothers_account_is_asked_for() {
+    let load = |c: &mut Case, text: &str| c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, text);
+    // Its paper is there.
+    let mut there = with_other();
+    let app = load(&mut there, "Moved");
+    let theirs = there.row(OTHER, (2025, 6, 4), 8_000, Kind::Paid, "PAYAPP TRANSFER");
+    there.rule(&theirs, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
+    asked(&there, &app);
+    assert_eq!(places(&ledger(&there.input), &theirs), vec![Place::OtherBooks]);
+    // It is only named.
+    let mut named = with_other();
+    let app_only = load(&mut named, "Added from x-9999");
+    asked(&named, &app_only);
+    // He says the account is his: the money moved, and the change says so.
+    let mut own = there.input.clone();
+    own.answers.owned.push(owned(90, OTHER, Whose::Own(UsedFor::Both), None, None));
+    let (before, after) = (ledger(&there.input), ledger(&own));
+    assert_eq!(places(&after, &app), vec![Place::Moved]);
+    let moved = |c: &Changed| matches!(&c.what, What::Place(Place::Moved, a, b) if a.0 == 0 && b.0 == 2);
+    assert!(before.differs(&after).iter().any(moved));
+}
+
+#[test]
+fn a_card_payment_from_anothers_account_is_asked_for() {
+    let mut there = with_other();
+    let paid = there.row(CHECK, (2025, 6, 5), -30_000, Kind::Payment, "PAYMENT RECEIVED");
+    there.row(OTHER, (2025, 6, 6), 30_000, Kind::Paid, "CARDCO PAYMENT");
+    asked(&there, &paid);
+    let mut named = with_other();
+    let only = named.row(CHECK, (2025, 6, 5), -30_000, Kind::Payment, "PAYMENT FROM x-9999");
+    asked(&named, &only);
+}
+
+#[test]
+fn a_payment_behind_the_app_from_anothers_account_counts_like_any_payment() {
+    let through = |c: &mut Case| {
+        let app = c.app_paid((2025, 6, 2), 5_000);
+        edit(&mut c.input, &app, |r| r.through = Some("Town Bank x-9999".to_owned()));
+        app
+    };
+    let mut there = with_other();
+    let app = through(&mut there);
+    let theirs = there.row(OTHER, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    asked(&there, &app);
+    assert_eq!(places(&ledger(&there.input), &theirs), vec![Place::OtherBooks]);
+    let mut named = with_other();
+    let only = through(&mut named);
+    asked(&named, &only);
+}
+
+#[test]
+fn anothers_row_takes_no_partner_from_his_own() {
+    let mut c = with_other();
+    let app = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Moved");
+    let bank = c.row(CHECK, (2025, 6, 4), 8_000, Kind::Paid, "PAYAPP TRANSFER");
+    c.row(OTHER, (2025, 6, 4), 8_000, Kind::Paid, "PAYAPP TRANSFER");
+    c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &app), places(&l, &bank), l.notes(&app)), (vec![Place::Moved], vec![Place::Moved], vec![]));
+}
+
+// ---- paid in part from the app's balance ----
+
+#[test]
+fn a_shop_of_the_same_amount_is_not_taken_for_a_payment_paid_in_part() {
+    let mut c = Case::new();
+    // Earlier payments show what the app's payments are called at the bank.
+    for (day, cents) in [(10, 3_000), (20, 4_000)] {
+        c.app_paid((2025, 5, day), cents);
+        c.row(CHECK, (2025, 5, day + 2), cents, Kind::Paid, "PAYAPP PURCHASE");
+    }
+    // Half from the balance, half from the bank; and a shop of the whole amount.
+    let app = c.app_paid((2025, 6, 3), 2_500);
+    let half = c.row(CHECK, (2025, 6, 3), 1_250, Kind::Paid, "PAYAPP PURCHASE");
+    let shop = c.row(CHECK, (2025, 6, 6), 2_500, Kind::Paid, "SHOP BIRCH");
+    let l = ledger(&c.input);
+    assert_eq!(places(&l, &app), vec![Place::Held(Why::WhichPayment)]);
+    assert_eq!(places(&l, &shop), vec![Place::Held(Why::WhichPayment)]);
+    assert_eq!(places(&l, &half), vec![Place::NotFiled]);
 }
 
 // ---- row 8 asks what the shop usually is ----

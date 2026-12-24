@@ -166,8 +166,8 @@ pub struct Record {
 }
 
 impl Record {
-    /// Tries the rule on one merchant, for one side. A checked row is one he filed himself, whole,
-    /// and not from a suggestion; each is tried with his filings of other years only.
+    /// Tries the rule on one merchant, for one side. A checked row is one he filed or sent back
+    /// himself, not from a suggestion; each is tried with his filings of other years only.
     pub fn add(&mut self, of_merchant: &[Filed], business: bool) {
         let years: BTreeSet<i32> = of_merchant.iter().map(|f| f.day.year).collect();
         let (mut rows, mut wrong) = (0, 0);
@@ -177,10 +177,10 @@ impl Record {
                 continue;
             };
             for f in of_merchant.iter().filter(|f| f.day.year == year && f.offered.is_none()) {
-                let Some(said) = side(&f.filing) else { continue };
+                // A split, set aside, moved or sent back: not what the rule would have said.
                 if basis.takes(&Seen { day: f.day, amount: f.amount, card: f.card.clone() }) {
                     rows += 1;
-                    wrong += u32::from(said != basis.side);
+                    wrong += u32::from(side(&f.filing).as_ref() != Some(&basis.side));
                 }
             }
         }

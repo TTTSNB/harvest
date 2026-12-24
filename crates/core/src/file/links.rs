@@ -191,6 +191,14 @@ enum Found {
     Open(usize),
 }
 
+/// What tells where a payment behind an app may have been paid in part.
+struct Parts {
+    /// For each app account and merchant of a bank row: how many rows with proof bear it.
+    usual: HashMap<(usize, u32), u32>,
+    /// The bank rows no answer and no candidate takes: account, day, position; sorted.
+    free: Vec<(usize, i64, usize)>,
+}
+
 /// The charges and answers by position.
 struct Table<'a> {
     /// In the order of their ids.
@@ -637,16 +645,63 @@ impl<'a> Table<'a> {
         !another && card.around(bank - (CONSIDERED - PROVEN)) && covered(card, bank)
     }
 
+    fn parts(&self, units: &Units, edges: &Edges, dropped: &Edges, taken: &[Option<Found>]) -> Parts {
+        let mut proven = BTreeSet::new();
+        for &(s, t) in edges {
+            let speaker = units.first(s);
+            if self.all[speaker].speaks == Some(Relation::Behind) && self.evidence(speaker, units.first(t)) {
+                proven.extend(units.members(t).iter().map(|&i| (self.account[speaker], i)));
+            }
+        }
+        let mut usual = HashMap::new();
+        for (app, i) in proven {
+            if let Some(m) = self.all[i].merchant {
+                *usual.entry((app, m)).or_insert(0) += 1;
+            }
+        }
+        let mut candidate = vec![false; self.all.len()];
+        for &(_, t) in edges.iter().chain(dropped) {
+            units.members(t).iter().for_each(|&i| candidate[i] = true);
+        }
+        let mut free: Vec<(usize, i64, usize)> = (0..self.all.len())
+            .filter(|&i| {
+                let c = self.all[i];
+                taken[i].is_none() && !candidate[i] && usable(c) && silent(Relation::Behind, c)
+            })
+            .map(|i| (self.account[i], self.day[i], i))
+            .collect();
+        free.sort_unstable();
+        Parts { usual, free }
+    }
+
+    /// Whether the app payment `s` may have been paid in part by another row than `t`: a smaller
+    /// row that nothing else explains stands near it, and bears the text the app's payments
+    /// usually have at the bank, which `t` does not. Nothing printed tells the two apart.
+    fn part_left(&self, s: usize, t: usize, parts: &Parts) -> bool {
+        if self.all[s].speaks != Some(Relation::Behind) {
+            return false;
+        }
+        let Some(total) = self.amount(s) else { return false };
+        let often = |i: usize| self.all[i].merchant.and_then(|m| parts.usual.get(&(self.account[s], m))).copied().unwrap_or(0);
+        let (account, day, usual) = (self.account[t], self.day[s], often(t));
+        let from = parts.free.partition_point(|&(a, d, _)| (a, d) < (account, day - PROVEN));
+        let mut near = parts.free[from..].iter().take_while(|&&(a, d, _)| a == account && d <= day + PROVEN);
+        near.any(|&(_, _, u)| {
+            let bank = self.all[u].printed.cents();
+            bank.signum() == total.signum() && bank.unsigned_abs() < total.unsigned_abs() && often(u) > usual
+        })
+    }
+
     /// Step 3 for one cluster: its speakers and its silent charges, each by day and position.
     /// Whether the pairs in order of day can stand.
-    fn settles(&self, left: &[usize], right: &[usize], units: &Units, edges: &[(usize, usize)], days: &[AccountDays<'_>]) -> bool {
+    fn settles(&self, left: &[usize], right: &[usize], units: &Units, edges: &[(usize, usize)], days: &[AccountDays<'_>], parts: &Parts) -> bool {
         let one = |side: &[usize]| side.iter().all(|&i| self.account[i] == self.account[side[0]]);
         let relation = self.all[left[0]].speaks;
         let holds = |(&s, &t): (&usize, &usize)| {
             let close = self.apart(s, t).is_some_and(|d| d <= PROVEN) && edges.binary_search(&(units.of[s], units.of[t])).is_ok();
             let shown = relation != Some(Relation::Behind) || covered(days[self.account[t]], self.day[s]);
             let paid = self.all[s].kind != Kind::PaymentOrCredit || self.may_be_the_payment(days[self.account[s]], s, self.day[t]);
-            close && shown && paid
+            close && shown && paid && !self.part_left(s, t, parts)
         };
         left.len() == right.len()
             && one(left)
@@ -666,6 +721,7 @@ impl<'a> Table<'a> {
         (mut edges, mut dropped): (Edges, Edges),
         days: &[AccountDays<'_>],
     ) -> Vec<Vec<usize>> {
+        let parts = self.parts(units, &edges, &dropped, found);
         fn root(parent: &mut [usize], mut u: usize) -> usize {
             while parent[u] != u {
                 parent[u] = parent[parent[u]];
@@ -703,7 +759,7 @@ impl<'a> Table<'a> {
             for cluster in rows.chunk_by(|a, b| a.0 == b.0) {
                 let mut left: Vec<usize> = cluster.iter().map(|r| r.3).collect();
                 let right = left.split_off(cluster.partition_point(|r| !r.1));
-                if !unproven[cluster[0].0] && self.settles(&left, &right, units, &edges, days) {
+                if !unproven[cluster[0].0] && self.settles(&left, &right, units, &edges, days, &parts) {
                     for (&s, &t) in left.iter().zip(&right) {
                         self.pair(&mut now, s, t);
                         (paired[units.of[s]], paired[units.of[t]]) = (true, true);

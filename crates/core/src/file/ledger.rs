@@ -101,6 +101,9 @@ pub struct Input {
     /// The merchant key of each text read so far, kept between changes. A text that is not here
     /// is read when the ledger is made.
     pub keys: Arc<HashMap<String, Option<Key>>>,
+    /// For tests: step 10 files although [`LEARNED_MAY_START`] is false.
+    #[doc(hidden)]
+    pub learned_may_file: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -119,17 +122,33 @@ impl fmt::Debug for Year {
     }
 }
 
+/// One figure of one year that a change alters, before and after.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Changed {
     pub year: i32,
-    pub place: Place,
-    pub before: (u32, Money),
-    pub after: (u32, Money),
+    pub what: What,
 }
 impl fmt::Debug for Changed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Changed({}, {:?}, {} to {})", self.year, self.place, self.before.0, self.after.0)
+        let what = match &self.what {
+            What::Place(place, a, b) => return write!(f, "Changed({}, {place:?}, {} to {})", self.year, a.0, b.0),
+            What::YouAndBusiness(..) => "you and business",
+            What::OnTheWay(..) => "on the way",
+            What::Complete(..) => "complete",
+            What::Notes(_) => "notes",
+        };
+        write!(f, "Changed({}, {what})", self.year)
     }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum What {
+    Place(Place, (u32, Money), (u32, Money)),
+    YouAndBusiness(Money, Money),
+    OnTheWay(Money, Money),
+    Complete(Complete, Complete),
+    /// The charges of which something else is to be said.
+    Notes(Vec<TransactionId>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -373,6 +392,13 @@ fn second_card<'r>(input: &Input, r: &'r Row) -> Option<&'r str> {
 
 // ---- the ledger ----
 
+/// What is suggested for a charge of a merchant he has filed so. The one place to ask: step 8 and
+/// the list of work both do, and a percentage from elsewhere goes in front of it (D23). Past
+/// workbook rows do not exist yet.
+fn suggest(seen: &Seen, of_merchant: Option<&Vec<Filed>>) -> Suggestion {
+    history::suggested(seen, of_merchant.map_or(&[][..], Vec::as_slice), &[])
+}
+
 /// What is looked up while the places are worked out.
 struct Index<'a> {
     input: &'a Input,
@@ -392,6 +418,8 @@ struct Index<'a> {
     links: HashMap<TransactionId, Link>,
     /// The merchants whose route names another company's account.
     other_party: BTreeSet<u32>,
+    /// His rows that say money went to or came from another's account.
+    to_other: BTreeSet<TransactionId>,
 }
 
 impl<'a> Index<'a> {
@@ -408,6 +436,7 @@ impl<'a> Index<'a> {
             behind: HashMap::new(),
             links: HashMap::new(),
             other_party: BTreeSet::new(),
+            to_other: BTreeSet::new(),
         };
         for r in input.rows.values() {
             let card = second_card(input, r);
@@ -531,12 +560,80 @@ impl<'a> Index<'a> {
         let own = input.rows.values().filter(|r| !self.standing(r).other);
         let charges: Vec<Charge> = own.map(|r| self.charge(r)).collect();
         self.links = links::settle(&charges, &said, &covered);
+        self.to_other = self.other_speakers(charges, &said, &covered);
+        for t in &self.to_other {
+            self.links.remove(t);
+        }
         for r in input.rows.values() {
             if let Some(Link::Pair { with, relation: Relation::Behind, speaker: true }) = self.links.get(&r.id) {
                 self.behind.entry(with.clone()).or_default().push(r);
             }
         }
         covered
+    }
+
+    /// His rows that speak of money to or from another's account. They are matched after his own
+    /// rows are, so that another's row never takes a partner from them: those left without one are
+    /// settled once more, with the rows of others only. A row with no paper to meet names the
+    /// account by an ending, a route or his answer on the source.
+    fn other_speakers(&self, own: Vec<Charge>, said: &links::Said, covered: &Cover) -> BTreeSet<TransactionId> {
+        let mut out = BTreeSet::new();
+        let others: Vec<&Row> = self.input.rows.values().map(|r| &**r).filter(|r| self.standing(r).other).collect();
+        if !self.input.answers.owned.iter().any(|o| matches!(o.owner.whose, Whose::Other(_))) {
+            return out;
+        }
+        let lonely: Vec<&Row> = self
+            .input
+            .rows
+            .values()
+            .map(|r| &**r)
+            .filter(|r| speaks(r).is_some() && !self.standing(r).other)
+            .filter(|r| !matches!(self.links.get(&r.id), Some(Link::Pair { .. } | Link::Open(_))))
+            .collect();
+        let ids: BTreeSet<&TransactionId> = lonely.iter().map(|r| &r.id).collect();
+        let theirs: BTreeSet<&TransactionId> = others.iter().map(|r| &r.id).collect();
+        let mut pool: Vec<Charge> = own.into_iter().filter(|c| ids.contains(&c.id)).collect();
+        pool.extend(others.iter().map(|r| self.charge(r)));
+        let found = links::settle(&pool, said, covered);
+        for r in lonely {
+            let met = match found.get(&r.id) {
+                Some(Link::Pair { with, .. }) => theirs.contains(with),
+                Some(Link::Open(list)) => list.iter().any(|t| theirs.contains(t)),
+                _ => false,
+            };
+            if met || self.names_other(r) {
+                out.insert(r.id.clone());
+            }
+        }
+        out
+    }
+
+    /// Whether the row's own words, the route of its shop or his answer on its source name an
+    /// account of another and no other.
+    fn names_other(&self, r: &Row) -> bool {
+        if self.merchants.get(&r.id).is_some_and(|m| self.other_party.contains(m)) {
+            return true;
+        }
+        let answers = &self.input.answers;
+        let other_card = |a: &AccountId, card: &str| {
+            answers.owner(a, Some(card), r.date).is_some_and(|o| matches!(o.owner.whose, Whose::Other(_)))
+        };
+        let mut words = digits(&r.texts);
+        words.extend(r.through.iter().flat_map(|t| digits(std::slice::from_ref(t))));
+        let by_ending = words.iter().any(|word| {
+            let ending = word.trim_start_matches(['X', 'x']);
+            let has: BTreeSet<&AccountId> = self.input.endings.iter().filter(|e| e.0 == ending).map(|e| &e.1).collect();
+            let one = has.first().filter(|_| has.len() == 1);
+            one.is_some_and(|a| self.is_other(a, r.date) || other_card(a, ending))
+        });
+        by_ending
+            || answers.paid_from.iter().any(|p| {
+                let about = match &p.about {
+                    Ok(account) => *account == r.account && p.through == r.through,
+                    Err(charge) => *charge == r.id,
+                };
+                about && !p.to.is_empty() && p.to.iter().all(|a| self.is_other(a, r.date))
+            })
     }
 
     /// Whether the bank or card row stands in place of the app rows: he filed it, and none of them,
@@ -645,6 +742,9 @@ impl<'a> Index<'a> {
     /// Step 10: the learned rule, where its side passes and he has switched it on. A shop with a
     /// rule of his, on a route or of another company is left to him.
     fn learned_rule(&self, r: &Row) -> Option<(Place, Step)> {
+        if !(LEARNED_MAY_START || self.input.learned_may_file) {
+            return None;
+        }
         let &m = self.merchants.get(&r.id)?;
         let routed = self.rules.get(&m).is_some_and(|x| x.iter().any(|x| matches!(x.always.used, AlwaysUse::Transfer(_))));
         if routed || self.other_party.contains(&m) || !self.holding(m, r.date).is_empty() {
@@ -735,20 +835,21 @@ impl<'a> Index<'a> {
             };
             return (place, filed_step());
         }
-        // 7
-        if !piece.fee {
+        // 7. Money to or from another's account is no transfer: he says what it was for.
+        let to_other = self.to_other.contains(&r.id);
+        if !piece.fee && !to_other {
             if let Some(found) = self.without_partner(r) {
                 return found;
             }
         }
-        if self.merchants.get(&r.id).is_some_and(|m| self.other_party.contains(m)) {
+        if to_other || self.merchants.get(&r.id).is_some_and(|m| self.other_party.contains(m)) {
             notes.push(Note::OtherParty);
         }
         // Steps 8 to 10 need an answer for the account and the card.
         let may_file = standing.answered && r.kind.asks() && r.kind != Kind::Other && !self.input.asked.contains(&r.account);
         if may_file && !piece.fee {
             // 8
-            if standing.only_personal {
+            if standing.only_personal && !to_other {
                 return match self.filed_for_business(r) {
                     Some(category) => {
                         notes.push(Note::CardIsPersonal(category));
@@ -762,7 +863,7 @@ impl<'a> Index<'a> {
                 return found;
             }
             // 10
-            if let Some(found) = self.learned_rule(r) {
+            if let Some(found) = self.learned_rule(r).filter(|_| !to_other) {
                 return found;
             }
         }
@@ -807,8 +908,8 @@ impl<'a> Index<'a> {
             }
         };
         let suggested = || -> Option<CategoryId> {
-            let of_merchant = self.filed.get(self.merchants.get(&r.id)?)?;
-            match history::suggested(&self.seen_as(r), of_merchant, &[]) {
+            let of_merchant = self.filed.get(self.merchants.get(&r.id)?);
+            match suggest(&self.seen_as(r), of_merchant) {
                 Suggestion::Usual { side: history::Side::Business(c), .. }
                 | Suggestion::Once { side: history::Side::Business(c) } => Some(c),
                 _ => None,
@@ -937,6 +1038,10 @@ fn work_out(input: Input, today: Date) -> Result<Ledger, QueryError> {
     let mut sums: BTreeMap<i32, Sums> = BTreeMap::new();
     for r in input.rows.values() {
         let stand = index.stand(r);
+        let parted = stand.pieces.iter().fold(0i64, |sum, p| sum.saturating_add(p.1.cents()));
+        if parted != r.amount.cents() {
+            return Err(QueryError::Damaged("the pieces of a charge do not add up"));
+        }
         for (piece, (place, amount, _)) in pieces(r).iter().zip(&stand.pieces) {
             sums.entry(stand.year).or_default().piece(place, *amount)?;
             if *place != Place::Moved {
@@ -957,7 +1062,13 @@ fn work_out(input: Input, today: Date) -> Result<Ledger, QueryError> {
     Ok(Ledger { input, today, cover: covered, stands, years, merchants, filed, records })
 }
 
-/// The differences of all years.
+/// The notes of the charges of a year.
+fn noted(l: &Ledger, year: i32) -> BTreeMap<&TransactionId, &Vec<Note>> {
+    let of_year = l.stands.iter().filter(|s| s.1.year == year && !s.1.notes.is_empty());
+    of_year.map(|(t, s)| (t, &s.notes)).collect()
+}
+
+/// The differences of all years, in every figure he can see.
 fn changes(before: &Ledger, after: &Ledger) -> Vec<Changed> {
     let empty = Year::default();
     let years: BTreeSet<i32> = before.years.keys().chain(after.years.keys()).copied().collect();
@@ -965,12 +1076,29 @@ fn changes(before: &Ledger, after: &Ledger) -> Vec<Changed> {
     for year in years {
         let a = before.years.get(&year).unwrap_or(&empty);
         let b = after.years.get(&year).unwrap_or(&empty);
+        let mut add = |what| out.push(Changed { year, what });
         let places: BTreeSet<&Place> = a.places.keys().chain(b.places.keys()).collect();
         for place in places {
             let of = |y: &Year| y.places.get(place).copied().unwrap_or((0, Money::ZERO));
             if of(a) != of(b) {
-                out.push(Changed { year, place: place.clone(), before: of(a), after: of(b) });
+                add(What::Place(place.clone(), of(a), of(b)));
             }
+        }
+        if a.you_and_business != b.you_and_business {
+            add(What::YouAndBusiness(a.you_and_business, b.you_and_business));
+        }
+        if a.on_the_way != b.on_the_way {
+            add(What::OnTheWay(a.on_the_way, b.on_the_way));
+        }
+        let (was, is) = (before.complete(year), after.complete(year));
+        if was != is {
+            add(What::Complete(was, is));
+        }
+        let (was, is) = (noted(before, year), noted(after, year));
+        let charges: BTreeSet<&TransactionId> = was.keys().chain(is.keys()).copied().collect();
+        let differ: Vec<TransactionId> = charges.into_iter().filter(|t| was.get(t) != is.get(t)).cloned().collect();
+        if !differ.is_empty() {
+            add(What::Notes(differ));
         }
     }
     out
@@ -1018,13 +1146,12 @@ impl Ledger {
         self.input.rows.get(t).map(|r| &**r)
     }
 
-    /// What is suggested for a charge. The one place to ask: a percentage from elsewhere goes in
-    /// front of this (D23). Past workbook rows do not exist yet.
+    /// What is suggested for a charge.
     pub fn suggestion(&self, t: &TransactionId) -> Suggestion {
         let found = self.input.rows.get(t).zip(self.merchants.get(t));
         let Some((r, m)) = found else { return Suggestion::New };
         let seen = Seen { day: r.date, amount: r.amount, card: second_card(&self.input, r).map(str::to_owned) };
-        history::suggested(&seen, self.filed.get(m).map_or(&[][..], Vec::as_slice), &[])
+        suggest(&seen, self.filed.get(m))
     }
 
     /// The pieces of a year that the learned rule filed.
@@ -1102,10 +1229,17 @@ impl Ledger {
         Complete { papers, sorted: open.is_empty(), open }
     }
 
+    /// What differs from this ledger in `next`, as `preview` names it.
+    #[doc(hidden)]
+    pub fn differs(&self, next: &Ledger) -> Vec<Changed> {
+        changes(self, next)
+    }
+
     /// For tests: whether two ledgers say the same of every charge and every year.
     #[doc(hidden)]
     pub fn same(&self, other: &Ledger) -> bool {
-        self.stands == other.stands && self.years == other.years && self.input.stale == other.input.stale
+        let complete = self.years.keys().all(|&y| self.complete(y) == other.complete(y));
+        complete && self.stands == other.stands && self.years == other.years && self.input.stale == other.input.stale
     }
 }
 
@@ -1147,7 +1281,8 @@ impl Books {
         Ok(changes(&self.ledger, &next))
     }
 
-    /// The row number, and what changed.
+    /// The row number, and what changed. After [`WriteError::Broken`] the records are ahead of
+    /// the ledger: open the books again.
     ///
     /// # Errors
     /// As [`Model::commit`].
