@@ -75,8 +75,10 @@ pub enum Note {
     CardIsPersonal(CategoryId),
     /// His rule for the bank text filed this until the paper of the app came.
     RuleOnTwin(AnswerId),
-    /// The account that was paid is, or is perhaps, another company's or person's.
+    /// The account that was paid is another company's or person's.
     OtherParty,
+    /// Only an equal amount on this account of another says so.
+    PerhapsOtherParty(AccountId),
 }
 
 /// Everything the ledger is made of.
@@ -445,8 +447,9 @@ struct Index<'a> {
     links: HashMap<TransactionId, Link>,
     /// The merchants whose route names another company's account.
     other_party: BTreeSet<u32>,
-    /// His rows that say money went to or came from another's account.
-    to_other: BTreeSet<TransactionId>,
+    /// His rows that say money went to or came from another's account; the account, where only
+    /// an equal amount on it says so.
+    to_other: BTreeMap<TransactionId, Option<AccountId>>,
 }
 
 impl<'a> Index<'a> {
@@ -464,7 +467,7 @@ impl<'a> Index<'a> {
             behind: HashMap::new(),
             links: HashMap::new(),
             other_party: BTreeSet::new(),
-            to_other: BTreeSet::new(),
+            to_other: BTreeMap::new(),
         };
         for r in input.rows.values() {
             let card = second_card(input, r);
@@ -590,7 +593,7 @@ impl<'a> Index<'a> {
         let charges: Vec<Charge> = own.map(|r| self.charge(r)).collect();
         self.links = links::settle(&charges, &said, &covered);
         self.to_other = self.other_speakers(charges, &said, &covered);
-        for t in &self.to_other {
+        for t in self.to_other.keys() {
             self.links.remove(t);
         }
         for r in input.rows.values() {
@@ -605,8 +608,8 @@ impl<'a> Index<'a> {
     /// rows are, so that another's row never takes a partner from them: those left without one are
     /// settled once more, with the rows of others only. A row with no paper to meet names the
     /// account by an ending, a route or his answer on the source.
-    fn other_speakers(&self, own: Vec<Charge>, said: &links::Said, covered: &Cover) -> BTreeSet<TransactionId> {
-        let mut out = BTreeSet::new();
+    fn other_speakers(&self, own: Vec<Charge>, said: &links::Said, covered: &Cover) -> BTreeMap<TransactionId, Option<AccountId>> {
+        let mut out = BTreeMap::new();
         let others: Vec<&Row> = self.input.rows.values().map(|r| &**r).filter(|r| self.standing(r).other).collect();
         if !self.input.answers.owned.iter().any(|o| matches!(o.owner.whose, Whose::Other(_))) {
             return out;
@@ -635,12 +638,16 @@ impl<'a> Index<'a> {
                 (size == whole || size == less_fee) && apart.is_some_and(|d| d <= 5)
             };
             let met = match found.get(&r.id) {
-                Some(Link::Pair { with, .. }) => theirs.contains(with),
-                Some(Link::Open(list)) => list.iter().any(near),
-                _ => false,
+                Some(Link::Pair { with, .. }) => Some(with).filter(|t| theirs.contains(*t)),
+                Some(Link::Open(list)) => list.iter().find(|t| near(t)),
+                _ => None,
             };
-            if met || self.names_other(r) {
-                out.insert(r.id.clone());
+            let named = self.names_other(r);
+            if met.is_some() || named {
+                // A pair is proven, by a paper or by his word; an open list is amounts only.
+                let only_amount = !named && matches!(found.get(&r.id), Some(Link::Open(_)));
+                let perhaps = met.filter(|_| only_amount).and_then(|t| self.input.rows.get(t));
+                out.insert(r.id.clone(), perhaps.map(|o| o.account.clone()));
             }
         }
         out
@@ -874,14 +881,15 @@ impl<'a> Index<'a> {
             return (place, filed_step());
         }
         // 7. Money to or from another's account is no transfer: he says what it was for.
-        let to_other = self.to_other.contains(&r.id);
+        let to_other = self.to_other.contains_key(&r.id);
         if !piece.fee && !to_other {
             if let Some(found) = self.without_partner(r) {
                 return found;
             }
         }
         if to_other || self.merchants.get(&r.id).is_some_and(|m| self.other_party.contains(m)) {
-            notes.push(Note::OtherParty);
+            let perhaps = self.to_other.get(&r.id).cloned().flatten();
+            notes.push(perhaps.map_or(Note::OtherParty, Note::PerhapsOtherParty));
         }
         // Steps 8 to 10 need an answer for the account and the card.
         let may_file = standing.answered && r.kind.asks() && r.kind != Kind::Other && !self.input.asked.contains(&r.account);

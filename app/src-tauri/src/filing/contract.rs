@@ -104,6 +104,7 @@ fn samples() -> serde_json::Value {
             Item { rules: vec![text("urn:harvest:answer/1"), text("urn:harvest:answer/2")], ..item(Code::RulesDiffer) },
             item(Code::Payee),
             item(Code::Held),
+            item(Code::NoName),
         ],
         also_changed: vec![Told {
             code: Code::AlsoChanged,
@@ -124,7 +125,16 @@ fn samples() -> serde_json::Value {
             answer: Some(text("urn:harvest:answer/1")),
             times: None,
         }],
-        notes: vec![NoteRef { kind: "above_limit", rules: vec![text("urn:harvest:answer/1")], category: None }],
+        notes: vec![
+            NoteRef { kind: "above_limit", rules: vec![text("urn:harvest:answer/1")], category: None, code: None, account: None },
+            NoteRef {
+                kind: "other_party",
+                rules: vec![],
+                category: None,
+                code: Some(Code::OtherPartyPerhaps),
+                account: Some(text("urn:harvest:account/2")),
+            },
+        ],
         suggestion,
         offers_always: true,
     }];

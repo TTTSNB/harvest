@@ -38,6 +38,10 @@ pub enum Code {
     Fault,
     /// Who carries an app's payments at a bank: a question of its own list.
     AppName,
+    /// A charge the bank gives no name for.
+    NoName,
+    /// A note: only an equal amount says that another was paid.
+    OtherPartyPerhaps,
     // With the words the rest of the app has for them.
     WrongState, DiskFull, Io,
 }

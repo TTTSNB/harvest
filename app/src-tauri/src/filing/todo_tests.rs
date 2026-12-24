@@ -237,6 +237,7 @@ fn each_place_note_and_suggestion_has_its_word() {
         (Note::RuleOnTwin(rule), "rule_on_twin"),
         (Note::CardIsPersonal(category()), "card_is_personal"),
         (Note::OtherParty, "other_party"),
+        (Note::PerhapsOtherParty(account(1)), "other_party"),
     ];
     for (found, kind) in notes {
         assert_eq!(super::views::note(found).kind, kind);
@@ -267,4 +268,93 @@ fn each_place_note_and_suggestion_has_its_word() {
     for (used, word) in [(Use::Transfer, "transfer"), (Use::SetAside, "set_aside"), (Use::Business(category()), "business")] {
         assert_eq!(filed_as(&Filing::Whole(used)).used, word);
     }
+}
+
+/// Would fail if a charge without a name were nowhere in the list, or stayed once filed.
+#[test]
+fn a_charge_the_bank_gives_no_name_is_asked_alone() {
+    let mut c = Case::new();
+    let nameless = c.row(CHECK, (2025, 6, 4), 1_200, Kind::Paid, "0042");
+    let view = c.todo();
+    let item = asked(&view, &nameless);
+    assert_eq!((item.code, ids_of(&item.charges)), (Code::NoName, vec![nameless.as_str()]));
+    assert_eq!(item.charges[0].text.as_deref(), Some("0042"));
+    c.file(&nameless, Use::Personal);
+    assert!(c.todo().then.iter().all(|i| i.code != Code::NoName));
+}
+
+/// How often the list of work of 2025 holds each charge.
+fn times_asked(ledger: &Ledger) -> std::collections::BTreeMap<String, u32> {
+    let view = todo_of(ledger, 2025);
+    let list = ledger.todo(2025);
+    assert_eq!(view.app_names.len(), list.apps.len());
+    let mut times = std::collections::BTreeMap::new();
+    let items = view.first.iter().chain(&view.then).flat_map(|i| &i.charges);
+    let grouped = view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges);
+    let freed = list.apps.iter().flat_map(|a| &a.frees).map(|t| t.as_str().to_owned());
+    for id in items.chain(grouped).map(|c| c.id.clone()).chain(freed) {
+        *times.entry(id).or_insert(0) += 1;
+    }
+    times
+}
+
+/// A household with some rows without a name, some filed, and some of its pairs told.
+fn mixed_household(seed: u64, state: u64) -> Input {
+    let h = harvest_synth::household::household(seed, 2025, 3, 1);
+    let mut input = house::input(&h, 0);
+    if state > 0 {
+        house::routes_and_sources(&mut input);
+    }
+    for (n, row) in h.rows.iter().enumerate() {
+        let t = house::id_of(n, 0);
+        let Some(found) = input.rows.get_mut(&t) else { continue };
+        let row_of = Arc::make_mut(found);
+        if state >= 2 && (n as u64 + seed) % 7 == 0 {
+            (row_of.texts, row_of.description) = (vec!["0042".to_owned()], vec!["0042".to_owned()]);
+        }
+        if state >= 3 && (n as u64 + seed) % 5 == 0 {
+            row_of.filing = Some(Filing::Whole(Use::Business(category())));
+            row_of.filed_by = Some(answer_id(900));
+        }
+        let pair = h.rows.iter().enumerate().find(|(m, o)| *m != n && o.event == row.event && o.speaks.is_none());
+        if state >= 3 && row.speaks.is_some() && row.event % 3 == 0 {
+            if let Some((m, _)) = pair {
+                input.answers.same.push([t.clone(), house::id_of(m, 0)]);
+            }
+        }
+    }
+    if state >= 4 {
+        let party = PartyId::parse(&format!("https://github.com/TTTSNB/harvest/id/e/{:032x}", 9)).expect("an id");
+        for owned in input.answers.owned.iter_mut().filter(|o| o.account == account(0)) {
+            owned.owner.whose = Whose::Business(UsedFor::Business);
+        }
+        for owned in input.answers.owned.iter_mut().filter(|o| o.account == account(2)) {
+            owned.owner.whose = Whose::Other(party.clone());
+        }
+        input.answers.own_tax_return = Some(true);
+    }
+    input
+}
+
+/// Would fail if a charge that counts as held or not filed were in no question of its year, or any
+/// charge in two.
+#[test]
+fn every_charge_not_counted_is_asked_about_exactly_once() {
+    let mut wrong = Vec::new();
+    for seed in 0..40 {
+        for state in 0..5 {
+            let input = mixed_household(seed, state);
+            let ledger = Ledger::new(input, date((2026, 3, 1))).expect("a ledger");
+            let times = times_asked(&ledger);
+            for row in ledger.rows(2025) {
+                let places: Vec<Place> = ledger.why(&row.id).into_iter().map(|p| p.0).collect();
+                let open = places.iter().any(|p| matches!(p, Place::Held(_) | Place::NotFiled));
+                let found = times.get(row.id.as_str()).copied().unwrap_or(0);
+                if found > 1 || (open && found == 0) {
+                    wrong.push(format!("seed {seed} state {state}: {found} times, {places:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} charges, the first:\n{}", wrong.len(), wrong.iter().take(5).cloned().collect::<Vec<_>>().join("\n"));
 }

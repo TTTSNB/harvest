@@ -148,6 +148,8 @@ export const CODES: Record<Code, string> = {
   not_possible: 'HARVEST cannot do that. Nothing was changed. Please look again.',
   fault: 'HARVEST could not do this, because of a fault of its own. Please close it and open it again, then look whether it was done.',
   app_name: 'Is this how payments from {app} are called at {account}?',
+  no_name: 'The bank gives no name for this payment. What was it?',
+  other_party_perhaps: 'This was perhaps paid to {other}. HARVEST is not sure.',
 };
 
 /** What stands in a filing question where the answer brought no name. */
@@ -157,6 +159,7 @@ const UNNAMED = {
   text: 'this name', ending: '',
 };
 const NAMED = new Set<Code>([
+  'other_party_perhaps',
   'whose_card', 'which_source', 'route', 'which_payment', 'filed_twice', 'filed_but_moved', 'not_shown', 'waiting_paper', 'split_zero',
   'app_name', 'list_ends', 'also_changes', 'also_changed', 'empty_year',
 ]);

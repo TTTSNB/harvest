@@ -303,6 +303,8 @@ A month is *covered*, *in part* or a *gap* by its expected days, *not expected* 
 3. Merchants, by money: the sum of absolute amounts not filed or waiting, divided by the number of ways in which he has filed this merchant so far (at least 1). Those with a `Usual` suggestion are one list with one button.
 4. Single held charges, and checks.
 
+Every charge of the year that is held or not filed is in exactly one question; one the bank gives no name for is asked alone, with no "always".
+
 A group is one merchant in one year, with charges of an unanswered card apart. **Share sorted** = absolute amounts in `Business`, `Personal`, `SetAside` over those plus `NotFiled`, `Held` and `Waiting`. At 90% he is told that he can stop.
 
 **G12.** `harvest-cli effort --year Y --answers FILE` starts with no filing in Y, takes the list in this order, answers from the file, and counts until 90%. One group filed one way is one decision, filed in k ways k; an accepted list is one click and one decision for each merchant in it. It prints decisions, clicks, share after 10, 25 and 50, held charges and the answers that clear them, rows of the file without a charge, and nothing else. *The file:* UTF-8, one row a line, tabs between: day (`2025-03-04`), cents with sign, account label, first description, `business`, `personal`, `moved` or `not-again`, category or empty. `household` writes it in the repo; on the Mac it lies outside the repo, and the maintainer sets the target after the first run.
@@ -389,6 +391,8 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 | `rules_differ`; `same_shop`; `payee`; `split_zero` | Two of your rules fit this shop. Which one should be used? / Are these the same shop? *Yes, treat them as one; no* / Who was this check written to? / {charge} is too small to split like this. |
 | `list_ends`; `no_more_papers`; `closed` | This list ends on {day}. Was the account used after that day? *No, nothing more; yes: add a newer list* / There is no statement for these days. / This account is closed. |
 | `app_name` | Is this how payments from {app} are called at {account}? *Yes, the same payment; no* (`same_money` or `not_same` of the two rows shown) |
+| `no_name` | The bank gives no name for this payment. What was it? *The filing choices of one charge; no "always"* |
+| `other_party_perhaps` | This was perhaps paid to {other}. HARVEST is not sure. (a note on a charge, where only an equal amount says so) |
 | `also_changes`; `also_changed` | This also changes {year}: {place} was {before}, will be {after}. *Go on; stop* / This also changed {year}: {place} was {before}, became {after}. *Undo* |
 
 **As built (Part C, the ledger).**

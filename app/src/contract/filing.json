@@ -564,6 +564,19 @@
           }
         ],
         "code": "held"
+      },
+      {
+        "account": "urn:harvest:account/1",
+        "charges": [
+          {
+            "account": "urn:harvest:account/1",
+            "amount": "12.50",
+            "date": "2025-03-04",
+            "id": "urn:harvest:txn/1",
+            "text": "INVENTED SHOP"
+          }
+        ],
+        "code": "no_name"
       }
     ],
     "year": 2025
@@ -580,6 +593,11 @@
           "rules": [
             "urn:harvest:answer/1"
           ]
+        },
+        {
+          "account": "urn:harvest:account/2",
+          "code": "other_party_perhaps",
+          "kind": "other_party"
         }
       ],
       "offers_always": true,

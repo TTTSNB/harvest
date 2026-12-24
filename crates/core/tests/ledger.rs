@@ -1068,7 +1068,8 @@ fn with_other() -> Case {
 /// His row stands as money he has to say something of.
 fn asked(c: &Case, t: &TransactionId) {
     let l = ledger(&c.input);
-    assert_eq!((places(&l, t), l.notes(t)), (vec![Place::NotFiled], vec![Note::OtherParty]));
+    assert_eq!(places(&l, t), vec![Place::NotFiled]);
+    assert!(matches!(l.notes(t)[..], [Note::OtherParty | Note::PerhapsOtherParty(_)]));
     let todo = l.todo(2025);
     let listed = todo.groups.iter().flat_map(|g| &g.charges).any(|x| x.0 == *t) || todo.held.contains(t);
     assert!(listed && !l.complete(2025).sorted);
@@ -1077,7 +1078,7 @@ fn asked(c: &Case, t: &TransactionId) {
 /// An equal amount on another's account, with nothing printed or said, is "perhaps" only near.
 #[test]
 fn a_lone_transfer_is_doubted_only_by_an_equal_amount_a_few_days_off() {
-    for (day, place, notes) in [(5, Place::NotFiled, vec![Note::OtherParty]), (12, Place::Moved, vec![])] {
+    for (day, place, notes) in [(5, Place::NotFiled, vec![Note::PerhapsOtherParty(account(OTHER))]), (12, Place::Moved, vec![])] {
         let mut c = with_other();
         let load = c.row(PAYAPP, (2025, 6, 3), -8_000, Kind::Transfer, "Moved");
         c.row(OTHER, (2025, 6, day), 8_000, Kind::Paid, "SHOP ALDER");
@@ -1100,6 +1101,7 @@ fn a_load_from_anothers_account_is_asked_for() {
     let mut named = with_other();
     let app_only = load(&mut named, "Added from x-9999");
     asked(&named, &app_only);
+    assert_eq!(ledger(&named.input).notes(&app_only), vec![Note::OtherParty], "an ending names it");
     // He says the account is his: the money moved, and the change says so.
     let mut own = there.input.clone();
     own.answers.owned.push(owned(90, OTHER, Whose::Own(UsedFor::Both), None, None));

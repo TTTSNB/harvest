@@ -7,7 +7,7 @@ export type FilingCode =
   | 'split_zero' | 'list_ends' | 'no_more_papers' | 'closed' | 'also_changes' | 'also_changed' | 'held' | 'not_there'
   | 'name_taken' | 'not_equal' | 'same_one' | 'two_payments' | 'days_reversed' | 'reason_needed' | 'split_sum' | 'out_of_range' | 'not_offered'
   | 'rule_there' | 'empty_year' | 'not_stored' | 'name_blank' | 'name_long' | 'payee_long' | 'reason_long' | 'not_one_payment'
-  | 'suggestion_changed' | 'not_possible' | 'fault' | 'app_name';
+  | 'suggestion_changed' | 'not_possible' | 'fault' | 'app_name' | 'no_name' | 'other_party_perhaps';
 export type Code =
   | FilingCode
   // Tables that were not read, and what is asked about exports.
@@ -239,7 +239,7 @@ export type TxView = Shown & {
   card?: string;
   payee?: string;
   pieces: Piece[];
-  notes: { kind: string; rules?: string[]; category?: string }[];
+  notes: { kind: string; rules?: string[]; category?: string; code?: Code; account?: string }[];
   suggestion: Suggest;
   offers_always: boolean;
 };

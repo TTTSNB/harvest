@@ -521,16 +521,50 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     }
     then.extend(list.checks.iter().map(|t| Item { charges: shown_of(ledger, std::slice::from_ref(t)), ..Item::new(Code::Payee) }));
     then.extend(beside(ledger, year));
-    TodoView {
-        year,
-        app_names: list.apps.iter().filter_map(|a| app_name(ledger, a)).collect(),
-        first,
-        suggested: list.suggested.iter().map(|g| group(ledger, g)).collect(),
-        groups: list.groups.iter().map(|g| group(ledger, g)).collect(),
-        then,
-        also_changed: Vec::new(),
-    }
+    // A charge is asked about in one place: the earlier question keeps it.
+    let freed = list.apps.iter().flat_map(|a| &a.frees);
+    let mut asked: BTreeSet<String> = freed.map(|t| t.as_str().to_owned()).collect();
+    let first = once(&mut asked, first);
+    let mut then = once(&mut asked, then);
+    let mut unasked = |found: &[Group]| -> Vec<GroupView> {
+        let mut views: Vec<GroupView> = found.iter().map(|g| group(ledger, g)).collect();
+        views.iter_mut().for_each(|v| v.charges.retain(|c| asked.insert(c.id.clone())));
+        views.retain(|v| !v.charges.is_empty());
+        views
+    };
+    let (suggested, groups) = (unasked(&list.suggested), unasked(&list.groups));
+    then.extend(left_over(ledger, year, &asked));
+    let app_names = list.apps.iter().filter_map(|a| app_name(ledger, a)).collect();
+    TodoView { year, app_names, first, suggested, groups, then, also_changed: Vec::new() }
 }
+
+/// The items without the charges already asked about; one that then has none goes.
+fn once(asked: &mut BTreeSet<String>, items: Vec<Item>) -> Vec<Item> {
+    let keep = |mut item: Item| {
+        let had = !item.charges.is_empty();
+        item.charges.retain(|c| asked.insert(c.id.clone()));
+        (!had || !item.charges.is_empty()).then_some(item)
+    };
+    items.into_iter().filter_map(keep).collect()
+}
+
+/// Nothing that is not counted may be out of sight: what no question above holds is asked alone.
+fn left_over(ledger: &Ledger, year: i32, asked: &BTreeSet<String>) -> Vec<Item> {
+    let mut out = Vec::new();
+    for row in ledger.rows(year).into_iter().filter(|r| !asked.contains(r.id.as_str())) {
+        let places = ledger.why(&row.id);
+        let held = places.iter().any(|p| matches!(p.0, Place::Held(_)));
+        if !held && !places.iter().any(|p| p.0 == Place::NotFiled) {
+            continue;
+        }
+        // Held without a question of its own: the papers say which.
+        let code = if held { Code::Held } else { Code::NoName };
+        let alone = || Item { charges: vec![shown(row)], ..Item::new(code) };
+        out.push(held_item(ledger, &row.id).unwrap_or_else(alone));
+    }
+    out
+}
+
 
 /// The list of work with the papers to be told of that are still counted and of this records.
 pub fn with_told(books: &Books, mut view: TodoView, told: Vec<Told>) -> TodoView {
@@ -565,6 +599,12 @@ pub struct NoteRef {
     pub rules: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    /// The words for it, where the page has a sentence of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<Code>,
+    /// The other's account that may have been paid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -598,13 +638,17 @@ fn piece(books: &Books, names: &Names, (place, amount, step): (Place, Money, Ste
 }
 
 pub(super) fn note(note: Note) -> NoteRef {
-    let rule = |kind, a: &harvest_core::model::ids::AnswerId| NoteRef { kind, rules: vec![a.as_str().to_owned()], category: None };
+    let plain = |kind| NoteRef { kind, rules: Vec::new(), category: None, code: None, account: None };
+    let rule = |kind, a: &harvest_core::model::ids::AnswerId| NoteRef { rules: vec![a.as_str().to_owned()], ..plain(kind) };
     match note {
-        Note::RulesDiffer(a, b) => NoteRef { kind: "rules_differ", rules: vec![a.as_str().to_owned(), b.as_str().to_owned()], category: None },
+        Note::RulesDiffer(a, b) => NoteRef { rules: vec![a.as_str().to_owned(), b.as_str().to_owned()], ..plain("rules_differ") },
         Note::AboveLimit(a) => rule("above_limit", &a),
         Note::RuleOnTwin(a) => rule("rule_on_twin", &a),
-        Note::CardIsPersonal(c) => NoteRef { kind: "card_is_personal", rules: Vec::new(), category: Some(c.as_str().to_owned()) },
-        Note::OtherParty => NoteRef { kind: "other_party", rules: Vec::new(), category: None },
+        Note::CardIsPersonal(c) => NoteRef { category: Some(c.as_str().to_owned()), ..plain("card_is_personal") },
+        Note::OtherParty => plain("other_party"),
+        Note::PerhapsOtherParty(a) => {
+            NoteRef { code: Some(Code::OtherPartyPerhaps), account: Some(a.as_str().to_owned()), ..plain("other_party") }
+        }
     }
 }
 
