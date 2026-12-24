@@ -497,7 +497,7 @@ fn a_route_a_refused_row_and_a_files_question() {
 }
 
 /// Would fail if two years each said a row waits for the other: the app's row is asked away from
-/// its own year, so the bank row must not be sent there.
+/// its own year, so a bank row that only it fits must not be sent there.
 #[test]
 fn a_row_waits_for_the_year_the_apps_row_is_asked_in() {
     let mut c = Case::new();
@@ -507,17 +507,19 @@ fn a_row_waits_for_the_year_the_apps_row_is_asked_in() {
     c.paper(CHECK, false, (2025, 12, 1), (2026, 1, 31));
     c.paper(PAYAPP, true, (2025, 12, 1), (2026, 1, 31));
     let app = c.app_paid((2025, 12, 30), 4_000);
-    c.row(PAYAPP, (2026, 1, 1), -4_000, Kind::Transfer, "Moved");
-    c.row(CHECK, (2026, 1, 2), 4_000, Kind::Paid, "PAYAPP TRANSFER");
+    let moved = c.row(PAYAPP, (2026, 1, 1), -4_000, Kind::Transfer, "Moved");
+    let route = c.row(CHECK, (2026, 1, 2), 4_000, Kind::Paid, "SAVER TRANSFER");
     let bank = c.row(CHECK, (2026, 1, 3), 4_000, Kind::Paid, "PAYPAL *SHOP");
+    c.input.answers.not_same.push([moved, bank.clone()]);
     let ledger = c.ledger();
     let (by, _, waiting) = lists(&ledger);
     let shown = |t: &TransactionId| by.get(t.as_str()).map(|b| b.iter().map(|b| b.0).collect::<Vec<_>>());
+    let all: Vec<String> = [&app, &route, &bank].map(|t| told(&ledger, t)).into();
+    assert_eq!(shown(&app), Some(vec![2026]), "the route asks the app's row: {all:?} {by:?} {waiting:?}");
+    assert_eq!(shown(&bank), Some(vec![2026]), "{all:?} {by:?} {waiting:?}");
     for (id, year) in &waiting {
         assert!(by.get(id).is_some_and(|b| b.iter().any(|b| b.0 == *year)), "{id} waits for {year}: {waiting:?} {by:?}");
     }
-    let found = (shown(&app), shown(&bank));
-    assert!(found.0.is_some() && found.0 == found.1, "{found:?} {waiting:?}");
 }
 
 /// Would fail if a look at the list took longer than he would wait. 12,000 payments in 8 accounts
