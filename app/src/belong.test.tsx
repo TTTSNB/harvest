@@ -1,0 +1,235 @@
+// W3 task 9: payments that belong together: which account an app paid from, the same payment on two
+// papers, and money between his accounts.
+import { within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AppName, Change, Shown, TodoView } from './ipc';
+import { books, flush, item, pane, paneHeading, pay, review, sent, todo, year, type Books } from './reviewing';
+
+afterEach(() => vi.useRealTimers());
+
+const A1 = 'urn:harvest:account/1';
+const A2 = 'urn:harvest:account/2';
+const A3 = 'urn:harvest:account/3';
+const APP = 'urn:harvest:account/4';
+const accounts = [
+  { id: A1, name: 'Checking', ending: '4417', layout: null },
+  { id: A2, name: 'Card', ending: '8820', layout: null },
+  { id: A3, name: 'Savings', ending: '1002', layout: null },
+  { id: APP, name: 'Payapp', ending: null, layout: null },
+];
+const change = (before: number, after: number, kind: 'held' | 'business' = 'held'): Change => ({
+  year: 2031, place: { kind }, before: { count: before, amount: '1.00' }, after: { count: after, amount: '1.00' },
+});
+const stored = (changed: Change[] = []) => ({ click: 'urn:harvest:click/1', changed });
+const data = (first: TodoView['first'], more: Partial<TodoView> = {}): Books =>
+  books({ todo: todo({ first, ...more }), year: year({ accounts }), years: [2031], kept: { year: 2031 } });
+
+const inPane = () => within(pane());
+const button = (name: string | RegExp) => inPane().getByRole('button', { name });
+const click = async (name: string | RegExp) => {
+  await userEvent.click(button(name));
+  await flush();
+};
+const note = () => document.querySelector('.toast') as HTMLElement;
+const lost = /lost|removed|dropped|deleted|discard|gone|disappear/i;
+
+describe('which account an app paid from', () => {
+  const seven = Array.from({ length: 7 }, (_, i) => pay(`w${i}`, '5.00', 'PAYAPP *INVENTED', `2031-02-0${i + 1}`, APP));
+  const source = () => data([item('which_source', seven, { account: APP, ending: '5678' })]);
+
+  it('asks it in his words, with five of the payments and how many it goes for', async () => {
+    await review(source(), { rules: () => [] });
+    expect(paneHeading()).toHaveTextContent('PAYAPP *INVENTED');
+    expect(pane()).toHaveTextContent('Which account paid?');
+    expect(pane()).toHaveTextContent('Payapp took this money from an account or card ending 5678. Which of yours is that?');
+    expect(pane()).toHaveTextContent('This goes for 7 payments of Payapp.');
+    expect(inPane().getAllByRole('button', { name: /^See it on the statement/ })).toHaveLength(5);
+  });
+
+  it('lists his accounts except the app, and chooses none for him', async () => {
+    await review(source());
+    const choices = inPane().getAllByRole('radio');
+    expect(choices.map((r) => r.closest('label')!.textContent)).toEqual(['Checking 4417', 'Card 8820', 'Savings 1002']);
+    expect(choices.some((r) => (r as HTMLInputElement).checked)).toBe(false);
+    expect(button('Save')).toBeDisabled();
+    expect(button('Save')).toHaveAccessibleDescription('Choose one of the accounts, or None of these.');
+  });
+
+  it('stores the account he chose for the whole app', async () => {
+    const d = source();
+    const { calls } = await review(d, { paid_from: () => ((d.todo = todo()), stored([change(7, 0)])) });
+    await userEvent.click(inPane().getByRole('radio', { name: 'Savings 1002' }));
+    await click('Save');
+    expect(sent(calls, 'paid_from')).toEqual([{ source: { charge: 'w0', only_this: false, to: [A3], not_from: [] }, on: { year: 2031 } }]);
+    expect(note()).toHaveTextContent('Saved: payments of Payapp were paid from Savings 1002. 7 payments are settled by this.');
+  });
+
+  it('says that none of the accounts it showed paid', async () => {
+    const d = source();
+    const { calls } = await review(d, { paid_from: () => ((d.todo = todo()), stored()) });
+    await click('None of these');
+    expect(sent(calls, 'paid_from')[0].source).toEqual({ charge: 'w0', only_this: false, to: [], not_from: [A1, A2, A3] });
+    expect(note()).toHaveTextContent('No payment could be settled by it yet');
+  });
+
+  it('can be put off', async () => {
+    const { kept } = await review(source());
+    await click('Decide later');
+    expect(kept().later.map((l) => l.code)).toEqual(['which_source']);
+  });
+});
+
+describe('the same payment on two papers', () => {
+  const mine = (id: string, account: string, text: string, amount = '12.50', date = '2031-03-04'): Shown => ({ id, account, text, amount, date });
+  const pair = (n: number): [Shown, Shown] => [mine(`a${n}`, APP, 'INVENTED SHOP', '12.50', `2031-03-0${n}`), mine(`b${n}`, A1, 'PAYAPP *INVENTED', '12.50', `2031-03-0${n}`)];
+  const app = (pairs: [Shown, Shown][], frees = 14): AppName => ({ code: 'app_name', app: APP, account: A1, carrier: 'PAYAPP', example: pairs[0], pairs, frees });
+  const names = (frees = 14, n = 1) => books({ todo: todo({ app_names: [app(Array.from({ length: n }, (_, i) => pair(i + 1)), frees)] }), year: year({ accounts }), years: [2031], kept: { year: 2031 } });
+
+  it('shows both papers side by side in words, each under its account', async () => {
+    await review(names());
+    expect(paneHeading()).toHaveTextContent('INVENTED SHOP');
+    expect(pane()).toHaveTextContent('The same payment on two lists?');
+    expect(pane()).toHaveTextContent('Checking 4417 lists some payments under the name “PAYAPP”. Are these payments you made with Payapp? Here is one that fits:');
+    const [left, right] = inPane().getAllByRole('group');
+    expect(left).toHaveAccessibleName('Payapp');
+    expect(left).toHaveTextContent('Mar 1, 2031');
+    expect(left).toHaveTextContent('INVENTED SHOP');
+    expect(left).toHaveTextContent('$12.50');
+    expect(right).toHaveAccessibleName('Checking 4417');
+    expect(right).toHaveTextContent('PAYAPP *INVENTED');
+    expect(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([
+    [14, 'If you say yes, HARVEST also matches up to 14 payments like it.'],
+    [1, 'If you say yes, HARVEST also matches up to 1 payment like it.'],
+  ])('says how many it may settle only as "up to" (%s)', async (frees, said) => {
+    await review(names(frees));
+    expect(pane()).toHaveTextContent(said);
+  });
+
+  it('says nothing of how many it settles when it settles none', async () => {
+    await review(names(0));
+    expect(pane()).not.toHaveTextContent('also matches');
+    expect(pane()).not.toHaveTextContent('Up to 0');
+  });
+
+  it('stores yes as the same payment and tells what it settled, 4 offered and 2 settled', async () => {
+    const d = names(4);
+    const { calls } = await review(d, { same_money: () => ((d.todo = todo()), stored([change(2, 0)])) });
+    expect(pane()).toHaveTextContent('up to 4 payments');
+    await click('Yes, the same payment');
+    expect(sent(calls, 'same_money')).toEqual([{ a: 'a1', b: 'b1', on: { year: 2031 } }]);
+    expect(note()).toHaveTextContent('Saved: these two are the same payment. HARVEST counts it once. 2 payments are settled by this.');
+    expect(note().textContent).not.toMatch(lost);
+  });
+
+  it('stores no as two different payments, and none of them stays out of sight', async () => {
+    const d = names();
+    const { calls } = await review(d, { not_same: () => ((d.todo = todo()), stored()) });
+    await click('No, two different payments');
+    expect(sent(calls, 'not_same')).toEqual([{ pairs: [['a1', 'b1']], on: { year: 2031 } }]);
+    expect(note()).toHaveTextContent('Saved. No payment could be settled by it yet. HARVEST looks again with each new statement.');
+    expect(note().textContent).not.toMatch(lost);
+  });
+
+  it('offers "None of these" only once all the pairs are open, and sends every pair', async () => {
+    const d = names(14, 3);
+    const { calls } = await review(d, { not_same: () => ((d.todo = todo()), stored([change(3, 0)])) });
+    expect(inPane().queryByRole('button', { name: 'None of these' })).toBeNull();
+    await userEvent.click(inPane().getByText('See all 3 pairs'));
+    expect(inPane().getAllByRole('listitem')).toHaveLength(3);
+    await click('None of these');
+    expect(sent(calls, 'not_same')[0].pairs).toEqual([['a1', 'b1'], ['a2', 'b2'], ['a3', 'b3']]);
+  });
+
+  it('has no "See all" for one pair', async () => {
+    await review(names());
+    expect(inPane().queryByText(/^See all/)).toBeNull();
+  });
+
+  it('never calls what a pair refused an error that sounds like loss', async () => {
+    await review(names(), { same_money: () => ({ code: 'not_equal' }) });
+    await click('Yes, the same payment');
+    expect(inPane().getByRole('alert')).toHaveTextContent('These amounts differ, so this cannot be one payment.');
+    expect(inPane().getByRole('alert').textContent).not.toMatch(lost);
+  });
+
+  it('can be put off', async () => {
+    const { kept } = await review(names());
+    await click('Decide later');
+    expect(kept().later.map((l) => l.code)).toEqual(['app_name']);
+  });
+});
+
+describe('money between his accounts', () => {
+  const sending = (n = 2) => Array.from({ length: n }, (_, i) => pay(`r${i}`, '40.00', 'TRANSFER TO 1002', `2031-04-0${i + 1}`, A1));
+  const others = (list: Shown[]) => list.map((c, i) => ({ ...c, id: `o${i}`, account: A3 }));
+  const route = (to: string[], n = 2) => {
+    const list = sending(n);
+    return data([item('route', list, { account: A1, accounts: to, others: others(list), pairs: list.map((c, i) => [c, others(list)[i]]) })]);
+  };
+
+  it('asks one account in his words, with no list of accounts', async () => {
+    await review(route([A3]));
+    expect(paneHeading()).toHaveTextContent('TRANSFER TO 1002');
+    expect(pane()).toHaveTextContent('Money between your accounts?');
+    expect(pane()).toHaveTextContent('On Checking 4417, some payments are named “TRANSFER TO 1002”. Do they pay Savings 1002?');
+    expect(inPane().queryByRole('checkbox', { name: /Savings 1002/ })).toBeNull();
+  });
+
+  it('asks which of several they pay, all ticked, with another account to add', async () => {
+    await review(route([A3, A2]));
+    expect(pane()).toHaveTextContent('Which of these do they pay?');
+    const ticks = inPane().getAllByRole('checkbox');
+    expect(ticks.map((t) => [t.closest('label')!.textContent, (t as HTMLInputElement).checked])).toEqual([['Savings 1002', true], ['Card 8820', true]]);
+    expect(inPane().getByRole('combobox', { name: 'Another account' })).toBeTruthy();
+  });
+
+  it('makes a rule for the accounts that stay ticked', async () => {
+    const d = route([A3, A2]);
+    const { calls } = await review(d, { always: () => ((d.todo = todo()), stored([change(2, 0)])) });
+    await userEvent.click(inPane().getByRole('checkbox', { name: 'Card 8820' }));
+    await click('Yes, always');
+    expect(sent(calls, 'always')).toEqual([{ charge: 'r0', used: { used: 'transfer', to: [A3] }, on: { year: 2031 } }]);
+    expect(note()).toHaveTextContent('Saved: payments named “TRANSFER TO 1002” on Checking 4417 are always filed as moved to Savings 1002. 2 payments are settled by this.');
+  });
+
+  it('adds the other account he chose', async () => {
+    const d = route([A3, A2]);
+    const { calls } = await review(d, { always: () => ((d.todo = todo()), stored()) });
+    await userEvent.selectOptions(inPane().getByRole('combobox', { name: 'Another account' }), 'Payapp');
+    await click('Yes, always');
+    expect(sent(calls, 'always')[0].used).toEqual({ used: 'transfer', to: [A3, A2, APP] });
+  });
+
+  it('cannot be a rule for no account at all', async () => {
+    await review(route([A3, A2]));
+    await userEvent.click(inPane().getByRole('checkbox', { name: 'Savings 1002' }));
+    await userEvent.click(inPane().getByRole('checkbox', { name: 'Card 8820' }));
+    expect(button('Yes, always')).toBeDisabled();
+    expect(button('Yes, always')).toHaveAccessibleDescription('Tick at least one account.');
+  });
+
+  it('says no for exactly the open pairs, and names what it does', async () => {
+    const d = route([A3]);
+    const { calls } = await review(d, { not_same: () => ((d.todo = todo()), stored([change(2, 1)])) });
+    await click('No');
+    expect(sent(calls, 'not_same')).toEqual([{ pairs: [['r0', 'o0'], ['r1', 'o1']], on: { year: 2031 } }]);
+    expect(note()).toHaveTextContent('Saved: these payments are not payments to Savings 1002. 1 payment is settled by this.');
+  });
+
+  it('has no "No" where the app named no open pair', async () => {
+    const list = sending(1);
+    await review(data([item('route', list, { account: A1, accounts: [A3], others: others(list) })]));
+    expect(inPane().queryByRole('button', { name: 'No' })).toBeNull();
+    expect(button('Yes, always')).toBeEnabled();
+  });
+
+  it('can be put off', async () => {
+    const { kept } = await review(route([A3]));
+    await click('Decide later');
+    expect(kept().later.map((l) => l.code)).toEqual(['route']);
+  });
+});
