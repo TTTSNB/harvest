@@ -74,7 +74,8 @@ type Slot = {
 };
 /** `arrived`: years that new papers brought since the screens were opened, until he has seen it. */
 /** `papers`: the years that have any, newest first; `years` has also this one and the chosen one. */
-type State = { year: number; years: number[]; papers: number[]; waiting: boolean; cause: 'click' | 'files'; arrived: number[] };
+/** `yearsAre`: the years of papers are being read, are known (there may be none), or could not be read. */
+type State = { year: number; years: number[]; papers: number[]; yearsAre: 'reading' | 'known' | 'failed'; waiting: boolean; cause: 'click' | 'files'; arrived: number[] };
 
 /** How long a look is waited for. A click must not stay without its note because a list hangs. */
 const LIMIT = 8000;
@@ -101,7 +102,7 @@ function createBooks(keeper: Keeper, today: number, broken: () => void) {
   let started = false;
   /** The year at the top is settled: before that nothing is read for it. */
   let ready = !!keeper.get().year;
-  let state: State = { year: keeper.get().year || today, years: [], papers: [], waiting: false, cause: 'click', arrived: [] };
+  let state: State = { year: keeper.get().year || today, years: [], papers: [], yearsAre: 'reading', waiting: false, cause: 'click', arrived: [] };
 
   const emit = () => listeners.forEach((listener) => listener());
   function set(part: Partial<State>) {
@@ -159,7 +160,10 @@ function createBooks(keeper: Keeper, today: number, broken: () => void) {
     const mine = (asked += 1);
     const answer = await bounded(ipc.years().catch(() => null), null);
     if (mine !== asked) return;
+    // A later look that fails does not make known years unknown.
+    if (!Array.isArray(answer) && state.yearsAre !== 'known') set({ yearsAre: 'failed' });
     if (Array.isArray(answer)) {
+      state = { ...state, yearsAre: 'known' };
       const before = known;
       known = answer;
       const papers = [...answer].sort((a, b) => b - a);
@@ -217,6 +221,11 @@ function createBooks(keeper: Keeper, today: number, broken: () => void) {
       set({ year, arrived: state.arrived.filter((y) => y !== year) });
     },
     dismissArrived: () => set({ arrived: [] }),
+    /** Asks for the years again, after they could not be read. */
+    askYears() {
+      set({ yearsAre: 'reading' });
+      void years();
+    },
     /** After a click of his. */
     changed: () => reread('click').then(() => {}),
     /** After a file was read: not under an open form or a tick of his. */
@@ -251,7 +260,7 @@ function useStore(): Store {
 export function useBooks() {
   const store = useStore();
   const state = useSyncExternalStore(store.subscribe, store.get);
-  return { ...state, dismissArrived: store.dismissArrived, choose: store.choose, changed: store.changed, filesChanged: store.filesChanged, show: store.show };
+  return { ...state, askYears: store.askYears, dismissArrived: store.dismissArrived, choose: store.choose, changed: store.changed, filesChanged: store.filesChanged, show: store.show };
 }
 
 /** One list of the year at the top, read when a screen first wants it and after each change. */
