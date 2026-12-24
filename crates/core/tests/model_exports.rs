@@ -1927,3 +1927,71 @@ fn a_pay_list_beside_its_bank_with_other_rows_is_left_alone() {
     apart(&mut w, 2, &bank_list(&bank));
     assert!(alikes(&w).is_empty());
 }
+
+// ---- what a round of deliberate faults went unnoticed ----
+
+#[test]
+fn a_payment_he_joins_to_a_transfer_is_a_payment() {
+    // Fault M3 (lines that ask no longer come first): the joined charge would read as a transfer and he would not be asked what the money was for.
+    let mut w = World::new();
+    filed(&mut w, 1, &running(&[paid((3, 1), 700, ""), paid((3, 5), 4_000, "").transfer()]));
+    filed(&mut w, 2, &running(&[paid((3, 5), 4_000, ""), paid((3, 9), 800, "")]));
+    let of = |w: &World, kind| w.rows(2025).into_iter().find(|r| r.amount.cents() == 4_000 && r.kind == kind).expect("that charge").id;
+    let (transfer, payment) = (of(&w, Kind::Transfer), of(&w, Kind::Paid));
+    let line = w.model.lines(&payment).expect("its lines")[0].0.clone();
+    w.answer(Decision::Pair(line, Pair::With(transfer)));
+    let forty: Vec<Kind> = charges(&w).iter().filter(|c| c.1 == 4_000).map(|c| c.2).collect();
+    assert_eq!(forty, [Kind::Paid]);
+    w.settle();
+}
+
+/// A list he has given his word about, read again by a newer reader that finds `other`: he is
+/// asked, and until he answers nothing changes.
+#[track_caller]
+fn asked_again(other: &[((u8, u8), i64)]) {
+    let mut w = World::new();
+    filed(&mut w, 1, &bank_list(&[((3, 9), 4_050), ((3, 2), -900), ((3, 1), 100)]));
+    let (counted, before) = (charges(&w), w.export());
+    w.model.pretend_reader_version(harvest_core::read::VERSION + 1);
+    let done = try_file(&mut w, 1, &bank_list(other), Account::ByRule, false, &[]);
+    assert!(matches!(done, Err(BuildError::NotProven(_))), "{done:?}");
+    assert_eq!((charges(&w), w.export()), (counted, before));
+}
+
+#[test]
+fn his_word_is_not_for_other_money_that_came_in() {
+    // Fault M5 (money in not compared): 9.01 would take the place of the 9.00 he agreed to, unasked.
+    asked_again(&[((3, 9), 4_050), ((3, 2), -901), ((3, 1), 100)]);
+}
+
+#[test]
+fn his_word_is_not_for_another_number_of_rows() {
+    // Fault M8 (rows not compared): a fourth charge would appear, the totals unchanged, unasked.
+    asked_again(&[((3, 9), 4_000), ((3, 9), 50), ((3, 2), -900), ((3, 1), 100)]);
+}
+
+#[test]
+fn one_hold_explains_one_payment_only() {
+    // Fault M7 (a hold is not used up): a second payment of 40.00 that the first export lacks would be counted without asking him.
+    let mut w = World::new();
+    filed(&mut w, 1, &running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_000, "H1").hold(), paid((3, 25), 800, "A3")]));
+    let two = running(&[paid((3, 1), 700, "A1"), paid((3, 5), 4_000, "C1"), paid((3, 5), 4_000, "C2"), paid((3, 25), 800, "A3")]);
+    let account = Account::Existing(accounts(&w, 1));
+    let done = try_file(&mut w, 2, &two, account, true, &[]);
+    let Err(BuildError::ReportDisagrees(asked)) = done else { panic!("asked: {done:?}") };
+    assert_eq!(asked.len(), 1, "{asked:?}");
+}
+
+#[test]
+fn an_export_that_ends_before_the_posting_day_counts_the_purchase_once() {
+    // Fault M12 (posting day asked of exports too): the purchase of 3 June, posted on the 5th, would not be found again, and he would be asked or see it twice.
+    let day = |d| (2025, 6, d);
+    let purchase = Ln { made: Some(day(3)), ..posted(1_250, day(5)) };
+    let mut w = World::new();
+    filed(&mut w, 1, &june(&[made(700, day(1)), purchase]));
+    let account = Account::Existing(accounts(&w, 1));
+    let done = try_file(&mut w, 2, &running(&[paid((6, 1), 700, "A1"), paid((6, 3), 1_250, "A2")]), account, true, &[]);
+    assert!(matches!(done, Ok(true)), "{done:?}");
+    assert_eq!(charges(&w), [((6, 1), 700, Kind::Purchase), ((6, 3), 1_250, Kind::Purchase)]);
+    w.settle();
+}
