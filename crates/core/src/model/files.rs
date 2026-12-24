@@ -2,6 +2,7 @@
 use super::*;
 use super::work::Work;
 use crate::read::{Date, Kind, Method, Proof};
+use std::collections::{HashMap, HashSet};
 
 /// The `h:Document` alone, for a file nobody has read. `None`: it is known.
 ///
@@ -83,7 +84,9 @@ impl Model {
         let v = view::View(self.records.store(), None);
         let all = v.all_of(vocab::class::DOCUMENT).unwrap_or_default();
         let ids = all.iter().filter_map(|n| ids::DocumentId::parse(n.as_str()));
-        let mut out: Vec<DocRow> = ids.map(|id| self.doc_row(v, id)).collect();
+        let papers = view::Papers::default();
+        let mut counting = Counting::new(view::View(self.records.store(), Some(&papers)));
+        let mut out: Vec<DocRow> = ids.map(|id| self.doc_row(&mut counting, id)).collect();
         out.sort_by(|a, b| (a.added.0, &a.name, &a.id).cmp(&(b.added.0, &b.name, &b.id)));
         out
     }
@@ -96,18 +99,23 @@ impl Model {
     /// The row is not proven under this key, or could not be written.
     pub fn mend_slot(&mut self, row: &journal::SlotRow) -> Result<(), journal::Error> { self.records.mend_slot(row) }
 
-    fn doc_row(&self, v: view::View<'_>, id: ids::DocumentId) -> DocRow {
-        let node = id.node();
+    fn doc_row(&self, counting: &mut Counting<'_>, id: ids::DocumentId) -> DocRow {
+        let (v, node) = (counting.v, id.node());
         let text = |p| v.text(&node, p).ok().flatten().unwrap_or_default();
         let found = facts::in_force(v, &node);
-        // A count that could not be read is not a count of nothing.
-        let counted = |count: fn(view::View<'_>, &facts::Paper) -> view::Read<u32>| {
-            found.as_ref().ok().and_then(|p| p.as_ref().map_or(Some(0), |p| count(v, p).ok()))
+        let lines = match &found {
+            Ok(Some(paper)) => counting.lines(&paper.reading),
+            _ => Ok(vec![]),
         };
-        let (known, pending) = (counted(known), counted(left_pending));
+        // A count that could not be read is not a count of nothing.
+        let (known, pending) = match (&found, &lines) {
+            (Ok(None), _) => (Some(0), Some(0)),
+            (Ok(Some(paper)), Ok(all)) => (known(counting, paper, all).ok(), left_pending(counting, paper, all).ok()),
+            _ => (None, None),
+        };
         let paper = found.ok().flatten();
+        let listed = lines.map_or(0, |l| l.len());
         let readings = facts::readings(v, &node).unwrap_or_default();
-        let lines = paper.as_ref().and_then(|p| facts::lines_of_reading(v, &p.reading).ok()).map_or(0, |l| l.len());
         DocRow {
             name: text(vocab::FILE_NAME),
             added: v.object(&node, vocab::ADDED_AT).ok().flatten().and_then(|t| lit::read_time(&t)).unwrap_or(lit::Time(0)),
@@ -115,7 +123,7 @@ impl Model {
             media_type: text(vocab::MEDIA_TYPE),
             state: self.document(&id).unwrap_or(State::Waiting),
             period: paper.as_ref().map(|p| [p.from, p.to]),
-            lines: u32::try_from(lines).unwrap_or(u32::MAX),
+            lines: u32::try_from(listed).unwrap_or(u32::MAX),
             account: paper.as_ref().and_then(|p| ids::AccountId::parse(p.account.as_str())),
             read_by: readings.iter().filter_map(|r| v.int(r, vocab::READER_VERSION).ok().flatten()).max().and_then(|n| u32::try_from(n).ok()),
             known,
@@ -166,8 +174,9 @@ impl Model {
     /// The rows of these files, in the order given: a list is made a part at a time, so that
     /// nothing else waits for all of it.
     pub fn rows_of(&self, ids: &[ids::DocumentId]) -> Vec<DocRow> {
-        let v = view::View(self.records.store(), None);
-        ids.iter().map(|id| self.doc_row(v, id.clone())).collect()
+        let papers = view::Papers::default();
+        let mut counting = Counting::new(view::View(self.records.store(), Some(&papers)));
+        ids.iter().map(|id| self.doc_row(&mut counting, id.clone())).collect()
     }
 
     /// Every file in the order of `documents`, without what a row of the list costs.
@@ -256,31 +265,155 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
+/// What one list of documents looks up once and keeps while it is made, and no longer: a row is
+/// counted without reading each line of each charge in full.
+struct Counting<'a> {
+    v: view::View<'a>,
+    moved: view::Read<Moved>,
+    /// Each reading asked about: its document, and the reading in force for that.
+    readings: HashMap<NamedNode, (NamedNode, Option<NamedNode>)>,
+}
+
+/// The lines that a pairing answer puts with another charge than the one written on them.
+#[derive(Default)]
+struct Moved {
+    away: HashMap<NamedNode, NamedNode>,
+    came: HashMap<NamedNode, Vec<NamedNode>>,
+}
+
+/// What a count needs of a line of the paper of a row.
+struct PaperLine {
+    charge: NamedNode,
+    pending: bool,
+}
+
+/// Only a line that follows one that a pairing answer is about can be elsewhere than written.
+fn moved(v: view::View<'_>) -> view::Read<Moved> {
+    let mut out = Moved::default();
+    let mut seen = HashSet::new();
+    for answer in v.all_of(vocab::class::PAIRING)? {
+        let Some(about) = v.node(&answer, vocab::ABOUT)? else { continue };
+        for line in facts::followers(v, &about)? {
+            if !seen.insert(line.clone()) {
+                continue;
+            }
+            let Some(written) = v.node(&line, vocab::PAIRED_WITH)? else { continue };
+            let charge = facts::membership(v, &line)?;
+            if charge != written {
+                out.came.entry(charge.clone()).or_default().push(line.clone());
+                out.away.insert(line, charge);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn is_pending(v: view::View<'_>, line: &NamedNode) -> view::Read<bool> {
+    let kind = v.text(line, vocab::PRINTED_KIND)?.ok_or("a kind is missing")?;
+    Ok(kind == facts::kind_name(Kind::Pending))
+}
+
+impl<'a> Counting<'a> {
+    fn new(v: view::View<'a>) -> Self {
+        Counting { v, moved: moved(v), readings: HashMap::new() }
+    }
+
+    fn moved(&self) -> view::Read<&Moved> {
+        self.moved.as_ref().map_err(Clone::clone)
+    }
+
+    /// The lines a reading wrote or confirmed: what has a charge written on it is a line. One
+    /// that cannot be read is listed all the same, and no count is made of its paper.
+    fn lines(&self, reading: &NamedNode) -> view::Read<Vec<view::Read<PaperLine>>> {
+        let mut out = vec![];
+        for p in [vocab::PROV_GENERATED_BY, vocab::CONFIRMED_BY] {
+            for line in self.v.pointing(p, reading)? {
+                if let Some(written) = self.v.node(&line, vocab::PAIRED_WITH)? {
+                    out.push(self.line(&line, written));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// A line without an amount under its usual name is read in full, which says what is wrong
+    /// with it.
+    fn line(&self, line: &NamedNode, written: NamedNode) -> view::Read<PaperLine> {
+        let amount = view::iri(&format!("{}/amount", line.as_str()));
+        if self.v.object(&amount, vocab::AMOUNT)?.is_none() {
+            facts::line(self.v, line)?;
+        }
+        let charge = self.moved()?.away.get(line).cloned().unwrap_or(written);
+        Ok(PaperLine { charge, pending: is_pending(self.v, line)? })
+    }
+
+    /// Every line that belongs to a charge, now or when last current.
+    fn lines_of(&self, charge: &NamedNode) -> view::Read<Vec<NamedNode>> {
+        let moved = self.moved()?;
+        let mut out = self.v.pointing(vocab::PAIRED_WITH, charge)?;
+        out.retain(|line| !moved.away.contains_key(line));
+        out.extend(moved.came.get(charge).into_iter().flatten().cloned());
+        Ok(out)
+    }
+
+    /// The document of a line, if the reading in force for it shows the line.
+    fn showing(&mut self, line: &NamedNode) -> view::Read<Option<NamedNode>> {
+        let v = self.v;
+        let written = v.node(line, vocab::PROV_GENERATED_BY)?.ok_or("a reading is missing")?;
+        let (document, in_force) = match self.readings.get(&written) {
+            Some(found) => found.clone(),
+            None => {
+                let document = v.node(&written, vocab::PROV_USED)?.ok_or("a document is missing")?;
+                let found = (document.clone(), v.node(&document, vocab::CURRENT_READING)?);
+                self.readings.insert(written.clone(), found.clone());
+                found
+            }
+        };
+        let Some(in_force) = in_force else { return Ok(None) };
+        let shows = in_force == written || v.nodes(line, vocab::CONFIRMED_BY)?.contains(&in_force);
+        Ok(shows.then_some(document))
+    }
+}
+
 /// The lines whose charge another paper in force shows.
-fn known(v: view::View<'_>, paper: &facts::Paper) -> view::Read<u32> {
+fn known(counting: &mut Counting<'_>, paper: &facts::Paper, lines: &[view::Read<PaperLine>]) -> view::Read<u32> {
     let mut known = 0;
-    for line in facts::lines_of_reading(v, &paper.reading)? {
-        let tx = facts::membership(v, &line)?;
-        known += usize::from(facts::current_lines(v, &tx)?.iter().any(|l| l.document != paper.document));
+    for line in lines {
+        let line = line.as_ref().map_err(Clone::clone)?;
+        for other in counting.lines_of(&line.charge)? {
+            if counting.showing(&other)?.is_some_and(|document| document != paper.document) {
+                known += 1;
+                break;
+            }
+        }
     }
     Ok(count(known))
 }
 
 /// The charges of this paper that are left pending: every current line says the money had not
 /// moved for good, he has not filed it, and no line of the account with the same id asks.
-fn left_pending(v: view::View<'_>, paper: &facts::Paper) -> view::Read<u32> {
-    let mut charges = std::collections::HashSet::new();
-    for line in facts::lines_of_reading(v, &paper.reading)? {
-        charges.insert(facts::membership(v, &line)?);
-    }
+fn left_pending(counting: &mut Counting<'_>, paper: &facts::Paper, lines: &[view::Read<PaperLine>]) -> view::Read<u32> {
+    let v = counting.v;
+    let read: Vec<&PaperLine> = lines.iter().map(|l| l.as_ref().map_err(Clone::clone)).collect::<view::Read<_>>()?;
+    // The lines of this paper are current: a charge with one that is not pending is not left so.
+    let charges: HashSet<&NamedNode> = read.iter().filter(|l| l.pending).map(|l| &l.charge).collect();
     let mut out = 0;
-    'charges: for tx in charges {
-        let lines = facts::current_lines(v, &tx)?;
-        if lines.iter().any(|l| l.kind != Kind::Pending) || lines.is_empty() || v.node(&tx, vocab::FILING)?.is_some() {
+    'charges: for charge in charges {
+        let mut current = vec![];
+        for line in counting.lines_of(charge)? {
+            if counting.showing(&line)?.is_some() {
+                if !is_pending(v, &line)? {
+                    continue 'charges;
+                }
+                current.push(line);
+            }
+        }
+        if current.is_empty() || v.node(charge, vocab::FILING)?.is_some() {
             continue;
         }
-        for reference in lines.iter().filter_map(|l| l.reference.as_ref()) {
-            for other in v.subjects(vocab::REFERENCE, oxigraph::model::Term::from(lit::text(reference)).as_ref())? {
+        for line in &current {
+            let Some(reference) = v.text(line, vocab::REFERENCE)? else { continue };
+            for other in v.subjects(vocab::REFERENCE, oxigraph::model::Term::from(lit::text(&reference)).as_ref())? {
                 let other = facts::line(v, &other)?;
                 if other.current && other.paper.account == paper.account && other.kind.asks() {
                     continue 'charges;
