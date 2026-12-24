@@ -1,11 +1,10 @@
 //! The reader: one stored document at a time, through `Pages` and `read()`. Nothing else here
 //! opens a PDF. A file that crashes or holds the reader is set aside: a started-mark is kept
 //! while a read is in hand, and a document started twice without an outcome is not started again.
-use super::{locked, write, Code, Failure, Shared};
+use super::{locked, settings::{Chosen, Noted}, write, Code, Failure, Shared};
 use harvest_core::{
     docs::{DocError, Small},
-    kind,
-    model::{self, BuildError, Model, Refused, State},
+    model::{self, ids::{AccountId, DocumentId}, BuildError, Model, Refused, State},
     pdf::{Engine, Page, PdfError},
     read::{self, Reading},
 };
@@ -15,7 +14,7 @@ use std::{collections::{HashMap, HashSet, VecDeque}, panic::{catch_unwind, Asser
 /// A read that lasts longer counts as both starts.
 pub const LONGEST: i64 = 60;
 /// The refusals that ask him something; each is tried again once something has changed.
-pub const QUESTIONS: [&str; 5] = ["which-account", "may-repeat", "report-disagrees", "replaces-statement", "overlaps-statement"];
+pub const QUESTIONS: [&str; 6] = ["not-proven", "which-account", "may-repeat", "report-disagrees", "replaces-statement", "overlaps-statement"];
 
 pub trait Pages {
     fn pages(&self, pdf: &[u8]) -> Result<Vec<Page>, PdfError>;
@@ -39,10 +38,21 @@ impl Pages for Engine {
 
 /// What reads a kind of file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum With { Pdf }
+pub enum With { Pdf, Table }
 /// The one place that says which reader takes a stored file; a new reader is added here.
 pub fn reader_for(media_type: &str) -> Option<With> {
-    (media_type == "application/pdf").then_some(With::Pdf)
+    match media_type {
+        "application/pdf" => Some(With::Pdf),
+        "text/csv" => Some(With::Table),
+        _ => None,
+    }
+}
+
+/// The pages of a PDF, counted, and what its reader made of them; a table has none.
+type Outcome = Result<(Option<u32>, Result<Reading, read::Refusal>), PdfError>;
+pub(super) fn read_of(pages: &dyn Pages, media_type: &str, bytes: &[u8]) -> Outcome {
+    if reader_for(media_type) == Some(With::Table) { return Ok((None, read::read_table(bytes))); }
+    pages.pages(bytes).map(|p| (u32::try_from(p.len()).ok(), read::read(&p)))
 }
 
 /// The read in hand.
@@ -106,10 +116,11 @@ fn asking(m: &Model) -> Vec<[u8; 32]> {
 }
 
 /// The question, or the fault, that a change that could not be built stands for.
-fn refusal_of(failure: Failure) -> Result<Refused, Failure> {
+pub(super) fn refusal_of(failure: Failure) -> Result<Refused, Failure> {
     Ok(match failure {
         Failure::Asked(e) => match e {
             BuildError::WhichAccount(_) => Refused::WhichAccount,
+            BuildError::NotProven(_) => Refused::NotProven,
             BuildError::MayRepeat(_) => Refused::MayRepeat,
             BuildError::ReportDisagrees(_) => Refused::ReportDisagrees,
             BuildError::Replaces(other) => Refused::Replaces(other),
@@ -121,6 +132,48 @@ fn refusal_of(failure: Failure) -> Result<Refused, Failure> {
         Failure::Rejected(rule) => Refused::Rule(rule),
         other => return Err(other),
     })
+}
+
+/// The account a note stands for. `None`: it is that of another document, which is still to be
+/// filed. A note of an account that is gone, or of the account of a file that will not be filed by
+/// itself, counts for nothing: the file is asked about again. `papers` is the account of every
+/// document in force; `first_waits`: a new account is still noted for the other one.
+pub(super) fn account_of(m: &Model, papers: &HashMap<DocumentId, AccountId>, noted: &Noted, first_waits: bool) -> Option<model::Account> {
+    Some(match noted {
+        Noted::Account(model::Account::Existing(a)) if !papers.values().any(|held| held == a) => model::Account::ByRule,
+        Noted::Account(account) => account.clone(),
+        Noted::As(first) => match papers.get(first) {
+            Some(a) => model::Account::Existing(a.clone()),
+            None if first_waits && to_be_filed(m, first) => return None,
+            None => model::Account::ByRule,
+        },
+    })
+}
+
+/// Whether a stored file will still be filed: it is unread, or he is being asked about it. One that
+/// is left out, taken out, gone or set aside for good is not.
+fn to_be_filed(m: &Model, d: &DocumentId) -> bool {
+    match m.document(d) {
+        Ok(model::State::Waiting) => true,
+        Ok(model::State::Refused { name, .. }) => QUESTIONS.contains(&name.as_str()),
+        _ => false,
+    }
+}
+
+/// What he said of a file, and whether it waits for another file's new account.
+pub(super) fn noted(shared: &Shared, sha256: &[u8; 32]) -> (Chosen, bool) {
+    let (chosen, first) = {
+        let seen = locked(&shared.seen);
+        let chosen = seen.choice(sha256);
+        let first = match &chosen.0 {
+            Noted::As(first) if seen.new_for(&first.sha256()) => Some(first.sha256()),
+            _ => None,
+        };
+        (chosen, first)
+    };
+    // A stored file that is not there any more will not be read.
+    let waits = first.is_some_and(|d| !locked(&shared.missing).contains(&d));
+    (chosen, waits)
 }
 
 /// How a read ended.
@@ -140,21 +193,33 @@ struct Stored {
 /// Files the reading, or stores why not. One commit, and no look through the other documents.
 fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Result<bool, Failure> {
     let (commit, now) = (shared.commit, shared.now());
+    // What he has said of it holds after a restart too.
+    let sha256 = stored.sha256;
+    let ((noted, accepted), first_waits) = noted(shared, &sha256);
     let done = shared.desk.ask(move |m| {
         let file = model::File { sha256: stored.sha256, name: &stored.name, bytes: stored.bytes, media_type: stored.media_type, pages: count };
         let why = match end {
             End::Refused(why) => why,
-            End::Reading(reading) => {
-                let intake = model::Intake { file, reading: &reading, account: model::Account::ByRule, pairs: &[], accepted: None, click: None };
+            End::Reading(reading) => match account_of(m, &m.paper_accounts(), &noted, first_waits) {
+                // Once the other one is filed, this one is read again.
+                None => Refused::WhichAccount,
+                Some(account) => {
+                let intake = model::Intake { file, reading: &reading, account, pairs: &[], accepted, click: None };
                 match write(m, now, commit, |m, cx| model::statement_change(m, &intake, cx)) {
                     Ok(new) => return Ok(new.is_some()),
                     Err(failure) => refusal_of(failure)?,
                 }
-            }
+                }
+            },
         };
         write(m, now, commit, |m, cx| model::refused_change(m, &file, why.clone(), cx)).map(|_| false)
     });
-    done.unwrap_or(Err(Failure::Broken))
+    let done = done.unwrap_or(Err(Failure::Broken));
+    if done == Ok(true) {
+        let mut seen = locked(&shared.seen);
+        if seen.forget_choice(&sha256) { shared.save_seen(&seen); }
+    }
+    done
 }
 
 impl Reader {
@@ -199,7 +264,8 @@ impl Reader {
         };
         let bytes = sealed.bytes;
         *locked(&shared.in_hand) = Some(sealed.name.clone());
-        let stored = Stored { sha256: document, name: sealed.name, bytes: bytes.len() as u64, media_type: kind::of(&bytes).media_type };
+        let stored_name = sealed.name.clone();
+        let stored = Stored { sha256: document, name: sealed.name, bytes: bytes.len() as u64, media_type: super::take::media_type(&stored_name, &bytes) };
         let starts = mark(shared).filter(|m| m.document == document && m.version == self.version).map_or(0, |m| m.starts);
         let (count, end) = if starts >= 2 {
             (None, End::Refused(Refused::Stopped))
@@ -211,9 +277,7 @@ impl Reader {
                 return false;
             }
             *locked(&shared.reading) = Some(InHand { document, version: self.version, since: shared.now(), stuck: false });
-            let read = catch_unwind(AssertUnwindSafe(|| {
-                pages.pages(&bytes).map(|p| (u32::try_from(p.len()).ok(), read::read(&p)))
-            }));
+            let read = catch_unwind(AssertUnwindSafe(|| read_of(pages, stored.media_type, &bytes)));
             match read {
                 Err(_) => (None, End::Refused(Refused::Stopped)),
                 Ok(Err(e)) => (None, End::Refused(Refused::Pdf(e))),

@@ -29,7 +29,7 @@ describe('the wording', () => {
   });
 
   it('says what the specification says', () => {
-    expect(CODES.export).toBe('Stored safely. HARVEST will add it after an update.');
+    expect(CODES.export).toBe('Stored safely. HARVEST does not know this kind of table yet. You can report it, so that it can be added.');
     expect(CODES.bin_refused).toBe('This file is stored in HARVEST, but the copy in your inbox folder could not be moved to the Recycle Bin. You can delete that copy yourself.');
   });
 

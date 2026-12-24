@@ -1,10 +1,10 @@
 // U1: the Documents screen, driven by the contract files the real types wrote.
 import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import documents from './contract/documents.json';
 import type { DocumentRow } from './ipc';
-import { CODES } from './messages';
+import { CODES, codeText } from './messages';
 import { STATUS, backend, opened, quiet, start, type Call } from './testing';
 
 const ROWS = documents as unknown as DocumentRow[];
@@ -34,7 +34,7 @@ describe('the table', () => {
     expect(cells.slice(3)).toEqual(['12', 'Read']);
     expect(within(await table()).getAllByRole('row')).toHaveLength(ROWS.length + 1);
     expect(page()).toContain(`${ROWS.length} files`);
-    expect(within(await rowOf('invented 3.pdf')).getAllByRole('cell')[0]).toHaveTextContent('CSV');
+    expect(within(await rowOf('invented 3.pdf')).getAllByRole('cell')[0]).toHaveTextContent('Table');
   });
 
   it('says so when there are none', async () => {
@@ -58,7 +58,8 @@ describe('the table', () => {
       expect(within(panel()).getByRole('heading', { name: row.name })).toHaveFocus();
       expect(panel()).toHaveTextContent('What this status means');
       expect(panel()).toHaveTextContent('What to do');
-      if (!['which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'].includes(row.code)) expect(panel()).toHaveTextContent(CODES[row.code]);
+      const asked = ['not_proven', 'which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'];
+      if (!asked.includes(row.code)) expect(panel()).toHaveTextContent(codeText(row.code, 'windows', { at: row.row }));
       const inForce = row.code === 'filed';
       expect(within(panel()).queryByRole('button', { name: 'Stop counting' }) !== null).toBe(inForce);
     }
@@ -66,6 +67,42 @@ describe('the table', () => {
     await userEvent.click(within(panel()).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     expect(within(await table()).getByRole('button', { name: last })).toHaveFocus();
+  });
+
+  it('says how many rows are new, what is not final and what was checked', async () => {
+    await show();
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    expect(panel()).toHaveTextContent('14 rows: 3 were already here, 9 are new. 2 rows are not counted.');
+    expect(panel()).toHaveTextContent('Not final yet: 1. Download a newer file to count it.');
+    expect(panel()).toHaveTextContent('Every row continues the balance. HARVEST cannot tell whether rows are missing before Feb 21, 2025 or after Mar 20, 2025.');
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 1.pdf' }));
+    expect(panel()).not.toHaveTextContent('What was checked');
+  });
+
+  it('says which payments only this file shows, until an undo takes the line away', async () => {
+    const rows = Array.from({ length: 9 }, (_, i) => ({ date: '2025-03-04', amount: i === 8 ? '-5.00' : `${i + 1}.00`, text: `INVENTED SHOP ${i + 1}`, file: 'invented 0.pdf' }));
+    let found: object | null = { only: rows, others: ['invented statement.pdf'] };
+    await show({
+      // New objects at each call, as from the program.
+      documents: () => ROWS.map((r) => ({ ...r })),
+      only_here: () => found,
+      remove_document: () => ({ click: 'urn:harvest:click/7' }),
+      undo: () => {
+        found = null;
+        return { click: 'urn:harvest:click/8' };
+      },
+    });
+    await userEvent.click(within(await table()).getByRole('button', { name: 'invented 0.pdf' }));
+    const line = '9 payments are only on this list, although invented statement.pdf covers the same days.';
+    expect(await within(panel()).findByText(line)).toBeInTheDocument();
+    // Every row, in the order given; the rest waits behind a button.
+    expect(within(panel()).getByText('Mar 4, 2025, INVENTED SHOP 1, $1.00')).toBeInTheDocument();
+    expect(panel()).not.toHaveTextContent('INVENTED SHOP 9');
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Show all 9' }));
+    expect(within(panel()).getByText('Mar 4, 2025, INVENTED SHOP 9, -$5.00 received')).toBeInTheDocument();
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await vi.waitFor(() => expect(screen.queryByText(line)).not.toBeInTheDocument());
   });
 
   it('removes a file that is in force, and Undo brings it back', async () => {

@@ -67,7 +67,7 @@ jobs:
           key: ${{ matrix.os }}-coverage-llvm-cov-0.9.4-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/core/pdfium.lock') }}
       - run: ${{ matrix.python }} tools/fetch_pdfium.py
       - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
-      - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli -p harvest-update --features harvest-update/loopback --ignore-filename-regex 'core.src.money\.rs|crates.synth.' --fail-under-lines 95 --fail-under-file-lines 95
+      - run: cargo llvm-cov --locked -p harvest-core -p harvest-cli -p harvest-update --features harvest-update/loopback --ignore-filename-regex 'core.src.money\.rs|crates.synth.' --show-missing-lines --fail-under-lines 95 --fail-under-file-lines 95
   speed:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     # On his system only: the hosted Macs are shared and vary by a factor of two.

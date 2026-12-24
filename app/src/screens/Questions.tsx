@@ -17,14 +17,22 @@ type Props = {
   system: System;
   busy: boolean;
   refused: Code | null;
+  /** The files a refusal is about. */
+  named?: { file?: string; other?: string };
   reply: (reply: ipc.Reply) => void;
+  /** Closes the question, with nothing sent. */
+  later?: () => void;
 };
 
 export function QuestionForm(props: Props) {
-  const { question, refused, system } = props;
+  const { question, refused, named, system } = props;
   return (
     <div className="question">
-      {question.code === 'which_account' ? (
+      {question.twin ? (
+        <Same {...props} />
+      ) : question.batch ? (
+        <Files {...props} />
+      ) : question.code === 'which_account' ? (
         <Account {...props} />
       ) : question.code === 'replaces' || question.code === 'overlaps' ? (
         <Replace {...props} />
@@ -32,7 +40,7 @@ export function QuestionForm(props: Props) {
         <Lines {...props} />
       )}
       <p className="error" role="alert">
-        {refused && (ASKS.includes(refused) ? T.another : codeText(refused, system))}
+        {refused && (ASKS.includes(refused) ? T.another : codeText(refused, system, named))}
       </p>
     </div>
   );
@@ -119,6 +127,105 @@ function Replace({ question, labels, busy, reply }: Props) {
   );
 }
 
+/** An account in words, with no account ever shown by its number in the records. */
+function named(a: ipc.AccountChoice): string {
+  const kind = T.accountKinds[a.kind ?? ''] ?? T.account;
+  return a.ending ? `${kind}, ${T.accountEnds(a.ending)}` : kind;
+}
+
+function Files({ question, busy, reply, later }: Props) {
+  const files = question.batch ?? [];
+  const [account, setAccount] = useState<string | null>(null);
+  const [unticked, setUnticked] = useState<Record<string, boolean>>({});
+  const [word, setWord] = useState<Record<string, 'yes' | 'no' | 'later'>>({});
+  const asksAccount = question.code === 'which_account';
+  const ticked = files.filter((f) => !unticked[f.id]);
+  const ready = ticked.length > 0 && ticked.every((f) => !f.complete || word[f.id] !== undefined);
+  const answered = ticked.filter((f) => word[f.id] !== 'later');
+  // Nothing to say of any file needs no account either.
+  const complete = ready && (!asksAccount || account !== null || answered.length === 0);
+  const send = () => {
+    if (!answered.length) return later?.();
+    const sent = answered.map((f) => ({ id: f.id, ask: f.ask, count: f.complete ? word[f.id] === 'yes' : null }));
+    reply({ files: { account: asksAccount ? account : null, files: sent } });
+  };
+  const radio = (name: string, value: string, checked: boolean, pick: () => void, label: string, detail?: string) => (
+    <Choice key={value} name={name} checked={checked} pick={pick} label={label} detail={detail} />
+  );
+  const end = (e: ipc.Complete['first']) => [isoDate(e.date), e.text, money(e.amount)].filter(Boolean).join(', ');
+  return (
+    <Form ready={complete} busy={busy} button={T.save} note={T.undoAfter} send={send}>
+      {asksAccount && (
+        <fieldset>
+          <legend>{T.account}</legend>
+          {question.accounts?.map((a) => radio(question.id, a.id, account === a.id, () => setAccount(a.id), named(a), known(a)))}
+          {radio(question.id, 'new', account === 'new', () => setAccount('new'), T.newAccount)}
+        </fieldset>
+      )}
+      {files.map((f) => (
+        <fieldset key={f.id}>
+          <legend>
+            {files.length > 1 ? (
+              <label className="choice">
+                <input type="checkbox" checked={!unticked[f.id]} onChange={() => setUnticked({ ...unticked, [f.id]: !unticked[f.id] })} />
+                <span className="file">{f.name}</span>
+              </label>
+            ) : (
+              <span className="file">{f.name}</span>
+            )}
+          </legend>
+          {f.complete && !unticked[f.id] && (
+            <>
+              <p>{T.complete(f.complete.rows, money(f.complete.out), money(f.complete.into), end(f.complete.first), end(f.complete.last))}</p>
+              {(['yes', 'no', 'later'] as const).map((value) =>
+                radio(`${question.id} ${f.id}`, value, word[f.id] === value, () => setWord({ ...word, [f.id]: value }),
+                  { yes: T.countIt, no: T.leaveIt, later: T.askLater }[value]),
+              )}
+            </>
+          )}
+        </fieldset>
+      ))}
+    </Form>
+  );
+}
+
+function Same({ question, busy, reply }: Props) {
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const twin = question.twin!;
+  const [from, to] = [named(twin.from), named(twin.to)];
+  const choices: [boolean, string][] = [[true, T.twinYes], [false, T.twinNo(from, to, twin.files.length, twin.others)]];
+  return (
+    <Form ready={chosen !== null} busy={busy} button={T.save} note={T.undoAfter} send={() => reply({ same: chosen! })}>
+      <p>{T.twin(twin.same, twin.rows, twin.files, from, to, twin.others, twin.moved)}</p>
+      <table className="alike">
+        <thead>
+          <tr>
+            {T.twinSides(from, to, twin.files, twin.others).map((side, i) => (
+              <th key={i} scope="col">
+                {side}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {twin.examples.map(([a, b]) => (
+            <tr key={`${a.id} ${b.id}`}>
+              <td>{said(a)}</td>
+              <td>{said(b)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <fieldset>
+        <legend>{T.account}</legend>
+        {choices.map(([value, label]) => (
+          <Choice key={String(value)} name={question.id} checked={chosen === value} pick={() => setChosen(value)} label={label} />
+        ))}
+      </fieldset>
+    </Form>
+  );
+}
+
 const said = (c: { date: string; amount: string; text?: string }) => T.charge(isoDate(c.date), money(c.amount), c.text);
 
 function Lines({ question, busy, reply }: Props) {
@@ -128,6 +235,8 @@ function Lines({ question, busy, reply }: Props) {
   // A charge on a paper already in force has one answer: it is its own.
   const complete = lines.every((l, i) => l.line === null || chosen[i] !== undefined);
   const onlyHeld = lines.every((l) => l.line === null);
+  // A held charge that a row of this file is offered beside has its answer there.
+  const offered = new Set(lines.flatMap((l) => (l.line === null ? [] : l.may_be.map((c) => c.id))));
   const send = () => {
     if (question.id.startsWith('urn:harvest:txn/')) reply({ one: null });
     else reply({ lines: lines.map((l, i) => ({ line: l.line, charge: l.charge, one: chosen[i] ?? null })) });
@@ -136,7 +245,7 @@ function Lines({ question, busy, reply }: Props) {
     <Form ready={complete} busy={busy} button={onlyHeld ? T.own : T.save} note={T.undoAfter} send={send}>
       {lines.map((l, i) =>
         l.line === null ? (
-          <p key={i}>{T.held(said(l))}</p>
+          offered.has(l.charge ?? '') ? null : <p key={i}>{onlyHeld ? T.alone(said(l)) : T.held(said(l))}</p>
         ) : (
           <fieldset key={i}>
             <legend>{said(l)}</legend>

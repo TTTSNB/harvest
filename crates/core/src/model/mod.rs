@@ -14,6 +14,7 @@ pub mod lit;
 mod oracle;
 pub mod probe;
 mod query;
+mod same;
 mod said;
 mod shapes;
 mod state;
@@ -27,6 +28,7 @@ pub use said::{
     account_change, always_change, categories_change, party_change, history_change, history_stop, Always, AlwaysUse, Answers, Party, FilesFromHistory, OnCharge, Owned, Owner, PaidFrom, Role, Rule as AlwaysRule, UsedFor, Whose,
 };
 pub use query::{Current, Fact, Held, QueryError, Row, Slot, Source, State};
+pub use same::{LookAlike, Scan, Twin};
 
 use crate::{graph::{Change, CommitError, Records}, journal, read};
 use oxigraph::model::{GraphName, NamedNode, Quad, Term};
@@ -221,7 +223,7 @@ mod tests {
                 add.push(quad(vocab::LABEL, lit::text("Fuel").into()));
                 add.push(quad(vocab::KIND, lit::text("expense").into()));
             }
-            let built = Built { change: Change { remove: vec![], add }, built_on: model.records.len(), click: None, answers: vec![] };
+            let built = Built { change: Change { remove: vec![], add }, built_on: model.records.len(), click: None, answers: vec![], lone: vec![] };
             model.commit(built).expect("commits");
             (model.records.len(), model.version().expect("reads"))
         };
