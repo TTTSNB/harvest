@@ -4,7 +4,7 @@ use harvest_core::{
     file::{
         history::Side,
         merchant::key,
-        past::{compared, join, Joined, Known, Label, LabelId, Labels, Payment, Row, RowId},
+        past::{compared, join, join_counted, learn, Joined, Known, Label, LabelId, Payment, Row, RowId, Text},
     },
     model::ids::{AccountId, CategoryId, DocumentId, TransactionId},
     money::Money,
@@ -105,9 +105,8 @@ impl R {
 /// A charge of account 1.
 fn pay(n: usize, day: Date, cents: i64, text: &str) -> Payment {
     let merchant = text.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
-    let keys = key(text).into_iter().collect();
     let amount = Money::from_cents(cents);
-    Payment { id: tx(n), account: account(1), day, amount, texts: vec![text.into()], keys, merchant }
+    Payment { id: tx(n), account: account(1), day, amount, texts: vec![Text::new(text)], merchant }
 }
 
 fn rows(of: &[R]) -> Vec<Row<'_>> {
@@ -192,8 +191,7 @@ fn join_by_hand() {
 
     // A payment of two texts, the standing row of a pair: either may carry the name.
     let mut pair = pay(1, mar(10), 1340, "CHECK 12");
-    pair.texts.push("Corner Cafe".into());
-    pair.keys.extend(key("Corner Cafe"));
+    pair.texts.push(Text::new("Corner Cafe"));
     assert_eq!(joined(&[row()], &[pair]), [to(&[1])]);
     // An equal amount of another shop the same day.
     assert_eq!(joined(&[row()], &[pay(1, mar(10), 1340, "ELM FORGE")]), [Unmatched]);
@@ -238,21 +236,37 @@ fn names_by_hand() {
     let one = |name: &str, text: &str| {
         joined(&[R::new(1, name, 500).day(2024, 3, 10)], &[pay(1, on, 500, text)]).remove(0)
     };
-    // His own words: five letters that begin a word of the charge, read on over spaces.
+    // His own words: a whole word of the charge, or words that only spaces part, read as one.
     assert_eq!(one("Cornercafe march", "CORNER CAFE 12"), to(&[1]));
     assert_eq!(one("Rnercafe", "CORNER CAFE 12"), Unmatched);
-    // All four of a short word; three are too few.
-    assert_eq!(one("the Oaks", "OAK SIDE"), to(&[1]));
+    assert_eq!(one("Corner", "CORNER CAFE 12"), to(&[1]));
+    // All four of a short word; three are too few; a letter more or less is another word.
+    assert_eq!(one("the Oaks", "OAKS SIDE"), to(&[1]));
     assert_eq!(one("an Oak", "OAK SIDE"), Unmatched);
+    assert_eq!(one("the Oaks", "OAK SIDE"), Unmatched);
     // Accents and apostrophes.
     assert_eq!(one("Épicerie lunch", "EPICERIE NOVA"), to(&[1]));
     assert_eq!(one("Obriens", "O'BRIEN'S PUB"), to(&[1]));
     assert_eq!(one("O’Brien", "OBRIEN PUB"), to(&[1]));
     assert_eq!(one("Epicerie", "Épicerie Nova"), to(&[1]));
     assert_eq!(one("Obrien", "O’BRIEN PUB"), to(&[1]));
+    // His word may lack the S the bank's word ends in: a plural, or the possessive without its mark.
+    assert_eq!(one("Obrien", "OBRIENS PUB"), to(&[1]));
+    assert_eq!(one("Cafes", "CAFE ROMA"), Unmatched);
     // Another sign than a space or apostrophe does not join letters.
-    assert_eq!(one("Cornercafe", "CORNER-CAFE"), to(&[1]));
-    assert_eq!(one("Ercafe", "CORNER-CAFE"), Unmatched);
+    assert_eq!(one("Cornercafe", "CORNER-CAFE"), Unmatched);
+    assert_eq!(one("Corner", "CORNER-CAFE"), to(&[1]));
+    // The letters at the start of a longer word are no word (the report's cases 1, 3 and 7).
+    assert_eq!(one("Cedar bread", "CEDARBROOK MARKET"), Unmatched);
+    assert_eq!(one("lunch with Bob", "ATM WITHDRAWAL"), Unmatched);
+    assert_eq!(one("Vans", "VAN SERVICE CENTER"), Unmatched);
+    assert_eq!(one("Cedar bread", "CEDAR HILL BAKERY"), to(&[1]));
+    // Case 1b, by day, and case 9: a day of another year makes no pair either.
+    let by = |row: R, charge: Payment| joined(&[row], &[charge]).remove(0);
+    let day = |d| pay(1, date(2024, 3, d), 2500, "CEDARBROOK MARKET");
+    assert_eq!(by(R::new(1, "Cedar bread", 2500).day(2024, 3, 10), day(13)), Unmatched);
+    assert_eq!(by(R::new(1, "Cedar bread", 2500), day(13)), Unmatched);
+    assert_eq!(by(R::new(1, "Cedar bread", 2500).day(2023, 3, 10), day(13)), Unmatched);
 
     // Bank text that shares five letters with another shop: a key of the charges, a star, or digits.
     let market = [pay(1, on, 500, "CEDAR HILL BAKERY"), pay(2, date(2023, 1, 1), 9, "CEDARBROOK MARKET")];
@@ -261,8 +275,24 @@ fn names_by_hand() {
     assert_eq!(joined(&row("SQ *CEDARWOOD"), &market), [Unmatched]);
     assert_eq!(joined(&row("CEDARWOOD 0042"), &market), [Unmatched]);
     assert_eq!(joined(&row("Cedar bread"), &market), [to(&[1])]);
+    // Case 2: his copy of the bank's text when its own paper is missing in every year.
+    assert_eq!(joined(&row("CEDARBROOK MARKET"), &market[..1]), [Unmatched]);
+    // Case 5: two words alike are no longer enough; the shorter must be all the leading words.
+    let hardware = [pay(1, on, 500, "CEDAR HILL BAKERY"), pay(3, date(2023, 1, 1), 9, "CEDAR HILL HARDWARE")];
+    assert_eq!(joined(&row("CEDAR HILL HARDWARE"), &hardware), [Unmatched]);
+    assert_eq!(joined(&row("CEDAR HILL BAKERY"), &hardware), [to(&[1])]);
+    // Several words in capitals are the bank's, though no paper of his has them: the key only.
+    assert_eq!(joined(&row("CEDAR HILL HARDWARE"), &market[..1]), [Unmatched]);
+    assert_eq!(joined(&row("Cedar hill hardware"), &market[..1]), [to(&[1])]);
     // A shop the bank writes in two ways.
     assert_eq!(one("BLUE KETTLE CAFE", "BLUE KETTLE CAFE DOWNTOWN"), to(&[1]));
+    assert_eq!(one("BLUE KETTLE CAFE", "BLUE KETTLE BOOKS"), Unmatched);
+    assert_eq!(one("BLUE KETTLE CAFE DOWNTOWN", "BLUE KETTLE CAFE"), to(&[1]));
+    assert_eq!(one("NORTHSTAR PAPER", "NORTHSTAR PAPER GOODS"), to(&[1]));
+    // One word alone leads only with six letters.
+    assert_eq!(one("PRAIRIE", "PRAIRIE SALEM"), to(&[1]));
+    let maple = [pay(1, on, 500, "MAPLE SALEM"), pay(2, date(2023, 1, 1), 9, "MAPLE")];
+    assert_eq!(joined(&[R::new(1, "MAPLE", 500).day(2024, 3, 10)], &maple), [Unmatched]);
     let two_ways = [pay(1, on, 500, "BLUE KETTLE CAFE DOWNTOWN"), pay(2, date(2023, 1, 1), 9, "BLUE KETTLE CAFE")];
     assert_eq!(joined(&row("BLUE KETTLE CAFE"), &two_ways), [to(&[1])]);
 
@@ -282,6 +312,42 @@ fn names_by_hand() {
     }
 }
 
+/// n times: the charges are of one shop, or the row stays open.
+#[test]
+fn n_times_means_one_shop() {
+    let five = R::new(1, "Cafe", 1340).times(5);
+    let charge = |n: usize, text: &str| pay(n, date(2024, n as u8, 3), 1340, text);
+    let mut mixed: Vec<Payment> = (1..=3).map(|n| charge(n, "CORNER CAFE")).collect();
+    mixed.extend((4..=5).map(|n| charge(n, "CAFE ROMA")));
+    assert_eq!(joined(std::slice::from_ref(&five), &mixed), [OPEN]);
+    let one: Vec<Payment> = (1..=5).map(|n| charge(n, "CAFE ROMA")).collect();
+    assert_eq!(joined(&[five], &one), [to(&[1, 2, 3, 4, 5])]);
+}
+
+/// Where the join could be a product of the rows and the charges, it is not.
+#[test]
+fn a_crowd_is_open_and_costs_little() {
+    let year = |n: usize| date(2024, 1 + (n % 12) as u8, 1 + (n % 28) as u8);
+    for size in [100usize, 400] {
+        let of: Vec<R> = (0..size).map(|n| R::new(n as u32 + 1, "Corner Cafe", 500)).collect();
+        let charges: Vec<Payment> = (0..size).map(|n| pay(n, year(n), 500, "CORNER CAFE")).collect();
+        let (out, steps) = join_counted(&rows(&of), &charges, &no_cards());
+        assert!(out.iter().all(|j| *j == OPEN), "{size} equal rows");
+        assert!(steps < 12 * (2 * size), "{size} rows and {size} charges took {steps} steps");
+    }
+    // A row that could be any of 65 charges keeps none, and no other row takes one of them.
+    let crowd: Vec<Payment> = (0..65).map(|n| pay(n, year(n), 500, "CORNER CAFE")).collect();
+    let of = [R::new(1, "Corner Cafe", 500), R::new(2, "Corner Cafe", 500).day(2024, 3, 2)];
+    let out = joined(&of, &crowd);
+    assert_eq!(out[0], OPEN);
+    assert_eq!(out[1], OPEN, "a charge of the crowd is no one else's either");
+    // Over the limit of rows nothing is joined, and nothing takes long.
+    let many: Vec<R> = (0..50_001).map(|n| R::new(n + 1, "Corner Cafe", 500).book((n % 200) as u8, 2024)).collect();
+    let one = [pay(1, date(2024, 3, 3), 500, "CORNER CAFE")];
+    let (out, steps) = join_counted(&rows(&many), &one, &no_cards());
+    assert!(out.iter().all(|j| *j == Joined::Unmatched) && steps == 0);
+}
+
 /// "Van Wash" and "Vanwash" are one name, but not the same words.
 #[test]
 fn one_name_written_two_ways_keeps_the_words_of_both() {
@@ -289,7 +355,7 @@ fn one_name_written_two_ways_keeps_the_words_of_both() {
     let on = date(2024, 3, 10);
     let charges = [pay(1, on, 500, "WASH BAY"), pay(2, on, 700, "VANGUARD")];
     assert_eq!(joined(&of, &charges), [to(&[1]), Joined::Unmatched]);
-    let charges = [pay(1, on, 500, "WASH BAY"), pay(2, on, 700, "VANWASHING")];
+    let charges = [pay(1, on, 500, "WASH BAY"), pay(2, on, 700, "SUDS VAN WASH")];
     assert_eq!(joined(&of, &charges), [to(&[1]), to(&[2])]);
 }
 
@@ -341,15 +407,27 @@ fn row_of(t: &workbook::TruthRow) -> PastRow {
     }
 }
 
+/// The shop the bank writes with a name that is like the one his workbook uses for another: the
+/// charge that must NOT be taken for his row when its own paper is missing, or it is cash.
+fn lookalike(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Cedar bread" => "CEDARBROOK MARKET",
+        "CEDARBROOK MARKET" => "CEDAR HILL BAKERY",
+        "BLUE KETTLE CAFE" => "BLUE KETTLE BOOKS",
+        "Northstar paper" => "NORTHSTAR TRAVEL",
+        _ => return None,
+    })
+}
+
 #[test]
 fn any_order_gives_the_same() {
     let known = Known {
         endings: ENDINGS.iter().enumerate().filter_map(|(n, e)| Some(((*e)?.to_owned(), account(n)))).collect(),
     };
-    let (mut there, mut found) = (0u32, 0u32);
+    let (mut there, mut found, mut wrong, mut unpaid, mut undated) = (0u32, 0u32, 0u32, 0u32, 0u32);
     for seed in 0..500 {
         let family = workbook::years(seed, 2025);
-        let texts: Vec<&str> = family.papers.rows.iter().map(|r| r.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect();
+        let mut texts: BTreeSet<String> = family.papers.rows.iter().map(|r| r.text.clone()).collect();
         // A side of a load or of a card payment is not asked what it was for.
         let mut charges: Vec<Payment> = family
             .papers
@@ -357,25 +435,38 @@ fn any_order_gives_the_same() {
             .iter()
             .enumerate()
             .filter(|(_, r)| !matches!(r.speaks, Some(Speaks::Load | Speaks::Card)))
-            .map(|(n, r)| Payment {
-                id: tx(n),
-                account: account(r.account),
-                day: date(r.day.0, r.day.1, r.day.2),
-                amount: Money::from_cents(r.cents),
-                texts: vec![r.text.clone()],
-                keys: key(&r.text).into_iter().collect(),
-                merchant: texts.binary_search(&r.text.as_str()).unwrap() as u32,
+            .map(|(n, r)| {
+                let mut p = pay(n, date(r.day.0, r.day.1, r.day.2), r.cents, &r.text);
+                p.account = account(r.account);
+                p
             })
             .collect();
         let mut of = Vec::new();
         let mut truth = BTreeMap::new();
+        let mut decoys = Vec::new();
         for (book, (year, made)) in family.books.iter().enumerate() {
             for t in made.sheets.iter().flat_map(|s| &s.rows) {
                 let id = RowId { document: document(book as u8), sheet: t.at.page, row: t.at.top, column: t.at.left };
                 let paid = &family.joins.iter().find(|j| j.book == book && j.at == t.at).unwrap().paid;
                 truth.insert(id.clone(), paid.iter().map(|&n| tx(n)).collect::<Vec<_>>());
+                // His row is of no payment on these papers (cash, or its paper is missing): the bank
+                // has a payment of the same amount at a shop with a like name, which he did not list.
+                if let (true, Some(like)) = (paid.is_empty(), t.name.as_deref().and_then(lookalike)) {
+                    let day = t.day.map_or(date(*year, 6, 15), |d| date(d.0, d.1, d.2));
+                    decoys.push((like, day, t.cents));
+                }
                 of.push(R { id, year: *year, row: row_of(t) });
             }
+        }
+        texts.extend(decoys.iter().map(|d| d.0.to_owned()));
+        let texts: Vec<String> = texts.into_iter().collect();
+        for (n, (like, day, cents)) in decoys.into_iter().enumerate() {
+            let mut p = pay(100_000 + n, day, cents, like);
+            p.account = account(0);
+            charges.push(p);
+        }
+        for c in &mut charges {
+            c.merchant = texts.binary_search(&c.texts[0].as_str().to_owned()).unwrap() as u32;
         }
         let by_id = |of: &[R], out: Vec<Joined>| -> BTreeMap<RowId, Joined> { of.iter().map(|r| r.id.clone()).zip(out).collect() };
         let first = by_id(&of, join(&rows(&of), &charges, &known));
@@ -384,16 +475,98 @@ fn any_order_gives_the_same() {
         mix.shuffle(&mut charges);
         assert_eq!(by_id(&of, join(&rows(&of), &charges, &known)), first, "seed {seed}");
         for (id, paid) in &truth {
-            if let Joined::To(ids) = &first[id] {
-                assert_eq!(ids, paid, "seed {seed}: a join the truth does not have, line {}", id.row);
-                found += 1;
+            let got = match &first[id] {
+                Joined::To(ids) => Some(ids),
+                _ => None,
+            };
+            if let Some(ids) = got {
+                // A join the truth does not have: a payment he did not make there, or another one.
+                if ids == paid {
+                    found += 1;
+                } else {
+                    wrong += 1;
+                }
             }
+            unpaid += u32::from(paid.is_empty());
             there += u32::from(!paid.is_empty());
         }
+        undated += of.iter().filter(|r| r.row.day.is_none()).count() as u32;
     }
-    println!("{found} of {there} joins found");
+    println!("{wrong} wrong joins ({unpaid} rows of no payment on these papers, {undated} rows without a day); {found} of {there} true joins found");
+    assert_eq!(wrong, 0, "wrong joins of {unpaid} unpaid rows");
     assert!(there > 20_000);
     assert!(found * 100 >= there * 90, "{found} of {there}");
+}
+
+/// A text has its key by construction: made with it, or the one the ledger had read already.
+#[test]
+fn a_text_has_the_key_it_was_made_with() {
+    let text = Text::new("CORNER CAFE 12");
+    assert_eq!(text.as_str(), "CORNER CAFE 12");
+    assert!(text.key().is_some());
+    assert!(Text::new("1234 5678").key().is_none(), "no word, no key");
+    let kept = Text::known("anything the bank printed", key("ELM FORGE"));
+    assert!(kept.key() == key("ELM FORGE").as_ref());
+    let mut charge = pay(1, date(2024, 3, 10), 500, "x");
+    charge.texts = vec![kept];
+    assert_eq!(joined(&[R::new(1, "ELM FORGE", 500).day(2024, 3, 10)], &[charge]), [to(&[1])]);
+    // Nothing of the text shows.
+    let shown = format!("{text:?} {:?}", Text::new("Corner"));
+    assert!(!shown.contains("CORNER") && !shown.contains("Corner"), "{shown}");
+}
+
+/// The day written two ways on two sheets is one day: one payment, one label.
+#[test]
+fn one_payment_on_two_sheets_with_the_day_written_two_ways() {
+    let first = R::new(1, "Corner Cafe", 1340).day(2024, 3, 10);
+    let mut second = R::new(1, "Corner Cafe", 1340).day(2024, 3, 10).sheet(2);
+    second.row.day_text = Some("10 March".into());
+    let far = [pay(1, date(2023, 1, 1), 9, "CORNER CAFE")];
+    assert_eq!(labels_of(&[first, second], &far).len(), 1);
+}
+
+/// Rows by day and by year, n times, one payment on two sheets, a card, copies of the year before,
+/// and the labels of all: free of the order of rows and of charges.
+#[test]
+fn every_rule_and_the_labels_are_free_of_order() {
+    let on = |m, d| date(2024, m, d);
+    let mut charges = vec![
+        pay(1, on(3, 10), 1340, "CORNER CAFE"),
+        pay(2, on(6, 1), 500, "ELM FORGE"),
+        pay(3, on(7, 7), 900, "POTTERY SHED"),
+        pay(4, on(7, 9), 900, "POTTERY SHED"),
+        pay(6, on(8, 1), 300, "BOOK NOOK"),
+        pay(7, on(8, 2), 300, "BOOK NOOK"),
+        pay(8, date(2023, 2, 2), 77, "ELM FORGE"),
+    ];
+    charges.extend((0..3).map(|n| pay(20 + n, on(1 + n as u8, 4), 250, "MILL STREET BAKERY")));
+    charges[5].account = account(2);
+    let known = Known { endings: vec![("2020".into(), account(2))] };
+    let of = vec![
+        R::new(1, "Corner Cafe", 1340).day(2024, 3, 11),
+        R::new(2, "Elm Forge", 500),
+        R::new(3, "Mill Street Bakery", 250).times(3),
+        R::new(4, "Pottery Shed", 900).day(2024, 7, 8),
+        R::new(4, "Pottery Shed", 900).day(2024, 7, 8).sheet(2),
+        R::new(5, "Book Nook", 300).day(2024, 8, 1).card("2020"),
+        R::new(6, "Elm Forge", 77).book(2, 2023),
+        R::new(6, "Elm Forge", 77).book(3, 2024),
+    ];
+    let (mut of, mut charges) = (of, charges);
+    let by_id = |of: &[R], charges: &[Payment]| {
+        let (out, labels) = learn(&rows(of), charges, &known, &headings());
+        let answers: BTreeMap<RowId, Joined> = of.iter().map(|r| r.id.clone()).zip(out).collect();
+        (answers, labels.all().to_vec(), labels.shops().len())
+    };
+    let first = by_id(&of, &charges);
+    assert!(first.0.values().filter(|j| matches!(j, Joined::To(_))).count() >= 5, "{:?}", first.0.values());
+    assert!(first.0.values().any(|j| *j == Joined::Carried) && first.0.values().any(|j| *j == OPEN));
+    let mut mix = Mix(5);
+    for _ in 0..200 {
+        mix.shuffle(&mut of);
+        mix.shuffle(&mut charges);
+        assert_eq!(by_id(&of, &charges), first);
+    }
 }
 
 // ---- K12
@@ -411,13 +584,12 @@ fn copied_rows_are_carried_over() {
     // Every shop is on his papers, so that a row not carried would give a label by its text.
     let mut charges: Vec<Payment> = (0..40).map(|n| pay(n, date(2022, 1, 1), 1, &name(n))).collect();
     charges.push(pay(100, date(2024, 7, 7), 1017, &name(17)));
-    let out = joined(&of, &charges);
+    let (out, labels) = learn(&rows(&of), &charges, &no_cards(), &headings());
     for (n, got) in out[40..].iter().enumerate() {
         let want = if n == 17 { to(&[100]) } else { Joined::Carried };
         assert_eq!(*got, want, "row {n}");
     }
     assert!(out[..40].iter().all(|j| *j == Joined::Unmatched));
-    let labels = Labels::new(&rows(&of), &out, &charges, &headings());
     let of_2024: Vec<&LabelId> = labels.all().iter().filter(|l| l.year == 2024).map(|l| &l.id).collect();
     assert_eq!(of_2024, [&LabelId::Charge(tx(100))]);
     assert_eq!(labels.all().len(), 41);
@@ -441,8 +613,7 @@ fn copied_rows_are_carried_over() {
 // ---- K13
 
 fn labels_of(of: &[R], charges: &[Payment]) -> Vec<Label> {
-    let out = joined(of, charges);
-    Labels::new(&rows(of), &out, charges, &headings()).all().to_vec()
+    learn(&rows(of), charges, &no_cards(), &headings()).1.all().to_vec()
 }
 
 fn ids(labels: &[Label]) -> Vec<LabelId> {
@@ -504,8 +675,7 @@ fn labels_of_a_shop_and_the_list_of_shops() {
         R::new(3, "CORNER CAFE", 20),
         R::new(4, "Corner Cafe", 30).heading("Repairs").book(2, 2023),
     ];
-    let out = joined(&of, &charges);
-    let labels = Labels::new(&rows(&of), &out, &charges, &headings());
+    let (out, labels) = learn(&rows(&of), &charges, &no_cards(), &headings());
     let cafe = charges[0].merchant;
     let past = labels.of(cafe, &|_| false);
     assert_eq!(past.len(), 3);
@@ -581,8 +751,7 @@ fn join_and_labels_within_budget() {
     let mut taken: Vec<Duration> = (0..100)
         .map(|_| {
             let start = Instant::now();
-            let out = join(&of_rows, &charges, &no_cards());
-            let labels = Labels::new(&of_rows, &out, &charges, &heading);
+            let (out, labels) = learn(&of_rows, &charges, &no_cards(), &heading);
             let took = start.elapsed();
             assert!(out.iter().filter(|j| matches!(j, Joined::To(_))).count() > 2_000);
             assert!(labels.all().len() > 3_000);
@@ -593,3 +762,6 @@ fn join_and_labels_within_budget() {
     println!("join and labels: least {:?}, median {:?}, 95th {:?}", taken[0], taken[50], taken[94]);
     assert!(taken[94] < Duration::from_millis(30), "{:?}", taken[94]);
 }
+
+
+

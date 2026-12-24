@@ -119,6 +119,10 @@ pub enum BookTrait {
     MergedTitles,
     /// Rows with a style and no content.
     StyledEmptyRows,
+    /// Totals below their rows, and nothing under them: the headings are at the top only.
+    HeadingsOnTop,
+    /// Totals below their rows, with a note under each, and the headings at the top.
+    NoteUnder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,6 +358,8 @@ struct Flags {
     grand: bool,
     merged: bool,
     styled: bool,
+    top_only: bool,
+    note: bool,
     no_results: bool,
     errors: bool,
 }
@@ -525,8 +531,8 @@ fn columns_sheet(
             (true, _) => Formula::Derived(0),
         };
         out.grid.insert((total_row, column), (Value::Number(flags.stored(adds[i])), formula));
-        if total == Place::Below {
-            text(&mut out.grid, total_row + 1, column, heading);
+        if total == Place::Below && !flags.top_only {
+            text(&mut out.grid, total_row + 1, column, if flags.note { "checked" } else { heading });
         }
         let at = At { page, left: column, top: total_row };
         out.totals.push(TruthTotal { at, heading: heading.clone(), says: adds[i], adds: adds[i] });
@@ -944,7 +950,7 @@ fn headings_of(sheets: &[SheetPlan]) -> Vec<String> {
     sheets
         .iter()
         .map(|s| match &s.kind {
-            SheetKind::Lines { title: Some(t), .. } if sheets.iter().filter(|o| title(o) == title(s)).count() == 1 => {
+            SheetKind::Lines { title: Some(t), .. } if sheets.iter().filter(|o| !o.hidden && title(o) == title(s)).count() == 1 => {
                 t.clone()
             }
             _ => s.name.clone(),
@@ -1135,6 +1141,8 @@ pub fn make(plan: &BookPlan) -> MadeBook {
         grand: on(BookTrait::GrandTotal),
         merged: on(BookTrait::MergedTitles),
         styled: on(BookTrait::StyledEmptyRows),
+        top_only: on(BookTrait::HeadingsOnTop),
+        note: on(BookTrait::NoteUnder),
         no_results: has(BookFlaw::NoResults),
         errors: has(BookFlaw::ErrorCells),
     };
@@ -1501,6 +1509,12 @@ pub fn years(seed: u64, last: i32) -> Years {
         };
         let copied = before.iter().filter(new).take(3);
         entries.extend(copied.cloned().map(|row| Entry { row, paid: vec![], carried: true }));
+        // He did not write a day on every line: one in six has none, whoever it paid.
+        for e in &mut entries {
+            if rng.below(6) == 0 {
+                e.row.day = DayPlan::None;
+            }
+        }
         before = entries.iter().filter(|e| !e.carried).map(|e| e.row.clone()).collect();
 
         let mut headings: Vec<String> = YEAR_HEADINGS.iter().map(|h| (*h).to_owned()).collect();
@@ -1852,7 +1866,9 @@ mod tests {
                 for &paid in &join.paid {
                     let paper = &papers.rows[paid];
                     assert!(taken.insert(paid), "one payment, one row");
-                    assert_eq!((paper.cents, Some(paper.day)), (row.cents, row.day), "seed {seed}");
+                    assert_eq!(paper.cents, row.cents, "seed {seed}");
+                    // One line in six has no day; the others have the day of the paper.
+                    assert!(row.day.is_none_or(|d| d == paper.day), "seed {seed}");
                     assert_eq!(paper.day.0, *year);
                 }
                 // No paper of the year shows the amount of a row that paid nothing on them.

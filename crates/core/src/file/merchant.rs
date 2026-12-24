@@ -64,9 +64,10 @@ impl fmt::Debug for Key {
 fn normal(text: &str) -> String {
     let capitals = text.to_uppercase();
     let text: String = capitals.chars().filter(|c| !matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{2bc}')).filter_map(plain).collect();
-    let text = SLASHED.replace_all(&text, " ");
-    let spaced = DASHED.replace_all(&text, "$1 $2").replace('*', " * ");
-    spaced
+    // Most texts hold no date: the patterns are asked only where a date could stand.
+    let text = if text.contains('/') { SLASHED.replace_all(&text, " ").into_owned() } else { text };
+    let spaced = if text.contains('-') { DASHED.replace_all(&text, "$1 $2").into_owned() } else { text };
+    spaced.replace('*', " * ")
 }
 
 fn split(text: &str) -> Vec<&str> {
@@ -166,7 +167,7 @@ const SMALL: [&str; 10] = ["THE", "OF", "AT", "AND", "&", "A", "ON", "IN", "FOR"
 
 /// What is left of a key to compare: without the opening words of its bank, without who took the
 /// card, and without small words.
-fn name<'a>(k: &'a Key, common: &[Vec<String>]) -> Vec<&'a str> {
+pub fn named<'a>(k: &'a Key, common: &[Vec<String>]) -> Vec<&'a str> {
     let words: Vec<&str> = k.0.split(' ').collect();
     let opens = |lead: &&Vec<String>| lead.len() <= words.len() && lead.iter().zip(&words).all(|(a, b)| a == b);
     let lead = common.iter().filter(opens).map(Vec::len).max().unwrap_or(0);
@@ -178,9 +179,10 @@ fn name<'a>(k: &'a Key, common: &[Vec<String>]) -> Vec<&'a str> {
     rest.iter().copied().filter(|w| !SMALL.contains(w)).collect()
 }
 
-/// Whether to ask "Same shop?".
+/// Whether to ask "Same shop?". It is a question, so it leans wide: two shops of one street may be
+/// `alike`. A join that files decides by `named` and whole leading words instead (`file::past`).
 pub fn alike(a: &Key, b: &Key, common: &[Vec<String>]) -> bool {
-    let (a, b) = (name(a, common), name(b, common));
+    let (a, b) = (named(a, common), named(b, common));
     let two = a.len() >= 2 && b.len() >= 2 && a[..2] == b[..2];
     let begins = |one: &[&str], other: &[&str]| matches!(one, [w] if w.chars().count() >= 6 && other.first() == Some(w));
     two || begins(&a, &b) || begins(&b, &a)

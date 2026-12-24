@@ -250,6 +250,11 @@ fn rows_of(cells: &[String]) -> String {
 }
 
 fn workbook(sheets: &[(&str, Vec<String>)]) -> Vec<u8> {
+    hiding(sheets, &[])
+}
+
+/// A workbook of sheets written by hand, the sheets of these places hidden.
+fn hiding(sheets: &[(&str, Vec<String>)], hidden: &[usize]) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let mut put = |name: &str, body: String| {
         zip.start_file(name, SimpleFileOptions::default()).expect("a part");
@@ -258,7 +263,8 @@ fn workbook(sheets: &[(&str, Vec<String>)]) -> Vec<u8> {
     let (mut listed, mut relations) = (String::new(), String::new());
     for (i, (name, cells)) in sheets.iter().enumerate() {
         let n = i + 1;
-        listed += &format!("<sheet name=\"{name}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>");
+        let state = if hidden.contains(&i) { " state=\"hidden\"" } else { "" };
+        listed += &format!("<sheet name=\"{name}\"{state} sheetId=\"{n}\" r:id=\"rId{n}\"/>");
         relations += &format!(
             "<Relationship Id=\"rId{n}\" Type=\"{REL}/worksheet\" Target=\"worksheets/sheet{n}.xml\"/>"
         );
@@ -501,5 +507,227 @@ fn nothing_shows_what_a_file_holds() {
     let shown = format!("{book:?} {:?} {:?}", book.sheets[0], book.sheets[0].rows.first());
     for word in ["Timber", "Costs", "TIN LANTERN", "Gravel"] {
         assert!(!shown.contains(word), "{shown}");
+    }
+}
+
+
+// ---- where the headings stand, what a typed overview is, a total at the end of each line
+
+const COLUMNS: [&str; 5] = ["B", "C", "D", "E", "F"];
+
+/// A block of columns: headings in `top`, one line each below them, the totals under the lines.
+fn block(top: u32, heading: &str, amounts: [&str; 5]) -> Vec<String> {
+    let mut cells = Vec::new();
+    for (i, column) in COLUMNS.iter().enumerate() {
+        let line = top + 1 + i as u32;
+        let total = top + 6;
+        cells.push(words(&format!("{column}{top}"), &format!("{heading}{i}")));
+        cells.push(number(&format!("{column}{line}"), amounts[i]));
+        cells.push(formula(&format!("{column}{total}"), &format!("SUM({column}{}:{column}{})", top + 1, top + 5), amounts[i]));
+    }
+    cells
+}
+
+fn headings_and_rows(sheet: &Sheet) -> Vec<(String, i64)> {
+    sheet.rows.iter().map(|r| (r.heading.clone(), r.amount.cents())).collect()
+}
+
+/// The heading of a column is the one over its own lines, never what stands under its total.
+#[test]
+fn two_blocks_one_over_the_other_each_have_their_own_headings() {
+    let mut cells = block(1, "TOP", AMOUNTS);
+    cells.extend(block(9, "LOW", ["11", "21", "31", "41", "51"]));
+    let (outcome, sheet) = only(cells);
+    assert_eq!((outcome, sheet.shape, sheet.rows.len()), (Outcome::Past, Shape::Columns, 10));
+    let got = headings_and_rows(&sheet);
+    let upper: Vec<_> = (0..5).map(|i| (format!("TOP{i}"), 1_000 * (i + 1))).collect();
+    let lower: Vec<_> = (0..5).map(|i| (format!("LOW{i}"), 1_000 * (i + 1) + 100)).collect();
+    assert_eq!(got, [upper, lower].concat());
+    let totals: Vec<_> = sheet.totals.iter().map(|t| t.heading.clone()).collect();
+    assert_eq!(totals[..5], ["TOP0", "TOP1", "TOP2", "TOP3", "TOP4"]);
+}
+
+/// A note under the totals is never a category.
+#[test]
+fn a_note_under_the_totals_is_no_heading() {
+    let mut cells = block(1, "H", AMOUNTS);
+    cells.extend(COLUMNS.iter().map(|c| words(&format!("{c}8"), "checked")));
+    let (_, sheet) = only(cells);
+    assert_eq!(sheet.shape, Shape::Columns);
+    let got: Vec<_> = sheet.rows.iter().map(|r| r.heading.as_str()).collect();
+    assert_eq!(got, ["H0", "H1", "H2", "H3", "H4"]);
+    // With nothing over the lines, what stands directly under the totals is all there is.
+    let mut cells = block(2, "H", AMOUNTS);
+    cells.retain(|c| !c.contains("t=\"inlineStr\""));
+    cells.extend(COLUMNS.iter().map(|c| words(&format!("{c}9"), "checked")));
+    let (_, sheet) = only(cells);
+    assert!(sheet.rows.iter().all(|r| r.heading == "checked"), "the only words there are");
+}
+
+/// The usual layout: headings at the top, the totals at the bottom, nothing under them.
+#[test]
+fn headings_at_the_top_with_totals_at_the_bottom_are_read() {
+    let (outcome, sheet) = only(block(1, "H", AMOUNTS));
+    assert_eq!((outcome, sheet.shape, sheet.rows.len()), (Outcome::Past, Shape::Columns, 5));
+    assert_eq!(headings_and_rows(&sheet)[0], ("H0".to_owned(), 1_000));
+    // Two cells over the first line, not three.
+    let far = |row: u32| {
+        let mut cells = block(3, "H", AMOUNTS);
+        cells.retain(|c| !c.contains("t=\"inlineStr\""));
+        cells.extend(COLUMNS.iter().map(|c| words(&format!("{c}{row}"), "far")));
+        only(cells).1
+    };
+    assert!(far(2).rows.iter().all(|r| r.heading == "far"));
+    assert_eq!(far(1).shape, Shape::NoTotals, "three cells over is no heading");
+}
+
+/// The totals in the very first row, the headings under them and the lines under those: the layout of
+/// a long list that is added to at its end. The sums run far past the last line.
+#[test]
+fn headings_between_the_totals_on_top_and_the_lines_are_read() {
+    let mut cells = Vec::new();
+    for (i, column) in COLUMNS.iter().enumerate() {
+        cells.push(formula(&format!("{column}1"), &format!("SUM({column}3:{column}900)"), &format!("{}", 10 * (i + 1))));
+        cells.push(words(&format!("{column}2"), &format!("H{i}")));
+        cells.push(number(&format!("{column}{}", i + 3), &format!("{}", 10 * (i + 1))));
+    }
+    let (outcome, sheet) = only(cells);
+    assert_eq!((outcome, sheet.shape, sheet.rows.len()), (Outcome::Past, Shape::Columns, 5));
+    assert_eq!(headings_and_rows(&sheet)[0], ("H0".to_owned(), 1_000));
+    assert_eq!(headings_and_rows(&sheet)[4], ("H4".to_owned(), 5_000));
+}
+
+/// The generator's own plans: headings at the top only, a note under the totals.
+#[test]
+fn headings_of_the_generator_at_the_top_or_under_a_note() {
+    for traits in [[BookTrait::HeadingsOnTop], [BookTrait::NoteUnder]] {
+        for names in [Names::Left, Names::Right] {
+            for seed in 0..3 {
+                let mut p = plan(vec![sheet("Pots", columns(pots(), Place::Below, names))]);
+                (p.seed, p.traits) = (seed, traits.to_vec());
+                let book = equals_the_truth(&make(&p), &format!("{traits:?} {seed}"));
+                assert_eq!(book.sheets[0].shape, Shape::Columns);
+            }
+        }
+    }
+}
+
+/// A overview typed by hand has a line for each month and the sums of its columns, which are the totals
+/// of other sheets: it repeats them, and lists no payment.
+#[test]
+fn a_typed_overview_of_other_sheets_lists_no_payments() {
+    let month = |at: &str, value: &str| number(at, value);
+    let mut overview = Vec::new();
+    for (i, column) in COLUMNS.iter().enumerate() {
+        overview.push(words(&format!("{column}1"), &format!("Cat{i}")));
+        for line in 2..=9u32 {
+            overview.push(month(&format!("{column}{line}"), &format!("{}", 10 * (i as u32 + 1) + line)));
+        }
+        let total: u32 = (2..=9).map(|line| 10 * (i as u32 + 1) + line).sum();
+        overview.push(formula(&format!("{column}10"), &format!("SUM({column}2:{column}9)"), &total.to_string()));
+        // The headings stand under the totals as well, as in the sheets of the report.
+        overview.push(words(&format!("{column}11"), &format!("Cat{i}")));
+    }
+    // One sheet for each category with its total, as they stand in the file.
+    let of = |i: usize| -> Vec<String> {
+        let total: u32 = (2..=9).map(|line| 10 * (i as u32 + 1) + line).sum();
+        let mut cells: Vec<String> = (2..=9u32).map(|l| number(&format!("B{l}"), &format!("{}", 10 * (i as u32 + 1) + l))).collect();
+        cells.push(formula("B10", "SUM(B2:B9)", &total.to_string()));
+        cells
+    };
+    let sheets: Vec<(String, Vec<String>)> = std::iter::once(("Overview".to_owned(), overview.clone()))
+        .chain((0..5).map(|i| (format!("Cat{i}"), of(i))))
+        .collect();
+    let borrowed: Vec<(&str, Vec<String>)> = sheets.iter().map(|(n, c)| (n.as_str(), c.clone())).collect();
+    let book = read(&workbook(&borrowed)).unwrap();
+    assert_eq!((book.sheets[0].shape, book.sheets[0].rows.len()), (Shape::Summary, 0));
+    // The same sheet beside one other sheet that has one of its totals is no overview.
+    let two = read(&workbook(&borrowed[..2])).unwrap();
+    assert_eq!(two.sheets[0].shape, Shape::Columns);
+    assert_eq!(two.sheets[0].rows.len(), 8);
+}
+
+/// Lines of payments with a total at the end of each line, and totals of the columns too: rows.
+fn listed(lines: u32, line_total: impl Fn(u32, i64) -> String) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut totals = [0i64; 5];
+    for line in 0..lines {
+        let (row, column) = (line + 2, line as usize % 5);
+        let amount = 100 + i64::from(line);
+        totals[column] += amount;
+        cells.push(number(&format!("{}{row}", COLUMNS[column]), &amount.to_string()));
+        cells.push(formula(&format!("G{row}"), &format!("SUM(B{row}:F{row})"), &line_total(row, amount)));
+    }
+    let last = lines + 1;
+    for (i, column) in COLUMNS.iter().enumerate() {
+        cells.push(words(&format!("{column}1"), &format!("H{i}")));
+        cells.push(formula(&format!("{column}{}", last + 1), &format!("SUM({column}2:{column}{last})"), &totals[i].to_string()));
+    }
+    cells
+}
+
+#[test]
+fn a_total_at_the_end_of_each_line_does_not_make_a_summary() {
+    let (outcome, sheet) = only(listed(12, |_, amount| amount.to_string()));
+    assert_eq!((outcome, sheet.shape, sheet.rows.len()), (Outcome::Past, Shape::Columns, 12));
+    assert!(sheet.rows.iter().all(|r| r.sort == Sort::Payment));
+    // A total that is not the sum of its line is no proof: a copy of other sheets is still a copy.
+    let (_, sheet) = only(listed(12, |_, _| "1".to_owned()));
+    assert_eq!((sheet.shape, sheet.rows.len()), (Shape::Summary, 0));
+    // Nor where the columns have no totals.
+    let mut no_columns = listed(12, |_, amount| amount.to_string());
+    no_columns.retain(|c| !c.contains("r=\"B14\"") && !c.contains("r=\"C14\"") && !c.contains("r=\"D14\""));
+    assert_eq!(only(no_columns).1.shape, Shape::Summary);
+}
+
+/// A hidden sheet is not used, so it changes nothing on the sheets that are.
+#[test]
+fn a_hidden_sheet_changes_nothing_on_the_others() {
+    let visible = five(AMOUNTS, AMOUNTS);
+    let copy: Vec<String> = ["B", "C", "D", "E", "F"]
+        .iter()
+        .zip(AMOUNTS)
+        .flat_map(|(c, a)| [number(&format!("{c}2"), a), formula(&format!("{c}7"), &format!("SUM({c}2:{c}6)"), a)])
+        .collect();
+    let book = read(&hiding(&[("S", visible), ("T", copy)], &[1])).unwrap();
+    assert_eq!((book.sheets[0].shape, book.sheets[0].rows.len(), book.sheets[1].shape), (Shape::Columns, 5, Shape::Hidden));
+    // A hidden sheet with the title of a sheet that is used takes nothing from it.
+    let kilns = |hidden| {
+        let one = SheetKind::Lines { total: Place::Below, title: Some("Kilns".into()), rows: lines_of_two() };
+        let mut hide = sheet("Old", one.clone());
+        hide.hidden = hidden;
+        plan(vec![sheet("One", one), hide])
+    };
+    equals_the_truth(&make(&kilns(true)), "a hidden sheet of the same title");
+    let book = equals_the_truth(&make(&kilns(false)), "the same title twice");
+    assert_eq!(book.sheets[0].rows[0].heading, "One", "two sheets of one title: each its name");
+}
+
+fn lines_of_two() -> Vec<RowPlan<Times>> {
+    (0..4)
+        .map(|i| RowPlan { name: Some(format!("Ox {i}")), day: DayPlan::None, paid_with: None, amount: Times { price: 6_100 + i, times: 200 } })
+        .collect()
+}
+
+/// A sum of many areas is no sum: it is heavy and no spreadsheet program takes it.
+#[test]
+fn one_sum_of_many_areas_costs_nothing() {
+    let mut cells = five(AMOUNTS, AMOUNTS);
+    cells.extend((1..=1_000).map(|r| number(&format!("A{r}"), "1")));
+    // 900 areas of 1,000 cells each, in one sum, and as many joined by plus signs.
+    cells.push(formula("J1", &format!("SUM({})", vec!["A1:A1000"; 900].join(",")), "900000"));
+    cells.push(formula("J2", &vec!["A1"; 2_000].join("+"), "2000"));
+    let mut work = Work::default();
+    let book = read_counted(&workbook(&[("S", cells)]), &mut work).unwrap();
+    assert_eq!(book.sheets[0].shape, Shape::Columns);
+    // The five column sums of 5 cells, and nothing for the two that are no sums.
+    assert!(work.added < 100, "{}", work.added);
+    // 255 areas are a sum, 256 are not.
+    for (areas, is) in [(255, 255 * 1_000), (256, 0)] {
+        let mut cells = vec![formula("B1", &format!("SUM({})", vec!["A1:A1000"; areas].join(",")), &is.to_string())];
+        cells.extend((1..=1_000).map(|r| number(&format!("A{r}"), "1")));
+        let mut work = Work::default();
+        read_counted(&workbook(&[("S", cells)]), &mut work).unwrap();
+        assert_eq!(work.added > 0, areas == 255, "{areas} areas: {}", work.added);
     }
 }

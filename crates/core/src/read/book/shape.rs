@@ -165,6 +165,25 @@ impl<'a> Page<'a> {
         matches!(self.formulas.get(&at), Some(Formula::Sum(_)))
     }
 
+    /// The rows of sums of columns: for each row, the sums that run down one column.
+    fn column_sums(&self) -> BTreeMap<u32, Vec<&Sum>> {
+        let mut rows: BTreeMap<u32, Vec<&Sum>> = BTreeMap::new();
+        for sum in self.sums.iter().filter(|s| s.column == Some(s.at.1)) {
+            rows.entry(sum.at.0).or_default().push(sum);
+        }
+        rows.retain(|_, sums| sums.len() >= ROW_OF_SUMS);
+        rows
+    }
+
+    /// Whether a row of sums of columns is proved: enough of them fit to know the sheet by them.
+    fn columns_proved(&self) -> bool {
+        self.column_sums().values().any(|sums| {
+            let nonzero = sums.iter().filter(|s| s.counts()).count();
+            let fit = sums.iter().filter(|s| s.counts() && s.fits()).count();
+            fit >= 3 && 2 * fit >= nonzero
+        })
+    }
+
     /// Half of the formulas point to other sheets, or more than half of the sums run along rows.
     fn repeats_by_its_formulas(&self) -> bool {
         let elsewhere = |f: &&Formula| matches!(f, Formula::Other { elsewhere: true });
@@ -180,19 +199,46 @@ impl<'a> Page<'a> {
             *grands.entry(sum.at.0).or_default() += 1;
         }
         let alone = grands.values().filter(|&&n| n == 1).count();
-        let along = self.sums.iter().filter(|s| s.along.is_some()).count() - alone;
-        2 * along > self.sums.len() - alone
+        let along: Vec<&Sum> = self.sums.iter().filter(|s| s.along.is_some()).collect();
+        // The total of each line of a list of payments is no copy of other sheets: where every sum along
+        // a row is the total of its line, and the sums of the columns are proved too, the lines are rows.
+        if !along.is_empty() && along.iter().all(|s| s.fits() || s.along == Some(s.at.0) && down.contains(&s.at.0)) && self.columns_proved() {
+            return false;
+        }
+        2 * (along.len() - alone) > self.sums.len() - alone
     }
 
-    /// The text over or under a sum, at most two cells away and not among what it adds.
+    /// Whether the sums of its columns are the totals of other sheets: of three at least. It lists
+    /// no payment of its own, but the totals of those sheets by month, or by whatever it is by.
+    fn repeats_sheets(&self, totals: &Totals) -> bool {
+        let number = self.grid.number;
+        self.column_sums().values().any(|sums| {
+            let nonzero: Vec<i64> = sums.iter().filter(|s| s.counts()).filter_map(|s| s.says).collect();
+            let elsewhere: Vec<&Vec<u32>> = nonzero.iter().filter_map(|says| totals.0.get(says)).collect();
+            let found = elsewhere.iter().filter(|on| on.iter().any(|&n| n != number)).count();
+            let sheets: BTreeSet<u32> = elsewhere.iter().flat_map(|on| on.iter().copied()).filter(|&n| n != number).collect();
+            found >= 3 && 2 * found >= nonzero.len() && sheets.len() >= 3
+        })
+    }
+
+    /// The words that head a column sum: at most two cells over the first line it adds, which is also
+    /// between a sum on top and its lines, or else over the sum on top. Only where nothing is there,
+    /// the words at most two cells under the lowest of the sum and its lines. What stands under a total is then a heading only when
+    /// nothing heads the lines: a note under the totals, or the next block's headings, are not.
     fn heading(&self, sum: &Sum) -> Option<String> {
         let (row, column) = sum.at;
-        let near = [row.checked_sub(1), Some(row + 1), row.checked_sub(2), Some(row + 2)];
-        near.into_iter().flatten().find_map(|row| {
+        let first = sum.areas.iter().map(|a| a.top).min().unwrap_or(row);
+        let top = first.min(row);
+        let bottom = sum.areas.iter().map(|a| a.bottom).fold(row, u32::max);
+        let words_at = |row: Option<u32>| {
+            let row = row?;
             let cell = self.cells.get(&(row, column)).filter(|c| c.value == Value::Words)?;
-            let added = sum.areas.iter().any(|a| (a.top..=a.bottom).contains(&row));
+            let added = sum.areas.iter().any(|a| (a.top..=a.bottom).contains(&row) && (a.left..=a.right).contains(&column));
             (!added).then(|| clipped(&cell.text))
-        })
+        };
+        let over = [first.checked_sub(1), first.checked_sub(2), top.checked_sub(1), top.checked_sub(2)];
+        let under = [bottom.checked_add(1), bottom.checked_add(2)];
+        over.into_iter().chain(under).find_map(words_at)
     }
 
     /// The rows that hold five or more column sums with a heading each.
@@ -574,18 +620,21 @@ fn read_lines(page: &Page<'_>, heading: &str) -> Read {
 }
 
 /// Sheets whose amounts repeat what another sheet adds up: half or more of those that are not zero.
-struct Totals(HashMap<i64, (u32, bool)>);
+/// A hidden sheet is not used and says nothing: for each total, the sheets that have a sum of it.
+struct Totals(HashMap<i64, Vec<u32>>);
 
 impl Totals {
     fn of(pages: &[Page<'_>]) -> Totals {
-        let mut found: HashMap<i64, (u32, bool)> = HashMap::new();
-        for page in pages {
+        let mut found: HashMap<i64, Vec<u32>> = HashMap::new();
+        for page in pages.iter().filter(|p| !p.grid.hidden) {
             let number = page.grid.number;
             for (&at, formula) in &page.formulas {
                 let says = page.cells.get(&at).and_then(|c| money(c)).map_or(0, |m| m.0);
                 if says != 0 && matches!(formula, Formula::Sum(_)) {
-                    let first = found.entry(says).or_insert((number, false));
-                    first.1 |= first.0 != number;
+                    let on = found.entry(says).or_default();
+                    if !on.contains(&number) {
+                        on.push(number);
+                    }
                 }
             }
         }
@@ -594,7 +643,7 @@ impl Totals {
 
     fn repeated_by(&self, page: &Page<'_>) -> bool {
         let amounts = page.grid.cells.iter().filter_map(money).map(|m| m.0).filter(|&c| c != 0);
-        let other = |cents: &i64| self.0.get(cents).is_some_and(|f| f.1 || f.0 != page.grid.number);
+        let other = |cents: &i64| self.0.get(cents).is_some_and(|on| on.iter().any(|&n| n != page.grid.number));
         let (all, found) = amounts.fold((0, 0), |(all, found), c| (all + 1, found + usize::from(other(&c))));
         found > 0 && 2 * found >= all
     }
@@ -630,7 +679,8 @@ fn read_sheet(
 /// none or another sheet has the same.
 fn headings(pages: &[Page<'_>]) -> Vec<String> {
     let mut seen: HashMap<String, usize> = HashMap::new();
-    for page in pages {
+    // A hidden sheet is not used: it takes no title from a sheet that is.
+    for page in pages.iter().filter(|p| !p.grid.hidden) {
         *seen.entry(compared(&page.title)).or_default() += 1;
     }
     let own = |page: &Page<'_>| {
@@ -648,7 +698,7 @@ pub(super) fn book(grids: &[Grid], work: &mut Work) -> Result<Book, BookError> {
     }
     let repeated = Totals::of(&pages);
     let summary: Vec<bool> =
-        pages.iter().map(|p| !p.grid.hidden && (p.repeats_by_its_formulas() || repeated.repeated_by(p))).collect();
+        pages.iter().map(|p| !p.grid.hidden && (p.repeats_by_its_formulas() || repeated.repeated_by(p) || p.repeats_sheets(&repeated))).collect();
     let used = |i: usize| !pages[i].grid.hidden && !summary[i];
     let totals: Vec<Vec<TotalsRow>> =
         pages.iter().enumerate().map(|(i, p)| if used(i) { p.totals_rows() } else { Vec::new() }).collect();

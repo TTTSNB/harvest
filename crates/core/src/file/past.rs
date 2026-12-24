@@ -2,7 +2,8 @@
 //! section 5). Pure: plain structs in, plain structs out, the same whatever order they come in.
 //!
 //! A wrong pair teaches a wrong category for every payment of a shop, while a missed one costs one
-//! suggestion. So wherever two answers are possible, the row stays open.
+//! suggestion. So wherever two answers are possible, the row stays open, and where a rule is a
+//! guess it is the narrow one.
 //!
 //! No type here shows a text or an amount in its `Debug`.
 use super::{
@@ -20,12 +21,47 @@ use crate::{
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
+    hash::{BuildHasherDefault, Hasher},
 };
 
 /// How far a charge may be from the day of its row.
 const DAYS: i64 = 5;
 /// A word that agrees with so many merchants, or stands in so many names, says nothing.
 const EVERYWHERE: usize = 10;
+/// More rows than this in the workbooks, or more charges: nothing is joined. The plan's budget is
+/// 6,000 rows and 12,000 charges; this is about eight times that.
+const MOST_ROWS: usize = 50_000;
+const MOST_CHARGES: usize = 100_000;
+/// A row that could be this many charges, or more, is open and keeps none of them.
+const CROWD: usize = 64;
+/// His words shorter than this say nothing, and longer ones are not looked for.
+const SHORTEST: usize = 4;
+const LONGEST: usize = 40;
+/// How many words of a charge are read on as one.
+const RUN: usize = 3;
+
+/// For maps whose keys are numbers of our own making: nothing a file chooses reaches them.
+#[derive(Default)]
+struct Numbers(u64);
+
+impl Hasher for Numbers {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type Quick<K, V> = HashMap<K, V, BuildHasherDefault<Numbers>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RowId {
@@ -43,16 +79,50 @@ pub struct Row<'a> {
     pub row: &'a PastRow,
 }
 
-/// A charge a row may be. `texts` are all that its papers print of it and `keys` the
-/// [`merchant::key`] of each that has one, which the ledger has read already: reading 12,000 texts
-/// again would take longer than all of the join may. `merchant` is the ledger's.
+/// One text a charge's papers print, with its [`merchant::key`]. The key is made with the text or
+/// handed over with it, so that a text with words cannot be left without one by mistake.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Text {
+    text: String,
+    key: Option<Key>,
+}
+
+impl Text {
+    /// Reads the key itself.
+    pub fn new(text: impl Into<String>) -> Text {
+        let text = text.into();
+        let key = merchant::key(&text);
+        Text { text, key }
+    }
+
+    /// The ledger has read the key already (`None` where the text has no word): reading 12,000 texts
+    /// again would take longer than all of the join may.
+    pub fn known(text: impl Into<String>, key: Option<Key>) -> Text {
+        Text { text: text.into(), key }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    pub fn key(&self) -> Option<&Key> {
+        self.key.as_ref()
+    }
+}
+
+impl fmt::Debug for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Text(..)")
+    }
+}
+
+/// A charge a row may be. `texts` are all that its papers print of it. `merchant` is the ledger's.
 pub struct Payment {
     pub id: TransactionId,
     pub account: AccountId,
     pub day: Date,
     pub amount: Money,
-    pub texts: Vec<String>,
-    pub keys: Vec<Key>,
+    pub texts: Vec<Text>,
     pub merchant: u32,
 }
 
@@ -61,6 +131,8 @@ pub struct Known {
     pub endings: Vec<(String, AccountId)>,
 }
 
+/// What [`join`] says of one row. A row on two sheets that is one payment gets the same answer twice:
+/// equal answers of one unit are one payment, which a caller that counts must know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Joined {
     /// The charges it paid: one, or as many as the row says times.
@@ -92,40 +164,129 @@ pub fn compared(text: &str) -> String {
     out
 }
 
-/// The first five letters of each word of four or more, all four of a shorter one.
-fn stems(text: &str) -> BTreeSet<String> {
+/// His words that can agree with a charge: the whole of each word of four letters or more.
+fn whole_words(text: &str) -> Vec<String> {
     let text = folded(text);
-    let words = text.split(|c: char| !c.is_alphabetic()).filter(|w| w.chars().count() >= 4);
-    words.map(|w| w.chars().take(5).collect()).collect()
+    let words = text.split(|c: char| !c.is_alphabetic());
+    let mut all: Vec<&str> = words.filter(|w| (SHORTEST..=LONGEST).contains(&w.chars().count())).collect();
+    all.sort_unstable();
+    all.dedup();
+    all.into_iter().map(str::to_owned).collect()
 }
 
-/// A stem as one number: five characters of 21 bits each, at most.
-fn packed(stem: impl Iterator<Item = char>) -> u128 {
-    stem.fold(0, |all, c| all << 21 | u128::from(u32::from(c)))
+/// The words of one text of a charge, in capitals without accents or apostrophes, and where two of
+/// them are only a space apart.
+#[derive(Default)]
+struct Scan {
+    text: String,
+    /// Each word: where it stands in `text`, and whether only spaces separate it from the next.
+    words: Vec<(usize, usize, bool)>,
+    run: String,
 }
 
-/// Adds which of the `wanted` stems stand in a text at the beginning of one of its words, read on
-/// from there without its spaces. `chars` is only a buffer.
-fn stems_in(text: &str, wanted: &[(u128, u32)], chars: &mut Vec<char>, found: &mut Vec<u32>) {
-    chars.clear();
-    for c in text.chars() {
-        // Most of a bank text needs no table.
-        if c.is_ascii() {
-            chars.extend((c != '\'').then(|| c.to_ascii_uppercase()));
-        } else {
-            let capitals = c.to_uppercase().filter(|c| !matches!(c, '\u{2018}' | '\u{2019}' | '\u{2bc}'));
-            chars.extend(capitals.filter_map(merchant::plain));
+impl Scan {
+    fn read(&mut self, text: &str) {
+        self.text.clear();
+        self.words.clear();
+        let mut open: Option<usize> = None;
+        let mut spaces = true;
+        for c in text.chars() {
+            if c.is_ascii() {
+                if c != '\'' {
+                    self.step(c.to_ascii_uppercase(), c.is_ascii_alphanumeric(), &mut open, &mut spaces);
+                }
+            } else {
+                let capitals = c.to_uppercase().filter(|c| !matches!(c, '\u{2018}' | '\u{2019}' | '\u{2bc}'));
+                for f in capitals.filter_map(merchant::plain) {
+                    self.step(f, f.is_alphanumeric(), &mut open, &mut spaces);
+                }
+            }
+        }
+        if let Some(from) = open {
+            self.words.push((from, self.text.len(), false));
         }
     }
-    for start in 0..chars.len() {
-        if !chars[start].is_alphanumeric() || start > 0 && chars[start - 1].is_alphanumeric() {
-            continue;
+
+    /// One character of the folded text: it is part of a word, or it ends one.
+    fn step(&mut self, c: char, in_word: bool, open: &mut Option<usize>, spaces: &mut bool) {
+        match (in_word, *open) {
+            (true, None) => {
+                if let Some(last) = self.words.last_mut() {
+                    last.2 = *spaces;
+                }
+                *open = Some(self.text.len());
+            }
+            (false, Some(from)) => {
+                self.words.push((from, self.text.len(), false));
+                *open = None;
+                *spaces = c.is_whitespace();
+            }
+            (false, None) => *spaces &= c.is_whitespace(),
+            (true, Some(_)) => {}
         }
-        let mut stem = 0;
-        for (n, c) in chars[start..].iter().filter(|c| !c.is_whitespace()).take(5).enumerate() {
-            stem = stem << 21 | u128::from(u32::from(*c));
-            if n >= 3 {
-                found.extend(wanted.binary_search_by_key(&stem, |w| w.0).ok().map(|i| wanted[i].1));
+        self.text.push(c);
+    }
+
+    /// Adds which of the `wanted` words this text holds whole: one word, or up to three that only
+    /// spaces separate, read as one. A final S of the charge's word is no part of his (`O'BRIEN'S`).
+    fn find(&mut self, wanted: &Wanted, found: &mut Vec<u32>) {
+        for from in 0..self.words.len() {
+            self.run.clear();
+            for at in (from..self.words.len()).take(RUN) {
+                let (start, end, joins) = self.words[at];
+                self.run.push_str(&self.text[start..end]);
+                if self.run.len() > wanted.longest {
+                    break;
+                }
+                wanted.look(&self.run, found);
+                if !joins {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The words of his names that a charge can hold, each with a number.
+struct Wanted {
+    ids: HashMap<String, u32>,
+    /// For each first letter, which lengths a word has: most runs are never looked up.
+    lengths: [u64; 128],
+    longest: usize,
+}
+
+impl Default for Wanted {
+    fn default() -> Wanted {
+        Wanted { ids: HashMap::new(), lengths: [0; 128], longest: 0 }
+    }
+}
+
+/// A word's place in the table of first letters: the letters of other alphabets share one.
+fn first(word: &str) -> usize {
+    word.as_bytes().first().map_or(127, |&b| usize::from(b).min(127))
+}
+
+impl Wanted {
+    fn add(&mut self, word: String) -> u32 {
+        let next = self.ids.len() as u32;
+        let (len, first) = (word.len(), first(&word));
+        let id = *self.ids.entry(word).or_insert(next);
+        self.lengths[first] |= 1 << len.min(63);
+        self.longest = self.longest.max(len + 1);
+        id
+    }
+
+    fn may(&self, run: &str) -> bool {
+        self.lengths[first(run)] >> run.len().min(63) & 1 == 1
+    }
+
+    fn look(&self, run: &str, found: &mut Vec<u32>) {
+        if run.len() >= SHORTEST && self.may(run) {
+            found.extend(self.ids.get(run));
+        }
+        if let Some(own) = run.strip_suffix('S') {
+            if own.len() >= SHORTEST && self.may(own) {
+                found.extend(self.ids.get(own));
             }
         }
     }
@@ -138,20 +299,57 @@ struct Unit {
     two_headings: bool,
 }
 
+/// Names and headings repeat, so each is brought to its compared form once and has a number.
+struct Forms {
+    /// For each row: its name, if it has one, and its heading.
+    name: Vec<Option<u32>>,
+    heading: Vec<u32>,
+    /// Which workbook it is of, numbered from 0 in the order first met.
+    document: Vec<u32>,
+    documents: usize,
+}
+
+impl Forms {
+    fn of(rows: &[Row<'_>]) -> Forms {
+        let mut numbers: HashMap<String, u32> = HashMap::new();
+        let mut seen: HashMap<&str, u32> = HashMap::new();
+        let mut number = |text: &'_ str| -> u32 {
+            let next = numbers.len() as u32;
+            *numbers.entry(compared(text)).or_insert(next)
+        };
+        let mut name = Vec::with_capacity(rows.len());
+        let mut heading = Vec::with_capacity(rows.len());
+        let mut document = Vec::with_capacity(rows.len());
+        let mut of_document: HashMap<&DocumentId, u32> = HashMap::new();
+        let mut last: Option<(&DocumentId, u32)> = None;
+        for r in rows {
+            document.push(match last {
+                Some((d, n)) if d == &r.id.document => n,
+                _ => {
+                    let next = of_document.len() as u32;
+                    let n = *of_document.entry(&r.id.document).or_insert(next);
+                    last = Some((&r.id.document, n));
+                    n
+                }
+            });
+            name.push(r.row.name.as_deref().map(|n| *seen.entry(n).or_insert_with(|| number(n))));
+            heading.push(*seen.entry(r.row.heading.as_str()).or_insert_with(|| number(&r.row.heading)));
+        }
+        Forms { name, heading, document, documents: of_document.len() }
+    }
+}
+
 /// The rows that are payments with a name. Rows of one workbook with the same name, amount and day
 /// on different sheets are one; the lines of one sheet are as many payments as they are. The units
 /// come in no order: nothing that follows may depend on it.
-fn units(rows: &[Row<'_>]) -> Vec<Unit> {
-    // Names and headings repeat, so each is brought to its compared form once.
-    let mut plain: HashMap<&str, String> = HashMap::new();
-    let mut groups: HashMap<_, Vec<usize>> = HashMap::new();
+fn units(rows: &[Row<'_>], forms: &Forms) -> Vec<Unit> {
+    let mut groups: Quick<_, Vec<usize>> = Quick::default();
     for (i, r) in rows.iter().enumerate() {
-        let Some(name) = r.row.name.as_deref().filter(|_| r.row.sort == Sort::Payment) else { continue };
-        let name = plain.entry(name).or_insert_with(|| compared(name)).clone();
+        let Some(name) = forms.name[i].filter(|_| r.row.sort == Sort::Payment && r.row.name.is_some()) else { continue };
         let day = r.row.day.map(|d| (d.year, d.month, d.day));
-        groups.entry((&r.id.document, name, r.row.amount, day)).or_default().push(i);
+        groups.entry((forms.document[i], name, r.row.amount, day)).or_default().push(i);
     }
-    let mut out = Vec::with_capacity(rows.len());
+    let mut out = Vec::with_capacity(groups.len());
     for mut group in groups.into_values() {
         if let [only] = group[..] {
             out.push(Unit { rows: vec![only], two_headings: false });
@@ -159,14 +357,15 @@ fn units(rows: &[Row<'_>]) -> Vec<Unit> {
         }
         group.sort_by(|&a, &b| rows[a].id.cmp(&rows[b].id));
         let sheets: BTreeSet<u32> = group.iter().map(|&i| rows[i].id.sheet).collect();
-        let headings: BTreeSet<String> = group.iter().map(|&i| compared(&rows[i].row.heading)).collect();
+        let headings: BTreeSet<u32> = group.iter().map(|&i| forms.heading[i]).collect();
         let two_headings = sheets.len() > 1 && headings.len() > 1;
-        // The n-th such line of each sheet is the n-th payment.
+        // The n-th such line of each sheet is the n-th payment. A day written two ways is still one
+        // day: its text only tells rows apart that have no day.
         let mut on_sheet: BTreeMap<_, usize> = BTreeMap::new();
         let mut merged: BTreeMap<_, Vec<usize>> = BTreeMap::new();
         for i in group {
             let r = rows[i].row;
-            let like = (r.times, &r.paid_with, &r.day_text);
+            let like = (r.times, &r.paid_with, r.day.is_none().then_some(&r.day_text));
             let n = on_sheet.entry((rows[i].id.sheet, like)).or_default();
             merged.entry((like, *n)).or_default().push(i);
             *n += 1;
@@ -176,15 +375,25 @@ fn units(rows: &[Row<'_>]) -> Vec<Unit> {
     out
 }
 
-/// What the text of a row and a charge can agree in: a key on one account, or the stem of a word.
+/// What the text of a row and a charge can agree in: a key on one account, or a whole word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Token {
     Key(u32),
-    Stem(u32),
+    Word(u32),
 }
 
-/// Whether a text can only be the bank's: a star, or a number of three digits or more.
+/// Whether a text can only be the bank's: a star, a number of three digits or more, or several
+/// words and no small letter, as it stands on the papers. His own words are written as he writes.
 fn looks_like_bank(text: &str) -> bool {
+    let (mut letters, mut small) = (0, false);
+    let words = text.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).count();
+    for c in text.chars().filter(|c| c.is_alphabetic()) {
+        letters += 1;
+        small |= c.is_lowercase();
+    }
+    if letters > 0 && words >= 2 && !small {
+        return true;
+    }
     let mut digits = 0;
     text.chars().any(|c| {
         digits = if c.is_ascii_digit() { digits + 1 } else { 0 };
@@ -192,127 +401,231 @@ fn looks_like_bank(text: &str) -> bool {
     })
 }
 
+/// The keys of the charges of one account, to find those that a bank text leads or follows.
+#[derive(Default)]
+struct Account {
+    common: Vec<Vec<String>>,
+    /// The ids of the keys by the words of their names, all of them.
+    whole: HashMap<String, Vec<u32>>,
+    /// The same by each leading part of their names that is not the whole.
+    leading: HashMap<String, Vec<u32>>,
+}
+
+/// A word alone leads only if it is long enough to be a name.
+fn long_enough(word: &str) -> bool {
+    word.chars().count() >= 6
+}
+
+impl Account {
+    /// The keys a bank text agrees with: its name and theirs are equal, or the shorter holds all the
+    /// words that begin the longer. One word alone only if it has six letters or more.
+    fn find(&self, mine: &Key, found: &mut Vec<u32>) {
+        let words = merchant::named(mine, &self.common);
+        let Some(first) = words.first() else { return };
+        let all = words.join(" ");
+        found.extend(self.whole.get(&all).into_iter().flatten());
+        if words.len() > 1 || long_enough(first) {
+            found.extend(self.leading.get(&all).into_iter().flatten());
+        }
+        let mut part = String::new();
+        for (n, word) in words[..words.len() - 1].iter().enumerate() {
+            if n > 0 {
+                part.push(' ');
+            }
+            part.push_str(word);
+            if n > 0 || long_enough(word) {
+                found.extend(self.whole.get(&part).into_iter().flatten());
+            }
+        }
+    }
+}
+
+/// What the names of the units and the charges can agree in.
+struct Tokens {
+    /// For each unit, which of `lists` its name can agree in.
+    names: Vec<usize>,
+    lists: Vec<Vec<Token>>,
+    /// Which token each charge holds, for the charges of an amount and a year that some row has.
+    held: Vec<(Token, u32)>,
+}
+
+/// A key, a charge's amount and year, and a token, in one number to be sorted and looked up.
+fn code(year: i32, amount: Money, token: Token) -> u128 {
+    let (kind, id) = match token {
+        Token::Key(id) => (0u128, id),
+        Token::Word(id) => (1, id),
+    };
+    // 16 bits of year, 64 of amount, 1 of kind and 32 of number: the amount is turned so that the
+    // order of the numbers is that of the amounts.
+    let amount = (amount.cents() as u64) ^ (1 << 63);
+    u128::from(year as u16) << 97 | u128::from(amount) << 33 | kind << 32 | u128::from(id)
+}
+
 /// What each unit's name can agree in, and what each charge holds. Bank text agrees by its key
-/// only, his own words by a word only.
-fn tokens(rows: &[Row<'_>], units: &[Unit], charges: &[Payment]) -> (Vec<Vec<Token>>, Vec<Vec<Token>>) {
-    // The words of each workbook's names, and in how many different names each stands.
-    let mut in_names: HashMap<(&DocumentId, u32), usize> = HashMap::new();
-    // Names repeat from line to line and from year to year: each is read once.
-    let mut words: HashMap<&str, (String, Vec<u32>)> = HashMap::new();
-    let mut seen = HashSet::new();
-    let mut wanted: HashMap<u128, u32> = HashMap::new();
-    for r in rows {
-        let Some(name) = r.row.name.as_deref() else { continue };
-        let (plain, ids) = words.entry(name).or_insert_with(|| {
-            let ids = stems(name).into_iter().map(|stem| {
-                let next = wanted.len() as u32;
-                *wanted.entry(packed(stem.chars())).or_insert(next)
-            });
-            (compared(name), ids.collect())
-        });
+/// only, his own words by a word only. `keyed` gets, for each name, the merchant its key names: the
+/// one merchant of all charges that have that key, on any account.
+fn tokens<'r>(
+    rows: &[Row<'r>],
+    forms: &Forms,
+    units: &[Unit],
+    charges: &[Payment],
+    wanted_by: &Quick<(i32, Money), ()>,
+    keyed: &mut HashMap<&'r str, Option<u32>>,
+) -> Tokens {
+    // His words, each once for each name, and in how many different names of a workbook each stands.
+    let mut wanted = Wanted::default();
+    let mut words: HashMap<&str, Vec<u32>> = HashMap::new();
+    let mut in_names: Quick<(u32, u32), usize> = Quick::default();
+    let mut counted: HashSet<(u32, u32, u32), BuildHasherDefault<Numbers>> = HashSet::default();
+    for (i, r) in rows.iter().enumerate() {
+        let (Some(name), Some(form)) = (r.row.name.as_deref(), forms.name[i]) else { continue };
+        let document = forms.document[i];
+        let ids = words.entry(name).or_insert_with(|| whole_words(name).into_iter().map(|w| wanted.add(w)).collect());
         for &id in ids.iter() {
-            if seen.insert((&r.id.document, id, plain.clone())) {
-                *in_names.entry((&r.id.document, id)).or_default() += 1;
+            if counted.insert((document, id, form)) {
+                *in_names.entry((document, id)).or_default() += 1;
             }
         }
     }
 
-    // Each key once for each account.
-    let mut keys: Vec<(&AccountId, &Key)> = Vec::new();
-    let mut ids: HashMap<(&AccountId, &Key), u32> = HashMap::new();
-    let mut merchants: Vec<HashSet<u32>> = vec![HashSet::new(); wanted.len()];
-    let mut sorted: Vec<(u128, u32)> = wanted.iter().map(|(&stem, &id)| (stem, id)).collect();
-    sorted.sort_unstable();
-    let (mut chars, mut found) = (Vec::new(), Vec::new());
-    let held: Vec<Vec<Token>> = charges
-        .iter()
-        .map(|c| {
-            found.clear();
+    // Each key once for each account, and the one merchant of its charges, if it has one.
+    let mut keys: Vec<(u32, &Key)> = Vec::new();
+    let mut key_merchant: Vec<Option<u32>> = Vec::new();
+    let mut ids: HashMap<(u32, &Key), u32> = HashMap::new();
+    let mut numbers: HashMap<&AccountId, u32> = HashMap::new();
+    let mut last: Option<(&AccountId, u32)> = None;
+    // Up to ten merchants of each word, which is as many as it takes to say nothing.
+    let mut merchants: Vec<Vec<u32>> = vec![Vec::new(); wanted.ids.len()];
+    let mut scan = Scan::default();
+    let mut found = Vec::new();
+    let mut held: Vec<(Token, u32)> = Vec::new();
+    for (n, c) in charges.iter().enumerate() {
+        found.clear();
+        if !wanted.ids.is_empty() {
             for text in &c.texts {
-                stems_in(text, &sorted, &mut chars, &mut found);
+                scan.read(text.as_str());
+                scan.find(&wanted, &mut found);
             }
-            found.sort_unstable();
-            found.dedup();
-            for &s in &found {
-                if merchants[s as usize].len() < EVERYWHERE {
-                    merchants[s as usize].insert(c.merchant);
+        }
+        found.sort_unstable();
+        found.dedup();
+        for &w in &found {
+            let of = &mut merchants[w as usize];
+            if of.len() < EVERYWHERE && !of.contains(&c.merchant) {
+                of.push(c.merchant);
+            }
+        }
+        let wanted_here = wanted_by.contains_key(&(c.day.year, c.amount));
+        if wanted_here {
+            held.extend(found.iter().map(|&w| (Token::Word(w), n as u32)));
+        }
+        let account = match last {
+            Some((a, n)) if a == &c.account => n,
+            _ => {
+                let next = numbers.len() as u32;
+                let n = *numbers.entry(&c.account).or_insert(next);
+                last = Some((&c.account, n));
+                n
+            }
+        };
+        let before = held.len();
+        for key in c.texts.iter().filter_map(Text::key) {
+            let next = keys.len() as u32;
+            let id = *ids.entry((account, key)).or_insert_with(|| {
+                keys.push((account, key));
+                key_merchant.push(Some(c.merchant));
+                next
+            });
+            // None: a key of two merchants names neither.
+            let only = &mut key_merchant[id as usize];
+            *only = only.filter(|&m| m == c.merchant);
+            if wanted_here && !held[before..].iter().any(|h| h.0 == Token::Key(id)) {
+                held.push((Token::Key(id), n as u32));
+            }
+        }
+    }
+
+    let mut of_account: HashMap<u32, Vec<&Key>> = HashMap::new();
+    for &(account, key) in &keys {
+        of_account.entry(account).or_default().push(key);
+    }
+    let accounts: Vec<(u32, Account)> = of_account
+        .into_iter()
+        .map(|(account, of)| {
+            let own: Vec<Key> = of.iter().map(|k| (*k).clone()).collect();
+            let mut index = Account { common: merchant::common(&own), ..Account::default() };
+            for key in of {
+                let id = ids[&(account, key)];
+                let words = merchant::named(key, &index.common);
+                for n in 1..=words.len() {
+                    let part = words[..n].join(" ");
+                    let table = if n == words.len() { &mut index.whole } else { &mut index.leading };
+                    table.entry(part).or_default().push(id);
                 }
             }
-            let mut of: Vec<Token> = found.iter().map(|&s| Token::Stem(s)).collect();
-            for key in &c.keys {
-                let next = keys.len() as u32;
-                let id = *ids.entry((&c.account, key)).or_insert_with(|| {
-                    keys.push((&c.account, key));
-                    next
-                });
-                if !of.contains(&Token::Key(id)) {
-                    of.push(Token::Key(id));
-                }
-            }
-            of
+            (account, index)
         })
         .collect();
 
-    // Two keys that are alike share a word, so only those are compared.
-    let mut with_word: HashMap<&str, Vec<u32>> = HashMap::new();
-    let mut of_account: HashMap<&AccountId, Vec<Key>> = HashMap::new();
-    for (id, &(account, key)) in keys.iter().enumerate() {
-        for word in key.as_str().split(' ') {
-            with_word.entry(word).or_default().push(id as u32);
-        }
-        of_account.entry(account).or_default().push(key.clone());
-    }
-    let common: HashMap<&AccountId, Vec<Vec<String>>> =
-        of_account.into_iter().map(|(account, keys)| (account, merchant::common(&keys))).collect();
-    let matches = |mine: &Key| -> Vec<Token> {
-        // What stands before a star took the card and is no part of a name: `SQ` alone would
-        // bring every shop of one processor.
-        let words: Vec<&str> = mine.as_str().split(' ').collect();
-        let star = words.iter().position(|w| *w == "*").filter(|s| s + 1 < words.len());
-        let named = &words[star.map_or(0, |s| s + 1)..];
-        let near: HashSet<u32> =
-            named.iter().filter(|w| **w != "*").filter_map(|w| with_word.get(w)).flatten().copied().collect();
-        let alike = |id: &u32| {
-            let (account, key) = keys[*id as usize];
-            mine == key || merchant::alike(mine, key, &common[account])
-        };
-        near.into_iter().filter(alike).map(Token::Key).collect()
-    };
-
-    let mut of_name: HashMap<(&DocumentId, &str), Vec<Token>> = HashMap::new();
-    let mut bank: HashMap<&str, Vec<Token>> = HashMap::new();
+    // What a name's own words can agree in: the same for every unit of that name in that workbook.
+    let mut lists: Vec<Vec<Token>> = Vec::new();
+    // The bank's reading of a name does not depend on the workbook.
+    let mut bank: HashMap<&str, usize> = HashMap::new();
+    let mut of_name: HashMap<(u32, &str), usize> = HashMap::new();
     let names = units
         .iter()
         .map(|u| {
             let r = &rows[u.rows[0]];
             let name = r.row.name.as_deref().unwrap_or_default();
-            if let Some(known) = of_name.get(&(&r.id.document, name)) {
-                return known.clone();
+            let document = forms.document[u.rows[0]];
+            if let Some(&known) = of_name.get(&(document, name)) {
+                return known;
             }
-            let found = bank.entry(name).or_insert_with(|| merchant::key(name).map(|k| matches(&k)).unwrap_or_default());
-            if !found.is_empty() || looks_like_bank(name) {
-                return found.clone();
-            }
-            let ids = words.get(name).map(|w| w.1.as_slice()).unwrap_or_default();
-            let told = ids.iter().filter_map(|&id| {
-                let few_names = in_names.get(&(&r.id.document, id)).is_none_or(|&n| n < EVERYWHERE);
-                (few_names && merchants[id as usize].len() < EVERYWHERE).then_some(Token::Stem(id))
+            let strict = *bank.entry(name).or_insert_with(|| {
+                let key = merchant::key(name);
+                // Of all accounts: the merchant that every charge with this key has.
+                let mut of = (0..numbers.len() as u32).filter_map(|a| ids.get(&(a, key.as_ref()?)));
+                let first = of.next().map(|&id| key_merchant[id as usize]);
+                keyed.insert(name, first.filter(|m| of.all(|&id| key_merchant[id as usize] == *m)).flatten());
+                let mut told: Vec<u32> = Vec::new();
+                for (account, index) in &accounts {
+                    told.extend(key.as_ref().and_then(|k| ids.get(&(*account, k))));
+                    if let Some(k) = &key {
+                        index.find(k, &mut told);
+                    }
+                }
+                told.sort_unstable();
+                told.dedup();
+                let told: Vec<Token> = told.into_iter().map(Token::Key).collect();
+                lists.push(told);
+                lists.len() - 1
             });
-            let told: Vec<Token> = told.collect();
-            of_name.insert((&r.id.document, name), told.clone());
-            told
+            let chosen = if !lists[strict].is_empty() || looks_like_bank(name) {
+                strict
+            } else {
+                let ids = words.get(name).map(Vec::as_slice).unwrap_or_default();
+                let told = ids.iter().filter_map(|&id| {
+                    let few_names = in_names.get(&(document, id)).is_none_or(|&n| n < EVERYWHERE);
+                    (few_names && merchants[id as usize].len() < EVERYWHERE).then_some(Token::Word(id))
+                });
+                let told: Vec<Token> = told.collect();
+                lists.push(told);
+                lists.len() - 1
+            };
+            of_name.insert((document, name), chosen);
+            chosen
         })
         .collect();
-    (names, held)
+    Tokens { names, lists, held }
 }
 
 /// The day of each unit as its workbook's year takes it, where it lies in that year. In a workbook
 /// whose days are mostly of its year, a day of the year after is a slip of the pen.
-fn days_of(rows: &[Row<'_>], units: &[Unit]) -> Vec<Option<i64>> {
-    let mut days: HashMap<&DocumentId, (usize, usize)> = HashMap::new();
-    for r in rows {
+fn days_of(rows: &[Row<'_>], forms: &Forms, units: &[Unit]) -> Vec<Option<i64>> {
+    let mut days = vec![(0usize, 0usize); forms.documents];
+    for (i, r) in rows.iter().enumerate() {
         if let Some(day) = r.row.day {
-            let count = days.entry(&r.id.document).or_default();
+            let count = &mut days[forms.document[i] as usize];
             count.0 += usize::from(day.year == r.year);
             count.1 += 1;
         }
@@ -322,7 +635,8 @@ fn days_of(rows: &[Row<'_>], units: &[Unit]) -> Vec<Option<i64>> {
         .map(|u| {
             let r = &rows[u.rows[0]];
             let mut day = r.row.day?;
-            let mostly = days.get(&r.id.document).is_some_and(|&(own, all)| 2 * own > all);
+            let (own, all) = days[forms.document[u.rows[0]] as usize];
+            let mostly = 2 * own > all;
             if mostly && day.year == r.year + 1 {
                 // 29 February has none.
                 day = Date::new(r.year, day.month, day.day).unwrap_or(day);
@@ -332,50 +646,99 @@ fn days_of(rows: &[Row<'_>], units: &[Unit]) -> Vec<Option<i64>> {
         .collect()
 }
 
-/// How many of `claims` want each charge.
-fn wanted_by<'a>(charges: usize, claims: impl Iterator<Item = &'a Vec<usize>>) -> Vec<u32> {
-    let mut out = vec![0; charges];
+/// How many of `claims` want each charge; a charge that a crowded row could be is wanted twice, and
+/// so no row gets it.
+fn wanted_by<'a>(crowded: &[bool], claims: impl Iterator<Item = &'a Vec<usize>>) -> Vec<u32> {
+    let mut out: Vec<u32> = crowded.iter().map(|&c| if c { 2 } else { 0 }).collect();
     for &c in claims.flatten() {
         out[c] += 1;
     }
     out
 }
 
+/// What the rules decided, and how much was done to decide it.
+struct Paired {
+    /// For each unit: the charges it paid, and whether a charge could have been it.
+    units: Vec<(Vec<usize>, bool)>,
+    steps: usize,
+}
+
 /// The rules of the plan, each over all units: by day, by year, n times. A unit with two headings
 /// claims its charges like any other and never gets one.
-fn pair(rows: &[Row<'_>], units: &[Unit], charges: &[Payment], known: &Known) -> Vec<(Vec<usize>, bool)> {
-    let (names, held) = tokens(rows, units, charges);
-    let days = days_of(rows, units);
-    // Which charges of a year hold an amount and a token: sorted, to be searched.
-    let mut with: Vec<((i32, Money, Token), usize)> = Vec::new();
-    for (n, (c, tokens)) in charges.iter().zip(held).enumerate() {
-        with.extend(tokens.into_iter().map(|token| ((c.day.year, c.amount, token), n)));
-    }
+fn pair<'r>(
+    rows: &[Row<'r>],
+    forms: &Forms,
+    units: &[Unit],
+    charges: &[Payment],
+    known: &Known,
+    keyed: &mut HashMap<&'r str, Option<u32>>,
+) -> Paired {
+    let mut steps = 0;
+    // Only a charge of an amount and a year that a row has can be a row's.
+    let wanted_by_rows: Quick<(i32, Money), ()> =
+        units.iter().map(|u| ((rows[u.rows[0]].year, rows[u.rows[0]].row.amount), ())).collect();
+    let Tokens { names, lists, held } = tokens(rows, forms, units, charges, &wanted_by_rows, keyed);
+    let days = days_of(rows, forms, units);
+    // What the units look for: an amount, a year and a token.
+    let looked: HashSet<u128, BuildHasherDefault<Numbers>> = units
+        .iter()
+        .zip(&names)
+        .flat_map(|(u, &list)| lists[list].iter().map(move |&t| code(rows[u.rows[0]].year, rows[u.rows[0]].row.amount, t)))
+        .collect();
+    // Which charges of a year hold an amount and a token a unit looks for: sorted, to be searched.
+    let mut with: Vec<(u128, usize)> = held
+        .into_iter()
+        .map(|(token, n)| (code(charges[n as usize].day.year, charges[n as usize].amount, token), n as usize))
+        .filter(|w| looked.contains(&w.0))
+        .collect();
     with.sort_unstable();
+    steps += with.len();
     let mut accounts: HashMap<&str, Vec<&AccountId>> = HashMap::new();
     for (ending, account) in &known.endings {
         accounts.entry(ending).or_default().push(account);
     }
-    // Every charge of the year that could be the unit's by amount, account and name.
+    // Every charge of the year that could be the unit's by amount, account and name. A unit that
+    // could be a crowd of them is not asked about them one by one: they are marked, and it keeps none.
+    let mut crowded = vec![false; units.len()];
+    let mut marks = vec![0i32; with.len() + 1];
     let matches: Vec<Vec<usize>> = units
         .iter()
         .zip(&names)
-        .map(|(u, tokens)| {
-            let r = &rows[u.rows[0]];
+        .enumerate()
+        .map(|(u, (unit, &list))| {
+            let r = &rows[unit.rows[0]];
+            let ranges: Vec<(usize, usize)> = lists[list]
+                .iter()
+                .map(|&token| {
+                    let key = code(r.year, r.row.amount, token);
+                    (with.partition_point(|w| w.0 < key), with.partition_point(|w| w.0 <= key))
+                })
+                .collect();
+            steps += ranges.len();
+            if ranges.iter().map(|r| r.1 - r.0).sum::<usize>() > CROWD {
+                crowded[u] = true;
+                for (from, to) in ranges {
+                    marks[from] += 1;
+                    marks[to] -= 1;
+                }
+                return Vec::new();
+            }
             let named: Vec<&AccountId> =
                 r.row.paid_with.iter().filter_map(|e| accounts.get(e.as_str())).flatten().copied().collect();
-            let mut found: Vec<usize> = Vec::new();
-            for &token in tokens {
-                let key = (r.year, r.row.amount, token);
-                let from = with.partition_point(|w| w.0 < key);
-                found.extend(with[from..].iter().take_while(|w| w.0 == key).map(|w| w.1));
-            }
+            let mut found: Vec<usize> = ranges.into_iter().flat_map(|(from, to)| with[from..to].iter().map(|w| w.1)).collect();
+            steps += found.len();
             found.sort_unstable();
             found.dedup();
             found.retain(|&c| named.is_empty() || named.contains(&&charges[c].account));
             found
         })
         .collect();
+    let mut contested = vec![false; charges.len()];
+    let mut inside = 0;
+    for (n, w) in with.iter().enumerate() {
+        inside += marks[n];
+        contested[w.1] |= inside > 0;
+    }
     let once: Vec<bool> = units.iter().map(|u| rows[u.rows[0]].row.times == 1).collect();
     // What each unit's own rule looks at.
     let own: Vec<Vec<usize>> = (0..units.len())
@@ -399,9 +762,9 @@ fn pair(rows: &[Row<'_>], units: &[Unit], charges: &[Payment], known: &Known) ->
                 if claims { own[u].iter().copied().filter(|&c| !taken[c]).collect() } else { Vec::new() }
             })
             .collect();
-        let claims = wanted_by(charges.len(), open.iter());
+        let claims = wanted_by(&contested, open.iter());
         for u in 0..units.len() {
-            if units[u].two_headings || dated(u) != by_day {
+            if units[u].two_headings || crowded[u] || dated(u) != by_day {
                 continue;
             }
             if let [c] = open[u][..] {
@@ -412,53 +775,64 @@ fn pair(rows: &[Row<'_>], units: &[Unit], charges: &[Payment], known: &Known) ->
             }
         }
     }
-    // n times: exactly n such charges in the year, all free, and no other row for any of them.
+    // n times: exactly n such charges in the year, all free, of one merchant, and no other row for
+    // any of them.
     let open: Vec<Vec<usize>> = (0..units.len())
         .map(|u| if joined[u].is_empty() { matches[u].iter().copied().filter(|&c| !taken[c]).collect() } else { Vec::new() })
         .collect();
-    let claims = wanted_by(charges.len(), open.iter());
+    let claims = wanted_by(&contested, open.iter());
     for u in 0..units.len() {
         let times = rows[units[u].rows[0]].row.times as usize;
         let all_free = open[u].len() == times && matches[u].len() == times;
-        if !once[u] && !units[u].two_headings && all_free && open[u].iter().all(|&c| claims[c] == 1) {
+        let one_shop = open[u].windows(2).all(|w| charges[w[0]].merchant == charges[w[1]].merchant);
+        if !once[u] && !units[u].two_headings && !crowded[u] && all_free && one_shop && open[u].iter().all(|&c| claims[c] == 1) {
             joined[u] = open[u].clone();
         }
     }
-    joined.into_iter().zip(own).map(|(j, o)| (j, !o.is_empty())).collect()
+    let units = joined.into_iter().zip(own).zip(crowded).map(|((j, o), crowd)| (j, crowd || !o.is_empty())).collect();
+    Paired { units, steps }
 }
 
 /// Marks the rows that the workbook of the year before has too: the same heading, name, amount,
 /// how often and day text.
-fn carried(rows: &[Row<'_>], out: &mut [Joined]) {
-    // Few rows share the numbers, so the texts are compared only then.
-    let mut like: HashMap<(i32, Money, u32, Option<&str>), Vec<&PastRow>> = HashMap::new();
-    for r in rows {
-        like.entry((r.year, r.row.amount, r.row.times, r.row.day_text.as_deref())).or_default().push(r.row);
-    }
-    let texts = |r: &PastRow| (compared(&r.heading), r.name.as_deref().map(compared));
-    for (r, answer) in rows.iter().zip(out) {
-        if r.row.sort != Sort::Payment || matches!(answer, Joined::To(_)) {
-            continue;
-        }
-        let before = like.get(&(r.year - 1, r.row.amount, r.row.times, r.row.day_text.as_deref()));
-        let Some(before) = before else { continue };
-        let mine = texts(r.row);
-        if before.iter().any(|b| texts(b) == mine) {
+fn carried(rows: &[Row<'_>], forms: &Forms, out: &mut [Joined]) {
+    let like = |i: usize, year: i32| (year, rows[i].row.amount, rows[i].row.times, rows[i].row.day_text.as_deref(), forms.heading[i], forms.name[i]);
+    let all: HashSet<_> = (0..rows.len()).map(|i| like(i, rows[i].year)).collect();
+    for (i, answer) in out.iter_mut().enumerate() {
+        if rows[i].row.sort == Sort::Payment && !matches!(answer, Joined::To(_)) && all.contains(&like(i, rows[i].year - 1)) {
             *answer = Joined::Carried;
         }
     }
 }
 
-/// One answer for each row, in the order given. `charges` are those a row may be, of all years;
-/// a row that is no payment is `Unmatched`.
-pub fn join(rows: &[Row<'_>], charges: &[Payment], known: &Known) -> Vec<Joined> {
-    let units = units(rows);
+/// What a run knows: the rows in units, their answers, and the merchant each name's key names.
+struct Run<'r> {
+    units: Vec<Unit>,
+    joined: Vec<Joined>,
+    /// For each unit, the merchant of each charge it paid, in the order of the ids in its answer.
+    paid: Vec<Vec<u32>>,
+    keyed: HashMap<&'r str, Option<u32>>,
+    steps: usize,
+    /// Too much was given: nothing was joined, and no label is made.
+    refused: bool,
+}
+
+fn run<'r>(rows: &[Row<'r>], charges: &[Payment], known: &Known) -> Run<'r> {
+    let forms = Forms::of(rows);
+    let units = units(rows, &forms);
     let mut out = vec![Joined::Unmatched; rows.len()];
-    for (u, (paid, had_one)) in units.iter().zip(pair(rows, &units, charges, known)) {
-        let answer = if !paid.is_empty() {
-            let mut ids: Vec<TransactionId> = paid.into_iter().map(|c| charges[c].id.clone()).collect();
-            ids.sort();
-            Joined::To(ids)
+    let mut keyed = HashMap::new();
+    let mut paid = vec![Vec::new(); units.len()];
+    if rows.len() > MOST_ROWS || charges.len() > MOST_CHARGES {
+        return Run { units, joined: out, paid, keyed, steps: 0, refused: true };
+    }
+    let paired = pair(rows, &forms, &units, charges, known, &mut keyed);
+    for (n, (u, (found, had_one))) in units.iter().zip(paired.units).enumerate() {
+        let answer = if !found.is_empty() {
+            let mut both: Vec<(TransactionId, u32)> = found.into_iter().map(|c| (charges[c].id.clone(), charges[c].merchant)).collect();
+            both.sort();
+            paid[n] = both.iter().map(|b| b.1).collect();
+            Joined::To(both.into_iter().map(|b| b.0).collect())
         } else if u.two_headings {
             Joined::Open { two_headings: true }
         } else if had_one {
@@ -466,12 +840,44 @@ pub fn join(rows: &[Row<'_>], charges: &[Payment], known: &Known) -> Vec<Joined>
         } else {
             continue;
         };
-        for &i in &u.rows {
-            out[i] = answer.clone();
+        if let [only] = u.rows[..] {
+            out[only] = answer;
+        } else {
+            for &i in &u.rows {
+                out[i] = answer.clone();
+            }
         }
     }
-    carried(rows, &mut out);
-    out
+    carried(rows, &forms, &mut out);
+    Run { units, joined: out, paid, keyed, steps: paired.steps, refused: false }
+}
+
+/// One answer for each row, in the order given. `charges` are those a row may be, of all years: not
+/// held, not pending, no side of a pair; `join` trusts the caller. `Payment.amount` is positive for
+/// money out, as `PastRow.amount` is, and every `Row.year` is a year he gave. A row that is no
+/// payment is `Unmatched`. More than 50,000 rows or 100,000 charges are not joined.
+pub fn join(rows: &[Row<'_>], charges: &[Payment], known: &Known) -> Vec<Joined> {
+    run(rows, charges, known).joined
+}
+
+/// [`join`], and how many things it looked at: a count of work, never of time.
+pub fn join_counted(rows: &[Row<'_>], charges: &[Payment], known: &Known) -> (Vec<Joined>, usize) {
+    let run = run(rows, charges, known);
+    (run.joined, run.steps)
+}
+
+/// What the rows say, in one go: their answers and the labels they give. The rows given to both are
+/// the same by construction. A heading he said is no cost of the business must be absent from
+/// `headings`.
+pub fn learn(
+    rows: &[Row<'_>],
+    charges: &[Payment],
+    known: &Known,
+    headings: &BTreeMap<String, CategoryId>,
+) -> (Vec<Joined>, Labels) {
+    let run = run(rows, charges, known);
+    let labels = Labels::from_run(rows, &run, headings);
+    (run.joined, labels)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -531,39 +937,28 @@ impl fmt::Debug for Labels {
 }
 
 impl Labels {
-    /// `joined` is what [`join`] said of these rows; `headings` holds the category of each heading
-    /// he has answered, by its [`compared`] form.
-    pub fn new(rows: &[Row<'_>], joined: &[Joined], charges: &[Payment], headings: &BTreeMap<String, CategoryId>) -> Labels {
-        let mut of_key: HashMap<&Key, Option<u32>> = HashMap::new();
-        let mut merchant_of: HashMap<&TransactionId, u32> = HashMap::new();
-        for c in charges {
-            merchant_of.insert(&c.id, c.merchant);
-            for key in &c.keys {
-                // None: a key of two merchants names neither.
-                let only = of_key.entry(key).or_insert(Some(c.merchant));
-                *only = only.filter(|&m| m == c.merchant);
-            }
+    /// Made by [`learn`] from the run that joined these rows. `headings` holds the category of each
+    /// heading he has answered, by its [`compared`] form.
+    fn from_run(rows: &[Row<'_>], run: &Run<'_>, headings: &BTreeMap<String, CategoryId>) -> Labels {
+        if run.refused {
+            return Labels::default();
         }
         let mut all = Vec::new();
-        let mut of_name: HashMap<&str, Option<u32>> = HashMap::new();
         let mut of_heading: HashMap<&str, Option<&CategoryId>> = HashMap::new();
-        for u in units(rows) {
+        for (n, u) in run.units.iter().enumerate() {
             let r = &rows[u.rows[0]];
             let heading = r.row.heading.as_str();
             let answered = of_heading.entry(heading).or_insert_with(|| headings.get(&compared(heading)));
             let Some(category) = *answered else { continue };
             let text = r.row.name.clone().unwrap_or_default();
             let label = |id, merchant| Label { id, merchant, year: r.year, text: text.clone(), category: category.clone() };
-            match &joined[u.rows[0]] {
+            match &run.joined[u.rows[0]] {
                 Joined::To(ids) => {
-                    let each = ids.iter().filter_map(|t| Some(label(LabelId::Charge(t.clone()), *merchant_of.get(t)?)));
-                    all.extend(each);
+                    all.extend(ids.iter().zip(&run.paid[n]).map(|(t, &m)| label(LabelId::Charge(t.clone()), m)));
                 }
                 Joined::Open { two_headings: false } | Joined::Unmatched => {
                     let name = r.row.name.as_deref().unwrap_or_default();
-                    let merchant = *of_name
-                        .entry(name)
-                        .or_insert_with(|| merchant::key(name).and_then(|k| of_key.get(&k).copied().flatten()));
+                    let merchant = run.keyed.get(name).copied().flatten();
                     all.extend(merchant.map(|m| label(LabelId::Row(r.id.clone()), m)));
                 }
                 Joined::Open { two_headings: true } | Joined::Carried => {}

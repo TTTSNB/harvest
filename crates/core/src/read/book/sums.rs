@@ -7,6 +7,8 @@ const MAX_COLUMNS: u32 = 16_384;
 const MAX_ROWS: u32 = 1_048_576;
 /// Cells added for all the sum checks of one workbook together.
 const MAX_ADDED: usize = 5_000_000;
+/// Cells or ranges one sum may name: what a spreadsheet program takes.
+const MOST_AREAS: usize = 255;
 
 /// The cells from `left`, `top` to `right`, `bottom`, both included.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -69,7 +71,8 @@ fn function(name: &str, inside: &str) -> Option<Formula> {
         return None;
     }
     if name.eq_ignore_ascii_case("SUM") {
-        return inside.split(',').map(area).collect::<Option<Vec<_>>>().map(Formula::Sum);
+        // A spreadsheet program takes no more arguments: a longer list is a file made to be heavy.
+        return inside.split(',').take(MOST_AREAS + 1).map(area).collect::<Option<Vec<_>>>().filter(|a| a.len() <= MOST_AREAS).map(Formula::Sum);
     }
     let (first, second) = inside.split_once(',')?;
     let two = [cell(first)?, cell(second)?].map(|(column, row)| Factor::Cell(column, row));
@@ -79,8 +82,8 @@ fn function(name: &str, inside: &str) -> Option<Formula> {
 /// `a+b+..` or `a*b`.
 fn joined(text: &str) -> Option<Formula> {
     if text.contains('+') {
-        let each = text.split('+').map(|t| cell(t).map(|(c, r)| Area { left: c, top: r, right: c, bottom: r }));
-        return each.collect::<Option<Vec<_>>>().map(Formula::Sum);
+        let each = text.split('+').take(MOST_AREAS + 1).map(|t| cell(t).map(|(c, r)| Area { left: c, top: r, right: c, bottom: r }));
+        return each.collect::<Option<Vec<_>>>().filter(|a| a.len() <= MOST_AREAS).map(Formula::Sum);
     }
     let (first, second) = text.split_once('*')?;
     Some(Formula::Product([factor(first)?, factor(second)?]))
