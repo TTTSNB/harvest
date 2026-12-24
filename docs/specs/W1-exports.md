@@ -379,7 +379,7 @@ python3 tools/privacy_guard.py --all --require-denylist
 - **Not verified:** whether the posting days of a card's list equal those of its statements (E10b); nothing here has been compiled against the model; the new SPARQL shape has not been run; the speed for 700 lines is worked out, not timed.
 
 **Open points**
-- *A pending row filed after its final row, under one id and another amount.* He is asked about the final charge with nothing beside it and can only say "its own"; in the other order he can say "one charge". It does not count twice, and he can join the two lines afterwards. Part C should offer the pending row of the file.
+- *A pending row filed after its final row, under one id and another amount.* He is asked about the final charge with nothing beside it and can only say "its own"; in the other order he can say "one charge". It does not count twice, and he can join the two lines afterwards. Since Part C the question also offers the pending row of the file, so he can say "one charge" in this order too.
 - *A question with nothing to compare.* Without ids, among equal rows of one day, a row can take the hold's payment instead of its own, and he is shown "held" charges with no other charge beside them; he can only say "its own". The counts are right. Part C must word the question for this case.
 - *A pending row a newer export no longer shows* (cancelled, or final under another amount without an id) stays "left pending", and the advice to download a newer export never ends it. It never counts, so totals are safe. Whether it should end is the owner's to say.
 - *A move with a newer reader's reading* can be checked only by layout and method, for that reader may read other figures.

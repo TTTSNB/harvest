@@ -485,3 +485,106 @@ fn a_yes_names_the_payments_that_only_one_list_shows() {
     click(intake.undo(&yes));
     assert_eq!(intake.only_here(&id("june.csv")), None);
 }
+
+// ---- one file of a click asks something else, and answers that are none ----
+
+#[test]
+fn a_file_of_a_click_that_cannot_be_built_is_noted_and_the_others_go_in() {
+    static LEFT: AtomicI64 = AtomicI64::new(i64::MAX);
+    let home = Home::new();
+    let mut shared = home.shared();
+    shared.commit = |m, b| {
+        if LEFT.fetch_sub(1, Ordering::SeqCst) != 0 { return m.commit(b); }
+        Err(model::WriteError::Rejected(vec![]))
+    };
+    let intake = open_with(&home, shared, engine::on_disk(), Box::new(pdf_engine()));
+    let q = three_more(&home, &intake);
+    LEFT.store(1, Ordering::SeqCst);
+    click(intake.answer(&q.id, &q.ask, reply(&q, Some("new"), true)));
+    assert_eq!((filed(&home), accounts_in(&intake).len()), (3, 2), "the file after it went in");
+    assert_eq!(super::locked(&intake.shared.seen).said.len(), 1, "what he said of that one is kept");
+}
+
+#[test]
+fn a_refused_file_that_cannot_be_noted_stops_the_click_and_loses_no_answer() {
+    static LEFT: AtomicI64 = AtomicI64::new(i64::MAX);
+    let home = Home::new();
+    let mut shared = home.shared();
+    shared.commit = |m, b| {
+        let left = LEFT.fetch_sub(1, Ordering::SeqCst);
+        if left > 0 { return m.commit(b); }
+        if left == 0 { return Err(model::WriteError::Rejected(vec![])); }
+        let e = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
+        Err(model::WriteError::Journal(e.into()))
+    };
+    let intake = open_with(&home, shared, engine::on_disk(), Box::new(pdf_engine()));
+    let q = three_more(&home, &intake);
+    LEFT.store(1, Ordering::SeqCst);
+    let done = intake.answer(&q.id, &q.ask, reply(&q, Some("new"), true));
+    assert!(matches!(done, Done::Partly { code: Code::DiskFull, .. }), "{done:?}");
+    assert_eq!((filed(&home), super::locked(&intake.shared.seen).said.len()), (2, 2));
+}
+
+#[test]
+fn an_answer_that_is_none_writes_nothing() {
+    let home = Home::new();
+    let intake = open(&home);
+    let wrong = Done::Refused { code: Code::WrongState };
+    drop_in(&home, &intake, &[("june.csv", &june())]);
+    let q = one_question(&intake, Code::NotProven);
+    // An account where none is asked, no file, a count that is missing, a file that is not asked about.
+    assert_eq!(intake.answer(&q.id, &q.ask, reply(&q, Some("new"), true)), wrong);
+    assert_eq!(intake.answer(&q.id, &q.ask, Reply::Files { account: None, files: vec![] }), wrong);
+    let mut unsaid = reply(&q, None, true);
+    if let Reply::Files { files, .. } = &mut unsaid { files[0].count = None; }
+    assert_eq!(intake.answer(&q.id, &q.ask, unsaid), wrong);
+    assert_eq!(intake.remove_document("nothing"), wrong);
+    assert_eq!(intake.undo("nothing"), wrong);
+    assert_eq!(intake.count_again("nothing", None), wrong);
+    assert_eq!(intake.only_here("nothing"), None);
+    assert_eq!(filed(&home), 0);
+    // Which account: a name that is none.
+    click(intake.answer(&q.id, &q.ask, reply(&q, None, true)));
+    let (name, bytes) = month(7);
+    drop_in(&home, &intake, &[(&name, &bytes)]);
+    let q = one_question(&intake, Code::WhichAccount);
+    assert_eq!(intake.answer(&q.id, &q.ask, reply(&q, Some("nothing"), true)), wrong);
+    assert_eq!(filed(&home), 1);
+    // A file that is not asked about gives him the question as it stands.
+    let mut more = reply(&q, Some("new"), true);
+    if let Reply::Files { files, .. } = &mut more {
+        files.push(FileReply { id: "nothing".to_owned(), ask: String::new(), count: Some(true) });
+    }
+    assert!(matches!(intake.answer(&q.id, &q.ask, more), Done::Changed { .. }));
+    assert_eq!(filed(&home), 1);
+}
+
+#[test]
+fn an_answer_about_two_accounts_that_does_not_fit_or_comes_again_writes_nothing() {
+    let home = Home::new();
+    let intake = open(&home);
+    let wrong = Done::Refused { code: Code::WrongState };
+    twice(&home, &intake);
+    let q = one_question(&intake, Code::SameAccount);
+    assert_eq!(intake.answer(&q.id, &q.ask, Reply::Lines(vec![])), wrong);
+    assert_eq!(intake.answer(&format!("{} more", q.id), &q.ask, Reply::Same(true)), wrong);
+    click(intake.answer(&q.id, &q.ask, Reply::Same(false)));
+    // The page had not heard of the first answer.
+    assert_eq!(intake.answer(&q.id, &q.ask, Reply::Same(true)), wrong);
+    assert_eq!(accounts_in(&intake).len(), 2);
+}
+
+#[test]
+fn a_yes_while_the_reader_is_stuck_says_the_files_are_not_read_yet() {
+    let mut home = Home::new();
+    let intake = open(&home);
+    twice(&home, &intake);
+    let q = one_question(&intake, Code::SameAccount);
+    drop(intake);
+    home.restart();
+    let intake = open(&home);
+    let since = home.now.load(Ordering::SeqCst) - 61;
+    super::locked(&intake.shared.reading).replace(super::read::InHand::begun([0; 32], since));
+    assert_eq!(intake.answer(&q.id, &q.ask, Reply::Same(true)), Done::Refused { code: Code::StillReading });
+    assert_eq!(accounts_in(&intake).len(), 2);
+}
