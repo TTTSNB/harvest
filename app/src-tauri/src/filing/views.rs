@@ -427,8 +427,14 @@ fn asked_in(ledger: &Ledger, lists: &BTreeMap<i32, Todo>, row: &Row) -> i32 {
     let near = [year - 1, year + 1];
     let freed = |y: i32| lists.get(&y).is_some_and(|l| l.apps.iter().any(|a| a.frees.contains(t)));
     let routed = |y: i32| lists.get(&y).is_some_and(|l| l.routes.iter().any(|r| r.charges.contains(t)));
+    // A route that another year's app question has taken its charge from asks nothing of this one.
     let paid_by_route = |y: i32| {
-        lists.get(&y).is_some_and(|l| l.routes.iter().flat_map(|r| &r.charges).any(|c| candidates(ledger, c).contains(t)))
+        let asks = |c: &&TransactionId| {
+            ![y - 1, y, y + 1].iter().any(|a| lists.get(a).is_some_and(|l| l.apps.iter().any(|q| q.frees.contains(c))))
+        };
+        lists.get(&y).is_some_and(|l| {
+            l.routes.iter().flat_map(|r| &r.charges).filter(asks).any(|c| candidates(ledger, c).contains(t))
+        })
     };
     if freed(year) || lists.get(&year).is_some_and(|l| l.sources.iter().any(|s| s.charges.contains(t))) {
         return year;

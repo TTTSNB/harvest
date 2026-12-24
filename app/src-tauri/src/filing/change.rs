@@ -422,8 +422,8 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
     Ok((model::answer_change(books, &answers, cx).map_err(bad)?, None))
 }
 
-/// Carries out a command. With the year he is sorting, a change of another year's figures is
-/// stored only when `seen` says he has read that very change.
+/// Carries out a command. With the year he is sorting, a change of the figures of another year he
+/// has begun is stored only when `seen` says he has read that very change.
 pub fn change(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>, now: i64) -> Done {
     let mut mint = model::Random;
     let mut cx = Context { now: model::lit::Time(now), mint: &mut mint };
@@ -440,7 +440,8 @@ fn carry_out(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>
         let would = books.preview(&built).map_err(|e| refused(preview_code(&e)))?;
         let names = Names::of(books).map_err(refused)?;
         let mut other = figures(&would, &names);
-        other.retain(|c| c.year != year);
+        // Asked first only of a year he has begun (D24); every other change is told afterwards.
+        other.retain(|c| c.year != year && books.ledger().begun(c.year));
         let shown = token(&other);
         if !other.is_empty() && seen != Some(shown.as_str()) {
             return Ok(Done::Also { code: Code::AlsoChanges, changes: other, seen: shown });

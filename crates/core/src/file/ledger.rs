@@ -1272,6 +1272,14 @@ impl Ledger {
         !self.accounts_of(year).is_empty()
     }
 
+    /// Whether he has begun a year (D24): a payment of it has a filing of his own in force: filed,
+    /// split, or accepted as suggested. Not "sent back", not a rule, not an answer about accounts.
+    /// Nothing records an export yet; when something does, "or exported" belongs here.
+    pub fn begun(&self, year: i32) -> bool {
+        let his = |r: &Row| matches!(r.filing, Some(Filing::Whole(_) | Filing::Split(_)));
+        self.input.rows.values().any(|r| r.date.year == year && his(r))
+    }
+
     /// The years that a charge or a paper is of.
     pub fn years(&self) -> BTreeSet<i32> {
         let rows = self.input.rows.values().map(|r| r.date.year);

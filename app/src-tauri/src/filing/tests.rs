@@ -91,9 +91,12 @@ fn a_page_may_send_anything_and_gets_a_code() {
 /// Would fail if `carry_out` committed before it looked, or took any `seen` for a yes.
 #[test]
 fn a_change_of_another_year_is_stored_only_once_he_has_read_it() {
-    let home = june(&[shop(1_250, (2025, 6, 2), "PRAIRIE GAS")]);
+    let home = june(&[shop(1_250, (2025, 6, 2), "PRAIRIE GAS"), shop(700, (2025, 6, 9), "COPPER MARKET")]);
     home.look(|books| {
         let supplies = category(books, "Supplies");
+        // He has begun 2025.
+        let begun = file(&charge(books, 700), used("personal", None));
+        assert_eq!(code(&change(books, &begun, Some(2025), None, NOW)), None);
         let ask = file(&charge(books, 1_250), used("business", Some(&supplies)));
         let rows = books.records().len();
         let Done::Also { changes, seen, .. } = change(books, &ask, Some(2024), None, NOW) else { panic!("asks first") };
@@ -108,6 +111,29 @@ fn a_change_of_another_year_is_stored_only_once_he_has_read_it() {
         assert_eq!(code(&change(books, &undo, Some(2024), None, NOW)), Some(Code::AlsoChanges));
         let Done::Stored { changed, .. } = change(books, &undo, Some(2025), None, NOW) else { panic!("its own year") };
         assert!(changed.iter().any(|c| c.place.kind == "not_filed" && c.after.count == 1));
+    });
+}
+
+/// Would fail if a year he has not begun were asked about, or a rule, or a filing he has taken
+/// back, began one (D24).
+#[test]
+fn a_year_not_begun_is_told_and_not_asked() {
+    let home = june(&[shop(1_250, (2025, 6, 2), "PRAIRIE GAS"), shop(700, (2025, 6, 9), "COPPER MARKET")]);
+    home.look(|books| {
+        let supplies = category(books, "Supplies");
+        let id = charge(books, 1_250);
+        // Sorting 2024: 2025 is another year, and he has filed nothing of it.
+        let always = Ask::Always { charge: id.clone(), used: used("business", Some(&supplies)) };
+        let Done::Stored { changed, .. } = change(books, &always, Some(2024), None, NOW) else { panic!("stored at once") };
+        assert!(!changed.is_empty() && changed.iter().all(|c| c.year == 2025), "told");
+        // Only a rule has filed it: still not begun.
+        let market = file(&charge(books, 700), used("personal", None));
+        let Done::Stored { click: Some(click), .. } = change(books, &market, Some(2024), None, NOW) else { panic!("stored at once") };
+        // Now it is begun; and no longer once the filing is taken back.
+        let other = file(&id, used("personal", None));
+        assert_eq!(code(&change(books, &other, Some(2024), None, NOW)), Some(Code::AlsoChanges));
+        assert_eq!(code(&change(books, &Ask::Undo { click }, Some(2025), None, NOW)), None);
+        assert_eq!(code(&change(books, &other, Some(2024), None, NOW)), None);
     });
 }
 

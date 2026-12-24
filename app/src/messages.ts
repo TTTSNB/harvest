@@ -241,6 +241,9 @@ export const TEXT = {
       app_name: { yes: 'Yes, the same payment', no: 'No', none: 'None of these' },
     },
   },
+  /** The note of a click that changed years he has not begun: they are told, not asked. */
+  alsoSet: (years: number[]) => `This also set ${years.length > 1 ? `${years.slice(0, -1).join(', ')} and ` : ''}${years.at(-1)}.`,
+  seeChanged: 'See what changed',
   /** How many a question may free: never a promise of so many. */
   upTo: (n: number) => (n === 1 ? 'Up to 1 payment' : `Up to ${n} payments`),
   /** A click of his that a full disk refused: it is not taken up again by itself. */

@@ -64,6 +64,9 @@ describe('the filing answers', () => {
       .toBe('Payapp says this was paid from Checking, but the statement of Checking for those days does not show it.');
     expect(say('other_party_perhaps', { other: 'Shared checking' })).toBe('This was perhaps paid to Shared checking. HARVEST is not sure.');
     expect(say('waiting_answer', { year: 2025 })).toBe('This waits for a question of 2025. HARVEST asks it there.');
+    expect([[2024], [2024, 2026], [2023, 2024, 2026]].map((years) => TEXT.alsoSet(years)))
+      .toEqual(['This also set 2024.', 'This also set 2024 and 2026.', 'This also set 2023, 2024 and 2026.']);
+    expect(TEXT.seeChanged).toBe('See what changed');
     expect([TEXT.upTo(1), TEXT.upTo(4)]).toEqual(['Up to 1 payment', 'Up to 4 payments']);
     expect(say('no_name')).toBe('The bank gives no name for this payment. What was it?');
     expect(say('app_name', { app: 'Payapp', account: 'Checking' })).toBe('Is this how payments from Payapp are called at Checking?');
