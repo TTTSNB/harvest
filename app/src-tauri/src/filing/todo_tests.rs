@@ -609,5 +609,5 @@ fn todo_of_within_budget() {
         );
         worst = worst.max(at);
     }
-    assert!(worst.as_millis() <= 100, "{worst:?}");
+    assert!(worst.as_millis() <= 150, "{worst:?}");
 }

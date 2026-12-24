@@ -83,6 +83,10 @@ jobs:
       - run: cargo test --locked --release -p harvest-core --test ledger_speed -- --ignored --nocapture --test-threads=1
       # The same for an export of one year.
       - run: cargo test --locked --release -p harvest-core --test model_exports check_a_year_list -- --ignored --nocapture
+      # What he waits for on a screen: the list of work and his clicks. The build wants a page and PDFium.
+      - run: python tools/fetch_pdfium.py
+      - run: python -c "import os; os.makedirs('app/dist', exist_ok=True); open('app/dist/index.html', 'w').write('<!doctype html>')"
+      - run: cargo test --locked --release -p harvest-app within_budget -- --ignored --nocapture --test-threads=1
   restore:
     needs: core
     strategy:
