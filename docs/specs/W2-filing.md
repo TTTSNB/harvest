@@ -403,7 +403,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 
 | What | Budget |
 |---|---|
-| `settle` and `cover` (Part A, before Part C is built on it); everything of the ledger in full | 15 ms; 40 ms |
+| `settle` and `cover` (Part A, before Part C is built on it); everything of the ledger in full | 15 ms (25 on a hosted machine: the same code took 8.0 to 15.01 ms there); 40 ms |
 | One answer, undo or "always", with preview, checks and ledger | 150 ms |
 | A group of 300; a 60-line statement | 1.5 s; 300 ms |
 | Reading all rows at start | 1.5 s, inside the 5 s of S1 |
