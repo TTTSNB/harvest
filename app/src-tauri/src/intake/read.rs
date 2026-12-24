@@ -20,6 +20,8 @@ pub trait Pages {
     fn pages(&self, pdf: &[u8]) -> Result<Vec<Page>, PdfError>;
     /// `false`: nothing can be read, and nothing is to be said against any file.
     fn works(&self) -> bool { true }
+    /// See `Engine::picture`. A stand-in that only reads has no page to draw.
+    fn picture(&self, _: &[u8], _: u32, _: u32) -> Result<Option<Vec<u8>>, PdfError> { Ok(None) }
 }
 /// The PDF library as the installed app has it. One that did not load reads nothing.
 pub struct Pdfium(Option<Engine>);
@@ -31,9 +33,15 @@ impl Pages for Pdfium {
         self.0.as_ref().map_or(Err(PdfError::Damaged), |engine| engine.pages(pdf))
     }
     fn works(&self) -> bool { self.0.is_some() }
+    fn picture(&self, pdf: &[u8], page: u32, width: u32) -> Result<Option<Vec<u8>>, PdfError> {
+        self.0.as_ref().map_or(Err(PdfError::Damaged), |engine| engine.picture(pdf, page, width))
+    }
 }
 impl Pages for Engine {
     fn pages(&self, pdf: &[u8]) -> Result<Vec<Page>, PdfError> { Engine::pages(self, pdf) }
+    fn picture(&self, pdf: &[u8], page: u32, width: u32) -> Result<Option<Vec<u8>>, PdfError> {
+        Engine::picture(self, pdf, page, width)
+    }
 }
 
 /// What reads a kind of file.
