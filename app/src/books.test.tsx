@@ -292,6 +292,22 @@ describe('the list of years', () => {
   });
 });
 
+describe('what is left and what has papers', () => {
+  const shop = (...ids: string[]) => ({ charges: ids.map((id) => ({ id, date: '2031-01-01', amount: '1.00', account: 'a' })), suggestion: { kind: 'new' as const } });
+
+  it('does not count as put off a row that came back with a new payment', () => {
+    const todo = { ...empty(2031), groups: [shop('a', 'b'), shop('c')] };
+    const later = [{ code: 'shop', first: 'a', seen: ['a'] }, { code: 'shop', first: 'c', seen: ['c'] }];
+    expect(leftOf(todo, later)).toEqual({ left: 2, off: 1 });
+  });
+
+  it('gives the years that have papers apart from this year and the chosen one', async () => {
+    const { seen } = await open({ years: () => [2028, 2030] }, { kept: kept(2029) });
+    expect(seen.books.years).toEqual([2031, 2030, 2029, 2028]);
+    expect(seen.books.papers).toEqual([2030, 2028]);
+  });
+});
+
 describe('the questions of the queue', () => {
   const rows = questionsOf(TODO);
 
