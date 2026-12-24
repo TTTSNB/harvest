@@ -15,7 +15,7 @@ mod two_date_card;
 mod walk;
 
 pub use dates::Date;
-pub use export::{kin, layout_of, printed, read_table, Cell};
+pub use export::{heading_row, kin, layout_of, printed, read_table, Cell};
 pub use prove::prove;
 
 use crate::{
