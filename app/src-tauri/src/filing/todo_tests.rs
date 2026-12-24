@@ -5,7 +5,7 @@ mod house;
 
 use super::*;
 use harvest_core::{
-    file::{days::{Missing, NoPaper, PaperDays}, history::{Side, Suggestion, Way}, ledger::{Input, Ledger, Note, Open, Place, Why}},
+    file::{days::{Missing, NoPaper, PaperDays}, history::{Side, Suggestion, Way}, ledger::{Input, Ledger, Note, Open, Place, Step, Why}},
     model::{ids::*, Always, AlwaysRule, AlwaysUse, Filing, Held, Row, Use, UsedFor, Whose},
     read::Kind,
 };
@@ -327,71 +327,106 @@ fn not_counted(place: &Place) -> bool {
     !matches!(place, Place::Business(_) | Place::Personal | Place::SetAside | Place::Moved | Place::Twin | Place::OtherBooks | Place::NotFinal)
 }
 
-/// What the lists of all years put before him: how often each charge is asked, and which charges a
-/// year only names as waiting for another's answer. A counted charge is asked nowhere.
-fn lists(ledger: &Ledger, wrong: &mut Vec<String>) -> (BTreeMap<String, u32>, BTreeSet<String>) {
-    let (mut asked, mut named) = (BTreeMap::new(), BTreeSet::new());
+/// Who put a charge before him: the year of the list, and the question.
+type By = BTreeMap<String, Vec<(i32, String)>>;
+
+/// What the lists of all years put before him: every question that asks each charge, and which
+/// charges a year only names as waiting for another's answer.
+fn lists(ledger: &Ledger) -> (By, BTreeSet<String>) {
+    let (mut asked, mut named) = (By::new(), BTreeSet::new());
     for year in ledger.years() {
         let view = todo_of(ledger, year);
         let list = ledger.todo(year);
         assert_eq!(view.app_names.len(), list.apps.len());
-        let mut put: Vec<String> = Vec::new();
+        let mut put = |id: &str, by: String| asked.entry(id.to_owned()).or_default().push((year, by));
         for item in view.first.iter().chain(&view.then) {
-            if item.code == Code::WaitingAnswer {
-                named.extend(item.charges.iter().map(|c| c.id.clone()));
-            } else {
-                put.extend(item.charges.iter().map(|c| c.id.clone()));
+            for c in &item.charges {
+                if item.code == Code::WaitingAnswer {
+                    named.insert(c.id.clone());
+                } else {
+                    put(&c.id, format!("{:?}", item.code));
+                }
+            }
+            // His answer about a route settles the rows on its other side.
+            if item.code == Code::Route {
+                item.others.iter().for_each(|c| put(&c.id, "Route, other side".to_owned()));
             }
         }
-        put.extend(view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges).map(|c| c.id.clone()));
-        put.extend(list.apps.iter().flat_map(|a| &a.frees).map(|t| t.as_str().to_owned()));
-        for id in &put {
-            let t = TransactionId::parse(id).expect("an id");
-            if !ledger.why(&t).iter().any(|p| not_counted(&p.0)) {
-                wrong.push(format!("{year}: a counted charge is asked, {:?}", ledger.why(&t)));
-            }
-        }
-        // His answer about a route settles the rows on its other side.
-        put.extend(view.first.iter().filter(|i| i.code == Code::Route).flat_map(|i| &i.others).map(|c| c.id.clone()));
-        for id in put {
-            *asked.entry(id).or_insert(0) += 1;
-        }
+        view.suggested.iter().chain(&view.groups).flat_map(|g| &g.charges).for_each(|c| put(&c.id, "group".to_owned()));
+        list.apps.iter().flat_map(|a| &a.frees).for_each(|t| put(t.as_str(), "app question".to_owned()));
     }
     (asked, named)
+}
+
+/// A charge with all that bears on where it is asked. Every value is invented.
+fn told(ledger: &Ledger, t: &TransactionId) -> String {
+    let Some(r) = ledger.row(t) else { return "no row".to_owned() };
+    let places: Vec<String> = ledger.why(t).iter().map(|p| format!("{:?} {} {}", p.0, p.1, match p.2 {
+        Step::Pair(_) => "pair",
+        _ => "-",
+    })).collect();
+    format!(
+        "{}-{:02}-{:02} {} {:?} {:?} layout {} through {:?} [{}]",
+        r.date.year, r.date.month, r.date.day, r.amount, r.kind, r.texts, r.layout, r.through, places.join("; ")
+    )
 }
 
 /// Would fail if a charge the totals of a year do not count were put before him by no list or by
 /// two, if a year named one as waiting that no other year asks, or if a counted charge were asked.
 #[test]
 fn every_charge_the_totals_leave_out_is_asked_about_exactly_once() {
-    let mut wrong = Vec::new();
+    // Each kind of fault once, with how many there are and one charge in full.
+    let mut wrong: BTreeMap<String, (u32, String)> = BTreeMap::new();
     for seed in 0..20 {
         for state in 0..5 {
             let ledger = Ledger::new(mixed_household(seed, state), date((2027, 3, 1))).expect("a ledger");
-            let (asked, named) = lists(&ledger, &mut wrong);
+            let (asked, named) = lists(&ledger);
+            let none = Vec::new();
             for year in ledger.years() {
                 let totals = ledger.year(year).expect("a year");
                 let left_out = totals.places.iter().filter(|p| not_counted(p.0));
                 let expected = left_out.fold((0, 0), |sum, (_, of)| (sum.0 + of.0, sum.1 + of.1.cents()));
                 let mut found = (0, 0);
                 for row in ledger.rows(year) {
-                    let id = row.id.as_str();
-                    let times = asked.get(id).copied().unwrap_or(0);
+                    let by = asked.get(row.id.as_str()).unwrap_or(&none);
                     let pieces: Vec<_> = ledger.why(&row.id).into_iter().filter(|p| not_counted(&p.0)).collect();
-                    if times > 1 || (!pieces.is_empty() && times == 0) || (named.contains(id) && times != 1) {
-                        wrong.push(format!("seed {seed} state {state} {year}: {times} times, {pieces:?}"));
-                    }
-                    if times > 0 {
+                    let fault = if by.len() > 1 {
+                        "asked more than once"
+                    } else if !pieces.is_empty() && by.is_empty() {
+                        "asked nowhere"
+                    } else if pieces.is_empty() && !by.is_empty() {
+                        "counted, but asked"
+                    } else if named.contains(row.id.as_str()) && by.len() != 1 {
+                        "named as waiting, asked nowhere"
+                    } else {
+                        ""
+                    };
+                    if !by.is_empty() {
                         found = pieces.iter().fold(found, |sum, p| (sum.0 + 1, sum.1 + p.1.cents()));
                     }
+                    if fault.is_empty() {
+                        continue;
+                    }
+                    let who: Vec<String> = by.iter().map(|(y, code)| format!("{code} ({:+})", y - year)).collect();
+                    let why: Vec<String> = ledger.why(&row.id).iter().map(|p| format!("{:?}", p.0)).collect();
+                    let kind = format!("{fault}: {who:?} {why:?}");
+                    let entry = wrong.entry(kind).or_insert_with(|| {
+                        let others: Vec<String> = ledger.others(&row.id).iter().map(|o| {
+                            format!("    with {} named by {:?}", told(&ledger, o), asked.get(o.as_str()))
+                        }).collect();
+                        (0, format!("seed {seed} state {state}: {}\n{}", told(&ledger, &row.id), others.join("\n")))
+                    });
+                    entry.0 += 1;
                 }
                 if found != expected {
-                    wrong.push(format!("seed {seed} state {state} {year}: {found:?} asked of {expected:?}"));
+                    let entry = wrong.entry("the totals differ".to_owned());
+                    entry.or_insert_with(|| (0, format!("seed {seed} state {state} {year}: {found:?} of {expected:?}"))).0 += 1;
                 }
             }
         }
     }
-    assert!(wrong.is_empty(), "{} faults, the first:\n{}", wrong.len(), wrong.iter().take(5).cloned().collect::<Vec<_>>().join("\n"));
+    let kinds: Vec<String> = wrong.iter().map(|(kind, (n, one))| format!("== {n} x {kind}\n  {one}")).collect();
+    assert!(wrong.is_empty(), "{} kinds:\n{}", wrong.len(), kinds.join("\n"));
 }
 
 /// Would fail if a pair across the turn of the year were asked in both years, or the second year
