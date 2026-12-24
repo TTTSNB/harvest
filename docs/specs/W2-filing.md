@@ -434,7 +434,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 |---|---|
 | `settle` and `cover` (Part A, before Part C is built on it); everything of the ledger in full | 15 ms (25 on a hosted machine: the same code took 8.0 to 15.01 ms there); 40 ms |
 | One answer, undo or "always", with preview, checks and ledger | 150 ms |
-| One look at the list of work, 12,000 payments with nothing answered (`todo_of_within_budget`, release, started by hand) | 150 ms at the 95th percentile on the hosted Windows machine (the same code took 62 to 106 ms there) |
+| One look at the list of work, 12,000 payments with nothing answered (`todo_of_within_budget`, release, started by hand) | 300 ms at the 95th percentile on the hosted Windows machine, as `W3-screens` allows (the same code took 62 to 144 ms there) |
 | A group of 300; a 60-line statement | 1.5 s; 300 ms |
 | Reading all rows at start | 1.5 s, inside the 5 s of S1 |
 - Every filing command goes through intake (`intake/filing_calls.rs`): one job, after a change the same follow-up as an answer to intake, and a panic is one refused step (`fault`).

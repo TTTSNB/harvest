@@ -195,13 +195,20 @@ export const restoreAgain = (without: boolean) => invoke<RestoreAnswer>('restore
 export const restoreStep = () => invoke<{ done: number; of: number }>('restore_step');
 
 // Filing (W2 part D). Amounts are text with two decimals, days `YYYY-MM-DD`.
+/** In `places`, the sign is the ledger's: money paid is positive, money received negative, so a
+ *  category of income stands negative there while `YearView.income` is positive. */
 export type Sum = { count: number; amount: string };
 export type PlaceRef = {
-  kind: 'business' | 'personal' | 'set_aside' | 'moved' | 'twin' | 'other_books' | 'not_final' | 'waiting' | 'held' | 'not_filed' | 'you_and_business' | 'on_the_way';
+  kind: 'business' | 'personal' | 'set_aside' | 'moved' | 'twin' | 'other_books' | 'not_final' | 'waiting' | 'held' | 'not_filed' | 'you_and_business' | 'on_the_way'
+    /** Headline figures, only in what a change of a category's kind asks or tells. */
+    | 'income' | 'expenses' | 'own_only';
   id?: string;
   name?: string;
   why?: string;
 };
+/** Money out and money in, never netted. No signs. `count` is of pieces, not of payments: a
+ *  payment split into two of them counts twice. */
+export type OutIn = { count: number; out: string; into: string };
 export type OpenRef = { kind: 'not_over' | 'days' | 'break' | 'whose' | 'document' | 'place'; account?: string; from?: string; to?: string; document?: string; place?: PlaceRef };
 export type CategoryKind = 'income' | 'expense' | 'not_counted';
 export type YearView = {
@@ -209,6 +216,12 @@ export type YearView = {
   places: ({ place: PlaceRef } & Sum)[];
   you_and_business: string;
   on_the_way: string;
+  /** What is not filed, held or waiting. */
+  open_sum: OutIn;
+  /** The business places by the kind of their category, refunds taken off. */
+  income: string;
+  expenses: string;
+  own_only: OutIn;
   share: number | null;
   papers: boolean;
   sorted: boolean;
@@ -220,7 +233,14 @@ type Way = 'business' | 'personal' | 'transfer' | 'set_aside';
 export type FiledAs = { used: Way | 'review' | 'split'; category?: string; parts?: { used: Way; category?: string; amount: string }[] };
 export type Shown = { id: string; date: string; amount: string; account: string; text?: string; filed?: FiledAs };
 /** One question. What it has not is absent. */
-export type Item = { code: FilingCode; account?: string; ending?: string; accounts?: string[]; charges?: Shown[]; others?: Shown[]; rules?: string[]; parts?: Shown[] };
+export type Item = { code: FilingCode; account?: string; ending?: string; accounts?: string[]; charges?: Shown[]; others?: Shown[]; rules?: string[]; parts?: Shown[];
+  /** Of a route: each open pair, for "No". */
+  pairs?: Shown[][];
+  /** Of `not_shown`: his rule says the account was paid. */
+  by_rule?: boolean;
+  /** Of `held`: the word of `PlaceRef.why`. */
+  why?: string;
+};
 export type UseWord = 'business' | 'personal' | 'set_aside' | 'transfer' | 'review';
 export type Used = { used: UseWord; category?: string; to?: string[] };
 export type Suggest = {
@@ -290,6 +310,8 @@ export type Said = {
   not_from?: string[];
   from?: string;
   until?: string;
+  /** The click that stored it. */
+  click?: string;
 };
 
 export const year = (year: number) => invoke<Read<YearView>>('year', { year });
@@ -320,6 +342,9 @@ export const takeBack = (answers: string[], on: Sorting) => invoke<Filed>('take_
 /** A row that only one of two joined lists shows is the payment `with`. */
 export const thatPayment = (charge: string, other: string, on?: Sorting) =>
   invoke<Filed>('that_payment', { charge, with: other, ...on });
+/** Stores suggestions he accepts, several uses in one click; one that has changed refuses all. */
+export const accept = (groups: { charges: string[]; used: Used }[], on: Sorting) => invoke<Filed>('accept', { groups, on });
+export const categoryKind = (category: string, kind: CategoryKind, on: Sorting) => invoke<Filed>('category_kind', { category, kind, on });
 /** A screen with something typed and not saved says so; "Update now" asks before it goes. */
 const unfinished = new Map<symbol, string>();
 export function unsaved(screen: string): () => void {

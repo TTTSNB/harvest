@@ -43,6 +43,10 @@ fn samples() -> serde_json::Value {
         ],
         you_and_business: text("500.00"),
         on_the_way: text("0.00"),
+        open_sum: OutIn { count: 3, out: text("46.90"), into: text("3.10") },
+        income: text("2400.00"),
+        expenses: text("1210.00"),
+        own_only: OutIn { count: 1, out: text("8.00"), into: text("0.00") },
         share: Some(72),
         papers: false,
         sorted: false,
@@ -85,7 +89,7 @@ fn samples() -> serde_json::Value {
             Item { ending: Some(text("8820")), ..item(Code::WhoseCard) },
             Item::new(Code::OwnReturn),
             Item { ending: Some(text("5678")), ..item(Code::WhichSource) },
-            Item { accounts: vec![text("urn:harvest:account/2")], ..item(Code::Route) },
+            Item { accounts: vec![text("urn:harvest:account/2")], pairs: vec![vec![shown(1), shown(2)]], ..item(Code::Route) },
         ],
         suggested: vec![GroupView { charges: vec![shown(1)], card: None, suggestion: suggestion.clone() }],
         groups: vec![GroupView { charges: vec![shown(2)], card: Some(text("8820")), suggestion: mixed }],
@@ -99,12 +103,12 @@ fn samples() -> serde_json::Value {
             },
             item(Code::FiledButMoved),
             item(Code::NotMine),
-            Item { parts: vec![shown(3)], ..item(Code::NotShown) },
+            Item { parts: vec![shown(3)], by_rule: true, ..item(Code::NotShown) },
             item(Code::WaitingPaper),
             item(Code::NoPaper),
             Item { rules: vec![text("urn:harvest:answer/1"), text("urn:harvest:answer/2")], ..item(Code::RulesDiffer) },
             item(Code::Payee),
-            item(Code::Held),
+            Item { why: Some("split_differs"), ..item(Code::Held) },
             item(Code::NoName),
             Item { document: Some(text("urn:harvest:document/01")), ..item(Code::FileQuestion) },
             Item { year: Some(2024), others: vec![shown(2)], ..item(Code::WaitingAnswer) },
@@ -177,7 +181,20 @@ fn samples() -> serde_json::Value {
     let done = vec![
         Done::Stored { click: Some(text("urn:harvest:click/1")), changed: vec![change(2025)], id: None },
         Done::Stored { click: None, changed: vec![], id: Some(text("urn:harvest:category/1")) },
-        Done::Also { code: Code::AlsoChanges, changes: vec![change(2024)], seen: text("0123456789abcdef") },
+        Done::Also {
+            code: Code::AlsoChanges,
+            changes: vec![
+                change(2024),
+                // What a change of a category's kind moves.
+                Change {
+                    year: 2024,
+                    place: PlaceRef { kind: "expenses", ..PlaceRef::default() },
+                    before: Sum { count: 0, amount: text("0.00") },
+                    after: Sum { count: 0, amount: text("1210.00") },
+                },
+            ],
+            seen: text("0123456789abcdef"),
+        },
         Done::Refused { code: Code::SplitZero, charge: Some(text("urn:harvest:txn/1")) },
     ];
     let why = [
@@ -195,6 +212,7 @@ fn samples() -> serde_json::Value {
             choice: Some("other"),
             name: Some(text("Invented Holdings")),
             from: Some(text("2025-01-01")),
+            click: Some(text("urn:harvest:click/1")),
             ..SaidView::default()
         },
         SaidView {
@@ -265,7 +283,7 @@ fn c1_what_the_page_sends_is_what_the_commands_read() {
         assert_eq!(&back.expect("writes"), sample);
         names.insert(sample["cmd"].as_str().expect("a name").to_owned());
     }
-    let all = "always answers category coverage file join no_statement not_same own own_return paid_from rename rules \
+    let all = "accept always answers category category_kind coverage file join no_statement not_same own own_return paid_from rename rules \
         same_money split take_back that_payment todo transactions would year years";
     assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), all.split_whitespace().collect::<Vec<_>>());
 }
