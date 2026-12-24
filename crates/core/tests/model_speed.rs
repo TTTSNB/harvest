@@ -200,3 +200,25 @@ fn check_within_budget() {
     .collect();
     assert!(over.is_empty(), "over budget: {over:?}");
 }
+
+/// What intake asks of the worker, at 12,000 charges and 400 documents.
+#[test]
+#[ignore = "release only: builds 12,000 charges"]
+fn listing_at_400_documents() {
+    let mut w = World::new();
+    records_of_years(&mut w);
+    let held = w.model.documents().len();
+    for n in held..400 {
+        let built = store_change(&w.model, &file_number(20_000 + n), &mut Context { now: NOW, mint: &mut w.mint }).expect("builds").expect("new");
+        w.commit(built);
+    }
+    assert_eq!(w.model.documents().len(), 400);
+    timed("documents()", 1, 20, |_| assert_eq!(w.model.documents().len(), 400));
+    timed("queue()", 1, 20, |_| assert_eq!(w.model.queue().len(), 400));
+    // The list for the page takes the worker a part at a time.
+    let ids: Vec<_> = w.model.queue().into_iter().map(|d| d.id).collect();
+    for (n, part) in ids.chunks(40).enumerate() {
+        timed(&format!("rows_of() part {n}"), 1, 20, |_| assert_eq!(w.model.rows_of(part).len(), part.len()));
+    }
+    timed("not_answered()", 1, 20, |_| assert!(w.model.not_answered().is_empty()));
+}

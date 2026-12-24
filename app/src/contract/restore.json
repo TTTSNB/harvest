@@ -1,0 +1,94 @@
+{
+  "choose": [
+    {
+      "backup": {
+        "documents": 12,
+        "last": 1900000000,
+        "made": 1900000000,
+        "rows": 150
+      },
+      "code": "parted",
+      "here": {
+        "documents": 11,
+        "last": 1900000000,
+        "rows": 120
+      }
+    },
+    {
+      "backup": {
+        "documents": 12,
+        "last": 1900000000,
+        "made": 1900000000,
+        "rows": 150
+      },
+      "code": "live_unread"
+    },
+    {
+      "code": "file_unread",
+      "made": 1900000100
+    }
+  ],
+  "look": {
+    "made": [
+      1900000100,
+      1900000000
+    ],
+    "sheet": "1111-1111"
+  },
+  "refused": [
+    {
+      "code": "backup_not_found"
+    },
+    {
+      "code": "backup_place_missing"
+    },
+    {
+      "code": "nothing_chosen"
+    },
+    {
+      "at": 3,
+      "code": "code_word"
+    },
+    {
+      "code": "wrong_code"
+    },
+    {
+      "code": "records_unread"
+    },
+    {
+      "code": "io"
+    }
+  ],
+  "restored": {
+    "notices": [
+      "restored_missing"
+    ],
+    "restored": {
+      "missing": 2,
+      "passed_over": [
+        {
+          "made": 1900000100,
+          "why": "damaged"
+        },
+        {
+          "made": 1900000200,
+          "why": "newer"
+        },
+        {
+          "made": 1900000300,
+          "why": "faulty"
+        }
+      ],
+      "unread": 0,
+      "used": 1900000000
+    },
+    "screen": "open",
+    "system": "windows",
+    "updates": "off",
+    "version": "0.0.0"
+  },
+  "step": {
+    "done": 12,
+    "of": 400
+  }
+}

@@ -9,6 +9,7 @@ import { TEXT, codeText, longDate, say } from '../messages';
 import { Icon } from '../shell/Emblem';
 import { Frame, Heading } from '../shell/Frame';
 import { QUIET } from './quiet';
+import { Restore } from './Restore';
 
 const T = TEXT.setup;
 
@@ -21,6 +22,8 @@ export function Setup({ system, printed, onPrint, apply, lost }: Props) {
   const [typed, setTyped] = useState('');
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
+  // The code stays here meanwhile, so a sheet already printed stays good.
+  const [restoring, setRestoring] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -52,6 +55,8 @@ export function Setup({ system, printed, onPrint, apply, lost }: Props) {
       setRefusal(apply(answer));
     }, lost);
   };
+
+  if (restoring) return <Restore system={system} apply={apply} lost={lost} back={() => setRestoring(false)} />;
 
   const steps = (
     <nav className="steps" aria-label={T.steps}>
@@ -94,6 +99,9 @@ export function Setup({ system, printed, onPrint, apply, lost }: Props) {
             </button>
           </div>
           <div className="actions">
+            <button type="button" className="button" onClick={() => setRestoring(true)}>
+              {TEXT.restore.have}
+            </button>
             <button type="button" className="button primary push" onClick={() => show(true)}>
               {T.continue}
             </button>
