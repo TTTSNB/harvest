@@ -47,6 +47,13 @@ pub enum Error {
     TooBig,
 }
 
+impl Error {
+    /// Whether the disk had no room.
+    pub fn is_full(&self) -> bool {
+        matches!(self, Error::Storage(e) if e.sqlite_error_code() == Some(rusqlite::ffi::ErrorCode::DiskFull))
+    }
+}
+
 /// The key row that the recovery code opens, with its proof under the data key.
 #[derive(Clone)]
 pub struct SlotRow {
@@ -168,6 +175,11 @@ impl Journal {
         tx.commit()?;
         self.empty_log();
         Ok(())
+    }
+    /// Which store the key row names. Not secret.
+    pub fn store_id(&self) -> Option<crate::slot::StoreId> {
+        let body = self.db.query_row("SELECT body FROM keyslot", [], |r| r.get::<_, Vec<u8>>(0)).ok()?;
+        crate::slot::inspect(&body).ok()
     }
     pub fn len(&self) -> i64 { self.seq }
     pub fn is_empty(&self) -> bool { self.seq == 0 }
@@ -291,5 +303,19 @@ mod tests {
             assert_eq!((mode.as_str(), number("synchronous"), number("fullfsync")), ("wal", 2, 1));
             j.append(b"one").expect("saved");
         }
+    }
+}
+
+#[cfg(test)]
+mod full_disk {
+    use super::Error;
+    use rusqlite::ffi;
+
+    #[test]
+    fn only_a_disk_without_room_is_full() {
+        let said = |code| Error::Storage(rusqlite::Error::SqliteFailure(ffi::Error::new(code), None));
+        assert!(said(ffi::SQLITE_FULL).is_full());
+        assert!(!said(ffi::SQLITE_IOERR).is_full());
+        assert!(!Error::TooBig.is_full());
     }
 }

@@ -5,21 +5,22 @@ use super::{
     build::*,
     check::{self, same_day, Conflict},
     facts::{self, Line, Paper},
-    ids::DocumentId,
-    lit::Time,
+    ids::{AccountId, DocumentId},
+    lit::{self, Time},
     pair::{relation, Relation},
     view::{Read, View},
+    vocab,
     work::Work,
-    Model,
+    DocRow, Model, State,
 };
 use crate::{
     graph::Records,
     journal::{self, DataKey, Journal},
     money::Money,
-    read::{prove, Date, Draft, Kind, Label, Proof, Reading, Rules},
+    read::{prove, Date, Draft, Kind, Label, Method, Proof, Reading, Rules},
     rows::{Region, Traced},
 };
-use oxigraph::model::NamedNode;
+use oxigraph::model::{NamedNode, Term};
 use std::collections::{BTreeSet, HashSet};
 
 fn charges(v: View<'_>, paper: &Paper) -> Read<Vec<NamedNode>> {
@@ -369,7 +370,7 @@ fn compare_exports(seeds: std::ops::Range<u64>) -> (usize, usize) {
                     disturb(&mut m, &mut mint, &mut r, n, &mut answers);
                 }
                 // Take back some of the answers given while filing, so that questions stand open.
-                let said = View(m.records().store(), None).all_of(super::vocab::class::PAIRING).expect("answers");
+                let said = View(m.records().store(), None).all_of(vocab::class::PAIRING).expect("answers");
                 let taken: Vec<_> = said.iter().filter(|_| r.below(2) == 0).filter_map(|a| super::ids::AnswerId::parse(a.as_str())).collect();
                 let mut work = Work::new(&m).expect("a workbench");
                 if !taken.is_empty() && answer::undo(&mut work, &mut Context { now: Time(0), mint: &mut mint }, Undo::Answers(&taken), false).is_ok() {
@@ -419,4 +420,165 @@ fn exports_are_compared_and_found_as_the_slow_ways_would_1() {
 #[test]
 fn exports_are_compared_and_found_as_the_slow_ways_would_2() {
     both_found_something(compare_exports(10..20));
+}
+
+// ---- the list of documents ----
+
+/// The lines whose charge another paper in force shows, every line of every charge read in full.
+fn slow_known(v: View<'_>, paper: &Paper) -> Read<u32> {
+    let mut known = 0;
+    for line in facts::lines_of_reading(v, &paper.reading)? {
+        let tx = facts::membership(v, &line)?;
+        known += u32::from(facts::current_lines(v, &tx)?.iter().any(|l| l.document != paper.document));
+    }
+    Ok(known)
+}
+
+fn slow_left_pending(v: View<'_>, paper: &Paper) -> Read<u32> {
+    let mut charges = HashSet::new();
+    for line in facts::lines_of_reading(v, &paper.reading)? {
+        charges.insert(facts::membership(v, &line)?);
+    }
+    let mut out = 0;
+    'charges: for tx in charges {
+        let lines = facts::current_lines(v, &tx)?;
+        if lines.iter().any(|l| l.kind != Kind::Pending) || lines.is_empty() || v.node(&tx, vocab::FILING)?.is_some() {
+            continue;
+        }
+        for reference in lines.iter().filter_map(|l| l.reference.as_ref()) {
+            for other in v.subjects(vocab::REFERENCE, Term::from(lit::text(reference)).as_ref())? {
+                let other = facts::line(v, &other)?;
+                if other.current && other.paper.account == paper.account && other.kind.asks() {
+                    continue 'charges;
+                }
+            }
+        }
+        out += 1;
+    }
+    Ok(out)
+}
+
+/// A row of the list of documents as it was first made.
+fn slow_doc_row(m: &Model, id: DocumentId) -> DocRow {
+    let v = View(m.records().store(), None);
+    let node = id.node();
+    let text = |p| v.text(&node, p).ok().flatten().unwrap_or_default();
+    let found = facts::in_force(v, &node);
+    let counted = |count: fn(View<'_>, &Paper) -> Read<u32>| {
+        found.as_ref().ok().and_then(|p| p.as_ref().map_or(Some(0), |p| count(v, p).ok()))
+    };
+    let (known, pending) = (counted(slow_known), counted(slow_left_pending));
+    let paper = found.ok().flatten();
+    let readings = facts::readings(v, &node).unwrap_or_default();
+    let lines = paper.as_ref().and_then(|p| facts::lines_of_reading(v, &p.reading).ok()).map_or(0, |l| l.len());
+    let number = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    DocRow {
+        name: text(vocab::FILE_NAME),
+        added: v.object(&node, vocab::ADDED_AT).ok().flatten().and_then(|t| lit::read_time(&t)).unwrap_or(Time(0)),
+        bytes: v.int(&node, vocab::BYTE_COUNT).ok().flatten().and_then(|n| u64::try_from(n).ok()).unwrap_or(0),
+        media_type: text(vocab::MEDIA_TYPE),
+        state: m.document(&id).unwrap_or(State::Waiting),
+        period: paper.as_ref().map(|p| [p.from, p.to]),
+        lines: number(lines),
+        account: paper.as_ref().and_then(|p| AccountId::parse(p.account.as_str())),
+        read_by: readings.iter().filter_map(|r| v.int(r, vocab::READER_VERSION).ok().flatten()).max().and_then(|n| u32::try_from(n).ok()),
+        known,
+        aside: paper.as_ref().and_then(|p| v.quads(&p.statement, vocab::SET_ASIDE).ok()).map_or(0, |q| number(q.len())),
+        pending,
+        method: paper.as_ref().map(|p| if p.export { Method::Table } else { Method::Text }),
+        proof: paper.as_ref().map(|p| p.proof),
+        id,
+    }
+}
+
+/// How often the records held what the counts turn on, so that the comparison is of something.
+#[derive(Default)]
+struct Met {
+    known: u32,
+    pending: u32,
+    out: u32,
+    replaced: u32,
+    filed: u32,
+}
+
+/// A later paper in the place of an earlier one, where the rules allow it.
+fn replace_one(m: &mut Model, mint: &mut Counted, r: &mut Random, n: u8, reading: &Reading) -> bool {
+    let old = DocumentId::of(&[1 + r.below(u64::from(n - 1)) as u8; 32]);
+    let file = File { sha256: [n; 32], name: "x.pdf", bytes: 1, media_type: "application/pdf", pages: None };
+    let intake = Intake { file, reading, account: Account::ByRule, pairs: &[], accepted: super::intake::listing(reading).ok(), click: None };
+    let Ok(built) = replace_change(m, &old, &intake, None, &mut Context { now: Time(0), mint }) else { return false };
+    m.commit(built).is_ok()
+}
+
+/// He files one charge of the year, if it lets itself be filed.
+fn file_a_charge(m: &mut Model, mint: &mut Counted, r: &mut Random) -> bool {
+    let rows = m.transactions(2025).expect("lists");
+    if rows.is_empty() {
+        return false;
+    }
+    let tx = rows[r.below(rows.len() as u64) as usize].id.clone();
+    let answer = Answer { decision: Decision::File(tx, Filing::Whole(Use::Personal)), reason: None };
+    let Ok(built) = answer_change(m, &[answer], &mut Context { now: Time(0), mint }) else { return false };
+    m.commit(built).is_ok()
+}
+
+fn compare_rows(seeds: std::ops::Range<u64>) {
+    let mut met = Met::default();
+    for seed in seeds {
+        let dir = tempfile::tempdir().expect("a folder");
+        let journal = Journal::open(&dir.path().join("j"), &DataKey::from_bytes([1; 32])).expect("opens");
+        let mut m = Model::open(Records::load(journal).expect("loads")).expect("a model");
+        let (mut mint, mut r, mut answers) = (Counted(0), Random(seed + 13), vec![]);
+        for n in 1..=9u8 {
+            let reading = if r.below(2) == 0 { paper_of(&mut r) } else { export_of(&mut r) };
+            if n > 1 && r.below(5) == 0 && replace_one(&mut m, &mut mint, &mut r, n, &reading) {
+                met.replaced += 1;
+            } else {
+                file_one(&mut m, &mut mint, &mut r, n, &reading);
+            }
+            if r.below(3) == 0 {
+                disturb(&mut m, &mut mint, &mut r, n, &mut answers);
+            }
+            if r.below(3) == 0 {
+                met.filed += u32::from(file_a_charge(&mut m, &mut mint, &mut r));
+            }
+            let listed = m.documents();
+            let ids: Vec<DocumentId> = listed.iter().map(|d| d.id.clone()).collect();
+            assert!(m.rows_of(&ids) == listed, "seed {seed}, paper {n}: in parts and at once");
+            for row in listed {
+                let slow = slow_doc_row(&m, row.id.clone());
+                met.known += row.known.unwrap_or(0);
+                met.pending += row.pending.unwrap_or(0);
+                met.out += u32::from(matches!(row.state, State::Out(_)));
+                assert!(
+                    row == slow,
+                    "seed {seed}, paper {n}: known {:?} for {:?}, pending {:?} for {:?}, lines {} for {}",
+                    row.known,
+                    slow.known,
+                    row.pending,
+                    slow.pending,
+                    row.lines,
+                    slow.lines
+                );
+            }
+        }
+    }
+    let Met { known, pending, out, replaced, filed } = met;
+    assert!(
+        known > 0 && pending > 0 && out > 0 && replaced > 0 && filed > 0,
+        "known {known}, pending {pending}, out {out}, replaced {replaced}, filed {filed}: the test compares too little"
+    );
+}
+
+#[test]
+fn a_row_of_the_list_says_what_it_said_when_every_line_was_read_1() {
+    compare_rows(0..20);
+}
+#[test]
+fn a_row_of_the_list_says_what_it_said_when_every_line_was_read_2() {
+    compare_rows(20..40);
+}
+#[test]
+fn a_row_of_the_list_says_what_it_said_when_every_line_was_read_3() {
+    compare_rows(40..60);
 }
