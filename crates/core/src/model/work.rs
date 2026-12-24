@@ -256,8 +256,13 @@ impl<'a> Work<'a> {
         let mut answers = vec![];
         for node in &group {
             for answer in v.pointing(vocab::ABOUT, node)? {
-                // A rule or a join is about the merchant and stays in the shared graph.
-                if !v.is_a(&answer, class::ALWAYS)? && !v.is_a(&answer, class::JOIN)? && !v.is_a(&answer, class::NOT_JOINED)? {
+                // A rule or a join is about the merchant, and a word that his workbooks ask again is
+                // about the charge only to name it: they stay in the shared graph.
+                let mut stays = false;
+                for kind in [class::ALWAYS, class::JOIN, class::NOT_JOINED, class::ASK_AGAIN] {
+                    stays |= v.is_a(&answer, kind)?;
+                }
+                if !stays {
                     answers.push(answer);
                 }
             }

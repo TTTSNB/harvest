@@ -266,6 +266,9 @@ fn key(decision: &Decision) -> (String, &'static str) {
         Decision::SameMoney(a, b) | Decision::NotSame(a, b) => (both(a, b), "same"),
         Decision::NoStatement(n) => (format!("{} {:?}", n.account.as_str(), n.from), "no-statement"),
         Decision::Certainty(_) => one("", "certainty"),
+        Decision::PastBook(d, _) => one(d.as_str(), "past-book"),
+        Decision::Heading(text, _) => one(text, "heading"),
+        Decision::AskAgain(t, _) => one(t.as_str(), "ask-again"),
     }
 }
 
@@ -446,6 +449,13 @@ fn reach(v: View<'_>, answer: &NamedNode, documents: &mut Vec<NamedNode>, charge
         steps += 1;
         if steps > 100_000 {
             return Err(BuildError::Graph("undos in a circle".into()));
+        }
+    }
+    // A word about a workbook, a heading or a charge his workbooks ask again moves no line, paper or
+    // place: taking it back only changes what it says.
+    for kind in [class::PAST_BOOK, class::HEADING, class::ASK_AGAIN] {
+        if v.is_a(&node, kind)? {
+            return Ok(());
         }
     }
     let Some(about) = facts::target(v, &node)? else {
