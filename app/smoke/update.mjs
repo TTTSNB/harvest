@@ -96,11 +96,14 @@ async function setUp(page) {
 // "Check now", and the answer of that very check: the time of the last good one has moved.
 async function checked(page) {
   await settings(page);
-  const before = state().checked ?? 0;
+  const [before, failed] = [state().checked ?? 0, state().check_failed ?? 0];
   // The time is kept in whole seconds.
   await sleep(1100);
   await button(block(page), 'Check now').click();
-  await until('the check to have answered', () => (state().checked ?? 0) > before);
+  await until('the check to have answered', () => {
+    if ((state().check_failed ?? 0) > failed) throw new Error('the check found no list it could use');
+    return (state().checked ?? 0) > before;
+  });
   await until('the page to say so', () => button(block(page), 'Check now').isEnabled());
 }
 async function check(page) {
@@ -238,6 +241,10 @@ async function broken() {
   await app.page.getByText('You are back on HARVEST 0.0.2').waitFor();
   assert.equal(state().taken_back, '0.0.3');
   await read(app.page, 'invented waiting.txt');
+  // The installer opened this one through Windows, without the address of the test server.
+  await close(app);
+  app = await launch();
+  await overview(app.page);
   // 0.0.3 is still the newest on the server: a check that has answered must not offer it.
   await checked(app.page);
   assert.equal(await button(block(app.page), 'Update now').count(), 0, 'E3: 0.0.3 is offered again');
