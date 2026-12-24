@@ -25,10 +25,10 @@ export function readPicture(answer: ArrayBuffer | number[] | Refusal): Picture |
   const view = new DataView(buffer);
   const number = (at: number) => (buffer.byteLength < HEAD ? 0 : view.getUint32(at * 4, true));
   const [width, height] = [number(0), number(1)];
-  if (!width || !height || buffer.byteLength !== HEAD + width * height * 4) return { code: 'fault' };
+  if (!width || !height || !number(2) || !number(3) || buffer.byteLength !== HEAD + width * height * 4) return { code: 'fault' };
   return { width, height, pageWidth: number(2), pageHeight: number(3), pixels: new Uint8ClampedArray(buffer, HEAD) };
 }
 
 export const pageImage = async (document: string, page: number, width: number) =>
-  readPicture(await invoke<ArrayBuffer | Refusal>('page_image', { document, page, width }));
+  readPicture(await invoke<ArrayBuffer | Refusal>('page_image', { document, page, width: Math.round(width) }));
 export const tableRows = (document: string, row: number) => invoke<TableRows | Refusal>('table_rows', { document, row });

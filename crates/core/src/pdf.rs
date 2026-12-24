@@ -284,6 +284,7 @@ impl Engine {
 
     /// The caller holds a step of the gate.
     fn open<'a>(&self, pdf: &'a [u8]) -> Result<PdfDocument<'a>, PdfError> {
+        held();
         let document = self.pdfium.load_pdf_from_byte_slice(pdf, None).map_err(|e| match e {
             PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => PdfError::Locked,
             _ => PdfError::Damaged,
@@ -293,6 +294,11 @@ impl Engine {
         }
         Ok(document)
     }
+}
+
+/// Every call into PDFium is made while somebody holds a step: checked in tests.
+fn held() {
+    debug_assert!(GATE.turns().held, "PDFium is used outside the gate");
 }
 
 fn damaged<E>(_: E) -> PdfError {
@@ -327,6 +333,7 @@ struct Shown {
 
 impl Shown {
     fn of(page: &PdfPage) -> Result<Shown, PdfError> {
+        held();
         let bounds = page.boundaries().bounding().map_err(damaged)?.bounds;
         let rotate = match page.rotation().map_err(damaged)? {
             PdfPageRenderRotation::None => 0,
@@ -466,6 +473,7 @@ fn character(c: &PdfPageTextChar) -> char {
 }
 
 fn read_page(page: &PdfPage, text: &PdfPageText, shown: &Shown, number: u32) -> Result<Page, PdfError> {
+    held();
     let mut painted = Painted::default();
     if holds_image(page.objects().iter(), 0) {
         painted.walk(page.objects().iter(), &mut Vec::new(), shown)?;

@@ -119,13 +119,18 @@ impl Intake {
     }
 }
 
+/// What may stand between the digits of one printed number, up to three of them in a row.
+fn is_mark(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '-' | '.' | '/' | '_' | '*' | '\u{2010}'..='\u{2015}')
+}
+
 /// A cell as the page may have it. Seven or more digits in a row are cut to "…" and the last
-/// four, and so are twelve or more set apart by single spaces or hyphens, as a card number is
+/// four, and so are twelve or more with up to three marks between them, as a card number is
 /// printed. A date and a time are fewer.
-fn cut(cell: &str) -> String {
+pub(super) fn cut(cell: &str) -> String {
     let chars: Vec<char> = cell.chars().collect();
-    let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
-    let apart = |at: usize| matches!(chars.get(at), Some(' ' | '-' | '\u{a0}'));
+    let digit = |at: usize| chars.get(at).is_some_and(|c| c.is_numeric());
+    let mark = |at: usize| chars.get(at).is_some_and(|&c| is_mark(c));
     let mut out = String::new();
     let mut at = 0;
     while at < chars.len() && out.len() <= CELL * 4 {
@@ -134,18 +139,22 @@ fn cut(cell: &str) -> String {
             at += 1;
             continue;
         }
-        // To the end of the digits and the single marks between them.
+        // To the end of the digits and the marks between them.
         let mut end = at + 1;
-        while digit(end) || (apart(end) && digit(end + 1)) {
-            end += 1;
+        loop {
+            let marks = (0..3).take_while(|n| mark(end + n)).count();
+            if !digit(end + marks) {
+                break;
+            }
+            end += marks + 1;
         }
-        let digits: Vec<char> = chars[at..end].iter().copied().filter(char::is_ascii_digit).collect();
+        let digits: Vec<char> = chars[at..end].iter().copied().filter(|c| c.is_numeric()).collect();
         if digits.len() >= 12 {
             out.push('\u{2026}');
             out.extend(&digits[digits.len() - 4..]);
         } else {
-            for part in chars[at..end].split_inclusive(|c| !c.is_ascii_digit()) {
-                let mark = part.last().filter(|c| !c.is_ascii_digit());
+            for part in chars[at..end].split_inclusive(|c| !c.is_numeric()) {
+                let mark = part.last().filter(|c| !c.is_numeric());
                 let run = &part[..part.len() - usize::from(mark.is_some())];
                 if run.len() >= 7 {
                     out.push('\u{2026}');
