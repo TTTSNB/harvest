@@ -143,8 +143,8 @@ fn samples() -> serde_json::Value {
         same_shop: vec![Item { account: None, others: vec![shown(2)], ..item(Code::SameShop) }],
     };
     let done = vec![
-        Done::Done { click: Some(text("urn:harvest:click/1")), changed: vec![change(2025)], id: None },
-        Done::Done { click: None, changed: vec![], id: Some(text("urn:harvest:category/1")) },
+        Done::Stored { click: Some(text("urn:harvest:click/1")), changed: vec![change(2025)], id: None },
+        Done::Stored { click: None, changed: vec![], id: Some(text("urn:harvest:category/1")) },
         Done::Also { code: Code::AlsoChanges, changes: vec![change(2024)], seen: text("0123456789abcdef") },
         Done::Refused { code: Code::SplitZero, charge: Some(text("urn:harvest:txn/1")) },
     ];

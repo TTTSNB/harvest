@@ -68,7 +68,7 @@ pub enum Ask {
 #[serde(untagged)]
 pub enum Done {
     /// `id`: of a category that was made.
-    Done {
+    Stored {
         click: Option<String>,
         changed: Vec<Change>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -401,5 +401,5 @@ fn carry_out(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>
     }
     let (_, changed) = books.commit(built).map_err(|e| refused(write_code(&e)))?;
     let names = Names::of(books).map_err(refused)?;
-    Ok(Done::Done { click, changed: figures(&changed, &names), id })
+    Ok(Done::Stored { click, changed: figures(&changed, &names), id })
 }

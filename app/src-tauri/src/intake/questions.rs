@@ -1081,7 +1081,7 @@ impl Intake {
             let names: HashMap<DocumentId, String> = rows.into_iter().map(|r| (r.id, r.name)).collect();
             let others: Vec<String> = others.iter().filter_map(|d| names.get(*d).cloned()).collect();
             let only = found.iter().map(|l| OnlyOne { may_be: may_be_that(m, l), ..only_one(l, &names) }).collect();
-            (!found.is_empty()).then(|| OnlyHere { only, others })
+            (!found.is_empty()).then_some(OnlyHere { only, others })
         }).flatten()
     }
 

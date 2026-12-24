@@ -78,7 +78,7 @@ pub fn ending_of(through: &str) -> Option<String> {
     let words = through.split(|c: char| !c.is_ascii_alphanumeric());
     let digits = words.map(|w| w.trim_start_matches(['X', 'x']));
     let ending = |d: &&str| (4..=6).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit());
-    digits.filter(ending).last().map(str::to_owned)
+    digits.filter(ending).next_back().map(str::to_owned)
 }
 
 // ---- year ----

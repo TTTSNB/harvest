@@ -44,7 +44,7 @@ fn used(used: &str, category: Option<&str>) -> Used {
 fn category(books: &mut Books, name: &str) -> String {
     let ask = Ask::Category { name: name.to_owned(), kind: "expense".to_owned() };
     match change(books, &ask, Some(2025), None, NOW) {
-        Done::Done { id: Some(id), .. } => id,
+        Done::Stored { id: Some(id), .. } => id,
         other => panic!("{other:?}"),
     }
 }
@@ -55,7 +55,7 @@ fn file(charge: &str, used: Used) -> Ask {
 
 fn code(done: &Done) -> Option<Code> {
     match done {
-        Done::Done { .. } => None,
+        Done::Stored { .. } => None,
         Done::Also { code, .. } | Done::Refused { code, .. } => Some(*code),
     }
 }
@@ -101,12 +101,12 @@ fn a_change_of_another_year_is_stored_only_once_he_has_read_it() {
         assert!(changes.iter().any(|c| c.place.name.as_deref() == Some("Supplies") && c.after.amount == "12.50"));
         assert_eq!(code(&change(books, &ask, Some(2024), Some("0000000000000000"), NOW)), Some(Code::AlsoChanges));
         assert_eq!(books.records().len(), rows, "nothing is stored");
-        let Done::Done { click: Some(click), .. } = change(books, &ask, Some(2024), Some(&seen), NOW) else { panic!("stored") };
+        let Done::Stored { click: Some(click), .. } = change(books, &ask, Some(2024), Some(&seen), NOW) else { panic!("stored") };
         assert!(books.records().len() > rows);
         // The undo changes the same year, and says so first.
         let undo = Ask::Undo { click };
         assert_eq!(code(&change(books, &undo, Some(2024), None, NOW)), Some(Code::AlsoChanges));
-        let Done::Done { changed, .. } = change(books, &undo, Some(2025), None, NOW) else { panic!("its own year") };
+        let Done::Stored { changed, .. } = change(books, &undo, Some(2025), None, NOW) else { panic!("its own year") };
         assert!(changed.iter().any(|c| c.place.kind == "not_filed" && c.after.count == 1));
     });
 }

@@ -1366,6 +1366,12 @@ impl std::ops::Deref for Books {
 }
 
 impl Books {
+    /// For tests only: see [`Model::pretend_reader_version`]. It writes nothing.
+    #[doc(hidden)]
+    pub fn pretend_reader_version(&mut self, version: u32) {
+        self.model.pretend_reader_version(version);
+    }
+
     /// # Errors
     /// The records are damaged, or a total is too large.
     pub fn open(m: Model, today: Date) -> Result<Books, QueryError> {
