@@ -1,0 +1,79 @@
+/* Transactions (W3 section 6): the list beside its panel; in a narrow window the panel stands in the list's place. */
+.app > main > .tx { flex: 1 1 auto; min-height: 420px; }
+.tx { min-width: 0; }
+.tx-main { flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; gap: 12px; }
+.register { flex: 1 1 auto; min-width: 0; min-height: 0; }
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 10px; padding: 8px 10px 9px; border-bottom: 1px solid var(--rule); }
+.filters .field { display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.filters .field label { font-size: 11px; font-weight: 600; color: var(--ink-2); }
+.filters .field select { max-width: 170px; }
+.filters .search-field { flex: 1 1 160px; min-width: 120px; }
+.filters .search-field input { width: 100%; }
+.filters .link { align-self: flex-end; padding: 4px 6px; }
+.filters .link:disabled { color: var(--ink-3); cursor: default; text-decoration: none; }
+
+/* A height of its own, so that only the rows in view are drawn; the foot stays under it. */
+.rows { flex: 0 1 auto; min-height: 0; overflow: auto; }
+.tx-table { table-layout: fixed; }
+.tx-table th, .tx-table td { padding: 6px 10px; font-size: 13px; line-height: 19px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--rule); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tx-table thead th { position: sticky; top: 0; z-index: 1; font-size: 12px; line-height: 17px; border-bottom-color: var(--edge); }
+.tx-table thead th:nth-child(1) { width: 11%; }
+.tx-table thead th:nth-child(2) { width: 25%; }
+.tx-table thead th:nth-child(3) { width: 14%; }
+.tx-table thead th:nth-child(4) { width: 17%; }
+.tx-table thead th:nth-child(5) { width: 11%; }
+.tx-table thead th:nth-child(6), .tx-table thead th:nth-child(7) { width: 11%; }
+.tx-table .num { text-align: right; }
+.tx-table tbody th { font-weight: 600; color: var(--ink); background: none; font-size: 13px; line-height: 19px; }
+.tx-table tbody tr { cursor: pointer; height: 32px; }
+.tx-table tbody tr > * { height: 32px; box-sizing: border-box; }
+.tx-table tbody tr:hover > * { background: var(--tint); }
+.tx-table tbody tr[aria-selected='true'] > * { background: #f0e8d9; }
+.tx-table tbody tr[aria-selected='true'] > th { box-shadow: inset 3px 0 var(--accent); }
+/* The row the arrows are on: an outline and an underline, so that it shows without colour. */
+.tx-table:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tx-table:focus-visible tbody tr.active > * { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tx-table:focus-visible tbody tr.active > th { text-decoration: underline; text-underline-offset: 3px; }
+.tx-table tr.gap { cursor: default; height: 0; }
+.tx-table tr.gap td { padding: 0; border: 0; }
+.tx-table .sort { all: unset; cursor: pointer; font-weight: 600; white-space: nowrap; }
+.tx-table .sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tx-table th[aria-sort='descending'] .sort::after { content: ' \2193'; }
+.tx-table th[aria-sort='ascending'] .sort::after { content: ' \2191'; }
+.tx-table .badge { margin: 0; display: inline-block; vertical-align: middle; line-height: 17px; }
+.tag { margin-left: 2px; padding: 0 5px; border-radius: 3px; background: #f0e8d9; color: var(--ink-2); font-size: 11px; font-weight: 600; }
+/* Money in carries a plus and is bold: the plus is the sign without colour. */
+.in { font-weight: 700; color: var(--accent-dark); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tx .empty { padding: 14px 10px; }
+.tx-foot { margin-top: auto; padding: 7px 12px; border-top: 1px solid var(--rule); display: flex; flex-wrap: wrap; gap: 0 16px; }
+.tx-foot p { margin: 0; }
+.tx-foot .note { color: var(--ink-2); }
+
+.tx-panel { flex: none; width: 432px; align-self: stretch; overflow: auto; }
+.tx-panel h2 { overflow-wrap: anywhere; }
+.tx-panel h2:focus, .tx-panel h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tx-panel .stands { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.tx-panel dl { margin: 0; padding: 6px 14px 12px; }
+.tx-panel dl div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.tx-panel dt { color: var(--ink-2); }
+.tx-panel dd { margin: 0; font-weight: 600; text-align: right; }
+
+/* The panel takes the place of the list where both do not fit. */
+@media (max-width: 1150px) {
+  .tx.picked .register { display: none; }
+  .tx-panel { flex: 1 1 auto; width: auto; }
+}
+/* 200% text: the rail gives way. The list keeps the shop, what became of it and the amount; the
+   filters stand two by two; the list has room of its own and the screen scrolls. */
+@media (max-width: 800px) {
+  .app > main > .tx { min-height: 860px; }
+  .filters .field { flex: 1 1 40%; }
+  .filters .field select { max-width: none; }
+  .filters .search-field { flex-basis: 100%; }
+  .tx-table thead th:nth-child(1), .tx-table td:nth-child(1), .tx-table thead th:nth-child(3), .tx-table td:nth-child(3),
+  .tx-table thead th:nth-child(5), .tx-table td:nth-child(5), .tx-table thead th:nth-child(7), .tx-table td:nth-child(7) { display: none; }
+  .tx-table thead th:nth-child(2) { width: 42%; }
+  .tx-table thead th:nth-child(4) { width: 33%; }
+  .tx-table thead th:nth-child(6) { width: 25%; }
+}
