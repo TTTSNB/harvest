@@ -104,8 +104,6 @@
 .rename .link { margin: 0; font-size: 13px; font-weight: 400; }
 .rename .field { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .rename .field input { flex: 1 1 140px; width: auto; }
-/* However many accounts there are, the button stays where he can reach it. */
-.pane-body .buttons.stays { position: sticky; bottom: 0; padding: 8px 0; background: var(--card); border-top: 1px solid var(--rule); }
 .papers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .paper { padding: 8px 10px; border: 1px solid var(--rule); border-radius: 4px; background: var(--tint); }
 .paper p { margin: 0; overflow-wrap: anywhere; }
@@ -115,3 +113,7 @@
 .rule-choice { padding: 8px 10px; border: 1px solid var(--rule); border-radius: 4px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .rule-choice p { margin: 0; }
 .rule-choice p:first-child { font-weight: 700; }
+.saying-row { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
+.saying { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0; padding: 0; list-style: none; }
+.account-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+.account-head .rename .field { flex-basis: 100%; }

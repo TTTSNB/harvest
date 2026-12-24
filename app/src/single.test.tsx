@@ -82,16 +82,58 @@ describe('a check', () => {
     expect(note()).toHaveTextContent('Filed 1 payment, $50.00, as Personal.');
   });
 
-  it('splits it between business and personal', async () => {
+  /** As the core on a check: a part that is a cost needs the name of the payee. */
+  const core = (d: Books) => (args: Record<string, unknown>) => (args.payee ? answered(d)() : { code: 'payee' });
+
+  it('splits it with the name he typed, which the core needs for a part that is a cost', async () => {
     const d = check();
-    const { calls } = await review(d, { split: answered(d) });
+    const { calls } = await review(d, { split: core(d) });
+    await userEvent.type(inPane().getByRole('textbox', { name: 'Name of person or company' }), ' Invented Plumber ');
     await choose('Supplies');
     await click('Split');
     const dialog = screen.getByRole('dialog', { name: 'Split between business and personal' });
     await userEvent.type(within(dialog).getByRole('textbox', { name: /Why this share/ }), 'Half was for the house');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save split' }));
     await flush();
-    expect(sent(calls, 'split')[0]).toMatchObject({ charges: ['c1'], split: { percent: { percent: 5000, category: SUPPLIES } }, reason: 'Half was for the house' });
+    // The field `payee` of `split` is new in the core (branch w3/core-more): it is mocked here.
+    expect(sent(calls, 'split')).toEqual([
+      { charges: ['c1'], split: { percent: { percent: 5000, category: SUPPLIES } }, reason: 'Half was for the house', payee: 'Invented Plumber', on: { year: 2031 } },
+    ]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('holds Split back until there is a name, and says why', async () => {
+    await review(check());
+    expect(button('Split')).toBeDisabled();
+    expect(button('Split')).toHaveAccessibleDescription('Please say who the check was written to.');
+    await userEvent.type(inPane().getByRole('textbox', { name: 'Name of person or company' }), 'Invented Plumber');
+    expect(button('Split')).toBeEnabled();
+  });
+
+  it('says what to do when the core still asks for the name', async () => {
+    const d = check();
+    await review(d, { split: () => ({ code: 'payee' }) });
+    await userEvent.type(inPane().getByRole('textbox', { name: 'Name of person or company' }), 'Invented Plumber');
+    await choose('Supplies');
+    await click('Split');
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Why this share/ }), 'Half');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save split' }));
+    await flush();
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Who was this check written to?');
+    expect(inPane().getByRole('textbox', { name: 'Name of person or company' })).toHaveValue('Invented Plumber');
+  });
+
+  it('sends no name with the split of a payment that is not a check', async () => {
+    const d = data([item('no_name', [{ ...pay('n1', '8.00', 'x'), text: undefined }])]);
+    const { calls } = await review(d, { split: answered(d) });
+    await choose('Supplies');
+    await click('Split');
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Why this share/ }), 'Half');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save split' }));
+    await flush();
+    expect(sent(calls, 'split')[0]).not.toHaveProperty('payee');
   });
 
   it('adds a category from the list and files under it', async () => {
@@ -113,6 +155,7 @@ describe('a check', () => {
 
   it('closes the split without filing, and goes back to its button', async () => {
     await review(check());
+    await userEvent.type(inPane().getByRole('textbox', { name: 'Name of person or company' }), 'Invented Plumber');
     await click('Split');
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await flush();

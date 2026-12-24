@@ -1,12 +1,13 @@
 // One payment to file by hand (W3 section 4.2): a check with its payee, a payment the statement
 // gives no name for, and one that no paper will show. The choices are those of a shop; there is
 // never an "Always", because one payment is no shop.
+import { invoke } from '@tauri-apps/api/core';
 import { useId, useRef, useState } from 'react';
 import { useBooks } from '../../books';
 import { Outcome, StoreButton } from '../../Click';
 import { cents } from '../../format';
 import * as ipc from '../../ipc';
-import type { CategoryKind, Split as Sent, Used } from '../../ipc';
+import type { CategoryKind, Filed, Sorting, Split as Sent, Used } from '../../ipc';
 import { TEXT, codeText } from '../../messages';
 import { useUnsaved } from './draft';
 import { figures, gained } from './filed';
@@ -22,6 +23,11 @@ const T = TEXT.review;
 const PERSONAL: Used = { used: 'personal' };
 const MOVED: Used = { used: 'transfer', to: [] };
 
+/** `split` takes the payee of a check, which a part that is a cost needs. The field is new in the core
+    (branch w3/core-more); `ipc.split` does not carry it yet. */
+const splitOf = (charges: string[], split: Sent, reason: string, payee: string | undefined, on: Sorting) =>
+  invoke<Filed>('split', { charges, split, reason, ...(payee ? { payee } : {}), on });
+
 type Mode = 'payee' | 'no_name' | 'no_paper';
 
 export function FileOne(props: Props & { mode: Mode }) {
@@ -32,7 +38,7 @@ export function FileOne(props: Props & { mode: Mode }) {
   const { form, busy, send, asking, typed, chose, type, pick, common } = useAnswer(props, false);
   const catForm = `category:${form}`;
   const [splitting, setSplitting] = useState(false);
-  const [main, splitButton, why] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null), useId()];
+  const [main, splitButton, why, splitWhy] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null), useId(), useId()];
 
   const use = chose.use ?? '';
   const used = usedOf(year, use, chose.to ?? '');
@@ -40,6 +46,8 @@ export function FileOne(props: Props & { mode: Mode }) {
   const reason = mode === 'payee' && !payee ? SINGLE.payeeMissing : !used ? SHOP.chooseFirst : '';
   useUnsaved(!!typed.payee || (use === 'add' && !!typed.name));
   const filing = (how: Used) => (how.used === 'transfer' ? T.moved : filingName(year, how.used, how.category));
+  // A part that is a cost needs the name, and the core refuses without it.
+  const splitReason = mode === 'payee' && !payee ? SINGLE.payeeMissing : '';
   const mainLabel = mode === 'payee' ? T.fileCheck : mode === 'no_paper' ? T.fileIt : T.fileN(1);
   const lastAnswers = () => (window.innerWidth <= 1150 ? [{ label: T.lastAnswers, run: tools.showAnswers }] : []);
 
@@ -72,7 +80,7 @@ export function FileOne(props: Props & { mode: Mode }) {
         setSplitting(false);
         after.then();
       },
-      send: (on) => ipc.split([charge.id], parts, reasonGiven, on),
+      send: (on) => splitOf([charge.id], parts, reasonGiven, payee || undefined, on),
     });
   }
 
@@ -150,7 +158,14 @@ export function FileOne(props: Props & { mode: Mode }) {
                   <StoreButton of="personal" className="button" disabled={busy} onClick={() => fileAs(PERSONAL)}>
                     {T.personal}
                   </StoreButton>
-                  <button ref={splitButton} type="button" className="button" disabled={busy} onClick={() => setSplitting(true)}>
+                  <button
+                    ref={splitButton}
+                    type="button"
+                    className="button"
+                    disabled={busy || !!splitReason}
+                    aria-describedby={splitReason ? (reason === splitReason ? why : splitWhy) : undefined}
+                    onClick={() => setSplitting(true)}
+                  >
                     {T.split}
                   </button>
                 </>
@@ -160,6 +175,11 @@ export function FileOne(props: Props & { mode: Mode }) {
             {reason && (
               <p id={why} className="note">
                 {reason}
+              </p>
+            )}
+            {splitReason && reason !== splitReason && (
+              <p id={splitWhy} className="note">
+                {splitReason}
               </p>
             )}
           </>

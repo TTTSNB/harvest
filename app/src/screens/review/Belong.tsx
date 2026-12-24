@@ -3,9 +3,10 @@
 // pair that is the same payment is counted once, one that is not stays as two. What an answer
 // settles is told from what it changed, never from what was offered.
 import { useId, useState } from 'react';
-import type { Row } from '../../books';
-import { Outcome, StoreButton } from '../../Click';
+import { useBooks, type Row } from '../../books';
+import { Outcome, PaneHeading, StoreButton } from '../../Click';
 import { cents, isoDate } from '../../format';
+import { longDate } from '../../messages';
 import * as ipc from '../../ipc';
 import type { Shown, YearView } from '../../ipc';
 import { TEXT, codeText } from '../../messages';
@@ -13,6 +14,8 @@ import { BELONG } from './belongWords';
 import { useUnsaved } from './draft';
 import { accountName, read } from './order';
 import { DecideLater, PaneHead, Payments } from './Pane';
+import { Saying } from './Accounts';
+import { idOf } from './order';
 import { useAnswer, type Props } from './useAnswer';
 import { SHOP, WORDS } from './words';
 
@@ -34,9 +37,11 @@ export function WhichSource(props: Props) {
   const choices = (year?.accounts ?? []).filter((a) => a.id !== item.account);
   const to = chose.to ?? '';
   const reason = to ? '' : BELONG.chooseSource;
-  const charge = charges[0].id;
+  const charge = charges[0]?.id ?? '';
+  useUnsaved(!!to);
 
-  function say(account: string | null) {
+  function say(chosen: string) {
+    const account = chosen === 'none' ? null : chosen;
     const name = account ? accountName(year, account) : '';
     void send({
       ...common(),
@@ -62,15 +67,22 @@ export function WhichSource(props: Props) {
               {accountName(year, a.id)}
             </label>
           ))}
+          <label className="choice">
+            <input type="radio" name={`source-${row.first}`} checked={to === 'none'} onChange={() => pick({ to: 'none' })} />
+            {BELONG.none}
+          </label>
         </div>
+        {to && (
+          <>
+            <Saying lines={[to === 'none' ? BELONG.sourceSayingNone(app) : BELONG.sourceSaying(app, accountName(year, to))]} />
+            <p className="note">{BELONG.sourceDecides(app)}</p>
+          </>
+        )}
         <Outcome form={form} />
         {!asking && (
           <div className="buttons">
             <StoreButton of="source" className="button primary" disabled={busy || !!reason} aria-describedby={reason ? why : undefined} onClick={() => say(to)}>
               {T.save}
-            </StoreButton>
-            <StoreButton of="none" className="button" disabled={busy} onClick={() => say(null)}>
-              {BELONG.none}
             </StoreButton>
             <DecideLater tools={tools} />
           </div>
@@ -109,7 +121,7 @@ export function AppName(props: Props) {
   const { row, tools } = props;
   const { year } = tools;
   const app = row.app!;
-  const { form, busy, send, asking, common } = useAnswer(props, true);
+  const { form, busy, send, asking, common } = useAnswer(props, false);
   const [all, setAll] = useState(false);
   const [shown, list] = [app.pairs[0], app.pairs];
   const ids = (pair: Shown[]): [string, string] => [pair[0].id, pair[1].id];
@@ -117,12 +129,14 @@ export function AppName(props: Props) {
 
   return (
     <>
-      <PaneHead row={row} />
+      <div className="pane-head">
+        <PaneHeading id={idOf(row)}>{WORDS.titles[row.code]}</PaneHeading>
+        <p className="note">{BELONG.pairHead(shown[0].text ?? '', isoDate(shown[0].date), read(cents(shown[0].amount)))}</p>
+      </div>
       <div className="pane-body">
-        {title(row)}
         <p>{codeText('app_name', 'windows', { account: bank, carrier: app.carrier, app: one })}</p>
         <Papers pair={shown} year={year} />
-        {app.frees > 0 && <p className="note">{T.matches(TEXT.upTo(app.frees))}</p>}
+        <p className="note">{app.frees > 0 ? T.matches(TEXT.upTo(app.frees)) : BELONG.onlyPair}</p>
         {list.length > 1 && (
           <details open={all} className="all-pairs">
             <summary
@@ -135,7 +149,7 @@ export function AppName(props: Props) {
             </summary>
             <ul>
               {list.map((pair) => (
-                <li key={pair[0].id}>{BELONG.pairLine(`${one}: ${lineOf(pair[0])}`, `${bank}: ${lineOf(pair[1])}`)}</li>
+                <li key={pair[0].id}>{BELONG.pairLine(...(pair.map((c) => `${accountName(year, c.account)}: ${lineOf(c)}`) as [string, string]))}</li>
               ))}
             </ul>
           </details>
@@ -147,7 +161,7 @@ export function AppName(props: Props) {
               of="yes"
               className="button primary"
               disabled={busy}
-              onClick={() => void send({ ...common(), what: BELONG.yesWhat, line: BELONG.yes, send: (on) => ipc.sameMoney(...ids(shown), on) })}
+              onClick={() => void send({ ...common(), together: true, what: BELONG.yesWhat, line: BELONG.yes, send: (on) => ipc.sameMoney(...ids(shown), on) })}
             >
               {TEXT.filing.answers.app_name.yes}
             </StoreButton>
@@ -183,22 +197,24 @@ export function AppName(props: Props) {
 export function Route(props: Props) {
   const { row, tools } = props;
   const { year } = tools;
+  const books = useBooks();
   const item = row.items![0];
   const charges = item.charges ?? [];
-  const { form, busy, send, asking, typed, chose, pick, common } = useAnswer(props, true);
+  const { form, busy, send, asking, chose, pick, common } = useAnswer(props, true);
   const why = useId();
   const [another, what] = [useId(), useId()];
   const offered = item.accounts ?? [];
   const here = accountName(year, item.account!);
-  const text = charges[0].text ?? '';
+  const text = charges[0]?.text ?? '';
   const off = (id: string) => chose[`off ${id}`] === '1';
   const extra = chose.another ?? '';
   const to = [...offered.filter((id) => !off(id)), ...(extra ? [extra] : [])];
   const named = to.map((id) => accountName(year, id));
   const pairs = (item.pairs ?? []).map((p): [string, string] => [p[0].id, p[1].id]);
-  useUnsaved(Object.values(typed).some(Boolean));
+  useUnsaved(Object.values(chose).some(Boolean));
   const reason = to.length ? '' : BELONG.noAccount;
   const several = offered.length > 1;
+  const from = longDate({ year: books.year, month: 1, day: 1 });
   const free = (year?.accounts ?? []).filter((a) => a.id !== item.account && !offered.includes(a.id));
 
   return (
@@ -229,7 +245,7 @@ export function Route(props: Props) {
             </div>
           </div>
         )}
-        {to.length > 0 && <p className="effect">{BELONG.rule(text, here, named)}</p>}
+        {to.length > 0 && <p className="effect">{BELONG.rule(from, text, here, named)}</p>}
         <Outcome form={form} />
         {!asking && (
           <div className="buttons">
@@ -242,7 +258,7 @@ export function Route(props: Props) {
                 void send({
                   ...common(),
                   what: BELONG.alwaysWhat(text, named),
-                  line: BELONG.always(text, here, named),
+                  line: BELONG.always(from, text, here, named),
                   send: (on) => ipc.always(charges[0].id, { used: 'transfer', to }, on),
                 })
               }

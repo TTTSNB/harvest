@@ -6,11 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BooksProvider } from './books';
 import { ClickProvider, Note, StoreWait } from './Click';
 import { Clock } from './clock';
-import type { Change, Said, TxView } from './ipc';
+import type { Change, Said, TodoView, TxView } from './ipc';
 import { KeptProvider } from './kept';
 import { backend, opened } from './testing';
 import { ChangeAccount } from './screens/review/Accounts';
-import { books, flush, item, pane, paneHeading, pay, press, review, row, sent, todo, year, type Books } from './reviewing';
+import { books, flush, item, pane, paneHeading, pay, review, row, sent, todo, year, type Books } from './reviewing';
 
 afterEach(() => vi.useRealTimers());
 
@@ -69,6 +69,7 @@ const choose = async (name: string, label: string) => {
 };
 const save = () => inPane().getByRole('button', { name: 'Save' });
 const note = () => document.querySelector('.toast') as HTMLElement;
+const button = (name: string) => within(pane()).getByRole('button', { name });
 
 describe('Your accounts', () => {
   it('is the first row, and says once what is asked', async () => {
@@ -92,16 +93,54 @@ describe('Your accounts', () => {
     expect(inPane().queryByRole('button', { name: 'Decide later' })).toBeNull();
   });
 
-  it('tells, before he clicks, how many payments each answer decides about and which years it holds for', async () => {
+  it('tells, before he clicks, what the answer decides: this year counted, the other years named', async () => {
     await answering(data());
-    expect(inPane().getByText(/^This decides about every payment on Checking 4417: 2 in 2031\. It also holds for 2029 and 2030\.$/)).toBeTruthy();
-    expect(inPane().getByText(/payment on Card 8820: 1 in 2031/)).toBeTruthy();
-    expect(inPane().getByText(/payment on Savings 1002: 1 in 2031/)).toBeTruthy();
+    expect(inPane().getByText('This decides about every payment on Checking 4417 in every year: 2 in 2031, and all of them in 2029 and 2030, which are not counted here. It also holds for papers you add later.')).toBeTruthy();
+    expect(inPane().getByText(/payment on Card 8820 in every year: 1 in 2031/)).toBeTruthy();
+    expect(inPane().getByText(/payment on Savings 1002 in every year: 1 in 2031/)).toBeTruthy();
   });
 
-  it('says so where no payment of the year is on it', async () => {
+  it('says so where no payment of the year is on it, and names each year only once', async () => {
     await answering(data(), { transactions: () => [] });
-    expect(inPane().getByText(/^It holds for every year\. No payment of 2031 is on Checking 4417\. It also holds for 2029 and 2030\.$/)).toBeTruthy();
+    expect(inPane().getByText('This decides about every payment on Checking 4417 in every year. None of 2031 is on it; the payments of 2029 and 2030 are not counted here. It also holds for papers you add later.')).toBeTruthy();
+  });
+
+  it('counts every year when the app gives the payments of each', async () => {
+    const perYear = [{ year: 2031, count: 5 }, { year: 2030, count: 212 }, { year: 2029, count: 1 }];
+    const d = data({ todo: todo({ first: [{ ...item('whose_account', undefined, { account: A1 }), per_year: perYear } as never] }) });
+    await answering(d);
+    expect(inPane().getByText('This decides about every payment on Checking 4417 in every year: 5 payments in 2031, 212 in 2030, 1 in 2029. It also holds for papers you add later.')).toBeTruthy();
+    expect(pane().textContent).not.toContain('not counted here');
+  });
+
+  it('says it of a card the same way', async () => {
+    const d = data({ todo: todo({ first: [{ ...item('whose_card', undefined, { account: A1, ending: '8820' }), per_year: [{ year: 2031, count: 1 }] } as never] }) });
+    await answering(d);
+    expect(inPane().getByText('This decides about every payment on Card 8820 in every year: 1 payment in 2031. It also holds for papers you add later.')).toBeTruthy();
+  });
+
+  it('gives the sentence about the payments as the description of its group', async () => {
+    await answering(data());
+    expect(group('Checking 4417')).toHaveAccessibleDescription(/^This decides about every payment on Checking 4417 in every year: 2 in 2031/);
+    expect(group('Card 8820')).toHaveAccessibleDescription(/payment on Card 8820/);
+  });
+
+  it('reads his answers back above Save, one sentence each, before he clicks', async () => {
+    await answering(data());
+    expect(inPane().queryByText('You are saying:')).toBeNull();
+    await choose('Checking 4417', 'Only for the business');
+    await choose('Savings 1002', 'Both');
+    const said = inPane().getByRole('list', { name: 'You are saying:' });
+    expect(within(said).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Checking 4417 only for the business.', 'Savings 1002 both.']);
+    expect(said.compareDocumentPosition(save()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await choose('Checking 4417', 'Belongs to someone else or another company');
+    await userEvent.type(inPane().getByRole('textbox', { name: 'Whose is it?' }), 'Invented Holdings');
+    expect(within(said).getAllByRole('listitem')[0]).toHaveTextContent('Checking 4417 someone else’s (Invented Holdings).');
+  });
+
+  it('puts nothing under the button: it is not sticky', async () => {
+    await answering(data());
+    expect(save().closest('.buttons')).not.toHaveClass('stays');
   });
 
   it('keeps nothing from being saved before he has chosen', async () => {
@@ -176,7 +215,7 @@ describe('Your accounts', () => {
     expect((within(group('Checking 4417')).getByRole('radio', { name: 'Both' }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it('names the account whose answer the records refused, and keeps his choices', async () => {
+  it('keeps his choices when the records refuse', async () => {
     await answering(data(), { own: () => ({ code: 'not_stored' }) });
     await choose('Checking 4417', 'Both');
     await userEvent.click(save());
@@ -214,6 +253,17 @@ describe('Your accounts', () => {
     await flush();
     expect(pane()).not.toHaveTextContent('It was not saved');
     expect(note()).toHaveTextContent('It was saved.');
+  });
+
+  it('does not call it saved when the answer there is another than he chose', async () => {
+    await answering(data(), {
+      own: () => ({ code: 'fault' }),
+      answers: () => [{ answer: 'urn:harvest:answer/1', kind: 'owner', account: A1, choice: 'personal' }],
+    });
+    await choose('Checking 4417', 'Both');
+    await userEvent.click(save());
+    await flush();
+    expect(pane()).toHaveTextContent('It was not saved. Please try again.');
   });
 
   it('says it was not saved when a fault leaves no answer', async () => {
@@ -464,14 +514,100 @@ describe('an account he answered before', () => {
     expect(note()).toHaveTextContent('It was saved.');
   });
 
-  it('has no answer to take back when the records hold none', async () => {
+  it('asks like a new account when the records hold no answer: no reasons, all years', async () => {
     const { calls } = await open([]);
-    await pick('It was wrong from the start');
+    expect(screen.queryByRole('radiogroup', { name: 'What was wrong?' })).toBeNull();
+    expect(screen.getByText('This holds for all years.')).toBeTruthy();
     await useFor('Both');
     await userEvent.click(saveIt());
     await flush();
     expect(sent(calls, 'take_back')).toEqual([]);
     expect(sent(calls, 'own')).toHaveLength(1);
+  });
+
+  describe('while his old answers are not read', () => {
+    it('sends nothing, and says it is still reading', async () => {
+      const { calls } = await open([answered()], { answers: () => new Promise(() => {}) });
+      expect(screen.getByText('HARVEST is still reading your answers.')).toBeTruthy();
+      expect(screen.queryByRole('radiogroup', { name: 'What was wrong?' })).toBeNull();
+      expect(saveIt()).toBeDisabled();
+      expect(saveIt()).toHaveAccessibleDescription('HARVEST is still reading your answers.');
+      expect(calls.filter(([c]) => ['take_back', 'own'].includes(c))).toEqual([]);
+    });
+
+    it('says when the read failed, offers Try again, and stores nothing until it is read', async () => {
+      let broken = true;
+      const { calls } = await open([answered()], { answers: () => (broken ? { code: 'fault' } : [answered()]) });
+      expect(screen.getByText('HARVEST cannot show this right now.')).toBeTruthy();
+      expect(saveIt()).toBeDisabled();
+      expect(calls.filter(([c]) => ['take_back', 'own'].includes(c))).toEqual([]);
+      broken = false;
+      await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await flush();
+      await pick('It was wrong from the start');
+      await useFor('Both');
+      await userEvent.click(saveIt());
+      await flush();
+      expect(calls.filter(([c]) => ['take_back', 'own'].includes(c)).map(([c]) => c)).toEqual(['take_back', 'own']);
+    });
+  });
+
+  it('asks like a new account once the first step stood alone', async () => {
+    let taken = false;
+    const { calls } = await open([answered()], {
+      take_back: () => ((taken = true), stored()),
+      own: () => ({ code: 'not_stored' }),
+      answers: () => (taken ? [] : [answered()]),
+    });
+    await pick('It was wrong from the start');
+    await useFor('Both');
+    await userEvent.click(saveIt());
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent('Your old answer is taken back. This account has no answer now.');
+    expect(screen.queryByRole('radiogroup', { name: 'What was wrong?' })).toBeNull();
+    expect(screen.getByText('This holds for all years.')).toBeTruthy();
+    expect(screen.queryByText(/This holds from Jan 1/)).toBeNull();
+    await useFor('Both');
+    await userEvent.click(saveIt());
+    await flush();
+    expect(sent(calls, 'take_back')).toHaveLength(1);
+  });
+
+  it('says what stands when he answers No to the other year at the second step', async () => {
+    const changes = [{ year: 2030, place: { kind: 'business' as const, id: 'c', name: 'Supplies' }, before: { count: 3, amount: '10.00' }, after: { count: 4, amount: '20.00' } }];
+    const { calls } = await open([answered()], { own: () => ({ code: 'also_changes', changes, seen: 'abc' }) });
+    await pick('It was wrong from the start');
+    await useFor('Both');
+    await userEvent.click(saveIt());
+    await flush();
+    expect(screen.getByText('This also changes 2030, which you have worked on')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'No, change nothing' }));
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent('Your old answer is taken back. This account has no answer now.');
+    expect(sent(calls, 'own')).toHaveLength(1);
+  });
+
+  it('does not call it saved when a change to the same choice hit a fault and nothing new is there', async () => {
+    await open([answered()], { own: () => ({ code: 'fault' }) });
+    await pick(/^It changed in 2031$/);
+    await useFor('Only for the business');
+    await userEvent.click(saveIt());
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent('It was not saved. Please try again.');
+  });
+
+  it('gives the notes about the years as the description of the reasons', async () => {
+    await open([answered()]);
+    await pick('It was wrong from the start');
+    expect(why()).toHaveAccessibleDescription('This holds for all years. This is saved as two steps.');
+  });
+
+  it('reads the answer back above Save, and names the account once', async () => {
+    await open([answered()]);
+    await pick(/^It changed in 2031$/);
+    await useFor('Both');
+    expect(screen.getByRole('list', { name: 'You are saying:' })).toHaveTextContent('Checking 4417 both.');
+    expect(screen.getAllByText('Checking 4417')).toHaveLength(1);
   });
 });
 
@@ -482,14 +618,37 @@ describe('the rental and its tax return', () => {
     await review(books({ todo: ownReturn() }), { rules: () => [] });
     expect(paneHeading()).toHaveTextContent('Your rental and its tax return');
     expect(pane()).toHaveTextContent('Is the rental run in your own name, or does it have its own company and its own tax return?');
-    expect(pane()).toHaveTextContent('If you are not sure, choose Decide later. Until you answer, HARVEST lists money between you and the business apart and counts it nowhere.');
-    expect([...pane().querySelectorAll('.buttons button')].map((b) => b.textContent)).toEqual(['In my own name', 'It has its own company', 'Decide later']);
+    expect([...pane().querySelectorAll('.buttons button')].map((b) => b.textContent)).toEqual([
+      'It goes on my own tax return', 'The rental files its own tax return', 'Not sure yet',
+    ]);
     expect(pane().querySelector('select')).toBeNull();
   });
 
+  it('says on each button what it does, and what waiting does', async () => {
+    await review(books({ todo: ownReturn() }), { rules: () => [] });
+    expect(button('It goes on my own tax return')).toHaveAccessibleDescription('Money between you and the business stays money moved, as it is now. Nothing new is asked.');
+    expect(button('The rental files its own tax return')).toHaveAccessibleDescription(
+      'HARVEST then asks you about each payment between you and the business: was it pay or rent, or only moved?',
+    );
+    expect(button('Not sure yet')).toHaveAccessibleDescription(
+      'Nothing is stored. Until you answer, HARVEST lists money between you and the business apart and counts it nowhere.',
+    );
+    expect(pane()).toHaveTextContent('HARVEST then asks you about each payment between you and the business');
+  });
+
+  it('stores nothing on "Not sure yet", and leaves the question where it is', async () => {
+    const d = books({ todo: ownReturn() });
+    const { calls, kept } = await review(d, { rules: () => [] });
+    await userEvent.click(button('Not sure yet'));
+    await flush();
+    expect(calls.filter(([c]) => c === 'own_return')).toEqual([]);
+    expect(kept().later.map((l) => l.code)).toEqual(['own_return']);
+    expect(note()).toBeNull();
+  });
+
   it.each<[string, boolean, string]>([
-    ['In my own name', false, 'Saved: the rental is run in your own name.'],
-    ['It has its own company', true, 'Saved: the rental has its own company and tax return.'],
+    ['It goes on my own tax return', false, 'Saved: the rental goes on your own tax return.'],
+    ['The rental files its own tax return', true, 'Saved: the rental files its own tax return.'],
   ])('%s sends own_return(%s) and reads it back', async (label, says, said) => {
     const d = books({ todo: ownReturn() });
     const { calls } = await review(d, {
@@ -506,22 +665,24 @@ describe('the rental and its tax return', () => {
       own_return: () => ({ code: 'fault' }),
       answers: () => [{ answer: 'urn:harvest:answer/1', kind: 'own_return', choice: 'yes' }],
     });
-    await userEvent.click(within(pane()).getByRole('button', { name: 'It has its own company' }));
+    await userEvent.click(within(pane()).getByRole('button', { name: 'The rental files its own tax return' }));
     await flush();
     expect(note()).toHaveTextContent('It was saved.');
   });
 
   it('says it was not saved when a fault leaves no answer', async () => {
     await review(books({ todo: ownReturn() }), { own_return: () => ({ code: 'fault' }), answers: () => [] });
-    await userEvent.click(within(pane()).getByRole('button', { name: 'In my own name' }));
+    await userEvent.click(within(pane()).getByRole('button', { name: 'It goes on my own tax return' }));
     await flush();
     expect(pane()).toHaveTextContent('It was not saved. Please try again.');
   });
 
-  it('can be put off, and says nothing is counted meanwhile', async () => {
-    const d = books({ todo: ownReturn() });
-    const { kept } = await review(d, { rules: () => [] });
-    await press('Decide later');
-    expect(kept().later.map((l) => l.code)).toEqual(['own_return']);
+});
+
+describe('the contract', () => {
+  it('prints a card on a shop as the question about it prints its ending', async () => {
+    const filing = (await import('./contract/filing.json')).default as { todo: TodoView };
+    const ending = filing.todo.first.find((i) => i.code === 'whose_card')!.ending;
+    expect(filing.todo.groups.map((g) => g.card)).toContain(ending);
   });
 });

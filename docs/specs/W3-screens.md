@@ -111,8 +111,8 @@ Top to bottom: heading (the shop, or what it is about), amount and days; the que
 | Code | He reads | Buttons | Sends | Undone by |
 |---|---|---|---|---|
 | `whose_account`, `whose_card` | Section 4.4 | **Save** | `own` with all rows he has answered, one click | Undo; later in Settings |
-| `own_return` | as is. Below: "If you are not sure, choose Decide later. Until you answer, HARVEST lists money between you and the business apart and counts it nowhere." | In my own name / It has its own company / Decide later | `ownReturn(false)` / `ownReturn(true)` | Undo; Settings |
-| `which_source` | as is, with up to 5 of its payments below. "This goes for {n} payments of {app}." | his accounts except {app}, to choose one / None of these / Decide later | `paidFrom({ charge: c, only_this: false, to: [it], not_from: [] })`; none: `to: []`, `not_from:` all shown | Undo; Settings |
+| `own_return` | as is. Each button says what it stores, and the line under it what that does: "It goes on my own tax return: money between you and the business stays money moved, as it is now. Nothing new is asked." / "The rental files its own tax return: HARVEST then asks you about each payment between you and the business: was it pay or rent, or only moved?" / "Not sure yet: nothing is stored. Until you answer, HARVEST lists money between you and the business apart and counts it nowhere." | It goes on my own tax return / The rental files its own tax return / Not sure yet (puts the question off, stores nothing) | `ownReturn(false)` / `ownReturn(true)` | Undo; Settings |
+| `which_source` | as is, with up to 5 of its payments below. "This goes for {n} payments of {app}." | his accounts except {app} and "None of these", as one choice with one Save; above Save "You are saying: ..." and that it decides for every payment of {app} in every year / Decide later | `paidFrom({ charge: c, only_this: false, to: [it], not_from: [] })`; none: `to: []`, `not_from:` all shown | Undo; Settings |
 | `app_name` | "{account} lists some payments under the name “{carrier}”. Are these payments you made with {app}? Here is one that fits:" and the two rows side by side, each under its account's name. Below: "If you say yes, HARVEST also matches {upTo(frees)} like it." | **Yes, the same payment** / No, two different payments / Decide later. With more than one pair: "See all {n} pairs"; only when they are open, **None of these** | `sameMoney` of the pair; `notSame([pair])`; `notSame(pairs)` | Undo; Settings |
 | `route` | "On {account}, some payments are named “{text}”. Do they pay {other}?" Several accounts: "Which of these do they pay?" with a tick for each of `accounts`, all ticked, and "Another account" | **Yes, always** / No / Decide later | `always(c, { used: 'transfer', to })`; `notSame(pairs)` (A3) | Undo; Settings, as a rule |
 | `suggested` | Section 4.5 | | | |
@@ -389,7 +389,7 @@ Missing days of an account that `year.open` does not name stand below, under "No
 
 | Kind | Sentence |
 |---|---|
-| `own_return` | "The rental is run in your own name." / "The rental has its own company and tax return." |
+| `own_return` | "The rental goes on your own tax return." / "The rental files its own tax return." |
 | `paid_from` | "{app} payments were paid from {to}." / "... from none of these: {not_from}." |
 | `same_money`, `not_same` | "{payment} and {payment} are the same payment." / "... are two different payments." |
 | `join`, `not_joined` | "{shop} and {shop} are one shop." / "... are two shops." |

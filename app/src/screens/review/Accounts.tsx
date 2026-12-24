@@ -12,17 +12,24 @@ import { ACCOUNT } from './accountWords';
 import { useDraft, useUnsaved } from './draft';
 import { settledBy } from './gone';
 import { accountName } from './order';
-import { DecideLater, PaneHead } from './Pane';
+import { PaneHead } from './Pane';
 import type { Props as UseProps } from './useAnswer';
+import { WORDS } from './words';
 
 const T = TEXT.review;
 type Choice = Owns['choice'];
 const CHOICES: Choice[] = ['business', 'personal', 'both', 'other'];
 
 /** An account, or a card used on one: what the question is about. */
-type Subject = { account: string; card?: string };
+type Subject = { account: string; card?: string; perYear?: { year: number; count: number }[] };
 const keyOf = ({ account, card }: Subject) => (card ? `${account}|${card}` : account);
-const subjectOf = (item: Item): Subject => ({ account: item.account!, ...(item.code === 'whose_card' ? { card: item.ending } : {}) });
+/** `per_year`: the payments of each year, which the app gives when it can count them. */
+type Counted = Item & { per_year?: { year: number; count: number }[] };
+const subjectOf = (item: Counted): Subject => ({
+  account: item.account!,
+  ...(item.code === 'whose_card' ? { card: item.ending } : {}),
+  ...(item.per_year ? { perYear: item.per_year } : {}),
+});
 const nameOfSubject = (year: YearView | null, s: Subject) => (s.card ? T.card(s.card) : accountName(year, s.account));
 
 /** The payments of this year that an answer about it reaches. A card has its own answer where it is
@@ -42,25 +49,44 @@ type RowProps = {
   year: YearView | null;
   choice: string;
   whose: string;
-  /** Under the name: what the answer reaches. */
+  /** Under the name: what the answer reaches; it describes the group. */
   reach: string;
   indent?: boolean;
+  /** `false`: the name stands above already. */
+  named?: boolean;
   pick: (choice: string) => void;
   type: (text: string) => void;
   /** More under the choices: the name of the account. */
   children?: React.ReactNode;
 };
 
-/** The four choices for one account or card: one group of radio buttons named after it. */
-function Used({ subject, year, choice, whose, reach, indent, pick, type, children }: RowProps) {
-  const [label, field, name] = [useId(), useId(), useId()];
+/** The four choices for one account or card: one group of radio buttons named after it, described
+    by what the answer reaches. */
+function Used({ subject, year, choice, whose, reach, indent, named = true, pick, type, children }: RowProps) {
+  const [label, field, name, note] = [useId(), useId(), useId(), useId()];
+  const title = nameOfSubject(year, subject);
   return (
     <div className={indent ? 'account card-of' : 'account'}>
-      <p id={label} className="account-name">
-        {nameOfSubject(year, subject)}
-      </p>
-      <p className="note">{reach}</p>
-      <div role="radiogroup" aria-labelledby={label} className="account-choices">
+      <div className="account-head">
+        {named && (
+          <p id={label} className="account-name">
+            {title}
+          </p>
+        )}
+        {children}
+      </div>
+      {reach && (
+        <p id={note} className="note">
+          {reach}
+        </p>
+      )}
+      <div
+        role="radiogroup"
+        aria-labelledby={named ? label : undefined}
+        aria-label={named ? undefined : title}
+        aria-describedby={reach ? note : undefined}
+        className="account-choices"
+      >
         {CHOICES.map((value) => (
           <label key={value} className="choice">
             <input type="radio" name={name} checked={choice === value} onChange={() => pick(value)} />
@@ -74,8 +100,27 @@ function Used({ subject, year, choice, whose, reach, indent, pick, type, childre
           <input id={field} type="text" value={whose} onChange={(e) => type(e.target.value)} />
         </div>
       )}
-      {children}
     </div>
+  );
+}
+
+/** What he is about to say, as the note will read it back: one sentence for each answer. */
+export function Saying({ lines }: { lines: string[] }) {
+  const id = useId();
+  if (!lines.length) return null;
+  return (
+    <>
+      <div className="saying-row">
+        <p id={id} className="asks">
+          {ACCOUNT.saying}
+        </p>
+        <ul aria-labelledby={id} className="saying">
+          {lines.map((line) => (
+            <li key={line}>{line}.</li>
+          ))}
+        </ul>
+      </div>
+    </>
   );
 }
 
@@ -135,6 +180,7 @@ function useReach(year: YearView | null, subjects: Subject[]) {
   const others = papers.filter((y) => y !== at).sort((a, b) => a - b);
   return (s: Subject) => {
     const name = nameOfSubject(year, s);
+    if (s.perYear) return ACCOUNT.reachCounted(name, s.perYear);
     return data ? ACCOUNT.reach(name, reachOf(data, s, cards), at, others) : ACCOUNT.reachUnknown(name);
   };
 }
@@ -157,12 +203,14 @@ export function Accounts({ row, tools, gone }: Props) {
   const reason = !answered.length ? ACCOUNT.chooseOne : nameless ? T.whoseEmpty : '';
   useUnsaved(answered.length > 0 || Object.values(typed).some(Boolean));
 
+  const saying = answered.map((s) => readBack(year, s, chose[`own ${keyOf(s)}`] as Choice, (typed[`whose ${keyOf(s)}`] ?? '').trim()));
+
   function saveAll() {
     const owns: Owns[] = answered.map((s) => {
       const choice = chose[`own ${keyOf(s)}`] as Choice;
       return { account: s.account, ...(s.card ? { card: s.card } : {}), choice, ...(choice === 'other' ? { name: typed[`whose ${keyOf(s)}`].trim() } : {}) };
     });
-    const each = answered.map((s) => readBack(year, s, chose[`own ${keyOf(s)}`] as Choice, (typed[`whose ${keyOf(s)}`] ?? '').trim()));
+    const each = saying;
     const all = answered.length === subjects.length;
     const move = tools.advance();
     void send({
@@ -170,7 +218,8 @@ export function Accounts({ row, tools, gone }: Props) {
       what: ACCOUNT.what(each.join('; ')),
       keys: all ? [{ code: row.code, first: row.first }] : [],
       refused: settledBy(gone, form),
-      holds: (said: Said[]) => owns.every((o) => said.some((s) => s.kind === 'owner' && s.account === o.account && s.card === o.card)),
+      holds: (said: Said[]) =>
+        owns.every((o) => said.some((s) => s.kind === 'owner' && s.account === o.account && s.card === o.card && s.choice === o.choice && (o.choice !== 'other' || s.name === o.name))),
       line: T.savedAccounts(...each),
       then: () => all && move(),
       after: (undone) => {
@@ -204,9 +253,10 @@ export function Accounts({ row, tools, gone }: Props) {
           </Used>
         ))}
         <p className="note">{T.accountsBelow}</p>
+        <Saying lines={saying} />
         <Outcome form={form} />
         {!asking && (
-          <div className="buttons stays">
+          <div className="buttons">
             <StoreButton of="accounts" className="button primary" disabled={busy || !!reason} aria-describedby={reason ? why : undefined} onClick={saveAll}>
               {T.save}
             </StoreButton>
@@ -223,23 +273,25 @@ export function Accounts({ row, tools, gone }: Props) {
   );
 }
 
-/** The owner's question: the rental in his own name, or with its own company. Nothing waits for it. */
+/** The owner's question: does the rental file its own tax return, or go on his. Nothing waits for it.
+    Each button says what is stored; "Not sure yet" stores nothing and leaves the question. */
 export function OwnReturn({ row, tools, gone }: Props) {
   const { busy, send } = useClick();
   const form = formOf(row);
   const { asking } = useForm(form);
+  const [no, yes, wait] = [useId(), useId(), useId()];
 
-  function say(yes: boolean) {
+  function say(own: boolean) {
     const move = tools.advance();
     void send({
       form,
-      what: ACCOUNT.ownWhat(yes),
+      what: ACCOUNT.ownWhat(own),
       keys: [{ code: row.code, first: row.first }],
       refused: settledBy(gone, form),
-      holds: (said) => said.some((s) => s.kind === 'own_return' && s.choice === (yes ? 'yes' : 'no')),
-      line: yes ? ACCOUNT.ownYes : ACCOUNT.ownNo,
+      holds: (said) => said.some((s) => s.kind === 'own_return' && s.choice === (own ? 'yes' : 'no')),
+      line: own ? ACCOUNT.ownYes : ACCOUNT.ownNo,
       then: move,
-      send: (on) => ipc.ownReturn(yes, on),
+      send: (on) => ipc.ownReturn(own, on),
     });
   }
   return (
@@ -247,19 +299,29 @@ export function OwnReturn({ row, tools, gone }: Props) {
       <PaneHead row={row} />
       <div className="pane-body">
         <p>{codeText('own_return', 'windows')}</p>
-        <p className="note">{T.notSure}</p>
         <Outcome form={form} />
         {!asking && (
           <div className="buttons">
-            <StoreButton of="own" className="button primary" disabled={busy} onClick={() => say(false)}>
-              {TEXT.filing.answers.own_return.no}
+            <StoreButton of="own" className="button primary" disabled={busy} aria-describedby={no} onClick={() => say(false)}>
+              {ACCOUNT.ownNoLabel}
             </StoreButton>
-            <StoreButton of="own" className="button" disabled={busy} onClick={() => say(true)}>
-              {TEXT.filing.answers.own_return.yes}
+            <StoreButton of="own" className="button" disabled={busy} aria-describedby={yes} onClick={() => say(true)}>
+              {ACCOUNT.ownYesLabel}
             </StoreButton>
-            <DecideLater tools={tools} />
+            <StoreButton of="later" className="button" aria-describedby={wait} onClick={() => tools.later(!tools.off)}>
+              {tools.off ? WORDS.bringBack : ACCOUNT.notSure}
+            </StoreButton>
           </div>
         )}
+        <p className="note">
+          <b>{ACCOUNT.ownNoLabel}:</b> <span id={no}>{ACCOUNT.ownNoDoes}</span>
+        </p>
+        <p className="note">
+          <b>{ACCOUNT.ownYesLabel}:</b> <span id={yes}>{ACCOUNT.ownYesDoes}</span>
+        </p>
+        <p className="note">
+          <b>{ACCOUNT.notSure}:</b> <span id={wait}>{ACCOUNT.notSureDoes}</span>
+        </p>
       </div>
     </>
   );
@@ -274,30 +336,42 @@ type AgainProps = {
 
 /** An account he answered before (from "Filed, on an account that is not yours", or Settings): first
     what was wrong, since the answer holds for years. Wrong from the start is two steps, each with
-    its own Undo; a change in a year is one. */
+    its own Undo; a change in a year is one. Nothing is stored while his old answers are not read: the
+    take-back must never be skipped by mistake. With no old answer the account is asked like a new
+    one, for all years. */
 export function ChangeAccount({ account, card, done }: AgainProps) {
   const subject: Subject = { account, ...(card ? { card } : {}) };
   const { year } = useBooks();
   const view = useBook('year').data;
-  const old = useBook('answers').data;
+  const book = useBook('answers');
+  const old = book.data;
   const { busy, send } = useClick();
   const key = { code: 'change_account', first: keyOf(subject) };
   const form = formOf(key);
   const { asking } = useForm(form);
   const { typed, chose, type, pick } = useDraft(key);
   const reach = useReach(view, [subject]);
-  const [why, group] = [useId(), useId()];
+  const [why, group, years, steps] = [useId(), useId(), useId(), useId()];
   const name = nameOfSubject(view, subject);
   useUnsaved(!!chose.why || !!chose.use || !!typed.whose);
 
   const use = chose.use as Choice | undefined;
   const mine = (s: Said) => s.kind === 'owner' && s.account === account && (s.card ?? undefined) === card;
-  const reason = !chose.why ? T.whatWasWrong : !use ? ACCOUNT.chooseOne : use === 'other' && !(typed.whose ?? '').trim() ? T.whoseEmpty : '';
+  const held = old ? old.filter(mine) : null;
+  // Nothing to take back, and nothing to say about the years before.
+  const fresh = held !== null && held.length === 0;
+  const whose = (typed.whose ?? '').trim();
+  const reason =
+    old === null ? (book.code ? TEXT.click.lookFailed : ACCOUNT.reading)
+    : !fresh && !chose.why ? T.whatWasWrong
+    : !use ? ACCOUNT.chooseOne
+    : use === 'other' && !whose ? T.whoseEmpty
+    : '';
 
   function save() {
-    const whose = (typed.whose ?? '').trim();
     const each = readBack(view, subject, use!, whose);
     const owns: Owns = { account, ...(card ? { card } : {}), choice: use!, ...(use === 'other' ? { name: whose } : {}) };
+    const before = (held ?? []).map((s) => s.answer);
     const settle = () => {
       pick({ why: '', use: '' });
       type('whose', '');
@@ -307,23 +381,22 @@ export function ChangeAccount({ account, card, done }: AgainProps) {
       form,
       what: ACCOUNT.again(name),
       keys: [],
-      holds: (said) => said.some((s) => mine(s) && s.choice === use),
+      // An answer that was there before does not show that this one was stored.
+      holds: (said) => said.some((s) => mine(s) && !before.includes(s.answer) && s.choice === use && (use !== 'other' || s.name === whose)),
       line: T.savedAccounts(each),
       after: (undone) => !undone && settle(),
-      partly: T.noAnswerNow,
+      partly: before.length && chose.why === 'start' ? T.noAnswerNow : undefined,
       send: (on) => ipc.own([owns], on),
     };
-    const gone = (old ?? []).filter(mine).map((s) => s.answer);
-    // Nothing to take back: the records hold no answer.
-    if (chose.why === 'start' && gone.length) {
+    if (chose.why === 'start' && before.length) {
       void send({
         form,
         what: ACCOUNT.takeBackWhat(name),
-        holds: (said) => gone.every((id) => !said.some((s) => s.answer === id)),
+        holds: (said) => before.every((id) => !said.some((s) => s.answer === id)),
         effect: false,
         line: ACCOUNT.oldGone(name),
         next: second,
-        send: (on) => ipc.takeBack(gone, on),
+        send: (on) => ipc.takeBack(before, on),
       });
     } else void send(second);
   }
@@ -332,28 +405,51 @@ export function ChangeAccount({ account, card, done }: AgainProps) {
     <div className="change-account">
       <p className="account-name">{name}</p>
       <p className="note">{reach(subject)}</p>
-      <div role="radiogroup" aria-label={T.whatWasWrong}>
-        {(['start', 'changed'] as const).map((value) => (
-          <label key={value} className="choice">
-            <input type="radio" name={why} checked={chose.why === value} onChange={() => pick({ why: value })} />
-            {value === 'start' ? T.wrongFromStart : T.changedIn(year)}
-          </label>
-        ))}
-      </div>
-      {chose.why === 'start' && <p className="note">{T.allYears}</p>}
-      {chose.why === 'start' && <p className="note">{T.twoSteps}</p>}
-      {chose.why === 'changed' && <p className="note">{T.fromYear(year)}</p>}
-      {chose.why && (
-        <Used
-          subject={subject}
-          year={view}
-          choice={chose.use ?? ''}
-          whose={typed.whose ?? ''}
-          reach=""
-          pick={(value) => pick({ use: value })}
-          type={(text) => type('whose', text)}
-        />
+      {old === null && (
+        <>
+          <p id={group} className={book.code ? 'error' : 'note'} role="status">
+            {reason}
+          </p>
+          {book.code && (
+            <button type="button" className="button small" onClick={book.again}>
+              {TEXT.tryAgain}
+            </button>
+          )}
+        </>
       )}
+      {old !== null && !fresh && (
+        <div
+          role="radiogroup"
+          aria-label={T.whatWasWrong}
+          aria-describedby={chose.why === 'start' ? `${years} ${steps}` : chose.why === 'changed' ? years : undefined}
+        >
+          {(['start', 'changed'] as const).map((value) => (
+            <label key={value} className="choice">
+              <input type="radio" name={why} checked={chose.why === value} onChange={() => pick({ why: value })} />
+              {value === 'start' ? T.wrongFromStart : T.changedIn(year)}
+            </label>
+          ))}
+        </div>
+      )}
+      {(fresh || chose.why === 'start') && (
+        <p id={years} className="note">
+          {T.allYears}
+        </p>
+      )}
+      {!fresh && chose.why === 'start' && (
+        <p id={steps} className="note">
+          {T.twoSteps}
+        </p>
+      )}
+      {!fresh && chose.why === 'changed' && (
+        <p id={years} className="note">
+          {T.fromYear(year)}
+        </p>
+      )}
+      {old !== null && (fresh || chose.why) && (
+        <Used subject={subject} year={view} named={false} choice={chose.use ?? ''} whose={typed.whose ?? ''} reach="" pick={(value) => pick({ use: value })} type={(text) => type('whose', text)} />
+      )}
+      <Saying lines={use && !(use === 'other' && !whose) ? [readBack(view, subject, use, whose)] : []} />
       <Outcome form={form} />
       {!asking && (
         <div className="buttons">
@@ -362,7 +458,7 @@ export function ChangeAccount({ account, card, done }: AgainProps) {
           </StoreButton>
         </div>
       )}
-      {reason && (
+      {reason && old !== null && (
         <p id={group} className="note">
           {reason}
         </p>

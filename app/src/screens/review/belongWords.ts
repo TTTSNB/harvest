@@ -11,10 +11,15 @@ export const BELONG = {
   paidFrom: (app: string, account: string) => `Saved: payments of ${app} were paid from ${account}.`,
   paidFromNone: (app: string) => `Saved: payments of ${app} were paid from none of these.`,
   none: 'None of these',
+  sourceSaying: (app: string, account: string) => `Payments of ${app} were paid from ${account}`,
+  sourceSayingNone: (app: string) => `Payments of ${app} were paid from none of the accounts above`,
+  sourceDecides: (app: string) => `This decides about every payment of ${app}, in every year.`,
 
   // The same payment on two papers.
   seeAll: (n: number) => `See all ${n} pairs`,
   pairLine: (left: string, right: string) => `${left} and ${right}`,
+  pairHead: (shop: string, day: string, amount: string) => `${[shop, day, amount].filter(Boolean).join(', ')}, on two lists`,
+  onlyPair: 'If you say yes, only this pair is matched.',
   yesWhat: 'Say that these two rows are the same payment',
   noWhat: 'Say that these two rows are different payments',
   noneWhat: (n: number) => `Say that none of these ${n} pairs is the same payment`,
@@ -25,10 +30,11 @@ export const BELONG = {
   // Money between his accounts.
   routeOn: (account: string, text: string) => `On ${account}, some payments are named “${text}”.`,
   noAccount: 'Tick at least one account.',
-  rule: (text: string, account: string, to: string[]) =>
-    `Yes, always makes a rule: payments named “${text}” on ${account} are filed as money moved to ${names(to)}, now and later. No leaves them as they are.`,
+  rule: (from: string, text: string, account: string, to: string[]) =>
+    `Yes, always makes a rule from ${from}: payments named “${text}” on ${account} are filed as money moved to ${names(to)}, and later ones too. Earlier years stay as they are. No leaves them as they are.`,
   alwaysWhat: (text: string, to: string[]) => `Always file payments named “${text}” as moved to ${names(to)}`,
   noRouteWhat: (to: string[]) => `Say that these payments are not payments to ${names(to)}`,
-  always: (text: string, account: string, to: string[]) => `Saved: payments named “${text}” on ${account} are always filed as moved to ${names(to)}.`,
+  always: (from: string, text: string, account: string, to: string[]) =>
+    `Saved: payments named “${text}” on ${account} are always filed as moved to ${names(to)}, from ${from}.`,
   notTo: (to: string[]) => `Saved: these payments are not payments to ${names(to)}.`,
 };
