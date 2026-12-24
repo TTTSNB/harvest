@@ -537,8 +537,11 @@ fn a_bank_row_across_the_year_is_asked_with_the_app_row_of_its_own_year() {
     let january = c.app_paid((2025, 1, 1), 5_000);
     assert_eq!(freed(&c, 2024), [december.clone()], "January asks about it");
     assert_eq!(both(freed(&c, 2025)), both(vec![january.clone(), bank.clone()]));
-    c.input.answers.not_same.push([bank.clone(), january]);
-    assert_eq!(both(freed(&c, 2024)), both(vec![december, bank]), "ruled out");
+    // Ruled out; another bank row keeps the two in one cluster, which still names the pair.
+    let second = c.row(CHECK, (2025, 1, 3), 5_000, Kind::Paid, "PAYPAL *SHOP BIRCH");
+    c.input.answers.not_same.push([bank.clone(), january.clone()]);
+    assert_eq!(both(freed(&c, 2024)), both(vec![december, bank]), "no app row of January is left for it");
+    assert_eq!(both(freed(&c, 2025)), both(vec![january, second]));
     // What another year's list reads is what this year's list says.
     let l = ledger(&c.input);
     for year in [2024, 2025] {
