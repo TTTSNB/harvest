@@ -7,10 +7,12 @@ mod house;
 use harvest_core::{
     file::{
         days::{NoPaper, PaperDays},
+        history::{Record, Side, Suggestion},
         ledger::{Input, Ledger, Note, Open, Place, Step, Why, Year},
         links,
+        todo::Group,
     },
-    model::{ids::*, Always, AlwaysRule, AlwaysUse, Filing, Held, Row, Use, UsedFor, Whose},
+    model::{ids::*, Always, AlwaysRule, AlwaysUse, FilesFromHistory, Filing, Held, Row, Use, UsedFor, Whose},
     money::Money,
     read::Kind,
 };
@@ -632,4 +634,110 @@ fn complete() {
     let done = ledger(&c.input).complete(2025);
     assert!(!done.papers);
     assert_eq!(done.open, vec![Open::Document(waiting)]);
+}
+
+// ---- the learned rule ----
+
+/// Shops he filed as personal three times in 2024 and three times in 2025: each shop gives six
+/// checked rows, none wrong.
+fn filed_shops(c: &mut Case, shops: u32) {
+    for n in 0..shops {
+        let letter = |i: u32| char::from(b'A' + (i % 26) as u8);
+        let name = format!("SHOP {}{}", letter(n / 26), letter(n));
+        for (year, month) in [(2024, 6), (2025, 5)] {
+            for day in [3, 10, 17] {
+                let t = c.row(CHECK, (year, month, day), 5_000, Kind::Paid, &name);
+                file(&mut c.input, &t, filed(Use::Personal));
+            }
+        }
+    }
+}
+
+/// A case with that history and one charge of its first shop that he has not filed.
+fn with_history(shops: u32) -> (Case, TransactionId) {
+    let mut c = Case::new();
+    filed_shops(&mut c, shops);
+    let new = c.row(CHECK, (2025, 6, 20), 5_000, Kind::Paid, "SHOP AA");
+    (c, new)
+}
+
+fn switch_on(input: &mut Input, since: Day) -> AnswerId {
+    let id = answer_id(800);
+    input.answers.files_from_history.push(FilesFromHistory { id: id.clone(), business: false, since: date(since) });
+    id
+}
+
+#[test]
+fn a_passing_record_files_nothing_until_he_switches_it_on() {
+    let (mut c, new) = with_history(40);
+    let off = ledger(&c.input);
+    assert_eq!(places(&off, &new), vec![Place::NotFiled]);
+    let record = Record { rows: 240, wrong: 0, shops: 40, shops_wrong: 0 };
+    assert_eq!((off.record(false), off.record(true)), (record, Record::default()));
+    let start = switch_on(&mut c.input, (2025, 1, 1));
+    let on = ledger(&c.input);
+    assert_eq!(on.why(&new), vec![(Place::Personal, money(5_000), Step::Learned(start, 6))]);
+    assert_eq!(on.learned(2025), vec![(new, money(5_000))]);
+    // What it filed is no row he checked.
+    assert_eq!(on.record(false), record);
+}
+
+#[test]
+fn the_learned_rule_needs_its_record_its_limit_and_its_day() {
+    let left = |shops: u32, certainty: u8, since: Day| {
+        let (mut c, new) = with_history(shops);
+        switch_on(&mut c.input, since);
+        c.input.answers.certainty = certainty;
+        places(&ledger(&c.input), &new)
+    };
+    assert_eq!(left(39, 90, (2025, 1, 1)), vec![Place::NotFiled]);
+    assert_eq!(left(40, 100, (2025, 1, 1)), vec![Place::NotFiled]);
+    assert_eq!(left(40, 90, (2025, 7, 1)), vec![Place::NotFiled]);
+}
+
+// ---- row 8 asks what the shop usually is ----
+
+#[test]
+fn a_personal_card_does_not_file_a_shop_of_the_business_as_personal() {
+    let mut c = Case::new();
+    c.owner(OTHER, Whose::Own(UsedFor::Personal), None);
+    let before = c.shop((2025, 5, 4), 4_000);
+    file(&mut c.input, &before, cost());
+    let new = c.row(OTHER, (2025, 6, 4), 4_500, Kind::Paid, "SHOP ALDER");
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &new), l.notes(&new)), (vec![Place::NotFiled], vec![Note::CardIsPersonal(category())]));
+    // Filed both ways, the shop is not usually anything.
+    let other = c.shop((2025, 5, 6), 4_000);
+    file(&mut c.input, &other, filed(Use::Personal));
+    let l = ledger(&c.input);
+    assert_eq!((places(&l, &new), l.notes(&new)), (vec![Place::Personal], vec![]));
+}
+
+// ---- the list of work ----
+
+#[test]
+fn the_list_of_work_takes_the_money_first() {
+    let mut c = Case::new();
+    let paid = |c: &mut Case, day: u8, cents: i64, text: &str| c.row(CHECK, (2025, 6, day), cents, Kind::Paid, text);
+    let alder = paid(&mut c, 2, 10_000, "SHOP ALDER");
+    for (day, used) in [(3, Use::Business(category())), (4, Use::Personal)] {
+        let t = paid(&mut c, day, 700, "SHOP BIRCH");
+        file(&mut c.input, &t, filed(used));
+    }
+    // 300.00 over the two ways he filed it counts as 150.00.
+    let birch = paid(&mut c, 5, 30_000, "SHOP BIRCH");
+    let cedar = paid(&mut c, 6, 12_000, "SHOP CEDAR");
+    for day in [7, 9] {
+        let t = paid(&mut c, day, 700, "SHOP MAPLE");
+        file(&mut c.input, &t, filed(Use::Personal));
+    }
+    let maple = paid(&mut c, 11, 90_000, "SHOP MAPLE");
+    let check = paid(&mut c, 12, 2_000, "CHECK 101");
+    let todo = ledger(&c.input).todo(2025);
+    let of = |groups: &[Group]| groups.iter().map(|g| g.charges.clone()).collect::<Vec<_>>();
+    assert_eq!(of(&todo.suggested), vec![vec![(maple, money(90_000))]]);
+    assert_eq!(of(&todo.groups), vec![vec![(birch, money(30_000))], vec![(cedar, money(12_000))], vec![(alder, money(10_000))]]);
+    assert_eq!(todo.suggested[0].suggestion, Suggestion::Usual { side: Side::Personal, times: 2 });
+    assert_eq!(todo.checks, vec![check]);
+    assert!(todo.own_return && todo.whose.is_empty() && todo.held.is_empty());
 }

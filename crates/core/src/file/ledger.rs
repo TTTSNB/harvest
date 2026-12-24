@@ -3,13 +3,14 @@
 //! date and makes the ledger again after each change.
 use super::{
     days::{cover, Cover, Missing, PaperDays},
+    history::{self, Filed, Record, Seen, Suggestion},
     links::{self, Alone, Charge, Link, Relation},
     merchant::{self, Key},
 };
 use crate::{
     model::{
-        ids::*, vocab, Always, AlwaysRule, AlwaysUse, Answers, Built, Filing, Held, Model, OnCharge, Owned, QueryError,
-        Row, Use, UsedFor, Whose, WriteError,
+        history_change, history_stop, ids::*, vocab, Always, AlwaysRule, AlwaysUse, Answers, BuildError, Built, Context,
+        Filing, Held, Model, OnCharge, Owned, QueryError, Row, Use, UsedFor, Whose, WriteError,
     },
     money::Money,
     read::{Date, Kind},
@@ -46,6 +47,9 @@ pub enum Why {
     /// The first of several accounts.
     NotShown(AccountId),
 }
+
+/// Whether HARVEST may begin to file from history: not before P3 is signed (Part E).
+pub const LEARNED_MAY_START: bool = false;
 
 /// What a place rests on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +98,9 @@ pub struct Input {
     pub stale: Vec<(AnswerId, TransactionId)>,
     /// The accounts with an open "same account?" question: nothing files itself on them.
     pub asked: Vec<AccountId>,
+    /// The merchant key of each text read so far, kept between changes. A text that is not here
+    /// is read when the ledger is made.
+    pub keys: Arc<HashMap<String, Option<Key>>>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -144,19 +151,28 @@ pub enum Open {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct Stand {
-    year: i32,
-    pieces: Vec<(Place, Money, Step)>,
+pub(super) struct Stand {
+    pub(super) year: i32,
+    pub(super) pieces: Vec<(Place, Money, Step)>,
     notes: Vec<Note>,
+    /// The other side of its open cluster.
+    pub(super) open: Option<Arc<[TransactionId]>>,
+    /// Its own paper says that money moved.
+    pub(super) speaks: bool,
 }
 
 /// Where every charge stands.
 pub struct Ledger {
-    input: Input,
+    pub(super) input: Input,
     today: Date,
     cover: Cover,
-    stands: BTreeMap<TransactionId, Stand>,
+    pub(super) stands: BTreeMap<TransactionId, Stand>,
     years: BTreeMap<i32, Year>,
+    pub(super) merchants: HashMap<TransactionId, u32>,
+    /// His own filings of each merchant.
+    filed: HashMap<u32, Vec<Filed>>,
+    /// Personal, then business.
+    records: [Record; 2],
 }
 
 // ---- merchants ----
@@ -201,11 +217,15 @@ impl Keys {
 fn merchants(input: &Input) -> HashMap<TransactionId, u32> {
     let rows = input.rows.values().map(|r| (&r.id, &r.texts));
     let all = rows.chain(input.gone.iter().map(|g| (&g.id, &g.texts)));
-    let mut read: HashMap<&str, Option<Key>> = HashMap::new();
+    let mut read: HashMap<String, Option<Key>> = HashMap::new();
     let mut keys = Keys::default();
     let mut of_charge: HashMap<&TransactionId, usize> = HashMap::new();
     for (id, texts) in all {
-        let found: Vec<Key> = texts.iter().filter_map(|t| read.entry(t.as_str()).or_insert_with(|| merchant::key(t)).clone()).collect();
+        let mut key_of = |t: &String| match input.keys.get(t) {
+            Some(known) => known.clone(),
+            None => read.entry(t.clone()).or_insert_with(|| merchant::key(t)).clone(),
+        };
+        let found: Vec<Key> = texts.iter().filter_map(&mut key_of).collect();
         let Some(first) = found.first().filter(|_| !found.iter().any(merchant::is_check)) else { continue };
         let mine = keys.number(first);
         for other in found.iter().filter(|k| first_word(k) == first_word(first)) {
@@ -365,8 +385,8 @@ struct Index<'a> {
     seen: HashMap<u32, Vec<(Date, i64)>>,
     /// Charges of a merchant on one card that he filed himself.
     on_card: HashMap<(u32, &'a AccountId, &'a str), u32>,
-    /// The category of a merchant he has only ever filed for the business, under one.
-    business: HashMap<u32, Option<&'a CategoryId>>,
+    filed: HashMap<u32, Vec<Filed>>,
+    records: [Record; 2],
     /// The app rows that one bank or card row stands behind.
     behind: HashMap<TransactionId, Vec<&'a Row>>,
     links: HashMap<TransactionId, Link>,
@@ -383,7 +403,8 @@ impl<'a> Index<'a> {
             rules: HashMap::new(),
             seen: HashMap::new(),
             on_card: HashMap::new(),
-            business: HashMap::new(),
+            filed: HashMap::new(),
+            records: [Record::default(); 2],
             behind: HashMap::new(),
             links: HashMap::new(),
             other_party: BTreeSet::new(),
@@ -398,7 +419,19 @@ impl<'a> Index<'a> {
             if let (Some(card), Some(_)) = (card, &r.filing) {
                 *index.on_card.entry((m, &r.account, card)).or_default() += 1;
             }
-            index.note_filing(m, r);
+            if r.filing.is_some() || r.sent_back {
+                index.filed.entry(m).or_default().push(Filed {
+                    day: r.date,
+                    amount: r.amount,
+                    card: card.map(str::to_owned),
+                    filing: r.filing.clone().unwrap_or(Filing::Review),
+                    offered: r.offered,
+                });
+            }
+        }
+        for of_merchant in index.filed.values() {
+            index.records[0].add(of_merchant, false);
+            index.records[1].add(of_merchant, true);
         }
         for rule in &input.answers.rules {
             if let Some(&m) = index.merchants.get(&rule.on) {
@@ -406,19 +439,6 @@ impl<'a> Index<'a> {
             }
         }
         index
-    }
-
-    /// Money moved says nothing of what a shop is.
-    fn note_filing(&mut self, m: u32, r: &'a Row) {
-        let category = match &r.filing {
-            Some(Filing::Whole(Use::Business(c))) => Some(c),
-            Some(Filing::Whole(Use::Transfer)) | None => return,
-            Some(_) => None,
-        };
-        let known = self.business.entry(m).or_insert(category);
-        if *known != category {
-            *known = None;
-        }
     }
 
     fn standing(&self, r: &Row) -> Standing {
@@ -612,9 +632,38 @@ impl<'a> Index<'a> {
         Some(rule)
     }
 
-    /// Step 10: the learned rule. Nothing is filed by it until Part E.
-    fn learned_rule(&self, _r: &Row) -> Option<(Place, Step)> {
-        None
+    fn seen_as(&self, r: &Row) -> Seen {
+        Seen { day: r.date, amount: r.amount, card: second_card(self.input, r).map(str::to_owned) }
+    }
+
+    /// What `history::fits` says of this charge, with his filings of its merchant.
+    fn fitting(&self, r: &Row) -> Option<history::Side> {
+        let of_merchant = self.filed.get(self.merchants.get(&r.id)?)?;
+        history::fits(&self.seen_as(r), of_merchant)
+    }
+
+    /// Step 10: the learned rule, where its side passes and he has switched it on. A shop with a
+    /// rule of his, on a route or of another company is left to him.
+    fn learned_rule(&self, r: &Row) -> Option<(Place, Step)> {
+        let &m = self.merchants.get(&r.id)?;
+        let routed = self.rules.get(&m).is_some_and(|x| x.iter().any(|x| matches!(x.always.used, AlwaysUse::Transfer(_))));
+        if routed || self.other_party.contains(&m) || !self.holding(m, r.date).is_empty() {
+            return None;
+        }
+        let side = self.fitting(r)?;
+        let business = matches!(side, history::Side::Business(_));
+        let answers = &self.input.answers;
+        let start = answers.files_from_history.iter().find(|s| s.business == business && s.since <= r.date)?;
+        if !self.records[usize::from(business)].passes(answers.certainty) {
+            return None;
+        }
+        let (place, used) = match side {
+            history::Side::Business(c) => (Place::Business(c.clone()), Use::Business(c)),
+            history::Side::Personal => (Place::Personal, Use::Personal),
+        };
+        let alike = Filing::Whole(used);
+        let times = self.filed.get(&m)?.iter().filter(|f| f.filing == alike).count();
+        Some((place, Step::Learned(start.id.clone(), u32::try_from(times).unwrap_or(u32::MAX))))
     }
 
     /// The transfer rule behind a route, for `Step::Route`.
@@ -750,14 +799,22 @@ impl<'a> Index<'a> {
             AlwaysUse::Business(c, _) => Some(c.clone()),
             _ => None,
         });
-        let learned = || {
-            self.learned_rule(r).and_then(|x| match x.0 {
-                Place::Business(c) => Some(c),
-                _ => None,
-            })
+        // The learned rule, on or off.
+        let learned = || -> Option<CategoryId> {
+            match self.fitting(r)? {
+                history::Side::Business(c) => Some(c),
+                history::Side::Personal => None,
+            }
         };
-        let before = || self.merchants.get(&r.id).and_then(|m| self.business.get(m).copied().flatten()).cloned();
-        ruled.or_else(learned).or_else(before)
+        let suggested = || -> Option<CategoryId> {
+            let of_merchant = self.filed.get(self.merchants.get(&r.id)?)?;
+            match history::suggested(&self.seen_as(r), of_merchant, &[]) {
+                Suggestion::Usual { side: history::Side::Business(c), .. }
+                | Suggestion::Once { side: history::Side::Business(c) } => Some(c),
+                _ => None,
+            }
+        };
+        ruled.or_else(learned).or_else(suggested)
     }
 
     /// Step 9. A route was looked at above, and "review" asks each time.
@@ -789,7 +846,11 @@ impl<'a> Index<'a> {
             }
         }
         notes.dedup();
-        Stand { year: r.date.year, pieces: out, notes }
+        let open = match self.links.get(&r.id) {
+            Some(Link::Open(others)) => Some(others.clone()),
+            _ => None,
+        };
+        Stand { year: r.date.year, pieces: out, notes, open, speaks: speaks(r).is_some() }
     }
 
     /// The account money moved to or from: of the pair, of his filing, or of the route.
@@ -869,10 +930,8 @@ impl Sums {
     }
 }
 
-type Worked = (Cover, BTreeMap<TransactionId, Stand>, BTreeMap<i32, Year>);
-
-fn work_out(input: &Input, today: Date) -> Result<Worked, QueryError> {
-    let mut index = Index::new(input);
+fn work_out(input: Input, today: Date) -> Result<Ledger, QueryError> {
+    let mut index = Index::new(&input);
     let covered = index.settle(today);
     let mut stands = BTreeMap::new();
     let mut sums: BTreeMap<i32, Sums> = BTreeMap::new();
@@ -894,7 +953,8 @@ fn work_out(input: &Input, today: Date) -> Result<Worked, QueryError> {
         stands.insert(r.id.clone(), stand);
     }
     let years = sums.into_iter().map(|(y, s)| (y, s.finish())).collect();
-    Ok((covered, stands, years))
+    let (merchants, filed, records) = (index.merchants, index.filed, index.records);
+    Ok(Ledger { input, today, cover: covered, stands, years, merchants, filed, records })
 }
 
 /// The differences of all years.
@@ -920,8 +980,7 @@ impl Ledger {
     /// # Errors
     /// A total is too large.
     pub fn new(input: Input, today: Date) -> Result<Ledger, QueryError> {
-        let (cover, stands, years) = work_out(&input, today)?;
-        Ok(Ledger { input, today, cover, stands, years })
+        work_out(input, today)
     }
 
     /// # Errors
@@ -948,6 +1007,24 @@ impl Ledger {
     /// Answers about a charge that is now part of another, each once.
     pub fn stale(&self) -> &[(AnswerId, TransactionId)] {
         &self.input.stale
+    }
+
+    /// How right the learned rule was on his own filings, for one side.
+    pub fn record(&self, business: bool) -> Record {
+        self.records[usize::from(business)]
+    }
+
+    pub fn row(&self, t: &TransactionId) -> Option<&Row> {
+        self.input.rows.get(t).map(|r| &**r)
+    }
+
+    /// What is suggested for a charge. The one place to ask: a percentage from elsewhere goes in
+    /// front of this (D23). Past workbook rows do not exist yet.
+    pub fn suggestion(&self, t: &TransactionId) -> Suggestion {
+        let found = self.input.rows.get(t).zip(self.merchants.get(t));
+        let Some((r, m)) = found else { return Suggestion::New };
+        let seen = Seen { day: r.date, amount: r.amount, card: second_card(&self.input, r).map(str::to_owned) };
+        history::suggested(&seen, self.filed.get(m).map_or(&[][..], Vec::as_slice), &[])
     }
 
     /// The pieces of a year that the learned rule filed.
@@ -1107,6 +1184,29 @@ impl Books {
         let mut input = self.ledger.input.clone();
         input.asked = asked;
         self.again(input, self.ledger.today)
+    }
+
+    /// Part E: a stop for a side that no longer passes, or a start for one that passes for the
+    /// first time. The worker asks after each commit and commits it with its own click.
+    ///
+    /// # Errors
+    /// As the builders of those answers.
+    pub fn learned_due(&self, year: i32, cx: &mut Context) -> Result<Option<Built>, BuildError> {
+        let answers = &self.ledger.input.answers;
+        let passes = |business| self.ledger.record(business).passes(answers.certainty);
+        let failing: Vec<AnswerId> = answers.files_from_history.iter().filter(|s| !passes(s.business)).map(|s| s.id.clone()).collect();
+        if !failing.is_empty() {
+            return history_stop(&self.model, &failing, cx).map(Some);
+        }
+        if LEARNED_MAY_START {
+            for business in [false, true] {
+                if passes(business) && !self.model.ever_filed_from_history(business)? {
+                    let since = Date { year, month: 1, day: 1 };
+                    return history_change(&self.model, business, since, cx).map(Some);
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// For tests: a ledger read from the records from the start.

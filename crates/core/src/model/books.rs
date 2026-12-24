@@ -9,15 +9,22 @@ use super::{
     query, said,
     view::{iri, Papers, View},
     vocab::{self, class},
-    Built, Model, QueryError, State, WriteError,
+    BuildError, Built, Model, QueryError, State, WriteError,
 };
 use crate::{
-    file::{days::PaperDays, ledger::Input},
+    file::{
+        days::PaperDays,
+        ledger::Input,
+        merchant::{self, Key},
+    },
     money::Money,
     read::Proof,
 };
 use oxigraph::model::{NamedNode, NamedOrBlankNode, Term};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 /// The charges a change can have altered, and whether it altered a paper.
 #[derive(Default)]
@@ -132,6 +139,15 @@ fn stale(v: View<'_>) -> Result<Vec<(AnswerId, TransactionId)>, QueryError> {
     Ok(out)
 }
 
+/// One key for each distinct text, kept from one change to the next.
+fn note_keys(keys: &mut Arc<HashMap<String, Option<Key>>>, texts: &[String]) {
+    for text in texts {
+        if !keys.contains_key(text) {
+            Arc::make_mut(keys).insert(text.clone(), merchant::key(text));
+        }
+    }
+}
+
 /// Everything that is not a row: read after the rows, since `gone` is what they lack.
 fn read_rest(v: View<'_>, input: &mut Input) -> Result<(), QueryError> {
     input.answers = said::answers_of(v)?;
@@ -141,6 +157,9 @@ fn read_rest(v: View<'_>, input: &mut Input) -> Result<(), QueryError> {
     for charge in named.into_iter().filter(|t| !input.rows.contains_key(*t)) {
         gone.extend(said::on_charge(v, &charge.node())?);
     }
+    for charge in &gone {
+        note_keys(&mut input.keys, &charge.texts);
+    }
     input.gone = gone;
     input.stale = stale(v)?;
     Ok(())
@@ -148,6 +167,7 @@ fn read_rest(v: View<'_>, input: &mut Input) -> Result<(), QueryError> {
 
 fn read_row(v: View<'_>, tx: &NamedNode, input: &mut Input) -> Result<(), QueryError> {
     if let Some((_, row)) = query::row(v, tx)? {
+        note_keys(&mut input.keys, &row.texts);
         input.rows.insert(row.id.clone(), Arc::new(row));
     }
     Ok(())
@@ -180,6 +200,18 @@ impl Model {
             }
         }
         Ok(out)
+    }
+
+    /// Whether HARVEST ever began to file this side from history, undone or not.
+    pub(crate) fn ever_filed_from_history(&self, business: bool) -> Result<bool, BuildError> {
+        let v = View(self.records().store(), None);
+        let side = if business { "business" } else { "personal" };
+        for answer in v.all_of(class::FILES_FROM_HISTORY)? {
+            if v.text(&answer, vocab::SIDE)?.as_deref() == Some(side) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Everything the ledger works from.

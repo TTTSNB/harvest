@@ -388,7 +388,15 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 - `would(on, always)` also takes the charge: an `Always` alone names no shop.
 - `Ledger::notes` carries what section 11 has no name for: rules that differ (`rules_differ`; the place is `NotFiled`), a limit passed, a card that is only personal, the rule on a twin's text, another party. `Ledger::stale` lists once the answers about a charge that is now part of another.
 - An account with an open "same account?" question is told to the books (`Books::set_asked`); the worker of Part D does that after each scan.
-- Step 8 knows the merchant's own filings only; past workbook rows come with `history::suggested`, and step 10 is a hook that says no.
+- Step 8 asks, in this order: his rule, `history::fits` (switched on or not), then `history::suggested` (`Usual` or `Once`) on his own filings. No workbook rows yet.
+- Step 10 files only for a side he has switched on and whose record passes at his limit; a shop with a route or of another company is left to him.
+- A split whose parts that did not move add up to the transfer fee is not `FiledButMoved`.
+- `Year.you_and_business` is a part of `Moved`: what went from the business to him, net.
+- `Books::afresh` and `Ledger::same` are hidden hooks for tests.
+- A "Suggested" group has one suggestion for all its charges. Held charges that no question frees are listed one by one.
+- `learned_due` starts a side only if it never was started, undone or not.
+- `harvest-cli effort` takes `--papers`: it files them into records of its own, sets every account to both uses and removes the records. So it starts with no filing in any year and answers no route or source.
+- Start-up reads each charge with the same lookups a change uses, not one pass for each predicate: that would be a second reader of a row. `tests/model_speed.rs` times it.
 - Where only a part of a payment came from the bank and he had filed that row, the app row stays not filed: the bank row cannot stand for the whole.
 
 **Speed**, 12,000 charges in 8 accounts over 4 years, 95th percentile on the Windows runner. Not timed yet; a Python draft of an earlier `settle` took 11 ms on the Mac. If a budget is missed: stop and report. A group is never cut into several clicks.

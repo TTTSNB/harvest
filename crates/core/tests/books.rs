@@ -265,6 +265,24 @@ fn undo_of_a_click_that_changed_another_year_names_it() {
 }
 
 #[test]
+fn a_side_without_a_record_is_stopped_again() {
+    let (_dir, mut run) = Run::new(7);
+    let due = |run: &mut Run| {
+        let cx = &mut Context { now: NOW, mint: &mut run.mint };
+        run.books.learned_due(2025, cx).expect("asks")
+    };
+    // Nothing starts before the build may (P3).
+    assert!(due(&mut run).is_none());
+    let cx = &mut Context { now: NOW, mint: &mut run.mint };
+    let start = history_change(run.books.model(), false, date((2025, 1, 1)), cx).expect("builds");
+    run.books.commit(start).expect("commits");
+    let stop = due(&mut run).expect("a stop");
+    run.books.commit(stop).expect("commits");
+    assert!(run.books.model().answers().expect("reads").files_from_history.is_empty());
+    assert!(due(&mut run).is_none());
+}
+
+#[test]
 fn the_ledger_never_lags() {
     let (_dir, mut run) = Run::new(11);
     for step in 0..300 {
