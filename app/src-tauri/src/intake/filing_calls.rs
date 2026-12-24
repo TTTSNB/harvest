@@ -36,6 +36,7 @@ impl Intake {
     /// Answers a reading command.
     pub fn look_up(&self, look: Look) -> Value {
         let told = self.told();
+        let missing = super::locked(&self.shared.missing).clone();
         self.his_reading(move |books| match look {
             Look::Year { year } => value(filing::year(books, year)),
             Look::Todo { year } => value(filing::todo(books, year).map(|view| filing::with_told(books, view, told))),
@@ -45,6 +46,7 @@ impl Intake {
             Look::Would { charge, used, year } => value(filing::would(books, &charge, &used, year)),
             Look::Answers {} => value(filing::answers(books)),
             Look::Years {} => value(Ok(filing::years(books))),
+            Look::Detail { charge } => value(filing::detail(books, &charge, &missing)),
         })
     }
 

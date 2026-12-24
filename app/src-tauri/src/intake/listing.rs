@@ -12,6 +12,7 @@ const PART: usize = 40;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DocumentRow {
     pub id: String,
+    #[serde(serialize_with = "crate::filing::cut_paper")]
     pub name: String,
     /// Seconds since 1970.
     pub added: i64,

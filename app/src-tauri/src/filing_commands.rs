@@ -34,6 +34,9 @@ pub async fn answers(open: State<'_, Open>) -> Result<Value, ()> { look(open, Lo
 pub async fn years(open: State<'_, Open>) -> Result<Value, ()> { look(open, Look::Years {}).await }
 
 #[tauri::command]
+pub async fn detail(open: State<'_, Open>, charge: String) -> Result<Value, ()> { look(open, Look::Detail { charge }).await }
+
+#[tauri::command]
 pub async fn file(open: State<'_, Open>, charges: Vec<String>, used: Used, payee: Option<String>, offered: bool, on: Sorting) -> Result<Done, ()> {
     change(open, Call::File { charges, used, payee, offered, on }).await
 }
@@ -96,4 +99,8 @@ pub async fn accept(open: State<'_, Open>, groups: Vec<Accepted>, on: Sorting) -
 #[tauri::command]
 pub async fn category_kind(open: State<'_, Open>, category: String, kind: String, on: Sorting) -> Result<Done, ()> {
     change(open, Call::CategoryKind { category, kind, on }).await
+}
+#[tauri::command]
+pub async fn correct(open: State<'_, Open>, charge: String, amount: Option<String>, date: Option<String>, reason: String, turned: Option<bool>, on: Sorting) -> Result<Done, ()> {
+    change(open, Call::Correct { charge, amount, date, reason, turned: turned.unwrap_or(false), on }).await
 }
