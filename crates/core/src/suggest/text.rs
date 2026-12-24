@@ -27,13 +27,13 @@ pub(super) fn clean(raw: &str) -> String {
     kept.collect::<Vec<_>>().join(" ")
 }
 
-/// The words of `text` that can name a merchant: none with a digit or of one letter. Empty when no word
-/// left holds a letter, as `&` alone names nobody.
+/// The words of `text` that can name a merchant: none with a digit or one character long. Empty when no word
+/// left holds a letter, as `&&` alone names nobody.
 fn name_words(text: &str) -> Vec<String> {
     let spaced = PUNCTUATION.replace_all(text, " ");
     let words: Vec<String> = spaced
         .split_whitespace()
-        .filter(|w| !w.chars().any(char::is_numeric) && w.chars().filter(|c| c.is_alphabetic()).count() != 1)
+        .filter(|w| !w.chars().any(char::is_numeric) && w.chars().count() > 1)
         .map(str::to_owned)
         .collect();
     if words.iter().any(|w| w.chars().any(char::is_alphabetic)) { words } else { Vec::new() }
@@ -81,10 +81,11 @@ mod tests {
     #[test]
     fn keeps_and_and_apostrophes_in_names() {
         for (raw, key) in [
-            ("Pim's Bread & Co, Oakfield", Some("PIM'S BREAD &")),
+            ("Pim's Bread & Co, Oakfield", Some("PIM'S BREAD CO")),
+            ("A&B TOOLS", Some("A&B TOOLS")), ("SMITH & SONS HARDWARE", Some("SMITH SONS HARDWARE")),
             ("J. Marlow-Tidewell B Supply", Some("MARLOW TIDEWELL SUPPLY")),
             // No name word holds a letter: the whole cleaned text, if it holds a letter or digit.
-            ("Q & Z", Some("Q & Z")), ("&", None), ("* # *", None),
+            ("Q & Z", Some("Q & Z")), ("&", None), ("&& ''", None), ("* # *", None),
         ] { assert_eq!(merchant_key(raw).as_deref(), key, "{raw}"); }
     }
 }
