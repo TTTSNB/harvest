@@ -41,7 +41,8 @@ pub struct Family {
     pub files: Vec<(String, Vec<u8>)>,
     /// Every payment and every deposit that a list holds, once each, in day order.
     pub payments: Vec<Payment>,
-    /// The payment that is on two lists: paid with the card through the app.
+    /// The payment that is on two lists: June's top-up of the app, which the bank list and the app's list both print. The program
+    /// pairs it, and the others like it, and asks him once whether the money is moved between his accounts.
     pub twice: Payment,
     /// The payment that wants a split between the business and the house: the only one of its shop.
     pub split: Payment,
@@ -111,8 +112,6 @@ fn shops() -> Vec<Shop> {
 const PAY_APP: &str = "PAYAPP TRANSFER";
 const CARD_PAYMENT: &str = "LAKEVIEW CARD PAYMENT";
 const BANK_TO_APP: &str = "PAYAPP TOP UP";
-/// What the card prints for a payment made through the app.
-const THROUGH_APP: &str = "PAYAPP PURCHASE";
 
 fn amount(rng: &mut SplitMix, least: i64, most: i64) -> i64 {
     let (low, high) = (least.min(most), least.max(most));
@@ -146,6 +145,11 @@ fn payments(seed: u64, year: i32) -> Vec<Payment> {
             }
         }
     }
+    // The two lists end on the last day of the year, as a list downloaded for the year does: the program asks for a paper through
+    // 31 December, and a list that stops at its last row would leave December open.
+    for p in out.iter_mut().filter(|p| p.day.1 == 12 && ["KESTREL INTERNET", "DUNMORE CLEANING"].contains(&p.shop)) {
+        p.day = (year, 12, 31);
+    }
     out.sort_by_key(|p| (p.day, p.shop));
     out
 }
@@ -165,9 +169,6 @@ const MONTHS: [&str; 12] =
 /// Never for a year between 1990 and 2100.
 pub fn family(seed: u64, year: i32) -> Family {
     let mut all = payments(seed, year);
-    // The one paid with the card through the app: the app's list holds the person, the card's the app.
-    let twice = Payment { day: (year, 6, 14), cents: 32_500, shop: "TOMAS RIDLEY", via: Via::App };
-    all.push(twice.clone());
     // The one that wants a split: a roof over the rental and the house in one bill.
     let split = all.iter().find(|p| p.shop == "PIERCE ROOFING").cloned().expect("the roofer is paid once");
     all.sort_by_key(|p| (p.day, p.shop));
@@ -185,9 +186,6 @@ pub fn family(seed: u64, year: i32) -> Family {
             .filter(|p| p.via == Via::Card && inside(p.day))
             .map(|p| Charge { day: p.day, text: p.shop.to_owned(), cents: p.cents })
             .collect();
-        if inside((year, 6, 15)) {
-            charges.push(Charge { day: (year, 6, 15), text: THROUGH_APP.to_owned(), cents: twice.cents });
-        }
         if let Some(day) = before {
             let paid = civil(days(day) + 8);
             charges.push(Charge { day: paid, text: "ONLINE PAYMENT THANK YOU".to_owned(), cents: -owed });
@@ -209,20 +207,24 @@ pub fn family(seed: u64, year: i32) -> Family {
         .map(|p| Listed { day: p.day, cents: p.cents, name: p.shop.to_owned(), transfer: false })
         .collect();
     let mut app: Vec<Listed> = Vec::new();
+    let mut twice = None;
     // The app is topped up from the bank on the 3rd of each month by what it will pay that month.
     for month in 1..=12u8 {
         let paid: i64 = all
             .iter()
-            .filter(|p| p.via == Via::App && p.day.1 == month && **p != twice)
+            .filter(|p| p.via == Via::App && p.day.1 == month)
             .map(|p| p.cents)
             .sum();
         let day = (year, month, 3);
         bank.push(Listed { day, cents: paid + 2_000, name: BANK_TO_APP.to_owned(), transfer: false });
+        if month == 6 {
+            twice = Some(Payment { day, cents: paid + 2_000, shop: BANK_TO_APP, via: Via::Bank });
+        }
         app.push(Listed { day, cents: -(paid + 2_000), name: PAY_APP.to_owned(), transfer: true });
     }
     for (n, closing) in closings(year).into_iter().take(11).enumerate() {
         let day = civil(days(closing) + 8);
-        let paid = statement_charges_total(&all, &twice, year, n);
+        let paid = statement_charges_total(&all, year, n);
         bank.push(Listed { day, cents: paid, name: CARD_PAYMENT.to_owned(), transfer: false });
     }
     app.extend(all.iter().filter(|p| p.via == Via::App).map(|p| Listed {
@@ -252,16 +254,15 @@ pub fn family(seed: u64, year: i32) -> Family {
     let book = BookPlan { traits: vec![BookTrait::SharedFormulas, BookTrait::GrandTotal, BookTrait::MergedTitles], ..made };
     files.push((format!("costs {}.xlsx", year - 1), workbook::make(&book).bytes));
     files.push(("receipt lamp.jpg".to_owned(), PHOTO.to_vec()));
-    Family { files, payments: all, twice, split, year, lines }
+    Family { files, payments: all, twice: twice.expect("June is a month"), split, year, lines }
 }
 
 /// What the card owed when the statement `n` closed: the purchases of its period, and what was left
 /// over from the one before it that was not paid, which is nothing since each is paid in full.
-fn statement_charges_total(all: &[Payment], twice: &Payment, year: i32, n: usize) -> i64 {
+fn statement_charges_total(all: &[Payment], year: i32, n: usize) -> i64 {
     let closing = closings(year)[n];
     let first = period_start(closing);
-    let bought: i64 = all.iter().filter(|p| p.via == Via::Card && first <= p.day && p.day <= closing).map(|p| p.cents).sum();
-    bought + if first <= twice.day && twice.day <= closing { twice.cents } else { 0 }
+    all.iter().filter(|p| p.via == Via::Card && first <= p.day && p.day <= closing).map(|p| p.cents).sum()
 }
 
 /// A flat picture of a lamp, 64 by 48 pixels: a receipt that cannot be read yet.

@@ -67,6 +67,11 @@ const base = {
   export_done: { done: 38, of: 38, step: 'done', result: { year: 2025, number: 1, papers: 38, sheets: 7, open: 2, missing: [], not_read: 4, workbook: 'HARVEST 2025 workbook for the accountant, Jan 20 2026.xlsx', packet: 'HARVEST 2025 ALL papers, keep for yourself, Jan 20 2026.zip' } },
   export_look: { ...contract('export.json').look, year: 2025, reading: 0, changed: [], earlier: [], open: [] },
 };
+// With PICTURES_DATA=<folder>: what the program's own commands answered for the family (the test family_tests.rs dumps it), in place of the canned answers.
+if (process.env.PICTURES_DATA) {
+  for (const name of ['year', 'todo', 'coverage', 'documents']) base[name] = JSON.parse(readFileSync(join(process.env.PICTURES_DATA, `${name}.json`), 'utf8'));
+  base.years = [base.year.year];
+}
 const stub = `(() => {
   const answers = ${JSON.stringify(base)};
   window.__TAURI_INTERNALS__ = {

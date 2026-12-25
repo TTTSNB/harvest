@@ -82,10 +82,10 @@ fn the_year_holds_what_the_pictures_need() {
     assert_eq!((months("PRAIRIE GAS"), months("GREENFIELD POWER AND LIGHT")), (12, 12));
     // Money comes in.
     assert!(family.payments.iter().filter(|p| p.cents < 0).count() > 20);
-    // The payment on two lists is on the card's paper and on the app's.
-    let line = |name: &str, day, cents| family.lines.iter().find(|(file, _)| file == name).expect("the file").1.contains(&(day, cents));
-    assert!(line("card june.pdf", (2025, 6, 15), 32_500) && line("payapp 2025.csv", (2025, 6, 14), 32_500));
-    assert_eq!(family.twice.cents, 32_500);
+    // The payment on two lists: June's top-up of the app is on the bank's list and on the app's.
+    let there = |name: &str| family.lines.iter().find(|(file, _)| file == name).expect("the file").1.iter().any(|(day, cents)| *day == family.twice.day && cents.abs() == family.twice.cents);
+    assert!(there("checking 2025.csv") && there("payapp 2025.csv"));
+    assert_eq!(family.twice.day, (2025, 6, 3));
     // The guide's names, with its amounts.
     for (shop, day, cents) in [("FIELDWAY MARKET", (2025, 12, 5), 9_137), ("COTTAGE LINENS", (2025, 11, 18), 8_620), ("RIVER HARDWARE", (2025, 9, 3), 18_840)] {
         assert!(family.payments.iter().any(|p| p.shop == shop && p.day == day && p.cents == cents), "{shop}");

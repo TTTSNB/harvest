@@ -18,14 +18,14 @@ fn the_same_call_gives_the_same_bytes_and_another_seed_another_household() {
     let (a, b, c) = (family(2025, 2025), family(2025, 2025), family(2026, 2025));
     assert_eq!(a, b);
     assert!((25..=40).contains(&a.shops()));
-    assert_eq!((a.payments.len(), a.shops()), (181, 29));
+    assert_eq!((a.payments.len(), a.shops()), (180, 29));
     assert_ne!(a.files, c.files);
     // The guide's pictures need these, whatever the seed.
     assert_eq!(c.payments.iter().filter(|p| p.shop == "FIELDWAY MARKET").count(), 3);
     assert_eq!((CARD_ENDING, CHECKING_ENDING), (8820, "4417"));
     assert_eq!((a.split.via, a.split.shop, a.split.cents), (Via::App, "PIERCE ROOFING", 74_500));
     assert_eq!(a.payments.iter().filter(|p| p.shop == a.split.shop).count(), 1);
-    assert!(a.payments.contains(&a.split) && a.payments.contains(&a.twice));
+    assert!(a.payments.contains(&a.split));
     let names: Vec<&str> = a.files.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(&names[..3], ["card january.pdf", "card february.pdf", "card march.pdf"]);
     assert!(names.contains(&"checking 2025.csv") && names.contains(&"costs 2024.xlsx") && names.contains(&"receipt lamp.jpg"));

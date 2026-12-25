@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error the smoke scripts are plain modules with no types
-import { answerFor, Camera, dayWords, FIXED, GUIDE, nextShop, OPEN, realDays, RULE, SITE, SPLIT, userWords } from '../smoke/pictures-lib.mjs';
+import { ALSO, answerFor, Camera, dayWords, FIXED, GUIDE, nextShop, OPEN, realDays, RULE, SITE, SPLIT, userWords } from '../smoke/pictures-lib.mjs';
 
 type Taken = { file: string; clip: unknown };
 const eyes = (text = 'Overview, tax year 2025', taken: Taken[] = []) => ({
@@ -36,6 +36,12 @@ describe('the camera', () => {
     // Set-up stands before the camera is told that Overview shows, and the camera is told right after it.
     expect(script.indexOf('await setUp(page)')).toBeLessThan(script.indexOf('camera.shown()'));
     expect(script.indexOf('camera.shown()')).toBeLessThan(script.indexOf('await feed('));
+  });
+
+  it('takes a picture of a failure only once Overview has shown', () => {
+    const script = readFileSync(`${__dirname}/../smoke/pictures.mjs`, 'utf8');
+    expect(script).toMatch(/open && camera\?\.seen/);
+    expect(ALSO).toEqual(['RIVER HARDWARE']);
   });
 
   it('says which pictures name the day they were taken, or the user of the machine', async () => {

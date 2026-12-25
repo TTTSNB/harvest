@@ -1,6 +1,6 @@
 // What `pictures.mjs` takes pictures with: the rules that do not need Windows, so that a test can hold them.
 // All data in the pictures is invented (`synth --family`).
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** One window: 1280 by 800 CSS pixels, twice as many in the file. */
@@ -95,35 +95,19 @@ export class Camera {
   }
 }
 
-/** Which category each shop goes under; a shop that is not here goes under Supplies. A cost unless it is in `INCOME`. */
-export const FILING = {
-  'PRAIRIE GAS': 'Fuel',
-  'GREENFIELD POWER AND LIGHT': 'Utilities',
-  'CLEARWATER WATER DEPT': 'Utilities',
-  'KESTREL INTERNET': 'Utilities',
-  'DUNMORE CLEANING': 'Cleaning',
-  'BRIGHT PINE CLEANING SUPPLY': 'Cleaning',
-  'MARTA QUILL LINEN SERVICE': 'Cleaning',
-  'TOMAS RIDLEY': 'Repairs',
-  'EASTSIDE ELECTRIC': 'Repairs',
-  'TIDEWATER PLUMBING SUPPLY': 'Repairs',
-  'SUNNYBROOK PAINT': 'Repairs',
-  'PEARL HOME INSURANCE': 'Insurance and taxes',
-  'COUNTY PROPERTY TAX': 'Insurance and taxes',
-  'EVERGREEN LAWN CO': 'Grounds',
-  'MEADOWVIEW GARDEN CENTER': 'Grounds',
-  'SIGNPOST ADS': 'Advertising',
-  'STAYWELL BOOKINGS': 'Rent received',
-  'LAKESIDE GUEST RENTAL': 'Rent received',
-};
-export const INCOME = new Set(['Rent received']);
+/** Which shops are answered, and how: `pictures-plan.json`, which the test of the engine (app/src-tauri/src/intake/family_tests.rs) reads too. */
+const PLAN = JSON.parse(readFileSync(join(import.meta.dirname, 'pictures-plan.json'), 'utf8'));
+export const FILING = PLAN.filing;
+export const INCOME = new Set(PLAN.income);
 /** Shops that are the house's, not the rental's. */
-export const PERSONAL = new Set(['WILLOW AND WREN COFFEE', 'OAKMONT PHARMACY', 'BIRCH LANE BAKERY']);
+export const PERSONAL = new Set(PLAN.personal);
 /** Shops left open on purpose: the question of the review picture is about the first, and a few small ones are what a middle of a year has. */
-export const OPEN = new Set(['FIELDWAY MARKET', 'COTTAGE LINENS', 'CITY PARKING', 'CORNERSTONE PRINT SHOP', 'STONEBRIDGE BOOKS']);
+export const OPEN = new Set(PLAN.open);
 /** The shop whose filing becomes a rule, and the one payment that is split. */
-export const RULE = 'PRAIRIE GAS';
-export const SPLIT = { shop: 'PIERCE ROOFING', share: '60', why: 'The roof covers the rental and the house' };
+export const RULE = PLAN.rule;
+export const SPLIT = PLAN.split;
+/** Answered with them at the start: the category Supplies is there for the review picture. */
+export const ALSO = PLAN.also;
 
 /** How one shop is answered. `null` for one that stays open. */
 export function answerFor(shop) {

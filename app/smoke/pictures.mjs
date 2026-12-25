@@ -15,7 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { choosePlace, openSettings, press } from './backup.mjs';
 import { closeDialog, openExport, runExport, until } from './export.mjs';
-import { answerFor, Camera, FIXED, nextShop, RULE, SORTED, SPLIT, WINDOW, realDays } from './pictures-lib.mjs';
+import { ALSO, answerFor, Camera, FIXED, nextShop, RULE, SORTED, SPLIT, WINDOW, realDays } from './pictures-lib.mjs';
 import { inboxFolder } from './places.mjs';
 
 const OWN = ['https://tauri.localhost', 'https://ipc.localhost'];
@@ -154,20 +154,52 @@ async function feed(page, family) {
 }
 
 // ---- Answers ----
-async function accounts(page) {
+/** Documents: the list the bank wrote prints no total, so HARVEST asks whether it is whole, and he says it is. */
+async function acceptTheList(page) {
+  await go(page, 'Documents');
+  const more = page.getByRole('button', { name: /^Show all/ });
+  if (await more.count()) await more.click();
+  const ask = page.locator('li.need', { hasText: 'checking 2025.csv' });
+  await ask.getByRole('button', { name: 'Answer', exact: true }).click();
+  await ask.getByRole('radio', { name: 'Yes, it is complete: count it' }).check();
+  await ask.getByRole('button', { name: 'Save answer', exact: true }).click();
+  await until('the question about the list to go', async () => (await page.locator('li.need', { hasText: 'checking 2025.csv' }).count()) === 0, 60);
+}
+
+/** Needs review, the section "Your accounts": his accounts, the rental's return, and the payments between his accounts, as he
+    answers them. The question about past workbooks stays: it is another screen's. */
+async function firstQuestions(page) {
   await go(page, 'Needs review');
   const first = queue(page).locator('tbody').first();
   await first.waitFor();
-  await first.getByRole('row').nth(1).click();
-  await pane(page).getByRole('heading', { level: 2, name: 'Your accounts and cards' }).waitFor();
-  const groups = pane(page).getByRole('radiogroup');
-  for (let i = 0; i < (await groups.count()); i += 1) await groups.nth(i).getByRole('radio', { name: 'Both' }).check();
-  await settle();
-  await pane(page).getByRole('button', { name: 'Save', exact: true }).click();
-  await until('the question about accounts to go', async () => (await queue(page).getByRole('rowheader', { name: 'Your accounts and cards' }).count()) === 0, 60);
+  for (let turn = 0; turn < 12; turn += 1) {
+    const rows = first.getByRole('row');
+    const count = await rows.count();
+    let found = null;
+    for (let i = 1; i < count && !found; i += 1) {
+      const name = (await rows.nth(i).getByRole('rowheader').innerText()).trim();
+      if (['Your accounts and cards', 'Your rental and its tax return', 'Money between your accounts?'].includes(name)) found = { i, name };
+    }
+    if (!found) return;
+    await rows.nth(found.i).click();
+    await pane(page).getByRole('heading', { level: 2, name: found.name }).waitFor();
+    await settle();
+    if (found.name === 'Your accounts and cards') {
+      const groups = pane(page).getByRole('radiogroup');
+      for (let g = 0; g < (await groups.count()); g += 1) await groups.nth(g).getByRole('radio', { name: 'Both' }).check();
+      await settle();
+      await pane(page).getByRole('button', { name: 'Save', exact: true }).click();
+    } else if (found.name === 'Your rental and its tax return') {
+      await button(pane(page), 'It goes on my own tax return').click();
+    } else {
+      await button(pane(page), 'Yes, always').click();
+    }
+    await until(`the question "${found.name}" to go`, async () => (await first.getByRole('row').count()) < count, 60);
+  }
+  throw new Error('the section "Your accounts" still has questions of the same kind after 12 answers');
 }
 
-const names = async (page) => (await shops(page).getByRole('rowheader').allInnerTexts()).map((t) => t.trim());
+const names = async (page) => (await shops(page).getByRole('rowheader').allInnerTexts()).map((t) => t.trim()).filter((t) => t && t !== SECTION);
 
 async function open(page, shop) {
   await queue(page).getByRole('rowheader', { name: shop, exact: true }).click();
@@ -194,12 +226,12 @@ async function answer(page, shop, how) {
   if (how.how === 'personal') {
     await pane(page).getByRole('button', { name: 'Personal', exact: true }).click();
   } else if (how.how === 'split') {
-    await chooseCategory(page, { category: 'Repairs', income: false });
+    await chooseCategory(page, { category: how.category, income: false });
     await pane(page).getByRole('button', { name: 'Split', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Split between business and personal' });
     await dialog.getByRole('textbox', { name: 'Business share, in percent' }).fill(how.share);
     await dialog.getByRole('textbox', { name: 'Why this share? Your accountant will see it.' }).fill(how.why);
-    await dialog.getByRole('combobox', { name: 'Category' }).selectOption({ label: 'Repairs' });
+    await dialog.getByRole('combobox', { name: 'Category' }).selectOption({ label: how.category });
     await settle();
     await dialog.getByRole('button', { name: 'Save split' }).click();
   } else {
@@ -217,7 +249,7 @@ async function answer(page, shop, how) {
 /** The rule and the split first, then the shops with the most money, until about 70 percent of the money is sorted. */
 async function sort(page) {
   const done = new Set();
-  const must = [RULE, SPLIT.shop];
+  const must = [RULE, SPLIT.shop, ...ALSO];
   for (;;) {
     const here = await names(page);
     const shop = must.find((m) => here.includes(m) && !done.has(m)) ?? ((await shareOf(page)) >= SORTED.least ? null : nextShop(here, done));
@@ -227,7 +259,7 @@ async function sort(page) {
   }
   const share = await shareOf(page);
   assert.ok(share >= SORTED.least, `only ${share} percent of the money is sorted, ${done.size} shops answered`);
-  assert.ok(share <= 100 && done.has(RULE) && done.has(SPLIT.shop), 'the rule and the split are made');
+  assert.ok(share <= 100 && must.every((m) => done.has(m)), 'the rule, the split and the first filing are made');
   return { share, answered: [...done] };
 }
 
@@ -335,6 +367,7 @@ async function main() {
   const began = process.env.PICTURES_REAL_DAY ? new Date(`${process.env.PICTURES_REAL_DAY}T12:00:00`) : new Date();
   mkdirSync(out, { recursive: true });
   let app = null;
+  let camera = null;
   try {
     app = await launch(exe);
     const { page } = app;
@@ -342,7 +375,7 @@ async function main() {
     // added, the last backup, the names of an export) is the clock of the machine, which pictures.ps1 has set.
     await page.clock.setFixedTime(FIXED);
     await setUp(page);
-    const camera = new Camera({ page: eyes(page), out, days: realDays(began) });
+    camera = new Camera({ page: eyes(page), out, days: realDays(began) });
     camera.shown();
     step('set-up done, no picture was taken');
     const files = await feed(page, family);
@@ -350,10 +383,13 @@ async function main() {
     await size(page);
     const box = page.getByRole('combobox', { name: 'Tax year' });
     if ((await box.inputValue()) !== YEAR) await box.selectOption(YEAR);
-    await accounts(page);
+    await acceptTheList(page);
+    await firstQuestions(page);
     const sorted = await sort(page);
     step(`${sorted.answered.length} shops answered, ${sorted.share} percent of the money sorted`);
     await openSettings(page);
+    // The system's own window takes only a folder that is there.
+    mkdirSync(BACKUP, { recursive: true });
     await choosePlace(page, BACKUP, async () => { console.log(script('choose.ps1', BACKUP).trim()); });
     await press(page, 'Back up now');
     step('a backup is made');
@@ -377,6 +413,10 @@ async function main() {
     let screen = open ? await app.page.locator('main').innerText({ timeout: 5000 }).catch(() => '') : '';
     for (const word of secrets) screen = screen.replace(new RegExp(word, 'gi'), '***');
     console.error(`--- the screen then:\n${screen.slice(0, 3000)}`);
+    // And as a picture, but only once Overview has shown: nothing of set-up is ever taken.
+    if (open && camera?.seen) {
+      await eyes(app.page).shoot(join(out, 'failure.png'), { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height }).catch(() => {});
+    }
     process.exitCode = 1;
   } finally {
     if (app) {
