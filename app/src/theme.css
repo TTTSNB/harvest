@@ -239,6 +239,8 @@ progress { display: block; width: 100%; height: 6px; margin: 2px 0 4px; accent-c
 .details-body { padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--rule); }
 .details-body .error:empty { display: none; }
 .details-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.details .leave { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.details .leave p { margin: 0; }
 .details dl { margin: 0; padding: 6px 14px 12px; }
 .details dl div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
 .details dt { color: var(--ink-2); }
@@ -339,3 +341,5 @@ progress { display: block; width: 100%; height: 6px; margin: 2px 0 4px; accent-c
 .update-keep { display: contents; }
 .update-keep[hidden] { display: none; }
 .update-line { margin: 10px 12px; align-self: flex-start; text-align: left; }
+.panel.later { padding: 14px 16px; gap: 10px; max-width: 640px; }
+.panel.later p { margin: 0; }

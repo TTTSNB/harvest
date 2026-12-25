@@ -13,8 +13,11 @@ import { WB } from './workbooks/words';
 
 const T = TEXT.documents;
 /** Files that wait for a step from him. */
-const STEP: Code[] = ['resaved', 'cut_short', 'bad_row', 'unknown_word', 'table_sum', 'does_not_add_up', 'rule', 'locked', 'damaged_file', 'reader_stopped', 'document_missing', 'old_workbook'];
-const ASKED: Code[] = ['not_proven', 'which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'];
+export const STEP: Code[] = ['resaved', 'cut_short', 'bad_row', 'unknown_word', 'table_sum', 'statement_not_read', 'does_not_add_up', 'rule', 'locked', 'damaged_file', 'reader_stopped', 'document_missing', 'old_workbook'];
+/** Files that do not count and can be left out: the year then no longer waits for them. Not a photo, a receipt or a form
+    HARVEST does not know, which are kept for the packet and are no statement it has failed to read. */
+export const LEAVE: Code[] = [...STEP, 'table_too_large', 'no_rows', 'export', 'other_spreadsheet', 'workbook_too_large'];
+export const ASKED: Code[] = ['not_proven', 'which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'];
 /** Statuses that are in order, waiting, or want him. */
 const TONE: Partial<Record<Code, string>> = {
   filed: 'good', to_read: 'plain', later: 'plain', export: 'plain', no_rows: 'plain', table_too_large: 'plain', not_readable: 'plain', out: 'plain',
@@ -303,7 +306,9 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
               setSelected(null);
             }}
             remove={() => act(TEXT.click.stopCounting(row.name), () => counts(row.id, false), (on) => ipc.removeDocument(row.id, on), T.removed(row.name))}
-            countAgain={() => act(TEXT.click.countAgain(row.name), () => counts(row.id, true), (on) => ipc.countAgain(row.id, undefined, on), T.countsAgain(row.name))}
+            leave={() => act(TEXT.click.leaveOut(row.name), () => counts(row.id, false), (on) => ipc.removeDocument(row.id, on), T.leftOut(row.name))}
+            add={choose}
+            countAgain={() => act(TEXT.click.countAgain(row.name), () => counts(row.id, true), (on) => ipc.countAgain(row.id, undefined, on), T.takenBackIn(row.name))}
             onePayment={(charge, other) =>
               act(
                 TEXT.click.onePayment(money(other.amount)),
@@ -314,7 +319,7 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
             }
             rival={rival?.id === row.id ? rival : null}
             choose={(one) => {
-              if (one) return act(TEXT.click.countAgain(row.name), () => counts(row.id, true), (on) => ipc.countAgain(row.id, rival!.ask, on), T.countsAgain(row.name));
+              if (one) return act(TEXT.click.countAgain(row.name), () => counts(row.id, true), (on) => ipc.countAgain(row.id, rival!.ask, on), T.takenBackIn(row.name));
               setRival(null);
               click.say(T.unchanged);
             }}
@@ -515,6 +520,10 @@ type DetailsProps = {
   question: Question | null;
   answer: (id: string) => void;
   remove: () => void;
+  /** Leaves out a file that does not count. */
+  leave: () => void;
+  /** The file window, for a better copy. */
+  add: () => void;
   /** A row only this file shows is the payment `other`. */
   onePayment: (charge: string, other: ipc.Charge) => void;
   countAgain: () => void;
@@ -525,7 +534,7 @@ type DetailsProps = {
   close: () => void;
 };
 
-function Details({ workbooks, system, row, question, answer, remove, countAgain, onePayment, rival, choose, refused, busy, close }: DetailsProps) {
+function Details({ workbooks, system, row, question, answer, remove, leave, add, countAgain, onePayment, rival, choose, refused, busy, close }: DetailsProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   // The button he pressed has gone with the status it changed.
@@ -548,6 +557,8 @@ function Details({ workbooks, system, row, question, answer, remove, countAgain,
   }, [row]);
   // In force: its figures are counted.
   const inForce = row.code === 'filed' || (row.code === 'document_missing' && row.lines > 0);
+  // Not counted, and not a file the packet needs: the way out of a year that waits for it.
+  const canLeave = LEAVE.includes(row.code) && !inForce;
   return (
     <aside className="panel details" aria-label={T.panel} onKeyDown={(e) => e.key === 'Escape' && close()}>
       <div className="details-head">
@@ -632,6 +643,11 @@ function Details({ workbooks, system, row, question, answer, remove, countAgain,
               {WB.look}
             </button>
           )}
+          {canLeave && (
+            <button type="button" className="button primary" disabled={busy} onClick={add}>
+              {T.addCopy}
+            </button>
+          )}
           {inForce && (
             <button type="button" className="button" disabled={busy} onClick={remove}>
               {T.remove}
@@ -643,6 +659,14 @@ function Details({ workbooks, system, row, question, answer, remove, countAgain,
             </button>
           )}
         </div>
+        {canLeave && (
+          <div className="leave">
+            <p className="note">{T.leaveNote}</p>
+            <button type="button" className="button" disabled={busy} onClick={leave}>
+              {T.leave}
+            </button>
+          </div>
+        )}
       </div>
       <dl>
         <div>

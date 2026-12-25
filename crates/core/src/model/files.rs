@@ -225,6 +225,20 @@ pub fn leave_out_change(m: &Model, d: &ids::DocumentId, cx: &mut Context) -> Res
     leave_out_change_in(m, d, None, cx)
 }
 
+/// "Stop counting" for a file that counts, "Leave it out" for one that does not: one command for
+/// the file he does not want in his year. Either is an answer of his that an undo takes back; the
+/// second moves no figure.
+///
+/// # Errors
+/// The document is unknown, or out already.
+pub fn take_out_change(m: &Model, d: &ids::DocumentId, cx: &mut Context) -> Result<Built, BuildError> {
+    if matches!(m.document(d), Ok(State::In(_))) {
+        super::build::remove_change(m, d, None, cx)
+    } else {
+        leave_out_change(m, d, cx)
+    }
+}
+
 /// The same as part of `click`, which one undo takes back whole.
 ///
 /// # Errors

@@ -26,6 +26,9 @@ pub struct DocumentRow {
     pub put_back: bool,
     /// The inbox held it under more than one name, as far as that is known.
     pub copy: bool,
+    /// Another file took its place: it is out, but not because he left it out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
     /// The row of a table that keeps it out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub row: Option<u32>,
@@ -70,6 +73,9 @@ fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
             "workbook-too-large" => Code::WorkbookTooLarge,
             "own-export" => Code::OwnExport,
             "reader-stopped" => Code::ReaderStopped,
+            // The reader knew what it was: a statement with a row, a day, an amount or a label it could not read.
+            "missing-label" | "label-conflict" | "bad-date" | "date-outside-period" | "bad-amount" | "unread-row" | "overflow" | "no-rows"
+            | "ambiguous-layout" | "cut-short" | "bad-table" | "unknown-word" => Code::StatementNotRead,
             "section-total" | "total" | "balance" | "row-sum" | "broken-chain" => Code::DoesNotAddUp,
             n if n.starts_with("rule-") => Code::Rule,
             _ => Code::NotReadable,
@@ -96,9 +102,9 @@ impl Intake {
     pub fn documents(&self) -> Vec<DocumentRow> {
         // The order first, then the rows a part at a time: an answer of his goes in between.
         let ids = self.shared.desk.his(|m| m.queue().into_iter().map(|d| d.id).collect::<Vec<_>>()).unwrap_or_default();
-        let rows: Vec<DocRow> = ids.chunks(PART).flat_map(|part| {
+        let rows: Vec<(DocRow, bool)> = ids.chunks(PART).flat_map(|part| {
             let part = part.to_vec();
-            self.shared.desk.his(move |m| m.rows_of(&part)).unwrap_or_default()
+            self.shared.desk.his(move |m| m.rows_of(&part).into_iter().map(|row| { let replaced = m.replaced(&row.id); (row, replaced) }).collect::<Vec<_>>()).unwrap_or_default()
         }).collect();
         let missing = locked(&self.shared.missing).clone();
         let day = |d: harvest_core::read::Date| format!("{:04}-{:02}-{:02}", d.year, d.month, d.day);
@@ -111,8 +117,9 @@ impl Intake {
             for (d, _) in names { *count.entry(d).or_default() += 1; }
             (count, seen.put_back.clone())
         };
-        rows.into_iter().map(|row| DocumentRow {
+        rows.into_iter().map(|(row, replaced)| DocumentRow {
             code: code_of(&row, &missing),
+            replaced,
             put_back: put_back.contains(&row.id.sha256()),
             copy: names.get(&row.id.sha256()).is_some_and(|n| *n > 1),
             id: row.id.as_str().to_owned(),
@@ -154,7 +161,7 @@ mod tests {
             ("replaces-statement", Code::Replaces), ("overlaps-statement", Code::Overlaps), ("locked", Code::Locked),
             ("damaged", Code::DamagedFile), ("reader-stopped", Code::ReaderStopped), ("total", Code::DoesNotAddUp),
             ("section-total", Code::DoesNotAddUp), ("balance", Code::DoesNotAddUp), ("rule-one-fact", Code::Rule),
-            ("unknown-layout", Code::NotReadable), ("no-text", Code::NotReadable),
+            ("unknown-layout", Code::NotReadable), ("no-text", Code::NotReadable), ("hidden-text", Code::NotReadable), ("too-large", Code::NotReadable),
             ("resaved", Code::Resaved), ("old-workbook", Code::OldWorkbook), ("past-workbook", Code::PastWorkbook),
             ("blank-workbook", Code::BlankWorkbook), ("other-spreadsheet", Code::OtherSpreadsheet), ("workbook-too-large", Code::WorkbookTooLarge),
             ("own-export", Code::OwnExport),
@@ -162,6 +169,51 @@ mod tests {
             assert_eq!(code_of(&row(name), &HashSet::new()), code, "{name}");
         }
     }
+    fn refused_row(name: &str, media: &str) -> DocRow {
+        DocRow {
+            id: DocumentId::of(&[1; 32]), name: String::new(), added: harvest_core::model::lit::Time(0), bytes: 1,
+            media_type: media.to_owned(), state: State::Refused { name: name.to_owned(), against: None },
+            period: None, lines: 0, account: None, read_by: None,
+            known: None, aside: 0, pending: None, method: None, proof: None, at: None,
+        }
+    }
+
+    /// Would fail if a PDF of a layout that was known, with a row or a day or an amount that could
+    /// not be read, were still called a file of a kind HARVEST does not know (where the page says
+    /// "Nothing to do, if it is a receipt"), or if one of a kind it does not know were called a statement.
+    #[test]
+    fn a_statement_that_failed_is_not_called_a_receipt() {
+        use harvest_core::export::{open::group_of, Group};
+        for name in ["unread-row", "bad-amount", "bad-date", "date-outside-period", "missing-label", "label-conflict", "overflow", "ambiguous-layout", "no-rows"] {
+            let row = refused_row(name, "application/pdf");
+            assert_eq!(code_of(&row, &HashSet::new()), Code::StatementNotRead, "{name}");
+            assert_eq!(group_of(&row.state, &row.media_type), Group::NotCounted, "{name}: the export says it is not counted");
+        }
+        for name in ["unknown-layout", "no-text", "hidden-text", "too-large"] {
+            let row = refused_row(name, "application/pdf");
+            assert_eq!(code_of(&row, &HashSet::new()), Code::NotReadable, "{name}");
+            assert_eq!(group_of(&row.state, &row.media_type), Group::NotRead, "{name}");
+        }
+        // A table keeps its own words; what it has none for is a statement not read too.
+        for (name, code) in [("date-outside-period", Code::StatementNotRead), ("label-conflict", Code::StatementNotRead), ("overflow", Code::StatementNotRead), ("unread-row", Code::BadRow), ("too-large", Code::TableTooLarge)] {
+            assert_eq!(code_of(&refused_row(name, "text/csv"), &HashSet::new()), code, "{name}");
+        }
+    }
+
+    /// Would fail if a name the core can store, for any kind of file, were left to the words "HARVEST
+    /// does not know this kind of file" although the reader knew what the file was.
+    #[test]
+    fn every_stored_name_has_its_words() {
+        for media in ["application/pdf", "text/csv", "application/zip", "image/jpeg"] {
+            for name in every_stored_name() {
+                let code = code_of(&refused_row(&name, media), &HashSet::new());
+                if code == Code::NotReadable {
+                    assert!(["unknown-layout", "no-text", "hidden-text", "too-large"].contains(&name.as_str()), "{name} as {media} says it is of an unknown kind");
+                }
+            }
+        }
+    }
+
     /// The words of the status column, as the page has them.
     fn statuses() -> std::collections::HashMap<String, String> {
         let words = include_str!("../../../src/messages.ts");

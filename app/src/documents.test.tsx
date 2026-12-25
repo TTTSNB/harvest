@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import documents from './contract/documents.json';
 import type { DocumentRow } from './ipc';
-import { CODES, TEXT, codeText } from './messages';
+import { CODES, TEXT, codeText, refusalText } from './messages';
+import { LEAVE } from './screens/Documents';
 import { STATUS, backend, opened, quiet, start, type Call } from './testing';
 
 const ROWS = documents as unknown as DocumentRow[];
@@ -88,6 +89,13 @@ describe('the table', () => {
       if (!asked.includes(row.code)) expect(panel()).toHaveTextContent(codeText(row.code, 'windows', { at: row.row }));
       const inForce = row.code === 'filed';
       expect(within(panel()).queryByRole('button', { name: 'Stop counting' }) !== null).toBe(inForce);
+      // Leaving a file out is offered where the file does not count and the packet does not need it, never first.
+      const leaves = LEAVE.includes(row.code);
+      expect(within(panel()).queryByRole('button', { name: 'Leave this file out' }) !== null, row.code).toBe(leaves);
+      expect(within(panel()).queryByRole('button', { name: 'Take it back in' }) !== null, row.code).toBe(row.code === 'out');
+      const buttons = within(panel()).getAllByRole('button').map((b) => b.textContent).filter((name) => name !== 'Close' && name !== 'Report this');
+      if (leaves) expect(buttons.slice(0, 2), row.code).toEqual(['Add a new copy', 'Leave this file out']);
+      if (leaves) expect(panel()).toHaveTextContent('HARVEST keeps it, but it is not in the packet for your accountant.');
     }
     const last = ROWS[ROWS.length - 1].name;
     await userEvent.click(within(panel()).getByRole('button', { name: 'Close' }));
@@ -188,6 +196,105 @@ describe('the table', () => {
     await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
     expect(await within(panel()).findByRole('alert')).toHaveTextContent(TEXT.refusedFull);
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+});
+
+describe('a file that cannot be read, left out, and taken back in', () => {
+  const rows = (code: DocumentRow['code']): DocumentRow[] => [{ ...ROWS[0], id: 'urn:harvest:document/70', name: 'locked.pdf', code, period: null, lines: 0 }];
+  const open = async (list: () => DocumentRow[], more: Parameters<typeof opened>[0] = {}) => {
+    const calls = await show({ documents: list, ...more });
+    await userEvent.click(within(await table()).getByRole('button', { name: 'locked.pdf' }));
+    return calls;
+  };
+
+  it('leaves it out with a note, one Undo, and the way back', async () => {
+    let code: DocumentRow['code'] = 'locked';
+    const calls = await open(() => rows(code), {
+      remove_document: () => ((code = 'out'), { click: 'urn:harvest:click/7' }),
+      undo: () => ((code = 'locked'), { click: 'urn:harvest:click/8' }),
+      count_again: () => ((code = 'locked'), { click: 'urn:harvest:click/9' }),
+    });
+    expect(panel()).toHaveTextContent('This PDF needs a password.');
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Leave this file out' }));
+    expect(await screen.findByText('locked.pdf is left out.')).toBeInTheDocument();
+    expect(sent(calls, 'remove_document')).toEqual([{ id: 'urn:harvest:document/70', year: 2031 }]);
+    await vi.waitFor(() => expect(within(panel()).getByText('Left out', { selector: '.badge' })).toBeInTheDocument());
+    expect(panel()).toHaveTextContent('Left out. Nothing in it is counted.');
+    expect(within(panel()).queryByRole('button', { name: 'Leave this file out' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/7', year: 2031 }]);
+    await vi.waitFor(() => expect(within(panel()).getByText('Needs password', { selector: '.badge' })).toBeInTheDocument());
+  });
+
+  it('takes a file back in, and says so in words that do not claim it counts', async () => {
+    let code: DocumentRow['code'] = 'out';
+    const calls = await open(() => rows(code), { count_again: () => ((code = 'locked'), { click: 'urn:harvest:click/9' }) });
+    expect(panel()).toHaveTextContent('Nothing, unless you want it counted again: choose Take it back in.');
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Take it back in' }));
+    expect(await screen.findByText('locked.pdf is back in.')).toBeInTheDocument();
+    expect(sent(calls, 'count_again')).toEqual([{ id: 'urn:harvest:document/70', year: 2031 }]);
+  });
+
+  it('says why a file was not left out', async () => {
+    await open(() => rows('locked'), { remove_document: () => ({ code: 'wrong_state' }) });
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Leave this file out' }));
+    expect(await within(panel()).findByRole('alert')).toHaveTextContent(refusalText('wrong_state', 'windows'));
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+
+  it('is not offered for a photo, a file of a kind HARVEST does not know, or one that is read', async () => {
+    for (const [code, kind] of [['later', 'image/jpeg'], ['not_readable', 'application/pdf'], ['filed', 'application/pdf'], ['to_read', 'application/pdf']] as const) {
+      const row = { ...rows(code)[0], kind };
+      const { unmount } = await (async () => {
+        backend(opened({ documents: () => [row] }));
+        return start();
+      })();
+      await userEvent.click(await screen.findByRole('button', { name: /^Documents/ }));
+      await userEvent.click(within(await table()).getByRole('button', { name: 'locked.pdf' }));
+      expect(within(panel()).queryByRole('button', { name: 'Leave this file out' }), code).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+});
+
+describe('every code has its sentence and its right step (F1b)', () => {
+  const T = TEXT.documents;
+  const says = (code: DocumentRow['code']) => [codeText(code, 'windows', { at: 3 }), T.todo[code]];
+
+  it('never says "Nothing" where something is to do, and keeps "Nothing" for a file that is only kept', () => {
+    // What is to do: a better copy, a password, a different kind of file.
+    for (const code of ['statement_not_read', 'does_not_add_up', 'locked', 'damaged_file', 'reader_stopped', 'document_missing', 'bad_row', 'cut_short', 'table_sum', 'unknown_word', 'resaved', 'old_workbook', 'table_too_large', 'rule'] as const) {
+      expect(T.todo[code], code).not.toMatch(/^Nothing/);
+    }
+    expect(T.todo.not_readable).toBe('Nothing to do, if it is a receipt, a bill or a tax form: HARVEST keeps it. If it is a statement, download it again from your bank and add that.');
+    for (const code of ['export', 'other_spreadsheet', 'workbook_too_large'] as const) expect(T.todo[code], code).toMatch(/^Nothing from this file is counted\. HARVEST keeps it\. /);
+  });
+
+  it('says of a statement that failed that it looked like one, and what to do', () => {
+    const [means, todo] = says('statement_not_read');
+    expect(means).toBe('This looks like a statement, but HARVEST could not read all of it. Nothing in it is counted.');
+    expect(todo).toBe('Download a fresh copy from your bank and add it. If that gives the same message, tell the person who looks after HARVEST.');
+    expect(T.status.statement_not_read).toBe('Not counted');
+    expect(means).not.toMatch(/does not know this kind/);
+  });
+
+  it('says a file of a kind HARVEST does not know is stored, not that it failed', () => {
+    expect(says('not_readable')[0]).toBe('Stored safely. HARVEST does not know this kind of file.');
+    expect(T.status.not_readable).toBe('Stored');
+  });
+
+  it('has a word for the status, the meaning and the step of every code a file can have', () => {
+    for (const code of new Set(ROWS.map((r) => r.code))) {
+      expect(T.status[code], code).toBeTruthy();
+      expect(codeText(code, 'windows', { at: 3 }), code).not.toMatch(/undefined|\{/);
+    }
+  });
+
+  it('promises nothing of an update in the words of a file kept without being read', () => {
+    for (const code of ['later', 'not_readable', 'export', 'other_spreadsheet'] as const) {
+      expect(`${codeText(code, 'windows')} ${T.todo[code] ?? ''}`, code).not.toMatch(/after an update|later update|will read/);
+    }
+    expect(`${T.comes.photo} ${T.comes.other}`).not.toMatch(/update|will/);
   });
 });
 
