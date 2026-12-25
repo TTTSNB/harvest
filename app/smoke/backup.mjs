@@ -77,7 +77,8 @@ export async function setCertainty(page, at) {
   // The button takes no click for a moment after what it stores has changed (`StoreWait`, 600 ms).
   await sleep(900);
   await block.getByRole('button', { name: 'Save', exact: true }).click();
-  await block.getByText(new RegExp(`^Saved: HARVEST must be at least ${at}% sure\\.`)).waitFor();
+  // "Saved" is said in the note of the page, the block says what is saved now.
+  await block.getByText('This is what is saved now.', { exact: true }).waitFor();
   return (await invoke(page, 'certainty')).at_least;
 }
 export const certaintyNow = async (page) => (await invoke(page, 'certainty')).at_least;
