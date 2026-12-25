@@ -73,7 +73,7 @@ impl<'a> Guard<'a> {
                 self.breaches.push(breach(Rule::UnknownTerm, &q.subject, "A node has no name."));
                 continue;
             };
-            if !v.quads(&s, q.predicate.as_str())?.iter().any(|found| found.object.to_string() == q.object.to_string()) {
+            if !v.quads(&s, q.predicate.as_str())?.iter().any(|found| found.object == q.object) {
                 self.breaches.push(breach(Rule::NotCanonical, s, "A value is not written the way it is kept."));
             }
         }
