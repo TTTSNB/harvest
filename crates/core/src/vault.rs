@@ -12,7 +12,7 @@ use crate::recovery::{CodeError, RecoveryCode};
 use crate::slot::{self, SlotError, StoreId};
 use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, XChaCha20Poly1305, XNonce};
 use rusqlite::{config::DbConfig, ffi::ErrorCode, params, Connection, OpenFlags, OptionalExtension};
-use std::{ffi::OsString, fs::{self, File, TryLockError}, io, path::{Path, PathBuf}, sync::Arc, time::Duration};
+use std::{ffi::OsString, fs::{self, File, TryLockError}, io, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 
 mod again;
 pub use again::{Exchanged, Gave, Left, Wanted, NOTE_NAME};
@@ -224,6 +224,11 @@ pub enum VaultError {
     Full,
     #[error("another program holds a file; nothing is lost: try again")]
     Held,
+    /// The records or their lock file stayed in the hands of another program for the whole wait
+    /// of the start (a scanner, an indexer, a backup program). The same words as `Held`, for the
+    /// other place: nothing was being put in order.
+    #[error("another program is using a file of the records; nothing is lost: try again")]
+    InUse,
 }
 
 /// Every file step of `start` and `finish`, so that tests can make one fail.
@@ -238,6 +243,8 @@ struct Steps {
     remove: fn(&Path) -> io::Result<()>,
     flush_dir: fn(&Path) -> io::Result<()>,
     wait: fn(Duration),
+    /// Opens (or makes) the lock file.
+    lock_open: fn(&Path) -> io::Result<File>,
     /// Builds the other set of an exchange in the file given: one step, as a stop in it is the same as one before it.
     other: fn(&Path, &again::Make<'_>, &mut model::Context<'_>) -> Result<(), VaultError>,
     /// The sealed documents and the copies out of a backup.
@@ -254,6 +261,7 @@ const REAL: Steps = Steps {
     // Windows does not open a folder as a file.
     flush_dir: |dir| if cfg!(windows) { Ok(()) } else { File::open(dir)?.sync_all() },
     wait: std::thread::sleep,
+    lock_open: |path| File::options().read(true).write(true).create(true).truncate(false).open(path),
     other: again::make,
     files: FILES,
 };
@@ -272,10 +280,18 @@ pub(crate) fn retry<T>(wait: fn(Duration), waits: u32, mut step: impl FnMut() ->
     step()
 }
 
+/// What a file that another program has open looks like to one that wants to write it.
+fn held(e: &io::Error) -> bool { sharing(e) || e.kind() == io::ErrorKind::PermissionDenied }
+
 fn sql_error(e: rusqlite::Error) -> VaultError {
     match e {
         rusqlite::Error::InvalidColumnType(..) => VaultError::Damaged,
         e if matches!(e.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) => VaultError::Damaged,
+        // What another program's hold on the file looks like from here. On Windows SQLite has already
+        // tried ten times over 1.4 s to get the file (`winRetryIoerr`) before it says CANTOPEN, or
+        // opened the file read-only without a word (`winOpen`: then READONLY, see `Journal::open`).
+        // A full disk (FULL) and every other fault stay `Io`.
+        e if matches!(e.sqlite_error_code(), Some(ErrorCode::CannotOpen | ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked | ErrorCode::ReadOnly)) => VaultError::InUse,
         _ => VaultError::Io,
     }
 }
@@ -431,11 +447,14 @@ pub struct Vault {
 
 impl Vault {
     /// Makes the folder and takes the lock.
-    pub fn acquire(dir: &Path) -> Result<Vault, VaultError> {
+    pub fn acquire(dir: &Path) -> Result<Vault, VaultError> { Vault::acquire_with(dir, REAL) }
+    fn acquire_with(dir: &Path, steps: Steps) -> Result<Vault, VaultError> {
         fs::create_dir_all(dir).map_err(|_| VaultError::Io)?;
-        let lock = File::options().read(true).write(true).create(true).truncate(false).open(dir.join("harvest.lock")).map_err(|_| VaultError::Io)?;
+        // A scanner may hold the lock file for a moment; another HARVEST holds its lock, which is `Busy` below.
+        let path = dir.join("harvest.lock");
+        let lock = retry(steps.wait, WAITS, || (steps.lock_open)(&path)).map_err(|e| if held(&e) { VaultError::InUse } else { VaultError::Io })?;
         match lock.try_lock() {
-            Ok(()) => Ok(Vault { dir: dir.to_path_buf(), _lock: lock, steps: REAL }),
+            Ok(()) => Ok(Vault { dir: dir.to_path_buf(), _lock: lock, steps }),
             Err(TryLockError::WouldBlock) => Err(VaultError::Busy),
             Err(TryLockError::Error(_)) => Err(VaultError::Io),
         }
@@ -479,9 +498,26 @@ impl Vault {
         Files { wait: self.steps.wait, ..self.steps.files }
     }
 
+    /// Looks at the folder and opens what is in it. It waits, as every other step does, while a
+    /// file is held by another program (`InUse`, which only a held file gives): `WAITS` times
+    /// `WAIT` (three seconds), and not past that on the clock either, since on Windows SQLite itself
+    /// tries for 1.4 s at every look. Nothing else waits: damage, a wrong key, a newer version,
+    /// missing records and a full disk are answered at once. It runs on the session's own thread,
+    /// never on the window's, which shows the opening screen meanwhile.
     pub fn start(&self, s: &dyn SecretStore) -> Result<Start, VaultError> {
         // A removal that fails here is tried again by `finish`.
         self.sweep();
+        let began = Instant::now();
+        for _ in 0..WAITS {
+            match self.look(s) {
+                Err(VaultError::InUse) if began.elapsed() < WAIT * WAITS => (self.steps.wait)(WAIT),
+                done => return done,
+            }
+        }
+        self.look(s)
+    }
+
+    fn look(&self, s: &dyn SecretStore) -> Result<Start, VaultError> {
         if !self.has(DB)? {
             if self.has(WAL)? { return Err(VaultError::Damaged); }
             return if self.left_behind()? { Err(VaultError::RecordsGone) } else { Ok(Start::FirstRun) };
@@ -690,7 +726,7 @@ impl Vault {
     fn sound_in_time(&self, id: &StoreId, key: &DataKey) -> Result<Option<Journal>, VaultError> {
         for _ in 0..WAITS {
             match self.sound(id, key) {
-                Err(VaultError::Io) => (self.steps.wait)(WAIT),
+                Err(VaultError::Io | VaultError::InUse) => (self.steps.wait)(WAIT),
                 done => return done,
             }
         }
@@ -764,7 +800,7 @@ impl Vault {
         let keys = Keys { id, row: SlotRow { body, nonce: nonce.to_vec(), proof }, docs: Arc::new(self.docs(&key)), key };
         let (here, unreadable) = match if self.has(DB)? { self.sound_in_time(&id, &keys.key) } else { Ok(None) } {
             Ok(here) => (here, false),
-            Err(VaultError::Io) => (None, true),
+            Err(VaultError::Io | VaultError::InUse) => (None, true),
             Err(e) => return Err(e),
         };
         if matches!(answer, Some((Side::Here, _))) {
@@ -1057,6 +1093,10 @@ impl Vault {
 mod again_tests;
 
 #[cfg(test)]
+#[path = "vault/start_tests.rs"]
+mod start_tests;
+
+#[cfg(test)]
 mod tests {
     //! V17 and V20: each file step of `finish` is made to fail.
     use super::*;
@@ -1293,6 +1333,7 @@ mod tests {
         remove: |p| step(|| (REAL.remove)(p)),
         flush_dir: |p| step(|| (REAL.flush_dir)(p)),
         wait: |_| {},
+        lock_open: |p| (REAL.lock_open)(p),
         other: |new, make, cx| if alive() { (REAL.other)(new, make, cx) } else { Err(VaultError::Io) },
         files: Files {
             list: |p| step(|| (FILES.list)(p)),

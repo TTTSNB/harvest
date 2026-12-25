@@ -165,9 +165,9 @@ The file steps of `start` and `finish` (list, build the new file, flush, link, r
 ## 10. Behaviours
 **Names.** Windows and macOS usually ignore letter case, so every check for a file name in the folder ignores ASCII case. `Records.harvest` is the records file, never an empty folder.
 
-**Lock.** `acquire` holds an exclusive `File::try_lock` on `harvest.lock` for the life of the `Vault`; if it is taken, `Busy`. The operating system frees it after a crash.
+**Lock.** `acquire` holds an exclusive `File::try_lock` on `harvest.lock` for the life of the `Vault`; if it is taken by another running HARVEST, `Busy` at once. A lock file that a scanner or indexer holds is waited for like any held file (below), then `InUse`. The operating system frees the lock after a crash.
 
-**Start.**
+**Start.** A file that another program holds for a moment (a scanner, an indexer, a backup program), the lock file included, is waited for like every held file, `WAITS` times `WAIT` (three seconds by the clock too), on the session's own thread and not the window's; a file that SQLite could only open read-only counts as held, and after the wait the error is `InUse` (screen code `records_held`, with Try again). Damage, a wrong key, a newer version, missing records and a full disk never wait.
 1. Remove exactly `records.harvest.new`, `records.harvest.new-wal`, `records.harvest.new-shm` and `records.harvest.new-journal`. These names belong to an unfinished set-up, as do those of an earlier run of the form `records.harvest.new.<writer>` with the same endings (`W1-intake` section 5). Never match by a looser prefix: `records.harvest-wal` holds committed changes. If a removal fails, go on; `finish` tries again.
 2. No `records.harvest`: `FirstRun`. If `records.harvest-wal` exists without it: `Damaged`.
 3. A `records.harvest` of 0 bytes is `Damaged`, and SQLite never opens it: opening an empty database deletes its `-wal`, which may hold the only records. Open without the create flag, with `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` on this connection, and read `user_version` before anything else; above 1 is `Newer` when the first byte of the `keyslot` body says newer too, and `Damaged` alone (`W1-intake` section 6). Read `store`; load slot 1; check the store proof; close this connection; open the journal; load the graph.
@@ -204,7 +204,8 @@ Any failure before the link removes the `.new` files, and the same `Pending` can
 | no `store`, `journal` or `head` table, no `store` row, or an id that is not 16 bytes | `Damaged`. Opening the journal would create missing tables, and lost records would look like none |
 | right key, but `journal::Error::Sealed` or `Order`, or `graph::Error::Change` | `Damaged` |
 | SQLite says "not a database" or "corrupt" | `Damaged` |
-| any other storage, file, graph or random-source error, a locked file included | `Io`. Never `Damaged` |
+| the records file cannot be opened, is busy or locked, or can only be opened read-only, still so after the wait of the start | `InUse`. Never `Damaged` |
+| any other storage, file, graph or random-source error (a full disk included) | `Io`. Never `Damaged` |
 
 In every other successful open, `sheet_ok` and `key_saved` are true.
 
@@ -237,7 +238,7 @@ The `SecretStore` is in memory and can be told to lose, corrupt, refuse, or fail
 | V16 | happy | a file made with plain SQL from the bytes of section 8 (both tables, then `Journal::open`) opens with the vector key in slot 1 and `sheet_ok: true`, and by the vector words with an empty secret store. This test freezes version 1 |
 | V17 | edge | a failure at each step of `finish` before the link leaves no `records.harvest`, and a retry with the same `Pending` succeeds; no `.new` file is left unless removal is what failed. A failure after the link: the next `start` is `Open` |
 | V18 | negative | `printed` false: the right pair alone gives `Code(Count(2))`; another valid code gives `SheetWrong`; one unknown word gives its position; all eight words work. `printed` true: only the pair `ask` works |
-| V19 | edge | each `recover` row of section 10 not covered above gives its result; a file locked by another connection gives `Io` |
+| V19 | edge | each `recover` row of section 10 not covered above gives its result; a file locked by another connection gives `InUse` after the wait of the start |
 | V20 | edge | two sharing violations, then success: `finish` succeeds; a `records.harvest` that appears just before the link is not replaced; no hard links: `rename` is used, and only when the target is absent |
 
 ## 12. Part A is done when

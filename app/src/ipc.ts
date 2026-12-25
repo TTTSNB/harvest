@@ -21,7 +21,7 @@ export type Code =
   | 'busy' | 'newer' | 'damaged' | 'no_key_possible' | 'io'
   | 'sheet_wrong' | 'code_count' | 'code_word' | 'code_checksum' | 'wrong_code' | 'store_unavailable' | 'wrong_state'
   | 'sheet_damaged' | 'key_not_saved' | 'question_changed' | 'still_reading'
-  | 'records_gone' | 'restored_live' | 'restored_missing' | 'records_fault' | 'restored_unread'
+  | 'records_gone' | 'records_held' | 'restored_live' | 'restored_missing' | 'records_fault' | 'restored_unread'
   | 'backup_not_found' | 'backup_place_missing' | 'nothing_chosen' | 'parted' | 'live_unread' | 'file_unread' | 'records_unread'
   // Files and folders.
   | 'empty' | 'too_big' | 'program' | 'archive' | 'own_packet' | 'shortcut' | 'google_link' | 'in_use' | 'disk_full' | 'folder_missing'

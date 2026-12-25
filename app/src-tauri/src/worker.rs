@@ -35,6 +35,8 @@ pub enum Code {
     StartedOver, GoneBack, AgainFailed, AgainFull, AgainRoom, AgainNotNow, EarlierGone,
     /// A file is held by another program and the exchange waits: the problem screen, with Try again.
     AgainWaits,
+    /// A file of the records is held by another program, and the start waited and gave up: the problem screen, with Try again.
+    RecordsHeld,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -122,6 +124,7 @@ fn problem_code(e: &VaultError) -> Code {
         VaultError::RecordsGone => Code::RecordsGone,
         VaultError::NoKeyPossible => Code::NoKeyPossible,
         VaultError::Held => Code::AgainWaits,
+        VaultError::InUse => Code::RecordsHeld,
         VaultError::Full => Code::AgainRoom,
         _ => Code::Io,
     }
