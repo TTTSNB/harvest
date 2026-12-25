@@ -1430,7 +1430,7 @@ pub const STATIONER_SHORT: &str = "NSTAR PPR 17";
 /// The second way the bank writes the cafe.
 const CAFE_TOWN: &str = "BLUE KETTLE CAFE DOWNTOWN";
 /// Names of his that have one word in common with a shop on the bank's papers and no other.
-pub const COMMON_WORDS: [&str; 2] = ["Hill Road Rent", "Bakery Tools Inc"];
+pub const COMMON_WORDS: [&str; 4] = ["Hill Road Rent", "Bakery Tools Inc", "Pump", "Insurance"];
 const YEAR_HEADINGS: [&str; 6] = ["Supplies", "Repairs", "Meals", "Office", "Travel", "Postage"];
 
 /// A line of a family's workbook and what it paid.
@@ -1513,10 +1513,13 @@ pub fn years(seed: u64, last: i32) -> Years {
             .map(|&(i, shop)| entry(listed(shop, all.rows[i].day, all.rows[i].cents), place[i].into_iter().collect()))
             .collect();
         // Paid in cash: on no paper. The oldest year has nothing else.
+        // No two of these have one amount: a row without a day and a payment of its amount that is
+        // another row's would be a coincidence of the generator's, not of his.
+        let mut cash: BTreeSet<i64> = BTreeSet::new();
         for i in 0..if n == 0 { 24 } else { 3 } {
             let day = some_day(&mut rng, year);
             let mut cents = 100 + rng.below(30_000) as i64;
-            while shown.contains(&cents) {
+            while shown.contains(&cents) || !cash.insert(cents) {
                 cents += 1;
             }
             entries.push(entry(listed(i % 4, day, cents), vec![]));
@@ -1526,7 +1529,7 @@ pub fn years(seed: u64, last: i32) -> Years {
         for (i, name) in COMMON_WORDS.iter().enumerate() {
             let day = some_day(&mut rng, year);
             let mut cents = 7_000 + 13 * i as i64 + rng.below(1_000) as i64;
-            while shown.contains(&cents) {
+            while shown.contains(&cents) || !cash.insert(cents) {
                 cents += 1;
             }
             let amount = InColumn::One { column: 4, cents };

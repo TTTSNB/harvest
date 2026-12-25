@@ -1215,14 +1215,22 @@ fn learn_labels(index: &Index<'_>, stands: &BTreeMap<TransactionId, Stand>) -> (
         .rows
         .values()
         .filter_map(|r| {
-            let (&merchant, stand) = index.merchants.get(&r.id).zip(stands.get(&r.id))?;
-            may_be_a_row(r, stand).then(|| past::Payment {
+            let stand = stands.get(&r.id)?;
+            // The twin of a payment is the same payment; money in is no payment of his.
+            if r.amount.cents() <= 0 || stand.pieces.iter().any(|p| p.0 == Place::Twin) {
+                return None;
+            }
+            let merchant = index.merchants.get(&r.id).copied();
+            // Held, pending, paired, another company's, or a check: seen only.
+            let may_be = merchant.is_some() && may_be_a_row(r, stand);
+            Some(past::Payment {
                 id: r.id.clone(),
                 account: r.account.clone(),
                 day: r.date,
                 amount: r.amount,
                 texts: r.texts.iter().map(|t| past::Text::known(t.clone(), key_of(t))).collect(),
-                merchant,
+                merchant: merchant.unwrap_or(u32::MAX),
+                may_be,
             })
         })
         .collect();

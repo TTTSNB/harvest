@@ -106,7 +106,7 @@ impl R {
 fn pay(n: usize, day: Date, cents: i64, text: &str) -> Payment {
     let merchant = text.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     let amount = Money::from_cents(cents);
-    Payment { id: tx(n), account: account(1), day, amount, texts: vec![Text::new(text)], merchant }
+    Payment { id: tx(n), account: account(1), day, amount, texts: vec![Text::new(text)], merchant, may_be: true }
 }
 
 fn rows(of: &[R]) -> Vec<Row<'_>> {
@@ -490,6 +490,10 @@ fn any_order_gives_the_same() {
                 of.push(R { id, year: *year, row: row_of(t) });
             }
         }
+        // Shops that hold one word of his one-word names ("Pump", "Insurance") and nothing else of them.
+        for (n, text) in ["PUMP N GO STATION", "PET INSURANCE CO"].into_iter().enumerate() {
+            decoys.push((text, date(2025, 3, 3), 999_900 + n as i64));
+        }
         texts.extend(decoys.iter().map(|d| d.0.to_owned()));
         let texts: Vec<String> = texts.into_iter().collect();
         for (n, (like, day, cents)) in decoys.into_iter().enumerate() {
@@ -689,7 +693,8 @@ fn labels_by_hand() {
     // plan gave none for either); a key of two merchants gives none.
     let word = |of: &[R], charges: &[Payment]| labels_of(of, charges).iter().map(|l| (l.id.clone(), l.how)).collect::<Vec<_>>();
     assert_eq!(word(&[row()], &[far("CORNER CAFE DOWNTOWN")]), [(by_row[0].clone(), How::Word)]);
-    assert_eq!(word(&[R::new(1, "cafe on the corner", 1340)], &[far("CORNER CAFE")]), [(LabelId::Row(R::new(1, "x", 1).id), How::Word)]);
+    // His words must lead the shop's name, in its order: "cafe on the corner" is not "corner cafe".
+    assert_eq!(word(&[R::new(1, "cafe on the corner", 1340)], &[far("CORNER CAFE")]), []);
     let mut second = pay(2, date(2023, 1, 1), 9, "CORNER CAFE");
     second.merchant += 1;
     assert_eq!(labels_of(&[row()], &[far("CORNER CAFE"), second]), []);
@@ -911,20 +916,28 @@ fn a_label_by_his_word_teaches_the_shop_and_joins_nothing() {
     assert_eq!(got.iter().map(|l| l.how).collect::<Vec<_>>(), [How::Key]);
 }
 
-/// A label by his word needs every word of his name of four letters or more to be a whole word of
-/// the charge's text: one common word is no shop.
+/// A label by his word needs his words to lead the shop's name, as bank text does: one common word
+/// is no shop, and one word alone needs six letters.
 #[test]
-fn a_label_by_his_word_needs_every_word_of_his_name() {
+fn a_label_by_his_word_needs_his_words_to_lead_the_shops_name() {
     let by_word = |name: &str, text: &str| {
         let far = [pay_of(1, date(2023, 1, 1), 9, text, 5)];
         labels_of(&[R::new(1, name, 1340)], &far).iter().map(|l| (l.how, l.merchant)).collect::<Vec<_>>()
     };
-    // (A word of three letters, as in "Dana Ash", is no word of his: only those of four or more count.)
     for (name, text) in [
         ("Data Archive Sub.", "CITY ARCHIVE 3875"),
         ("Bowen Tree", "COPPER TREE"),
         ("Elston Holdings Inc.", "NORTH COAST HOLDINGS"),
-        ("Dana Ashford", "Dana Oakley"),
+        ("Dana Ash", "Dana Oakley"),
+        ("Rent", "RENT A CAR CITY"),
+        ("Insurance", "PET INSURANCE CO"),
+        ("Dana", "DANA POINT FUEL"),
+        ("Ace Hardware", "CORNER HARDWARE"),
+        ("Art Supply Co", "OFFICE SUPPLY DEPOT"),
+        // A short shop name is no lead of a longer name of his, either.
+        ("Dana Point Fuel Co", "DANA 12"),
+        // Not told from a place by anything in the text: left out.
+        ("Orla", "ORLA 0042 SPRINGFIELD MO"),
     ] {
         assert_eq!(by_word(name, text), [], "{name} / {text}");
     }
@@ -932,17 +945,239 @@ fn a_label_by_his_word_needs_every_word_of_his_name() {
         ("Spectra", "SPECTRA 800-555-0100 MO"),
         ("City Water/Refuse", "CITY WATER-REFUSE xx11 ACH"),
         ("Crispfilms, LLC", "PAYAPP *CRISPFILMS"),
+        ("Marten Bay Oil", "FSP*MARTEN BAY OIL HAZEL MO"),
+        ("The Print Shop", "PRINT SHOP EXPRESS"),
+        ("Garcia", "GARCIA TACOS 12"),
     ] {
         assert_eq!(by_word(name, text), [(How::Word, 5)], "{name} / {text}");
     }
-    // The words may stand in different charges of one shop's, but each charge must hold all of them:
-    // two shops that each hold one word give none, and one that holds both gives its own.
-    let charges = [pay_of(1, date(2023, 1, 1), 9, "CITY ARCHIVE 3875", 5), pay_of(2, date(2023, 1, 2), 9, "DATA HUB", 6)];
-    assert_eq!(labels_of(&[R::new(1, "Data Archive", 1340)], &charges), []);
-    let both = [charges.into_iter().next().unwrap(), pay_of(3, date(2023, 1, 3), 9, "DATA ARCHIVE LTD", 6)];
-    assert_eq!(labels_of(&[R::new(1, "Data Archive", 1340)], &both).iter().map(|l| l.merchant).collect::<Vec<_>>(), [6]);
-    // A name with no word of four letters gives none by this rule.
-    assert_eq!(by_word("Ox Co", "OX CO LTD"), []);
+    // Two shops that hold his words: none.
+    let two = [pay_of(1, date(2023, 1, 1), 9, "DATA ARCHIVE LTD", 5), pay_of(2, date(2023, 1, 2), 9, "DATA ARCHIVE WEST", 6)];
+    assert_eq!(labels_of(&[R::new(1, "Data Archive", 1340)], &two), []);
+}
+
+// ---- after the second review
+
+#[test]
+fn only_a_pick_that_is_kept_excuses_a_nearer_payment() {
+    let cents = 1961;
+    let a = || R::new(1, "Corner Cafe", cents).day(2024, 2, 27);
+    let b = || R::new(2, "CRNR CF 88", cents).day(2024, 2, 22);
+    let charges = || {
+        vec![
+            pay_of(1, date(2024, 3, 3), cents, "CORNER CAFE 12", 1),
+            pay_of(2, date(2024, 2, 27), cents, "CRNR CF 88", 2),
+            pay_of(3, date(2024, 2, 22), cents, "OTHER PLACE", 3),
+        ]
+    };
+    // B picks the payment of Feb 27 and is refused, for Feb 22 lies nearer to it; then Feb 27 is nobody's.
+    assert_eq!(joined_either_way(&[a(), b()], charges(), &no_cards()), [OPEN, OPEN]);
+    assert_eq!(joined_either_way(&[a()], charges(), &no_cards()), [OPEN]);
+}
+
+/// Each row's nearer payment is another row's pick, which is refused for the next one's: the refusals
+/// run down the chain, longer than the rounds allowed. What is not settled is Open, never a guess.
+#[test]
+fn a_chain_of_refusals_longer_than_the_rounds_ends_open() {
+    let n = 40usize;
+    // Days before 31 December 2024, in October to December.
+    let day = |back: i64| {
+        let (mut month, mut left) = (12u8, 31 - back);
+        for length in [30i64, 31] {
+            if left < 1 {
+                left += length;
+                month -= 1;
+            }
+        }
+        date(2024, month, left as u8)
+    };
+    let name = |i: usize| format!("SHOP {}", char::from(b'A' + (i / 26) as u8).to_string() + &char::from(b'A' + (i % 26) as u8).to_string());
+    let of: Vec<R> = (0..n)
+        .map(|i| {
+            let d = day(2 * i as i64 + 10);
+            R::new(i as u32 + 1, &name(i), 500).day(d.year, d.month, d.day)
+        })
+        .collect();
+    let mut charges: Vec<Payment> = (0..n).map(|i| pay_of(i + 1, day(2 * i as i64 + 10 - 3), 500, &name(i), i as u32)).collect();
+    // A free payment of nobody's, nearer to the last row than its own.
+    charges.push(pay_of(n + 1, day(2 * (n as i64 - 1) + 10), 500, "NOBODYS", 99));
+    let (out, steps) = join_counted(&rows(&of), &charges, &no_cards());
+    assert!(out.iter().all(|j| *j == OPEN), "{out:?}");
+    assert!(steps < 200 * (n + charges.len()), "{steps}");
+    let back: Vec<Joined> = {
+        let (mut o, mut c) = (of.clone(), charges);
+        o.reverse();
+        c.reverse();
+        let mut r = join(&rows(&o), &c, &no_cards());
+        r.reverse();
+        r
+    };
+    assert_eq!(back, out);
+}
+
+#[test]
+fn the_nearer_payment_is_seen_across_the_new_year() {
+    let short = |n, d| pay_of(n, d, 1961, "CRNR CF 88", 1);
+    let named = |n, d| pay_of(n, d, 1961, "CORNER CAFE 12", 2);
+    let none = no_cards();
+    let end = R::new(1, "Corner Cafe", 1961).day(2024, 12, 30);
+    assert_eq!(joined_either_way(std::slice::from_ref(&end), vec![short(1, date(2025, 1, 1)), named(2, date(2024, 12, 26))], &none), [OPEN]);
+    assert_eq!(joined_either_way(&[end], vec![short(1, date(2024, 12, 31)), named(2, date(2024, 12, 26))], &none), [OPEN]);
+    let start = R::new(1, "Corner Cafe", 1961).day(2024, 1, 2);
+    assert_eq!(joined_either_way(&[start], vec![short(1, date(2023, 12, 31)), named(2, date(2024, 1, 6))], &none), [OPEN]);
+}
+
+#[test]
+fn a_payment_that_is_seen_only_can_be_nearer_never_joined() {
+    let row = || R::new(1, "Corner Cafe", 1961).day(2024, 2, 27);
+    let seen = |n, d, text: &str| Payment { may_be: false, ..pay_of(n, d, 1961, text, 1) };
+    let named = |n, d| pay_of(n, d, 1961, "CORNER CAFE 12", 2);
+    let none = no_cards();
+    // Held, pending or paired: nearer than the payment that agrees, so the row is Open.
+    assert_eq!(joined_either_way(&[row()], vec![seen(1, date(2024, 2, 27), "CRNR CF 88"), named(2, date(2024, 3, 3))], &none), [OPEN]);
+    // Never the one joined, though its name agrees.
+    assert_eq!(joined_either_way(&[row()], vec![seen(1, date(2024, 2, 27), "CORNER CAFE 12")], &none), [Joined::Unmatched]);
+    // Nobody excuses it: it is no row's.
+    let other = R::new(2, "CRNR CF 88", 1961).day(2024, 2, 27);
+    assert_eq!(joined_either_way(&[row(), other], vec![seen(1, date(2024, 2, 27), "CRNR CF 88"), named(2, date(2024, 3, 3))], &none), [OPEN, Joined::Unmatched]);
+    // And a seen-only payment of the day and amount spoils the proof of a name: not the only payment.
+    let mut of = proving("Corner Cafe");
+    of.push(R::new(4, "Corner Cafe", 444));
+    let mut paid = short_payments(7);
+    paid.push(seen(20, date(2024, 2, 27), "ELSEWHERE"));
+    assert_eq!(joined_either_way(&of, paid, &none)[3], Joined::Unmatched);
+    // Nor is a payment seen only the one that proves it.
+    let mut of = proving("Corner Cafe");
+    of.push(R::new(4, "Corner Cafe", 444));
+    let mut paid = short_payments(7);
+    paid.iter_mut().take(3).for_each(|p| p.may_be = false);
+    assert_eq!(joined_either_way(&of, paid, &none), vec![Joined::Unmatched; 4]);
+}
+
+#[test]
+fn a_name_is_proved_by_a_share_of_its_rows_that_could_be_any_payment() {
+    let none = no_cards();
+    let day = |m, d| date(2024, m, d);
+    // Three rows the cash machine has, and five more that each have two payments of their day and
+    // amount: they could be anything. Three of eight is not enough.
+    let mut of = proving("Parking");
+    let mut paid = short_payments(7);
+    for k in 0..5u32 {
+        let (m, d, c) = (6 + k as u8, 3, 3_000 + i64::from(k));
+        of.push(R::new(10 + k, "Parking", c).day(2024, m, d));
+        paid.push(pay_of(30 + 2 * k as usize, day(m, d), c, "WALLET A", 8));
+        paid.push(pay_of(31 + 2 * k as usize, day(m, d), c, "WALLET B", 9));
+    }
+    of.push(R::new(40, "Parking", 444));
+    assert_eq!(joined_either_way(&of, paid, &none)[8], Joined::Unmatched);
+    // Rows whose payments are on no paper count neither way: a statement that is missing proves
+    // nothing against a right name.
+    let mut of = proving("Corner Cafe");
+    of.extend((0..10u32).map(|k| R::new(10 + k, "Corner Cafe", 9_000 + i64::from(k)).day(2024, 9, 1 + k as u8)));
+    of.push(R::new(40, "Corner Cafe", 444));
+    assert_eq!(joined_either_way(&of, short_payments(7), &none)[13], to(&[4]));
+}
+
+#[test]
+fn the_proof_looks_at_the_card_the_row_names() {
+    let known = Known { endings: vec![("2020".into(), account(2))] };
+    // The same day and amount once on each of two accounts.
+    let both = || {
+        // The shop's own payments are on the card he names; the same day and amount stand once more
+        // on another account, of another merchant.
+        let mut paid = short_payments(7);
+        paid.iter_mut().for_each(|p| p.account = account(2));
+        for (n, p) in short_payments(8).into_iter().enumerate().take(3) {
+            paid.push(Payment { id: tx(50 + n), account: account(1), ..p });
+        }
+        paid
+    };
+    let mut named: Vec<R> = proving("Corner Cafe").into_iter().map(|r| r.card("2020")).collect();
+    named.push(R::new(4, "Corner Cafe", 444));
+    // Naming the card: each is the only payment it may mean. Not naming it: there are two.
+    assert_eq!(joined_either_way(&named, both(), &known)[3], to(&[4]));
+    let mut bare = proving("Corner Cafe");
+    bare.push(R::new(4, "Corner Cafe", 444));
+    assert_eq!(joined_either_way(&bare, both(), &known)[3], Joined::Unmatched);
+}
+
+#[test]
+fn a_payment_taken_by_day_is_not_a_nearer_payment_by_year() {
+    let none = no_cards();
+    // A dated row takes the payment of Feb 27; the row of 2023 whose day read in 2024 is Feb 27 is then
+    // not passed by it.
+    let dated = R::new(1, "CRNR CF 88", 1961).day(2024, 2, 27);
+    let old = R::new(2, "Corner Cafe", 1961).day(2023, 2, 27);
+    let paid = vec![pay_of(1, date(2024, 2, 27), 1961, "CRNR CF 88", 1), pay_of(2, date(2024, 8, 9), 1961, "CORNER CAFE 12", 2)];
+    assert_eq!(joined_either_way(&[dated, old], paid, &none), [to(&[1]), to(&[2])]);
+}
+
+#[test]
+fn a_copied_row_does_not_unprove_a_name() {
+    let mut of: Vec<R> = proving("Corner Cafe").into_iter().map(|r| r.book(1, 2024)).collect();
+    // The same rows again, unchanged, in the workbook of the year after.
+    of.extend(proving("Corner Cafe").into_iter().map(|r| R { id: RowId { document: document(2), ..r.id.clone() }, year: 2025, ..r }));
+    let out = joined(&of, &short_payments(7));
+    assert_eq!(&out[..3], [to(&[1]), to(&[2]), to(&[3])]);
+}
+
+/// Small worlds with a truth about what may not happen: no row dated in its year is joined past a
+/// free payment of its amount that lies nearer (and that it may be), no seen-only payment is joined,
+/// no payment is joined twice, and the order of the input decides nothing.
+#[test]
+fn no_row_is_joined_past_a_free_nearer_payment_in_any_small_world() {
+    let mut mix = Mix(77);
+    let names = ["Corner Cafe", "CRNR CF 88", "Elm Forge", "ELM FORGE 4", "Pottery Shed"];
+    let texts = ["CORNER CAFE 12", "CRNR CF 88", "ELM FORGE", "OTHER PLACE", "POTTERY SHED 3", "CASH"];
+    for world in 0..1_500 {
+        let amount = |mix: &mut Mix| 500 + 100 * mix.below(2) as i64;
+        let of: Vec<R> = (0..1 + mix.below(5))
+            .map(|n| {
+                let row = R::new(n as u32 + 1, names[mix.below(names.len())], amount(&mut mix));
+                match mix.below(4) {
+                    0 => row,
+                    1 => row.day(2023, 1 + mix.below(12) as u8, 1 + mix.below(28) as u8),
+                    _ => row.day(2024, 1 + mix.below(12) as u8, 1 + mix.below(28) as u8),
+                }
+            })
+            .collect();
+        let charges: Vec<Payment> = (0..1 + mix.below(7))
+            .map(|n| {
+                let day = date(2024 - i32::from(mix.below(8) == 0), 1 + mix.below(12) as u8, 1 + mix.below(28) as u8);
+                let mut p = pay_of(n + 1, day, amount(&mut mix), texts[mix.below(texts.len())], mix.below(3) as u32);
+                p.account = account(1 + mix.below(2));
+                p.may_be = mix.below(6) != 0;
+                p
+            })
+            .collect();
+        let known = Known { endings: vec![] };
+        let out = join(&rows(&of), &charges, &known);
+        let mut back_rows = of.clone();
+        let mut back_charges: Vec<Payment> = charges.iter().map(|p| Payment { texts: p.texts.clone(), ..pay_of(0, p.day, p.amount.cents(), "", p.merchant) }).collect();
+        for (b, p) in back_charges.iter_mut().zip(&charges) {
+            (b.id, b.account, b.may_be) = (p.id.clone(), p.account.clone(), p.may_be);
+        }
+        back_rows.reverse();
+        back_charges.reverse();
+        let mut back = join(&rows(&back_rows), &back_charges, &known);
+        back.reverse();
+        assert_eq!(out, back, "world {world}");
+        let taken: Vec<&TransactionId> = out.iter().filter_map(|j| if let Joined::To(t) = j { Some(t) } else { None }).flatten().collect();
+        let distinct: BTreeSet<&&TransactionId> = taken.iter().collect();
+        assert_eq!(distinct.len(), taken.len(), "world {world}: a payment joined twice");
+        for (r, j) in of.iter().zip(&out) {
+            let Joined::To(ids) = j else { continue };
+            for id in ids {
+                let c = charges.iter().find(|c| c.id == *id).unwrap();
+                assert!(c.may_be, "world {world}: a seen-only payment joined");
+                let Some(day) = r.row.day.filter(|d| d.year == r.year) else { continue };
+                let apart = |p: &Payment| (p.day.number() - day.number()).abs();
+                for p in charges.iter().filter(|p| p.id != c.id && p.amount == c.amount && apart(p) < apart(c)) {
+                    assert!(taken.contains(&&p.id), "world {world}: row joined past a free nearer payment");
+                }
+            }
+        }
+    }
 }
 
 /// The most the plan allows: 50,000 rows and 100,000 payments. The new rules look at a few payments

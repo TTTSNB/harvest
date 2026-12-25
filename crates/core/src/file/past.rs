@@ -37,8 +37,8 @@ const CROWD: usize = 64;
 /// His words shorter than this say nothing, and longer ones are not looked for.
 const SHORTEST: usize = 4;
 const LONGEST: usize = 40;
-/// A word of his that more shops than this hold, with others, gives no label by his word.
-const WORD_SHOPS: usize = 2_000;
+/// Rounds in which refused picks may take their excuses with them; what is not settled by then is Open.
+const ROUNDS: usize = 16;
 /// How many words of a charge are read on as one.
 const RUN: usize = 3;
 
@@ -126,6 +126,10 @@ pub struct Payment {
     pub amount: Money,
     pub texts: Vec<Text>,
     pub merchant: u32,
+    /// `false`: seen only. A payment that is held, pending, a side of a pair or another company's
+    /// cannot be a row's, but it can lie nearer to a row than the payment that is, and it can stand
+    /// on the day and amount of a payment that would prove a name. It is never joined.
+    pub may_be: bool,
 }
 
 /// Endings of accounts and of cards.
@@ -454,7 +458,6 @@ struct Tokens {
     /// For each unit: the one merchant its name agrees with over all charges of all years, if there
     /// is exactly one. Only a label comes of it.
     agrees: Vec<Option<u32>>,
-    steps: usize,
 }
 
 /// A key, a charge's amount and year, and a token, in one number to be sorted and looked up.
@@ -509,11 +512,8 @@ fn tokens<'r>(
     let mut scan = Scan::default();
     let mut found = Vec::new();
     let mut held: Vec<(Token, u32)> = Vec::new();
-    // Which of his words each charge holds, once for each merchant and set of words.
-    let mut signatures: Vec<(u32, Vec<u32>)> = Vec::new();
-    let mut seen_signatures: HashSet<(u32, Vec<u32>)> = HashSet::new();
     let proved_merchants: HashSet<u32> = proved.values().flatten().copied().collect();
-    for (n, c) in charges.iter().enumerate() {
+    for (n, c) in charges.iter().enumerate().filter(|(_, c)| c.may_be) {
         found.clear();
         if !wanted.ids.is_empty() {
             for text in &c.texts {
@@ -523,9 +523,6 @@ fn tokens<'r>(
         }
         found.sort_unstable();
         found.dedup();
-        if !found.is_empty() && seen_signatures.insert((c.merchant, found.clone())) {
-            signatures.push((c.merchant, found.clone()));
-        }
         for &w in &found {
             let of = &mut merchants[w as usize];
             if of.len() < EVERYWHERE && !of.contains(&c.merchant) {
@@ -646,62 +643,52 @@ fn tokens<'r>(
             chosen
         })
         .collect();
-    // His word, for a label: every word of his name of four letters or more is a whole word of one
-    // charge's text, and the charges that hold them all are of one merchant; or his rows proved the
-    // name. A label by one common word would teach a shop he never meant.
-    let mut by_word: Vec<Vec<u32>> = vec![Vec::new(); wanted.ids.len()];
-    for (n, (_, with)) in signatures.iter().enumerate() {
-        for &w in with {
-            let of = &mut by_word[w as usize];
-            if of.len() <= WORD_SHOPS {
-                of.push(n as u32);
-            }
-        }
-    }
-    let mut steps = signatures.len();
-    let mut strict: HashMap<&str, Option<u32>> = HashMap::new();
+    // His word, for a label: his name leads the shop's, or the shop's leads his, as bank text has it
+    // (one word alone only with six letters, on either side), and every shop that does is one
+    // merchant; or his rows proved the name. One common word is no shop.
     let agrees = units
         .iter()
         .map(|u| {
             let name = rows[u.rows[0]].row.name.as_deref().unwrap_or_default();
-            let all = *strict.entry(name).or_insert_with(|| {
-                let ids = words.get(name).map(Vec::as_slice).unwrap_or_default();
-                let rarest = ids.iter().map(|&w| &by_word[w as usize]).min_by_key(|of| of.len())?;
-                if rarest.len() > WORD_SHOPS {
-                    return None;
-                }
-                steps += rarest.len() * ids.len();
-                let mut one: Option<u32> = None;
-                for &n in rarest {
-                    let (merchant, with) = &signatures[n as usize];
-                    if ids.iter().all(|w| with.binary_search(w).is_ok()) {
-                        if one.is_some_and(|o| o != *merchant) {
-                            return None;
-                        }
-                        one = Some(*merchant);
-                    }
-                }
-                one
-            });
+            let by_text = bank.get(name).and_then(|&list| one_shop(&lists[list], &key_merchant));
             let proved_to = forms.name[u.rows[0]].and_then(|f| proved.get(&f));
-            all.or_else(|| proved_to.and_then(|m| if let [one] = m[..] { Some(one) } else { None }))
+            by_text.or_else(|| proved_to.and_then(|m| if let [one] = m[..] { Some(one) } else { None }))
         })
         .collect();
-    Tokens { names, lists, held, agrees, steps }
+    Tokens { names, lists, held, agrees }
+}
+
+/// The one merchant that every key of a list is of, if there is exactly one.
+fn one_shop(list: &[Token], key_merchant: &[Option<u32>]) -> Option<u32> {
+    let mut one: Option<u32> = None;
+    for token in list {
+        let Token::Key(id) = token else { continue };
+        let m = key_merchant[*id as usize]?;
+        if one.is_some_and(|o| o != m) {
+            return None;
+        }
+        one = Some(m);
+    }
+    one
 }
 
 /// The names that his rows prove to mean a merchant (W2-workbooks section 5): at least three of his
 /// rows with that name, each with the exact day and amount of a payment of that merchant, which is
 /// the only payment of that day and amount he may mean, whatever its name, and the row the only
-/// row of that day and amount; the three of at least two amounts. By the number of the name.
+/// row of that day and amount; the three of at least two amounts; and they are at least half of
+/// the dated rows of the name that could be any payment at all, by day and amount: a row whose
+/// payment is on no paper counts neither way, so that a missing statement unproves nothing. A row
+/// copied from the workbook of the year before counts for nothing. By the number of the name.
 /// Nothing the rules do enters: it is worked out once, before them.
 fn proof(rows: &[Row<'_>], forms: &Forms, units: &[Unit], charges: &[Payment], named: &[Vec<&AccountId>], steps: &mut usize) -> Quick<u32, Vec<u32>> {
     // More payments than this of one day and amount are too many to be told apart.
     const MANY: usize = 8;
+    let copied = copies(rows, forms);
     let mut rows_of: Quick<(Money, i64), u32> = Quick::default();
-    let nameless = rows.iter().filter(|r| r.row.name.is_none() && r.row.sort == Sort::Payment);
-    let named_rows = units.iter().map(|u| &rows[u.rows[0]]);
-    for r in named_rows.chain(nameless) {
+    let nameless = (0..rows.len()).filter(|&i| rows[i].row.name.is_none() && rows[i].row.sort == Sort::Payment);
+    let named_rows = units.iter().map(|u| u.rows[0]);
+    for i in named_rows.chain(nameless).filter(|&i| !copied[i]) {
+        let r = &rows[i];
         if let Some(day) = r.row.day {
             *rows_of.entry((r.row.amount, day.number())).or_default() += 1;
         }
@@ -716,21 +703,33 @@ fn proof(rows: &[Row<'_>], forms: &Forms, units: &[Unit], charges: &[Payment], n
     }
     *steps += units.len() + charges.len();
     let mut by_merchant: BTreeMap<(u32, u32), (u32, BTreeSet<i64>)> = BTreeMap::new();
+    // The dated rows of a name that could be any payment at all.
+    let mut possible: Quick<u32, u32> = Quick::default();
     for (i, u) in units.iter().enumerate() {
         let r = &rows[u.rows[0]];
-        let (Some(day), Some(name), 1) = (r.row.day, forms.name[u.rows[0]], r.row.times) else { continue };
+        let (Some(day), Some(name), 1, false) = (r.row.day, forms.name[u.rows[0]], r.row.times, copied[u.rows[0]]) else { continue };
         let key = (r.row.amount, day.number());
-        let Some(on_day) = paid.get(&key).filter(|p| p.len() < MANY && rows_of.get(&key) == Some(&1)) else { continue };
+        let Some(on_day) = paid.get(&key) else { continue };
         let mut mine = on_day.iter().filter(|&&c| named[i].is_empty() || named[i].contains(&&charges[c].account));
-        if let (Some(&c), None) = (mine.next(), mine.next()) {
+        let (first, second) = (mine.next(), mine.next());
+        let Some(&c) = first else { continue };
+        *possible.entry(name).or_default() += 1;
+        if second.is_none() && on_day.len() < MANY && rows_of.get(&key) == Some(&1) && charges[c].may_be {
             let seen = by_merchant.entry((name, charges[c].merchant)).or_default();
             seen.0 += 1;
             seen.1.insert(r.row.amount.cents());
         }
     }
+    // The rows that prove, whichever merchant they prove: a shop the bank writes two ways has its rows
+    // split between them, and still they are the name's rows.
+    let mut proving: Quick<u32, u32> = Quick::default();
+    for ((name, _), (count, _)) in &by_merchant {
+        *proving.entry(*name).or_default() += count;
+    }
     let mut out: Quick<u32, Vec<u32>> = Quick::default();
     for ((name, merchant), (count, amounts)) in by_merchant {
-        if count >= 3 && amounts.len() >= 2 {
+        let share = 2 * proving.get(&name).copied().unwrap_or(0) >= possible.get(&name).copied().unwrap_or(0);
+        if count >= 3 && amounts.len() >= 2 && share {
             out.entry(name).or_default().push(merchant);
         }
     }
@@ -809,8 +808,7 @@ fn pair<'r>(
     let wanted_by_rows: Quick<(i32, Money), ()> =
         units.iter().map(|u| ((rows[u.rows[0]].year, rows[u.rows[0]].row.amount), ())).collect();
     let proved = proof(rows, forms, units, charges, &named, &mut steps);
-    let Tokens { names, lists, held, agrees, steps: token_steps } = tokens(rows, forms, units, charges, &wanted_by_rows, &proved, keyed);
-    steps += token_steps;
+    let Tokens { names, lists, held, agrees } = tokens(rows, forms, units, charges, &wanted_by_rows, &proved, keyed);
     let days = days_of(rows, forms, units);
     // What the units look for: an amount, a year and a token.
     let looked: HashSet<u128, BuildHasherDefault<Numbers>> = units
@@ -879,14 +877,12 @@ fn pair<'r>(
         })
         .collect();
 
-    // Every payment of an amount and a year that a row has, by day: to see what lies nearer to a row
-    // than the payment its name agrees with.
-    let mut by_amount: Quick<(i32, Money), Vec<(i64, usize)>> = Quick::default();
-    for (n, c) in charges.iter().enumerate() {
-        let key = (c.day.year, c.amount);
-        if wanted_by_rows.contains_key(&key) {
-            by_amount.entry(key).or_default().push((c.day.number(), n));
-        }
+    // Every payment of an amount that a row has, of any year, by day: to see what lies nearer to a
+    // row than the payment its name agrees with. Held, pending and paired payments are there too.
+    let row_amounts: Quick<Money, ()> = units.iter().map(|u| (rows[u.rows[0]].row.amount, ())).collect();
+    let mut by_amount: Quick<Money, Vec<(i64, usize)>> = Quick::default();
+    for (n, c) in charges.iter().enumerate().filter(|(_, c)| row_amounts.contains_key(&c.amount)) {
+        by_amount.entry(c.amount).or_default().push((c.day.number(), n));
     }
     for list in by_amount.values_mut() {
         list.sort_unstable();
@@ -896,7 +892,7 @@ fn pair<'r>(
     // of `centre`, and no other row has it. A crowd of them is too many to look at: it says yes.
     let nearer = |u: usize, centre: i64, reach: i64, skip: usize, other_has: &dyn Fn(usize) -> bool, steps: &mut usize| -> bool {
         let r = &rows[units[u].rows[0]];
-        let Some(list) = by_amount.get(&(r.year, r.row.amount)) else { return false };
+        let Some(list) = by_amount.get(&r.row.amount) else { return false };
         let from = list.partition_point(|e| e.0 < centre - reach);
         let to = list.partition_point(|e| e.0 <= centre + reach);
         *steps += 2 + (to - from).min(CROWD + 1);
@@ -932,31 +928,59 @@ fn pair<'r>(
             }
         }
         // A payment is taken only if no other of the same amount that the row may be lies nearer to
-        // its day, whatever its name, unless that one is another row's. By year the same is asked of
-        // the row's own day read in the year of the workbook. Which rows have which payment is told
-        // by the picks of this turn and by the turns before: nothing here depends on an order.
+        // its day, whatever its name, unless that one is another row's: a pick that is kept. By year
+        // the same is asked of the row's own day read in the year of the workbook. A pick that is
+        // refused owns nothing, so the refusals are made again, all together each round, until none
+        // changes; picks that need no excuse are never asked twice. The result depends on no order.
         const NOBODY: u32 = u32::MAX;
+        let blocked = |u: usize, c: usize, other_has: &dyn Fn(usize) -> bool, steps: &mut usize| -> bool {
+            let r = &rows[units[u].rows[0]];
+            // Strictly nearer: an equal distance is no reason to pass a payment over.
+            let apart = |day: i64| (charges[c].day.number() - day).abs();
+            match days[u] {
+                Some(day) => apart(day) > 0 && nearer(u, day, apart(day) - 1, c, other_has, steps),
+                None => match r.row.day.and_then(|d| Date::new(r.year, d.month, d.day)) {
+                    Some(day) => apart(day.number()) > 0 && nearer(u, day.number(), 0, c, other_has, steps),
+                    None => false,
+                },
+            }
+        };
+        let mut kept = vec![true; picks.len()];
         let mut owner = vec![NOBODY; charges.len()];
         for &(u, c) in &picks {
             owner[c] = u as u32;
         }
-        for (u, c) in picks {
-            let other_has = |p: usize| taken[p] || (owner[p] != NOBODY && owner[p] != u as u32);
-            let r = &rows[units[u].rows[0]];
-            // Strictly nearer: an equal distance is no reason to pass a payment over.
-            let apart = |day: i64| (charges[c].day.number() - day).abs();
-            let passed_over = match days[u] {
-                Some(day) => apart(day) > 0 && nearer(u, day, apart(day) - 1, c, &other_has, &mut steps),
-                None => match r.row.day.and_then(|d| Date::new(r.year, d.month, d.day)) {
-                    Some(day) => apart(day.number()) > 0 && nearer(u, day.number(), 0, c, &other_has, &mut steps),
-                    None => false,
-                },
-            };
-            if !passed_over {
-                joined[u] = vec![c];
-                how[u] = if by_day { How::DayAndName } else { How::NameAlone };
-                taken[c] = true;
+        let mut shaky: Vec<usize> = (0..picks.len()).filter(|&i| blocked(picks[i].0, picks[i].1, &|p| taken[p], &mut steps)).collect();
+        let mut rounds = 0;
+        while !shaky.is_empty() {
+            let refused: Vec<usize> = shaky
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    let u = picks[i].0;
+                    blocked(u, picks[i].1, &|p| taken[p] || (owner[p] != NOBODY && owner[p] != u as u32), &mut steps)
+                })
+                .collect();
+            if refused.is_empty() {
+                break;
             }
+            rounds += 1;
+            // Not settled in time: every pick that needs an excuse is Open, never a guess.
+            let unsettled = rounds >= ROUNDS;
+            let drop = if unsettled { shaky.clone() } else { refused };
+            for &i in &drop {
+                kept[i] = false;
+                owner[picks[i].1] = NOBODY;
+            }
+            if unsettled {
+                break;
+            }
+            shaky.retain(|&i| kept[i]);
+        }
+        for &(u, c) in picks.iter().zip(&kept).filter(|(_, k)| **k).map(|(p, _)| p) {
+            joined[u] = vec![c];
+            how[u] = if by_day { How::DayAndName } else { How::NameAlone };
+            taken[c] = true;
         }
     }
     // n times: exactly n such charges in the year, all free, of one merchant, and no other row for
@@ -978,13 +1002,19 @@ fn pair<'r>(
     Paired { units, how, agrees, steps }
 }
 
-/// Marks the rows that the workbook of the year before has too: the same heading, name, amount,
-/// how often and day text.
-fn carried(rows: &[Row<'_>], forms: &Forms, out: &mut [Joined]) {
+/// The rows that the workbook of the year before has too: the same heading, name, amount, how often
+/// and day text.
+fn copies(rows: &[Row<'_>], forms: &Forms) -> Vec<bool> {
     let like = |i: usize, year: i32| (year, rows[i].row.amount, rows[i].row.times, rows[i].row.day_text.as_deref(), forms.heading[i], forms.name[i]);
     let all: HashSet<_> = (0..rows.len()).map(|i| like(i, rows[i].year)).collect();
-    for (i, answer) in out.iter_mut().enumerate() {
-        if rows[i].row.sort == Sort::Payment && !matches!(answer, Joined::To(_)) && all.contains(&like(i, rows[i].year - 1)) {
+    (0..rows.len()).map(|i| rows[i].row.sort == Sort::Payment && all.contains(&like(i, rows[i].year - 1))).collect()
+}
+
+/// Marks the rows that the workbook of the year before has too.
+fn carried(rows: &[Row<'_>], forms: &Forms, out: &mut [Joined]) {
+    let copied = copies(rows, forms);
+    for (answer, copy) in out.iter_mut().zip(copied) {
+        if copy && !matches!(answer, Joined::To(_)) {
             *answer = Joined::Carried;
         }
     }

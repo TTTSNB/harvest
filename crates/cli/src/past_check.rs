@@ -391,6 +391,8 @@ pub fn where_on_paper(spot: Option<Spot>) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pair {
     pub rule: How,
+    /// The year he gave the workbook.
+    pub year: i32,
     pub sheet: u32,
     /// Column and row, each from 1.
     pub cell: (u32, u32),
@@ -428,9 +430,11 @@ fn day_text(d: &Date) -> String {
     format!("{:04}-{:02}-{:02}", d.year, d.month, d.day)
 }
 
-/// A text cannot move a column or start a line.
+/// A text cannot move a column, start a line, or be a formula when the file is opened in a
+/// spreadsheet program: a `'` stands before a leading `=`, `+`, `-` or `@`.
 fn plain(text: &str) -> String {
-    text.chars().map(|c| if matches!(c, '\t' | '\r' | '\n') { ' ' } else { c }).collect()
+    let flat: String = text.chars().map(|c| if matches!(c, '\t' | '\r' | '\n') { ' ' } else { c }).collect();
+    if flat.starts_with(['=', '+', '-', '@']) { format!("'{flat}") } else { flat }
 }
 
 /// A label that no join stands behind: a row whose text has a shop's key, or whose name agrees with
@@ -439,6 +443,7 @@ fn plain(text: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Labelled {
     pub rule: How,
+    pub year: i32,
     pub sheet: u32,
     /// Column and row, each from 1.
     pub cell: (u32, u32),
@@ -454,12 +459,13 @@ pub fn pairs_tsv(mut pairs: Vec<Pair>, mut labelled: Vec<Labelled>) -> String {
         let key = |p: &Pair| (p.rule != How::NameAlone, std::cmp::Reverse(apart(p)), p.text.clone(), p.day, p.amount.cents(), p.sheet, p.cell);
         key(a).cmp(&key(b))
     });
-    let mut out = String::from("rule\tsheet\tcell\ttext\tday\tamount\ttimes\tpayment\tpayment-day\tpayment-amount\tpaper\tpage\n");
+    let mut out = String::from("rule\tyear\tsheet\tcell\ttext\tday\tamount\ttimes\tpayment\tpayment-day\tpayment-amount\tpaper\tpage\n");
     for p in &pairs {
         let days: Vec<String> = p.charge_days.iter().map(day_text).collect();
         let amounts: Vec<String> = p.charge_amounts.iter().map(ToString::to_string).collect();
         let fields = [
             RULES[p.rule as usize].to_owned(),
+            p.year.to_string(),
             p.sheet.to_string(),
             format!("{}{}", column_letters(p.cell.0), p.cell.1),
             plain(&p.text),
@@ -477,8 +483,8 @@ pub fn pairs_tsv(mut pairs: Vec<Pair>, mut labelled: Vec<Labelled>) -> String {
     }
     labelled.sort_by(|a, b| (a.rule as usize, &a.text, a.sheet, a.cell).cmp(&(b.rule as usize, &b.text, b.sheet, b.cell)));
     for l in &labelled {
-        let (rule, sheet, cell, text, shop) = (RULES[l.rule as usize], l.sheet.to_string(), format!("{}{}", column_letters(l.cell.0), l.cell.1), plain(&l.text), plain(&l.shop));
-        out += &format!("{rule}\t{sheet}\t{cell}\t{text}\t\t\t\t{shop}\t\t\t\t\n");
+        let (rule, year, sheet, cell, text, shop) = (RULES[l.rule as usize], l.year.to_string(), l.sheet.to_string(), format!("{}{}", column_letters(l.cell.0), l.cell.1), plain(&l.text), plain(&l.shop));
+        out += &format!("{rule}\t{year}\t{sheet}\t{cell}\t{text}\t\t\t\t{shop}\t\t\t\t\n");
     }
     out
 }

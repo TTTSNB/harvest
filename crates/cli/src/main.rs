@@ -655,7 +655,7 @@ mod past {
         let paper: BTreeMap<&DocumentId, &str> = places.iter().map(|(d, p)| (d, p.as_str())).collect();
         let how: BTreeMap<_, _> = labels.all().iter().filter_map(|l| if let LabelId::Charge(t) = &l.id { Some((t, l.how)) } else { None }).collect();
         let mut out = vec![];
-        for (_, _, row, joined) in rows {
+        for (_, year, row, joined) in rows {
             let Joined::To(ids) = joined else { continue };
             let charges: Vec<_> = ids.iter().filter_map(|t| ledger.row(t)).collect();
             let days: Vec<_> = charges.iter().map(|c| c.date).collect();
@@ -667,6 +667,7 @@ mod past {
                 pages.push(check::where_on_paper(first.and_then(|o| o.whole)));
             }
             out.push(Pair {
+                year: *year,
                 rule: check::rule_of(row, ids.first().and_then(|t| how.get(t)).copied(), &days),
                 sheet: row.at.page,
                 cell: (u32::try_from(row.at.left).unwrap_or(0), u32::try_from(row.at.top).unwrap_or(0)),
@@ -683,14 +684,14 @@ mod past {
         }
         // The labels no join stands behind: by the key of a text, or by his word.
         let shops = books.shop_texts();
-        let at: BTreeMap<_, _> = rows.iter().map(|r| (&r.0, &r.2)).collect();
+        let at: BTreeMap<_, _> = rows.iter().map(|r| (&r.0, (r.1, &r.2))).collect();
         let mut labelled = vec![];
         for l in labels.all() {
             let LabelId::Row(id) = &l.id else { continue };
-            let Some(row) = at.get(id) else { continue };
+            let Some(&(year, row)) = at.get(id) else { continue };
             let cell = (u32::try_from(row.at.left).unwrap_or(0), u32::try_from(row.at.top).unwrap_or(0));
             let shop = shops.get(&l.merchant).cloned().unwrap_or_default();
-            labelled.push(Labelled { rule: l.how, sheet: row.at.page, cell, text: row.name.clone().unwrap_or_default(), shop });
+            labelled.push(Labelled { rule: l.how, year, sheet: row.at.page, cell, text: row.name.clone().unwrap_or_default(), shop });
         }
         (out, labelled)
     }

@@ -194,6 +194,7 @@ fn shares_are_whole_per_cent_rounded_down() {
 fn pair(rule: How, text: &str, row_day: Option<Date>, paid: &[Date]) -> Pair {
     Pair {
         rule,
+        year: 2025,
         sheet: 1,
         cell: (2, 3),
         text: text.into(),
@@ -222,22 +223,28 @@ fn pairs_come_doubtful_first_and_a_person_can_read_them() {
     ];
     let text = pairs_tsv(pairs, vec![]);
     let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
-    let head = "rule\tsheet\tcell\ttext\tday\tamount\ttimes\tpayment\tpayment-day\tpayment-amount\tpaper\tpage";
+    let head = "rule\tyear\tsheet\tcell\ttext\tday\tamount\ttimes\tpayment\tpayment-day\tpayment-amount\tpaper\tpage";
     assert_eq!(text.lines().next(), Some(head));
     // Name alone first (no day first, then the days furthest apart), then the others by the days apart, then by shop.
-    let order: Vec<&str> = lines[1..].iter().map(|f| f[3]).collect();
+    let order: Vec<&str> = lines[1..].iter().map(|f| f[4]).collect();
     assert_eq!(order, ["OLD", "FAR", "MID", "TRI", "ALF", "BEA", "ZED"]);
     let alf = &lines[5];
-    let wanted = ["day-and-name", "1", "B3", "ALF", "2025-03-01", "12.50", "1", "ALF 01", "2025-03-06", "12.50", "a/list.csv", "row 7"];
+    let wanted = ["day-and-name", "2025", "1", "B3", "ALF", "2025-03-01", "12.50", "1", "ALF 01", "2025-03-06", "12.50", "a/list.csv", "row 7"];
     assert_eq!(alf[..], wanted);
     let tri = &lines[4];
-    assert_eq!(tri[0..2], ["times", "1"]);
-    assert_eq!(tri[4..10], ["", "12.50", "3", "TRI 01", "2025-03-02;2025-03-09;2025-04-01", "12.50;12.50;12.50"]);
+    assert_eq!(tri[0..3], ["times", "2025", "1"]);
+    assert_eq!(tri[5..11], ["", "12.50", "3", "TRI 01", "2025-03-02;2025-03-09;2025-04-01", "12.50;12.50;12.50"]);
     // A tab or a break inside a text cannot move a column.
     let odd = pairs_tsv(vec![pair(How::NameAlone, "A\tB\r\nC", None, &[date(2025, 3, 2)])], vec![]);
     assert_eq!(odd.lines().count(), 2);
-    assert!(odd.lines().nth(1).unwrap().starts_with("name-alone\t1\tB3\tA B  C\t"), "{odd}");
+    assert!(odd.lines().nth(1).unwrap().starts_with("name-alone\t2025\t1\tB3\tA B  C\t"), "{odd}");
     assert_eq!(pairs_tsv(vec![], vec![]).lines().count(), 1);
+    // A text that begins like a formula is not one in a spreadsheet program.
+    for lead in ["=SUM(A1)", "+1", "-1", "@x"] {
+        let one = pairs_tsv(vec![pair(How::NameAlone, lead, None, &[date(2025, 3, 2)])], vec![]);
+        let field = one.lines().nth(1).unwrap().split('\t').nth(4).unwrap().to_owned();
+        assert_eq!(field, format!("'{lead}"));
+    }
 }
 
 fn sheet(shape: Shape, sorts: &[Sort], totals: &[(i64, i64)]) -> Sheet {
@@ -329,6 +336,7 @@ fn labels_by_key_and_by_word_are_counted_apart_and_listed() {
         amount: Money::from_cents(999),
         texts: vec![Text::new(text)],
         merchant,
+        may_be: true,
     };
     let charges = [charge(1, "CORNER CAFE 12", 1), charge(2, "ROSSO PIZZA DOWNTOWN 3", 2)];
     let named = |line: u32, name: &str| {
@@ -348,16 +356,16 @@ fn labels_by_key_and_by_word_are_counted_apart_and_listed() {
         ["rows-key", "rows-word", "rows-unmatched", "rows-open", "labels", "labels-key", "labels-word"].map(line),
         ["rows-key 1", "rows-word 1", "rows-unmatched 1", "rows-open 0", "labels 2", "labels-key 1", "labels-word 1"]
     );
-    let labelled = |rule, text: &str, row: u32, shop: &str| Labelled { rule, sheet: 1, cell: (4, row), text: text.into(), shop: shop.into() };
+    let labelled = |rule, text: &str, row: u32, shop: &str| Labelled { rule, year: 2024, sheet: 1, cell: (4, row), text: text.into(), shop: shop.into() };
     let pairs = vec![pair(How::DayAndName, "ZED", None, &[date(2025, 3, 2)])];
     let list = vec![labelled(How::Word, "Rosso lunch", 2, "ROSSO PIZZA 3"), labelled(How::Key, "CORNER\tCAFE", 1, "CORNER CAFE 12")];
     let text = pairs_tsv(pairs, list);
     let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
     assert_eq!(lines.len(), 4, "{text}");
-    assert_eq!(lines[0].len(), 12);
+    assert_eq!(lines[0].len(), 13);
     // Last, the key before the word, each with the shop's first text under `payment`.
-    assert_eq!(lines[2], ["key", "1", "D1", "CORNER CAFE", "", "", "", "CORNER CAFE 12", "", "", "", ""]);
-    assert_eq!(lines[3], ["word", "1", "D2", "Rosso lunch", "", "", "", "ROSSO PIZZA 3", "", "", "", ""]);
+    assert_eq!(lines[2], ["key", "2024", "1", "D1", "CORNER CAFE", "", "", "", "CORNER CAFE 12", "", "", "", ""]);
+    assert_eq!(lines[3], ["word", "2024", "1", "D2", "Rosso lunch", "", "", "", "ROSSO PIZZA 3", "", "", "", ""]);
 }
 
 #[test]
@@ -523,17 +531,17 @@ fn check_by_hand() {
     assert_eq!(std::fs::read_dir(&c.out).unwrap().count(), 1);
     let lines: Vec<Vec<&str>> = pairs.lines().map(|l| l.split('\t').collect()).collect();
     assert_eq!(lines.len(), 6, "{pairs}");
-    let shops: Vec<&str> = lines[1..5].iter().map(|f| f[3]).collect();
+    let shops: Vec<&str> = lines[1..5].iter().map(|f| f[4]).collect();
     assert_eq!(shops, ["BLUE KETTLE CAFE", "CEDAR CLAY SUPPLY", "CEDAR CLAY SUPPLY", "NORTHSTAR PAPER GOODS"]);
     // At the end, the row that only has a shop's key, with the first text of that shop's payments.
-    let (rule, rest) = (lines[5][0], &lines[5][3..]);
+    let (rule, rest) = (lines[5][0], &lines[5][4..]);
     assert_eq!((rule, rest[0], rest[4]), ("key", "BLUE KETTLE CAFE", "BLUE KETTLE CAFE"), "{pairs}");
-    assert_eq!(lines[5].len(), 12);
+    assert_eq!(lines[5].len(), 13);
     let cafe = &lines[1];
-    assert_eq!((cafe[0], cafe[1], cafe[4], cafe[5], cafe[6]), ("day-and-name", "1", "2024-05-10", "12.50", "1"));
-    assert!(cafe[2].chars().next().is_some_and(|c| c.is_ascii_uppercase()) && cafe[2].ends_with(|c: char| c.is_ascii_digit()), "{}", cafe[2]);
+    assert_eq!((cafe[0], cafe[1], cafe[2], cafe[5], cafe[6], cafe[7]), ("day-and-name", "2024", "1", "2024-05-10", "12.50", "1"));
+    assert!(cafe[3].chars().next().is_some_and(|c| c.is_ascii_uppercase()) && cafe[3].ends_with(|c: char| c.is_ascii_digit()), "{}", cafe[3]);
     // The payment's text, day and amount, then the paper and where in it.
-    assert_eq!(cafe[7..], ["BLUE KETTLE CAFE", "2024-05-10", "12.50", "walnut/list.csv", "row 3"]);
+    assert_eq!(cafe[8..], ["BLUE KETTLE CAFE", "2024-05-10", "12.50", "walnut/list.csv", "row 3"]);
 
     // Two runs, the same bytes.
     let again = std::fs::create_dir(c.dir.path().join("out2")).map(|()| c.dir.path().join("out2")).unwrap();
