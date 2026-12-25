@@ -15,6 +15,8 @@ pub mod lit;
 mod oracle;
 pub mod probe;
 mod query;
+mod rows;
+pub(crate) use rows::Facts;
 mod said;
 mod same;
 mod shapes;

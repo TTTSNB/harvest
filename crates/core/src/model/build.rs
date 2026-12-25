@@ -622,7 +622,8 @@ pub fn remove_change(m: &Model, d: &DocumentId, reason: Option<&str>, cx: &mut C
 }
 
 impl Refused {
-    fn name(&self) -> String {
+    /// The name a refusal is stored under.
+    pub fn name(&self) -> String {
         match self {
             Refused::Reader(r) => r.name().to_owned(),
             Refused::Pdf(e) => match e {

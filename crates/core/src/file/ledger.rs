@@ -9,9 +9,10 @@ use super::{
     past::{self, Labels},
 };
 use crate::{
+    export::{open, ExportRows, Figure, Of, PastExport, PlaceKind, Piece as ExportPiece, QuietGap, YearAccount, YearPaper},
     model::{
         history_change, history_stop, ids::*, vocab, Always, AlwaysRule, AlwaysUse, Answers, BuildError, Built, CategoryKind, Context,
-        Filing, Held, Model, OnCharge, Owned, QueryError, Row, Use, UsedFor, Whose, WriteError,
+        Facts, Filing, Held, Model, OnCharge, Owned, QueryError, Row, State, Use, UsedFor, Whose, WriteError,
     },
     money::Money,
     read::{book::Book, Date, Kind},
@@ -231,6 +232,8 @@ pub struct Ledger {
     filed: HashMap<u32, Vec<Filed>>,
     /// Personal, then business.
     records: [Record; 2],
+    /// The years of which an export is in force (`W3-export` 7.3).
+    exported: BTreeSet<i32>,
     /// What his workbooks say of each shop. Made after every place is settled, so none depends on it.
     labels: Labels,
     /// What the join said of each row of the books in use, in the order `book_rows` gives them.
@@ -403,6 +406,31 @@ fn parts<'a>(r: &'a Row, split: &'a [(Use, Money)]) -> Vec<Piece<'a>> {
         out.push(Piece { amount: *amount, filed: Some(used), to, fee: false });
     }
     out
+}
+
+/// The shop a payment stands under: the payee he typed for a check, else the first text of its
+/// newest line.
+/// What a kind of paper is called where he has not named the account.
+fn kind_word(layout: Option<&str>) -> &'static str {
+    match layout {
+        Some("two-date-card" | "one-date-card" | "card-year-report" | "card-list") => "Card",
+        Some("bank-list") => "Bank account",
+        Some("app-list" | "app-month" | "app-running") => "Payment app",
+        _ => "Account",
+    }
+}
+
+fn shop_of(r: &Row) -> String {
+    let payee = r.payee.as_deref().filter(|p| !p.trim().is_empty());
+    payee.or_else(|| r.texts.first().map(String::as_str)).or_else(|| r.description.first().map(String::as_str)).unwrap_or_default().to_owned()
+}
+
+/// The answer a place rests on, where it rests on one.
+fn answer_of(step: &Step) -> Option<AnswerId> {
+    match step {
+        Step::Route(a) | Step::Filed(a) | Step::Account(a) | Step::Always(a) | Step::Learned(a, _) => Some(a.clone()),
+        Step::Paper | Step::Pair(_) | Step::Nothing => None,
+    }
 }
 
 /// The pieces of a charge: the parts of his split, or transfer and fee, or one.
@@ -1159,6 +1187,8 @@ fn work_out(input: Input, today: Date) -> Result<Ledger, QueryError> {
         stands.insert(r.id.clone(), stand);
     }
     let years = sums.into_iter().map(|(y, s)| (y, s.finish())).collect();
+    // An export is in force while its answer is: `Answers` holds those, an undone one's gone.
+    let exported = input.answers.exports.iter().map(|e| e.kept.year).collect();
     // Last, when every place is settled: nothing above has read a label, and nothing can.
     let (labels, _joined) = learn_labels(&index, &stands);
     let (merchants, carriers, filed, records) = (index.merchants, index.carriers, index.filed, index.records);
@@ -1173,6 +1203,7 @@ fn work_out(input: Input, today: Date) -> Result<Ledger, QueryError> {
         filed,
         records,
         labels,
+        exported,
         #[cfg(feature = "check")]
         joined: _joined,
     })
@@ -1452,11 +1483,129 @@ impl Ledger {
     }
 
     /// Whether he has begun a year (D24): a payment of it has a filing of his own in force: filed,
-    /// split, or accepted as suggested. Not "sent back", not a rule, not an answer about accounts.
-    /// Nothing records an export yet; when something does, "or exported" belongs here.
+    /// split, or accepted as suggested; or an export of it is in force, though he never sorted a
+    /// payment in it. Not "sent back", not a rule, not an answer about accounts.
     pub fn begun(&self, year: i32) -> bool {
         let his = |r: &Row| matches!(r.filing, Some(Filing::Whole(_) | Filing::Split(_)));
-        self.input.rows.values().any(|r| r.date.year == year && his(r))
+        self.exported.contains(&year) || self.input.rows.values().any(|r| r.date.year == year && his(r))
+    }
+
+    /// Every piece of every payment of a year, once, as the ledger has it: its place and amount, by
+    /// day, then shop, then id. Where each is printed and the reason beside it are for
+    /// `Books::export_rows` to add: the ledger does not hold them.
+    ///
+    /// # Errors
+    /// `Damaged` if a payment has no place. Every one has, and one left out would be costs missing
+    /// from the workbook without a word.
+    pub fn export_pieces(&self, y: i32) -> Result<Vec<ExportPiece>, QueryError> {
+        let mut out = Vec::new();
+        for r in self.rows(y) {
+            let stand = self.stands.get(&r.id).ok_or(QueryError::Damaged("a payment has no place"))?;
+            let categories: BTreeSet<&CategoryId> = stand.pieces.iter().filter_map(|p| if let Place::Business(c) = &p.0 { Some(c) } else { None }).collect();
+            for (place, amount, step) in &stand.pieces {
+                // The other categories a split payment also stands in.
+                let also = match place {
+                    Place::Business(c) => categories.iter().filter(|x| **x != c).map(|x| (*x).clone()).collect(),
+                    _ => Vec::new(),
+                };
+                out.push(ExportPiece {
+                    charge: r.id.clone(),
+                    place: place.clone(),
+                    amount: *amount,
+                    whole: r.amount,
+                    day: r.date,
+                    shop: shop_of(r),
+                    account: r.account.clone(),
+                    reason: None,
+                    printed: (r.printed != r.amount).then_some(r.printed),
+                    sent_back: r.sent_back,
+                    on: Vec::new(),
+                    answer: answer_of(step),
+                    also,
+                });
+            }
+        }
+        // Stable: the pieces of one payment stay in the ledger's order.
+        out.sort_by(|a, b| (a.day, &a.shop, &a.charge).cmp(&(b.day, &b.shop, &b.charge)));
+        Ok(out)
+    }
+
+    /// The years of which an export is in force.
+    pub fn exported(&self) -> &BTreeSet<i32> {
+        &self.exported
+    }
+
+    /// The accounts of a year with something open that nobody asks about, with all of it: missing
+    /// days, a balance that does not carry over, a list that ends early. Those are the accounts he
+    /// has not said what they are used for (`Open::Whose` asks, but `Open::Missing` does not name
+    /// them), and those he said are only personal when business money is on them. Without this a
+    /// year reads complete with costs missing (`W3-export` 7.1).
+    ///
+    /// Costs and income are counted apart, by the kind of the category (`kind_of`), each with what
+    /// was paid out and what came in: a payment of income is no cost, and a category that is only
+    /// for his own overview is no business money. An account only personal with none of it is
+    /// none: nothing of the business is lost there. `whose_open` says which kind an account is.
+    /// By account.
+    pub fn quiet_gaps(&self, y: i32, kind_of: impl Fn(&CategoryId) -> CategoryKind) -> Vec<QuietGap> {
+        let end = Date { year: y, month: 12, day: 31 };
+        let mut open: BTreeMap<&AccountId, QuietGap> = BTreeMap::new();
+        let gap = |a: &AccountId| QuietGap {
+            account: a.clone(),
+            whose_open: false,
+            costs: OutIn::default(),
+            income: OutIn::default(),
+            missing: vec![],
+            breaks: vec![],
+            list_ends: vec![],
+        };
+        let missing = self.cover.missing(y);
+        for found in &missing {
+            let (Missing::Days(a, ..) | Missing::Break(a, ..)) = found;
+            let at = open.entry(a).or_insert_with(|| gap(a));
+            match found {
+                Missing::Days(_, from, to) => at.missing.push((*from, *to)),
+                Missing::Break(_, from, to) => at.breaks.push((*from, *to)),
+            }
+        }
+        let list_ends = self.cover.list_ends(y);
+        for (a, last) in &list_ends {
+            open.entry(a).or_insert_with(|| gap(a)).list_ends.push(*last);
+        }
+        // What stands for the business on each account, apart: costs, and income.
+        for (t, stand) in self.stands.iter().filter(|s| s.1.year == y) {
+            let Some(row) = self.input.rows.get(t) else { continue };
+            let Some(at) = open.get_mut(&row.account) else { continue };
+            for (place, amount, _) in &stand.pieces {
+                let Place::Business(category) = place else { continue };
+                let side = match kind_of(category) {
+                    CategoryKind::Expense => &mut at.costs,
+                    CategoryKind::Income => &mut at.income,
+                    // Only for his own overview: no business money.
+                    CategoryKind::NotCounted => continue,
+                };
+                side.count = side.count.saturating_add(1);
+                let (total, cents) = if amount.cents() < 0 { (&mut side.into, -amount.cents()) } else { (&mut side.out, amount.cents()) };
+                *total = Money::from_cents(total.cents().saturating_add(cents));
+            }
+        }
+        let in_year = self.accounts_of(y);
+        let mut out = Vec::new();
+        for (account, mut found) in open {
+            // An account used for the business has its lines already: `Open::Missing`, and the lists.
+            if self.for_business(account, end) {
+                continue;
+            }
+            found.whose_open = match self.input.answers.owner(account, None, end) {
+                // `Open::Whose` is raised for it, if anything of the year is on it.
+                None if in_year.contains(account) => true,
+                None => continue,
+                // Only personal, and named only if the business has money on it.
+                Some(o) if only_personal(Some(o)) && found.costs.count + found.income.count > 0 => false,
+                Some(_) => continue,
+            };
+            out.push(found);
+        }
+        out
     }
 
     /// The years that a charge or a paper is of.
@@ -1579,6 +1728,12 @@ impl Ledger {
             let used = answers.owner(a, card, end).and_then(|o| used_for(&o.owner.whose));
             used.is_some_and(|u| u != UsedFor::Personal)
         })
+    }
+
+    /// Whether he said the account is only personal on the last day of a year, and no card on it
+    /// is used for the business.
+    fn only_personal_account(&self, a: &AccountId, end: Date) -> bool {
+        !self.for_business(a, end) && only_personal(self.input.answers.owner(a, None, end))
     }
 
     /// The accounts with a charge or a paper in the year.
@@ -1751,6 +1906,9 @@ impl Books {
     ///
     /// # Errors
     /// As the builders of those answers.
+    ///
+    /// It never changes an exported year without the question (D24): a start needs `LEARNED_MAY_START`,
+    /// which is false, and a stop answers a start that therefore cannot exist; nothing calls it yet.
     pub fn learned_due(&self, year: i32, cx: &mut Context) -> Result<Option<Built>, BuildError> {
         let answers = &self.ledger.input.answers;
         let passes = |business| self.ledger.record(business).passes(answers.certainty);
@@ -1784,7 +1942,7 @@ impl Books {
 
     /// The charges that are `Personal` because the card is only personal, whose shop his workbooks
     /// file as a cost, and that were never asked about again: by year, for the years not in
-    /// `exported`. His own filing wins (a shop he filed the other way, or has a rule for, is none),
+    /// `exported` and not in `Ledger::exported`. His own filing wins (a shop he filed the other way, or has a rule for, is none),
     /// and what he undid, or said is personal, is never due again.
     ///
     /// # Errors
@@ -1795,6 +1953,8 @@ impl Books {
             return Ok(Vec::new());
         }
         let asked = self.model.asked_again_ever()?;
+        // An exported year is never moved, whoever asks: the ledger knows which years they are.
+        let exported: BTreeSet<i32> = exported.union(&l.exported).copied().collect();
         let ruled: BTreeSet<u32> = l.input.answers.rules.iter().filter_map(|x| l.merchants.get(&x.on).copied()).collect();
         let mut by_year: BTreeMap<i32, Vec<(TransactionId, CategoryId)>> = BTreeMap::new();
         for (t, stand) in l.stands.iter().filter(|s| !exported.contains(&s.1.year)) {
@@ -1810,6 +1970,170 @@ impl Books {
             }
         }
         Ok(by_year.into_iter().map(|(year, charges)| PastDue { year, charges }).collect())
+    }
+
+    /// Everything the export of a year is made of, from one pass over each kind of fact.
+    ///
+    /// # Errors
+    /// The records are damaged, or a total is too large.
+    pub fn export_rows(&self, y: i32) -> Result<ExportRows, QueryError> {
+        let l = &self.ledger;
+        let end = Date { year: y, month: 12, day: 31 };
+        let categories = self.model.categories()?;
+        let kind_of = |c: &CategoryId| categories.iter().find(|x| x.0 == *c).map_or(CategoryKind::NotCounted, |x| x.2);
+        // The pieces, once, and what the records say of the charges they are of: all in one pass each.
+        let mut pieces = l.export_pieces(y)?;
+        let charges: Vec<TransactionId> = pieces.iter().map(|p| p.charge.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+        let splits: Vec<(TransactionId, AnswerId)> =
+            l.rows(y).into_iter().filter(|r| matches!(r.filing, Some(Filing::Split(_)))).filter_map(|r| Some((r.id.clone(), r.filed_by.clone()?))).collect();
+        let facts = self.model.export_facts(&charges, &splits)?;
+        for p in &mut pieces {
+            p.on = facts.on.get(&p.charge).cloned().unwrap_or_default();
+            p.reason = facts.reasons.get(&p.charge).cloned();
+        }
+        let complete = l.complete(y);
+        let quiet = l.quiet_gaps(y, kind_of);
+        let ends: Vec<(AccountId, Date)> = l.cover.list_ends(y).into_iter().filter(|(a, _)| l.for_business(a, end)).collect();
+        let papers = self.year_papers(y, &pieces, &facts);
+        let accounts = self.year_accounts(y, &pieces, &complete, &quiet, &ends, &papers);
+        Ok(ExportRows {
+            for_year: y,
+            pieces,
+            papers,
+            accounts,
+            year: l.year(y)?,
+            totals: l.totals(y, kind_of)?,
+            complete,
+            categories,
+            quiet,
+            ends,
+            own_return: l.input.answers.own_tax_return,
+            last: self.last_export(y)?,
+        })
+    }
+
+    /// The stored files of a year (section 5.2): those read, whose days touch it or on which a
+    /// payment of the workbook or of "Not sorted" stands; and every file that was not read or that
+    /// never goes in, since one may belong to the year.
+    fn year_papers(&self, y: i32, pieces: &[ExportPiece], facts: &Facts) -> Vec<YearPaper> {
+        let l = &self.ledger;
+        let end = Date { year: y, month: 12, day: 31 };
+        // How many payments of the workbook stand on each file.
+        let mut payments: HashMap<&DocumentId, u32> = HashMap::new();
+        let mut seen: BTreeSet<&TransactionId> = BTreeSet::new();
+        for p in pieces {
+            let in_workbook = matches!(p.place, Place::Business(_) | Place::NotFiled | Place::Held(_) | Place::Waiting(_));
+            if in_workbook && seen.insert(&p.charge) {
+                for (d, _) in &p.on {
+                    *payments.entry(d).or_default() += 1;
+                }
+            }
+        }
+        let touches = |from: Date, to: Date| from.year <= y && to.year >= y;
+        let mut out = Vec::new();
+        for s in &facts.stored {
+            let count = payments.get(&s.id).copied().unwrap_or(0);
+            let number = facts.numbers.get(&s.id).copied();
+            let mut paper = YearPaper {
+                document: s.id.clone(),
+                number,
+                name: s.name.clone(),
+                group: open::group_of(&s.state, &s.media),
+                what: "Not read by HARVEST".to_owned(),
+                media: s.media.clone(),
+                left_out: None,
+                account: None,
+                first: None,
+                last: None,
+                payments: count,
+                personal_only: false,
+            };
+            match &s.state {
+                State::In(_) => {
+                    let Some(read) = &s.paper else { continue };
+                    if !touches(read.from, read.to) && count == 0 {
+                        continue;
+                    }
+                    paper.what = if read.export { "List" } else { "Statement" }.to_owned();
+                    paper.account = Some(read.account.clone());
+                    (paper.first, paper.last) = (Some(read.from), Some(read.to));
+                    paper.personal_only = count == 0 && l.only_personal_account(&read.account, end);
+                }
+                State::Refused { name, .. } => {
+                    paper.left_out = open::left_out_of(name);
+                    paper.what = open::what_words(paper.left_out, paper.group).to_owned();
+                }
+                State::Out(_) => {
+                    paper.left_out = s.away;
+                    paper.what = open::what_words(paper.left_out, paper.group).to_owned();
+                }
+                State::Waiting => {}
+            }
+            out.push(paper);
+        }
+        out
+    }
+
+    /// The accounts a year names, with how they are called and the days that are covered.
+    fn year_accounts(&self, y: i32, pieces: &[ExportPiece], complete: &Complete, quiet: &[QuietGap], ends: &[(AccountId, Date)], papers: &[YearPaper]) -> Vec<YearAccount> {
+        let l = &self.ledger;
+        let end = Date { year: y, month: 12, day: 31 };
+        let mut ids: BTreeSet<AccountId> = l.accounts_of(y).into_iter().cloned().collect();
+        ids.extend(pieces.iter().filter_map(|p| open::account_of(&p.place)).cloned());
+        for open in &complete.open {
+            match open {
+                Open::Missing(Missing::Days(a, ..) | Missing::Break(a, ..)) | Open::Whose(a) => {
+                    ids.insert(a.clone());
+                }
+                Open::NotOver | Open::Document(_) | Open::Place(_) => {}
+            }
+        }
+        ids.extend(quiet.iter().map(|q| q.account.clone()));
+        ids.extend(ends.iter().map(|e| e.0.clone()));
+        ids.extend(papers.iter().filter_map(|p| p.account.clone()));
+        let ids: Vec<AccountId> = ids.into_iter().collect();
+        let labels: HashMap<AccountId, Option<String>> = self.model.account_names().unwrap_or_default().into_iter().collect();
+        let of_papers = self.model.accounts_papers(&ids);
+        ids.into_iter()
+            .zip(of_papers)
+            .map(|(account, found)| {
+                let kind = found.as_ref().map(|p| p.kind.as_str());
+                let name = labels.get(&account).cloned().flatten().unwrap_or_else(|| kind_word(kind).to_owned());
+                YearAccount {
+                    name,
+                    ending: found.and_then(|p| p.ending).unwrap_or_default(),
+                    personal_only: l.only_personal_account(&account, end),
+                    covered: l.cover.covered(&account, y),
+                    account,
+                }
+            })
+            .collect()
+    }
+
+    /// The export of a year that is in force with the highest number, with the day it was made on.
+    fn last_export(&self, y: i32) -> Result<Option<PastExport>, QueryError> {
+        let Some(said) = self.ledger.input.answers.last_export(y) else { return Ok(None) };
+        let kept = &said.kept;
+        // The name carries the day of his own PC; else the stored time; else none, never made up.
+        let day = open::day_of(&kept.workbook_name, self.model.answer_time(&said.id)?.map(|t| t.0));
+        let mut figures = Vec::with_capacity(kept.figures.len());
+        for f in &kept.figures {
+            let of = f.category.clone().map(Of::Category).or_else(|| f.place.as_deref().and_then(PlaceKind::from_name).map(Of::Place));
+            let of = of.ok_or(QueryError::Damaged("a figure is of a place that is none"))?;
+            figures.push(Figure { of, count: f.count, amount: f.amount });
+        }
+        Ok(Some(PastExport {
+            answer: said.id.clone(),
+            year: kept.year,
+            number: kept.number,
+            day,
+            workbook: kept.workbook,
+            packet: kept.packet,
+            workbook_name: kept.workbook_name.clone(),
+            packet_name: kept.packet_name.clone(),
+            only_sums: kept.only_sums,
+            figures,
+        }))
     }
 
     /// The rows of the workbooks in use, each with its year and what the join said of it. These
