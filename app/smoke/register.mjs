@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 
 export const HOUSE = 12_000;
 
-/** Runs before the page's own scripts. Wraps `invoke` as soon as the web view defines it. */
+/** Runs before the page's own scripts: the invented payments in place of the answer to `transactions`. */
 export const houseScript = (count) => `(() => {
   const shops = 120;
   const letter = (i) => String.fromCharCode(65 + (i % 26));
@@ -27,16 +27,14 @@ export const houseScript = (count) => `(() => {
       pieces: [], notes: [], suggestion: { kind: 'new' }, offers_always: false,
     };
   });
-  const wrap = (internals) => {
-    if (!internals || internals.__house) return internals;
-    const real = internals.invoke.bind(internals);
-    Object.defineProperty(internals, '__house', { value: true });
-    internals.invoke = (command, args, options) =>
-      command === 'transactions' ? Promise.resolve(rows(args.year)) : real(command, args, options);
-    return internals;
+  // The app's own \`invoke\` cannot be changed: what it sends goes out by \`fetch\`, and that can.
+  const real = window.fetch.bind(window);
+  window.fetch = (to, options) => {
+    if (String(to?.url ?? to) !== 'http://ipc.localhost/transactions') return real(to, options);
+    const sent = options.body;
+    const { year } = JSON.parse(typeof sent === 'string' ? sent : new TextDecoder().decode(new Uint8Array(sent)));
+    return Promise.resolve(new Response(JSON.stringify(rows(year)), { headers: { 'content-type': 'application/json', 'Tauri-Response': 'ok' } }));
   };
-  let internals = wrap(window.__TAURI_INTERNALS__);
-  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, get: () => internals, set: (value) => { internals = wrap(value); } });
 })()`;
 
 const p95 = (numbers) => [...numbers].sort((a, b) => a - b)[Math.ceil(numbers.length * 0.95) - 1];

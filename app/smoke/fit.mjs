@@ -21,7 +21,9 @@ async function tabs(page) {
   await page.evaluate(() => {
     document.activeElement?.blur();
     const dialog = document.querySelector('[role=dialog][aria-modal=true]');
-    const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[aria-hidden=true], [inert]');
+    // A button in a part that is folded shut has a place, and is not to be reached.
+    const folded = (el) => !!el.closest('details:not([open])') && !el.closest('summary');
+    const shown = (el) => el.getClientRects().length > 0 && !folded(el) && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[aria-hidden=true], [inert]');
     window.wanted = [...(dialog ?? document).querySelectorAll('button')].filter((b) => !b.disabled && shown(b));
     window.wanted.forEach((b, i) => b.setAttribute('data-smoke-tab', String(i)));
   });

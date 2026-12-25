@@ -41,8 +41,10 @@ const answers = {
 
 const script = `(() => {
   const answers = ${JSON.stringify(answers)};
-  let internals = {
-    invoke: (command) => {
+  const internals = {
+    invoke: (command, args) => {
+      // As the app sends it on Windows, for the one answer the invented house takes the place of.
+      if (command === 'transactions') return fetch('http://ipc.localhost/transactions', { method: 'POST', body: JSON.stringify(args) }).then((r) => r.json());
       if (command in answers) return Promise.resolve(structuredClone(answers[command]));
       if (command.startsWith('plugin:')) return Promise.resolve(0);
       console.warn('the stand-in has no answer for ' + command);
@@ -52,7 +54,8 @@ const script = `(() => {
     unregisterCallback: () => {},
     convertFileSrc: (path) => path,
   };
-  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, get: () => internals, set: (value) => { internals = value; } });
+  // Not to be changed by a script that comes later, as in the app.
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { value: Object.freeze(internals) });
 })()`;
 
 const server = await serve(join(import.meta.dirname, '..', 'dist'));
@@ -60,7 +63,6 @@ const browser = await chromium.launch({ channel: 'chrome' });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   page.on('console', (message) => message.type() === 'warning' && console.log(`page: ${message.text()}`));
-  // Order matters: the stand-in first, then the invented house over it.
   await page.addInitScript(script);
   await page.addInitScript(houseScript(12_000));
   await page.goto(`http://127.0.0.1:${server.port}/index.html`);
