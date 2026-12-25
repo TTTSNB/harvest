@@ -83,12 +83,24 @@ async function tidy(page) {
     await dismiss.first().click();
     await sleep(300);
   }
-  const search = page.getByRole('textbox', { name: 'Search', exact: true });
-  if ((await search.count()) && (await search.first().inputValue()) !== '') {
-    await search.first().fill('');
-    await sleep(300);
-  }
+  // The field at the top keeps the words of the last search (the program keeps them in the filters of Transactions and draws the field
+  // again from them): `clearWords` empties it as a person does, and every picture is made with it empty, but the payment's own page.
+  if (!page.keepWords && (await words(page).isVisible())) assert.equal(await words(page).inputValue(), '', 'the search field is not empty');
   assert.equal(await dismiss.count(), 0, 'a note of the program is on the screen');
+}
+
+const words = (page) => page.getByRole('searchbox', { name: /^Search this year/ });
+
+/** Empties the field at the top: select all, delete, Enter (the program then shows Transactions with no words in its filter). */
+async function clearWords(page) {
+  const field = words(page);
+  if ((await field.inputValue()) === '') return;
+  await field.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Delete');
+  await page.keyboard.press('Enter');
+  await until('the search field to be empty', async () => (await words(page).inputValue()) === '', 20);
+  await heading(page, 'Transactions');
 }
 
 /** Every scrolling part of the window at its top, so that a screen starts with its heading. */
@@ -102,6 +114,21 @@ async function toTop(page) {
   });
   await sleep(250);
 }
+
+/** Text in a rectangle that the program has shortened with "...": a cell, a heading, a button that is too narrow for its words. */
+const shortIn = (page, rect) =>
+  page.evaluate((r) => {
+    const out = [];
+    for (const el of document.querySelectorAll('*')) {
+      const b = el.getBoundingClientRect();
+      // A label for a screen reader is a pixel wide and hidden on purpose.
+      if (!(b.width > 8 && b.height > 8) || !(b.right > r.x && b.left < r.x + r.width && b.bottom > r.y && b.top < r.y + r.height)) continue;
+      const style = getComputedStyle(el);
+      const clipped = style.textOverflow === 'ellipsis' || ['hidden', 'clip'].includes(style.overflowX);
+      if (clipped && el.children.length === 0 && el.scrollWidth > el.clientWidth + 1 && el.textContent.trim()) out.push(`"${el.textContent.trim().slice(0, 30)}" is shortened`);
+    }
+    return out;
+  }, rect);
 
 const CUTTABLE = 'tr, li, button, input, select, textarea, h1, h2, h3, h4, label, th, [role=group]';
 
@@ -126,6 +153,7 @@ const eyes = (page) => ({
   prepare: () => tidy(page),
   textIn: (clip) => textIn(page, clip),
   cutsIn: (clip, edges, within) => cutsIn(page, clip, edges, within),
+  shortIn: (clip) => shortIn(page, clip),
   // Asked of the window itself: the page's own screenshot would not know that its pixels are twice as many.
   shoot: async (file, clip) => {
     await page.evaluate(() => document.activeElement?.blur());
@@ -135,6 +163,18 @@ const eyes = (page) => ({
     writeFileSync(file, Buffer.from(data, 'base64'));
   },
 });
+
+/** The narrowest window, from this width up, in which no cell of the table of Documents is shortened. */
+async function widthForTable(page, from) {
+  let last = [];
+  for (let width = from; width <= 1140; width += 20) {
+    await size(page, width, 1000);
+    await toTop(page);
+    last = await page.evaluate(() => [...document.querySelectorAll('table.files thead th, table.files tbody tr:nth-child(-n+5) th, table.files tbody tr:nth-child(-n+5) td, table.files tbody tr:nth-child(-n+5) button')].filter((el) => el.scrollWidth > el.clientWidth + 1 && (getComputedStyle(el).textOverflow === 'ellipsis' || getComputedStyle(el).overflowX !== 'visible')).map((el) => `${el.tagName} ${el.textContent.trim().slice(0, 20)} ${el.scrollWidth}>${el.clientWidth}`));
+    if (!last.length) return width;
+  }
+  throw new Error(`a cell of the table of Documents is shortened in every window up to 1140 wide: ${last.slice(0, 4).join('; ')}`);
+}
 
 /** The height of a window of this width that ends under the nth row of the table of Documents, whole, with the bar at its foot. */
 async function heightUnderRow(page, width, n) {
@@ -368,6 +408,17 @@ async function sort(page) {
 }
 
 // ---- The pictures ----
+/** The biggest open shop of the first rows whose payments are all on the card (its account ends 8820), whatever the order of its payments. */
+async function cardShop(page) {
+  const list = (await names(page)).slice(0, 8);
+  for (const shop of list) {
+    await open(page, shop);
+    const accounts = await pane(page).locator('table tbody tr').allInnerTexts();
+    if (accounts.length && accounts.every((a) => /8820/.test(a))) return shop;
+  }
+  return list[0];
+}
+
 /** A payment of the shop, open on its statement: the page is drawn and the mark of the line stands inside it. */
 async function detailOfOnePayment(page, camera, bar) {
   await go(page, 'Transactions');
@@ -411,7 +462,10 @@ export async function takePictures(page, camera, { run = true, detail = true, be
   // The question of the review picture is the biggest shop that is still open: the page stands at its top, with the bar of the share,
   // the first rows and the pane beside them.
   await go(page, 'Needs review');
-  await open(page, (await names(page))[0]);
+  const shop = await cardShop(page);
+  await open(page, shop);
+  await pane(page).getByRole('combobox', { name: 'File under' }).selectOption({ label: 'Supplies' });
+  await settle();
   await toTop(page);
   await camera.shoot('site', 'review', await bar(), { edges: top });
 
@@ -434,11 +488,12 @@ export async function takePictures(page, camera, { run = true, detail = true, be
   // Documents: heading, "Choose files", "Needs you" and five whole rows above the bar at the foot (a sixth would peep out of it).
   await size(page);
   await go(page, 'Documents');
-  const tall = await heightUnderRow(page, 840, 5);
-  await size(page, 840, tall);
+  const wide = await widthForTable(page, 840);
+  const tall = await heightUnderRow(page, wide, 5);
+  await size(page, wide, tall);
   await toTop(page);
   const above = (await footer(page).boundingBox()).y;
-  await camera.shoot('guide', 'documents', { x: 0, y: 0, width: 840, height: tall }, { edges: ['bottom'], limit: { x: 0, y: 0, width: 840, height: above } });
+  await camera.shoot('guide', 'documents', { x: 0, y: 0, width: wide, height: tall }, { edges: ['bottom'], limit: { x: 0, y: 0, width: wide, height: above } });
 
   await size(page);
   await openSettings(page);

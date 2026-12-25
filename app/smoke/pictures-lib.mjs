@@ -69,6 +69,7 @@ export class Camera {
     await this.page.prepare?.();
     const text = await this.page.textIn(clip);
     const cut = edges.length ? await this.page.cutsIn(limit, edges, within) : [];
+    const shortened = (await this.page.shortIn?.(clip)) ?? [];
     await this.page.shoot(file, clip);
     const entry = {
       group,
@@ -81,6 +82,8 @@ export class Camera {
       named_user: findIn(text, this.users),
       // What stands partly inside the picture and partly outside it, at the edges that are asked for.
       cut,
+      // Words the program has shortened with "..." inside the picture.
+      shortened,
     };
     this.made.push(entry);
     return entry;
@@ -92,6 +95,7 @@ export class Camera {
       ...p.named_day.map((word) => `${p.file} names the day it was taken: "${word}"`),
       ...p.named_user.map((word) => `${p.file} names the user of the machine: "${word}"`),
       ...p.cut.map((what) => `${p.file}: ${what}`),
+      ...p.shortened.map((what) => `${p.file}: ${what}`),
     ]);
   }
 

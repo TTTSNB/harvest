@@ -32,6 +32,7 @@ describe('the camera', () => {
     const page = {
       prepare: async () => { seen.push('prepare'); },
       textIn: async () => 'Documents',
+      shortIn: async () => ['"Apr 4 to May 4,..." is shortened'],
       cutsIn: async (_clip: unknown, edges: string[]) => { seen.push(`cuts ${edges.join()}`); return ['tr "card may.pdf" is cut at the bottom']; },
       shoot: async (file: string) => { seen.push('shoot'); (await import('node:fs')).writeFileSync(file, 'png'); },
     };
@@ -40,7 +41,7 @@ describe('the camera', () => {
     const made = await camera.shoot('guide', 'documents', clip, { edges: ['bottom'] });
     expect(seen).toEqual(['prepare', 'cuts bottom', 'shoot']);
     expect(made.cut).toEqual(['tr "card may.pdf" is cut at the bottom']);
-    expect(camera.faults()).toEqual(['guide/documents.png: tr "card may.pdf" is cut at the bottom']);
+    expect(camera.faults()).toEqual(['guide/documents.png: tr "card may.pdf" is cut at the bottom', 'guide/documents.png: "Apr 4 to May 4,..." is shortened']);
   });
 
   it('is the only thing in the script that takes a picture', () => {
