@@ -158,6 +158,7 @@ fn main() {
         intake_commands::set_paused,
         intake_commands::settings,
         intake_commands::choose_place,
+        intake_commands::use_place_anyway,
         intake_commands::forget_place,
         intake_commands::set_empty_inbox,
         intake_commands::questions,

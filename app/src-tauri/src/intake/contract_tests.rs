@@ -6,6 +6,7 @@ use super::{
     questions::{AccountChoice, Alike, Asked, Charge, Complete, Done, End, FileReply, ListFile, Question, Reply, LineReply, OnlyHere, OnlyOne},
     Code,
 };
+use crate::intake_commands::Or;
 use serde::Serialize;
 use std::{fs, path::Path};
 
@@ -93,12 +94,15 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     rows.push(DocumentRow { name: "invented replaced.pdf".to_owned(), replaced: true, ..row(60, Code::Out, "application/pdf") });
     contract("documents.json", rows);
 
-    let settings = SettingsView { inbox: "Documents \u{203a} HARVEST Inbox".to_owned(), watched: None, paused: false, backup: None, empty_inbox: true, code: None };
+    let settings = SettingsView { inbox: "Documents \u{203a} HARVEST Inbox".to_owned(), watched: None, paused: false, backup: None, empty_inbox: true, inbox_cloud: None, code: None };
     let chosen = SettingsView { watched: Some(drive.clone()), paused: true, backup: Some("Backups \u{203a} Stick".to_owned()), code: Some(Code::SettingsLost), ..settings.clone() };
+    // An inbox he has in OneDrive, and Windows having moved Documents there after it was made.
+    let cloud = SettingsView { inbox_cloud: Some("OneDrive"), code: Some(Code::InboxMoved), ..settings.clone() };
     let answered = |code| serde_json::json!({ "code": code });
     contract("settings.json", serde_json::json!({
-        "settings": [settings, chosen],
+        "settings": [settings, chosen, cloud],
         "refused": [answered(Code::PlaceOverlap), answered(Code::PlaceUnusable), answered(Code::NothingChosen), answered(Code::Started)],
+        "asked": [Or::<SettingsView>::Asked { code: Code::PlaceSynced, service: "OneDrive" }, Or::<SettingsView>::Asked { code: Code::PlaceSynced, service: "Google Drive" }],
     }));
 
     let printed = || Some("INVENTED SHOP".to_owned());

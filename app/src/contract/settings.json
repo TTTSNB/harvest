@@ -1,4 +1,14 @@
 {
+  "asked": [
+    {
+      "code": "place_synced",
+      "service": "OneDrive"
+    },
+    {
+      "code": "place_synced",
+      "service": "Google Drive"
+    }
+  ],
   "refused": [
     {
       "code": "place_overlap"
@@ -19,6 +29,7 @@
       "code": null,
       "empty_inbox": true,
       "inbox": "Documents › HARVEST Inbox",
+      "inbox_cloud": null,
       "paused": false,
       "watched": null
     },
@@ -27,8 +38,18 @@
       "code": "settings_lost",
       "empty_inbox": true,
       "inbox": "Documents › HARVEST Inbox",
+      "inbox_cloud": null,
       "paused": true,
       "watched": "My Drive › HARVEST"
+    },
+    {
+      "backup": null,
+      "code": "inbox_moved",
+      "empty_inbox": true,
+      "inbox": "Documents › HARVEST Inbox",
+      "inbox_cloud": "OneDrive",
+      "paused": false,
+      "watched": null
     }
   ]
 }
