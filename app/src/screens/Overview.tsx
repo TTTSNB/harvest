@@ -15,6 +15,7 @@ import { Heading } from '../shell/Frame';
 import type { ScreenId } from '../shell/Rail';
 import { needs } from './Documents';
 import { categoriesOf, dayAfter, ENOUGH, lacking, marksOf, missingOf, monthsHere, namedAccounts, outsideOf, type CategoryRow, type Mark, type Missing } from './overviewFigures';
+import { filesOf, type Files } from './overviewFiles';
 import { WORDS } from './overviewWords';
 import { accountName } from './review/order';
 import { FILTER, filterFor, type Where } from './transactions/filters';
@@ -161,7 +162,9 @@ export function Overview({ go, update }: { go: Go; update?: string }) {
   const waiting = needs('windows', status, rows ?? [], asked ?? []).total;
   const missing = missingOf(data, cov, said);
   const lacks = lacking(cov, names, T.months, namedAccounts(data));
-  const needsFile = data.open.some((r) => r.kind === 'days' || r.kind === 'break' || r.kind === 'document');
+  // A statement that is missing is added; a file that is only kept, or that asks him, is looked at.
+  const needsFile = data.open.some((r) => r.kind === 'days' || r.kind === 'break');
+  const files = filesOf(data.open, rows);
   const incomplete = !data.papers && (lacks.length > 0 || data.open.some((r) => r.kind === 'days' || r.kind === 'break'));
   // What he is asked about the statements: a list that ends near the year's end, an account called closed.
   const checks = missing.main.filter((m) => m.kind === 'list_ends' || m.kind === 'closed').length;
@@ -184,10 +187,11 @@ export function Overview({ go, update }: { go: Go; update?: string }) {
           covered={covIs === 'known'}
           checks={checks}
           needsFile={needsFile}
+          files={files}
         />
         {incomplete && <p className="lacks">{lacks.length > 0 ? W.missingMonths(lacks, books.year) : W.missingSome(books.year)}</p>}
       </Here>
-      <Steps year={data} cover={cover} todo={todoIs} checks={checks} left={left} off={off} go={go} reading={reading !== null} />
+      <Steps year={data} cover={cover} todo={todoIs} checks={checks} left={left} off={off} go={go} reading={reading !== null} files={files} />
       <Totals year={data} />
       <div className="columns">
         {/* First in the markup, so that Tab meets it first in a small window, where it stands first. */}
@@ -203,9 +207,15 @@ export function Overview({ go, update }: { go: Go; update?: string }) {
             add={add}
             show={show}
             unknown={todoIs !== 'known' || covIs !== 'known' || reading !== null}
+            files={files}
           />
           <Panel title={T.forms}>
-            <p className="empty">{W.steps.comesLater}</p>
+            <p className="empty">{W.forms}</p>
+            <div className="buttons">
+              <button type="button" className="button small" onClick={() => go('documents')}>
+                {W.openDocuments}
+              </button>
+            </div>
           </Panel>
         </div>
         <div className="column wide">
@@ -238,11 +248,13 @@ type StandingProps = {
   /** The coverage is known, so that "all statements are here" can be said. */
   covered: boolean;
   checks: number;
+  /** A statement is missing: adding one is the next step. */
   needsFile: boolean;
+  files: Files;
 };
 
 /** The one step he takes next, and the button for it. */
-function Standing({ year, todo, left, off, go, add, reading, again, covered, checks, needsFile }: StandingProps) {
+function Standing({ year, todo, left, off, go, add, reading, again, covered, checks, needsFile, files }: StandingProps) {
   const keeper = useKeeper();
   const stopped = useKept((k) => Boolean(k.filter[`row ${year.year}`]));
   const button = (label: string, run: () => void, primary = true) => (
@@ -280,9 +292,30 @@ function Standing({ year, todo, left, off, go, add, reading, again, covered, che
       );
     // While files are read, nothing is said to be done or left.
     if (reading !== null) return null;
+    // Left-out files are always said: a year with one is never "all its statements are here".
     if (year.sorted && year.papers)
-      return <h2>{!covered ? W.doneOnly(year.year) : checks > 0 ? W.doneChecks(year.year, checks) : W.done(year.year)}</h2>;
+      return <h2>{!covered || !files.ready ? W.doneOnly(year.year) : checks > 0 ? W.doneChecks(year.year, checks) : files.left > 0 ? W.doneOnly(year.year) : W.done(year.year)}</h2>;
     const notOver = year.open.some((r) => r.kind === 'not_over');
+    // Only files hold the year: what the files are decides what is said, never "nothing to do".
+    const onlyFiles = year.sorted && year.open.some((r) => r.kind === 'document') && year.open.every((r) => r.kind === 'document' || r.kind === 'not_over');
+    if (onlyFiles) {
+      if (!files.ready) return <p>{W.readingQuestions}</p>;
+      const F = W.files;
+      const parts = [
+        files.asked > 0 ? F.noPaymentQuestion : F.sorted(year.year),
+        files.asked > 0 ? F.asked(files.asked) : '',
+        files.steps > 0 ? F.steps(files.steps) : '',
+        files.unread > 0 ? F.unread(files.unread) : '',
+        notOver ? W.attention.notOver(year.year) : '',
+        checks > 0 ? F.check(checks) : '',
+      ];
+      return (
+        <>
+          <p>{parts.filter(Boolean).join(' ')}</p>
+          {button(files.asked > 0 ? W.openDocuments : F.look, () => go('documents'))}
+        </>
+      );
+    }
     if (!year.papers && notOver && !needsFile) return <p>{W.notOverOnly(year.year)}</p>;
     return (
       <>
@@ -304,14 +337,18 @@ type Step = { badge?: string; now?: string; note: string };
 
 type Cover = { state: Known; data: Coverage | null };
 
-function Steps({ year, cover, todo, checks, left, off, go, reading = false }: { year: YearView | null; cover: Cover; todo: Known; checks: number; left: number; off: number; go: Go; reading?: boolean }) {
+function Steps({ year, cover, todo, checks, left, off, go, reading = false, files }: { year: YearView | null; cover: Cover; todo: Known; checks: number; left: number; off: number; go: Go; reading?: boolean; files?: Files }) {
   const S = W.steps;
   const { here, of } = monthsHere(cover.data);
   const share = year?.share ?? null;
   // Nothing is said of what is not known: no badge, no count, no "none".
   const first: Step =
     year && cover.state === 'known' && !reading
-      ? { badge: year.papers && checks === 0 ? S.done : of > 0 || year.papers ? S.progress : S.notStarted, now: of > 0 ? S.monthsHere(here, of) : S.noStatements, note: T.steps[0].note }
+      ? {
+          badge: year.papers && checks === 0 ? S.done : of > 0 || year.papers || files?.unread ? S.progress : S.notStarted,
+          now: [of > 0 ? S.monthsHere(here, of) : S.noStatements, files?.unread ? S.filesNotRead(files.unread) : ''].filter(Boolean).join(' · '),
+          note: T.steps[0].note,
+        }
       : { note: T.steps[0].note };
   // While files are read, what is done is not known: only questions that are open are said.
   const settled = !reading || left > 0;
@@ -352,6 +389,20 @@ function Steps({ year, cover, todo, checks, left, off, go, reading = false }: { 
               <span className="badge">{S.done}</span>
             </div>
             <div className="step-now">{S.exported(isoDate(year.exported))}</div>
+            <div className="note">{step.note}</div>
+            <button type="button" className="link" onClick={() => go('export')}>
+              {step.open}
+            </button>
+          </div>
+        ) : step.to === 'export' ? (
+          // The export is built: it is not "later", whether or not a year has had one yet.
+          <div key={step.title} className="cell step">
+            <div className="step-head">
+              <span className="step-number">{i + 3}</span>
+              <b>{step.title}</b>
+              {year && <span className="badge">{S.toDo}</span>}
+            </div>
+            {year && <div className="step-now">{S.noExport}</div>}
             <div className="note">{step.note}</div>
             <button type="button" className="link" onClick={() => go('export')}>
               {step.open}
@@ -600,13 +651,16 @@ type AttentionProps = {
   show: (where: Where) => void;
   /** A look has not answered, or files are being read: "nothing needs you" cannot be said. */
   unknown: boolean;
+  files: Files;
 };
 
-function Attention({ update, left, waiting, missing, names, year, go, add, show, unknown }: AttentionProps) {
+function Attention({ update, left, waiting, missing, names, year, go, add, show, unknown, files }: AttentionProps) {
   const A = W.attention;
   const lines = useKept((k) => k.lines.length);
-  // A file with no question of its own is not named twice.
-  const rest = missing.main.filter((m) => !(m.kind === 'document' && waiting > 0));
+  // A file with no question of its own is not named twice: once Documents has answered, each file is
+  // said in its own words, in the quiet lines below.
+  // Before it has, once, however many files are open.
+  const rest = missing.main.filter((m, i, all) => !(m.kind === 'document' && (waiting > 0 || files.ready || all.findIndex((x) => x.kind === 'document') !== i)));
   // The count of questions stands once, above; it is not said again here.
   const before = update ? [<UpdateLine key="update" update={update} go={go} />] : [];
   const after = [
@@ -623,6 +677,26 @@ function Attention({ update, left, waiting, missing, names, year, go, add, show,
         ]
       : []),
     ...rest.map((m) => <MissingLine key={JSON.stringify(m)} missing={m} names={names} year={year} go={go} add={add} show={show} />),
+    // They close nothing: what HARVEST kept without reading, and what he left out.
+    ...(files.unread > 0
+      ? [
+          <li key="unread" className="need quiet">
+            <p className="need-what">{A.unread(files.unread)}</p>
+          </li>,
+        ]
+      : []),
+    ...(files.left > 0
+      ? [
+          <li key="left" className="need quiet">
+            <p className="need-what">{A.left(files.left)}</p>
+            <div className="buttons">
+              <button type="button" className="button small" onClick={() => go('documents')}>
+                {A.lookAtThem}
+              </button>
+            </div>
+          </li>,
+        ]
+      : []),
   ];
   const nothing = before.length + after.length === 0 && lines === 0 && missing.side.length === 0;
   return (

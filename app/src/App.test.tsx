@@ -93,7 +93,7 @@ describe('U1: each state shows its screen', () => {
       expect(within(rail).getByRole('button', { name })).toHaveAttribute('aria-current', 'page');
       expect(screen.getByRole('img', { name: `${SEASONS[name]}, from The Seasons by Alphonse Mucha, 1896` })).toBeInTheDocument();
       const ready = ['Overview', 'Documents', 'Needs review', 'Settings', 'How it works', 'Transactions', 'Export for accountant'].includes(name);
-      expect(within(screen.getByRole('main')).queryByText('This screen is not ready yet.') !== null).toBe(!ready);
+      expect(within(screen.getByRole('main')).queryByText('This screen is not ready yet.') !== null).toBe(!ready && name !== 'Tax forms' && name !== 'Reports');
     }
   });
 
@@ -111,7 +111,7 @@ describe('U1: each state shows its screen', () => {
     }
     // With no answer from the records Overview shows no figure, and says so (W3 task 13).
     await waitFor(() => expect(page()).toContain('HARVEST cannot show this right now.'));
-    expect(screen.getAllByText('Comes with a later update')).toHaveLength(2);
+    expect(screen.getAllByText('Comes with a later update')).toHaveLength(1);
   });
 });
 
