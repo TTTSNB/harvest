@@ -30,6 +30,8 @@ export type Code =
   // A stored file.
   | 'filed' | 'to_read' | 'later' | 'export' | 'not_readable' | 'does_not_add_up' | 'rule' | 'locked' | 'damaged_file'
   | 'reader_stopped' | 'document_missing' | 'which_account' | 'may_repeat' | 'report_disagrees' | 'replaces' | 'overlaps' | 'out'
+  // What a spreadsheet turned out to be.
+  | 'past_workbook' | 'blank_workbook' | 'other_spreadsheet' | 'old_workbook' | 'workbook_too_large'
   // The backup.
   | 'backup_none' | 'backup_good' | 'backup_running' | 'backup_late' | 'backup_full' | 'backup_no_sheet' | 'backup_failed'
   | 'documents_missing';

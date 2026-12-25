@@ -30,9 +30,10 @@ pub fn group(name: &str, media: &str) -> Group {
     match name {
         "not-proven" => Group::NotProven,
         "which-account" | "may-repeat" | "report-disagrees" | "replaces-statement" | "overlaps-statement" => Group::NeedsAnswer,
-        "section-total" | "total" | "balance" | "row-sum" | "broken-chain" => Group::NotCounted,
+        // An export that was opened and saved again is one as a list and as a spreadsheet.
+        "section-total" | "total" | "balance" | "row-sum" | "broken-chain" | "resaved" => Group::NotCounted,
         _ if name.starts_with("rule-") => Group::NotCounted,
-        "resaved" | "bad-date" | "cut-short" | "bad-table" | "bad-amount" | "unread-row" | "missing-label" | "unknown-word" | "too-large" if table => {
+        "bad-date" | "cut-short" | "bad-table" | "bad-amount" | "unread-row" | "missing-label" | "unknown-word" | "too-large" if table => {
             Group::NotCounted
         }
         "no-rows" if table => Group::Empty,
