@@ -251,17 +251,7 @@ fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now:
     match try_with(model, account) {
         Ok(Some(built)) => model.commit(built).err().map(|_| REFUSED),
         Ok(None) => None,
-        Err(BuildError::WhichAccount(_)) => Some(ASKS_WHICH),
-        Err(
-            BuildError::MayRepeat(_)
-            | BuildError::ReportDisagrees(_)
-            | BuildError::Replaces(_)
-            | BuildError::Overlaps(_)
-            | BuildError::WouldConflict(_)
-            | BuildError::NotProven(_)
-            | BuildError::OtherAccount,
-        ) => Some(ASKS_ELSE),
-        Err(_) => Some(REFUSED),
+        Err(why) => Some(words_for(&why)),
     }
 }
 
@@ -269,6 +259,31 @@ fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now:
 const ASKS_WHICH: &str = "asks-which-account";
 const ASKS_ELSE: &str = "asks-something-else";
 const REFUSED: &str = "refused";
+
+fn words_for(why: &BuildError) -> &'static str {
+    match why {
+        BuildError::WhichAccount(_) => ASKS_WHICH,
+        BuildError::MayRepeat(_) | BuildError::ReportDisagrees(_) | BuildError::Replaces(_) | BuildError::Overlaps(_) => ASKS_ELSE,
+        BuildError::WouldConflict(_) | BuildError::NotProven(_) | BuildError::OtherAccount => ASKS_ELSE,
+        _ => REFUSED,
+    }
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::{words_for, BuildError, ASKS_ELSE, ASKS_WHICH, REFUSED};
+
+    /// Would fail if a question of the records were told as a refusal, or a refusal as a question: the
+    /// tables would then ask the maintainer to sign what the owner only has to answer.
+    #[test]
+    fn a_question_is_told_from_a_refusal() {
+        assert_eq!(words_for(&BuildError::WhichAccount(vec![])), ASKS_WHICH);
+        for asks in [BuildError::MayRepeat(vec![]), BuildError::OtherAccount] {
+            assert_eq!(words_for(&asks), ASKS_ELSE, "{asks:?}");
+        }
+        assert_eq!(words_for(&BuildError::TooLarge), REFUSED);
+    }
+}
 
 /// Each paper that was taken, with its place below the folder.
 type Taken = Vec<(DocumentId, String)>;
