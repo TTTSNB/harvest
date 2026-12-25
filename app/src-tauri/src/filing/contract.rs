@@ -445,13 +445,14 @@ fn samples() -> serde_json::Value {
                 said: Some(HeadingSays::Category { category: text("urn:harvest:category/1") }),
             },
         ],
-        again: vec![Again { year: 2024, charges: vec![text("urn:harvest:txn/1"), text("urn:harvest:txn/2")], changes: vec![change(2024)], seen: text("0123456789abcdef") }],
+        again: vec![Again { year: 2024, count: 2 }],
     };
+    let past_year = Some(AgainYear { year: 2024, charges: vec![text("urn:harvest:txn/1"), text("urn:harvest:txn/2")], changes: vec![change(2024)], seen: text("0123456789abcdef") });
     let empty: Read<YearView> = Read::Code { code: Code::EmptyYear };
     serde_json::json!({
         "year": year, "todo": todo, "transactions": transactions, "coverage": coverage, "rules": rules, "would": would,
         "done": done, "refused": why.map(refused), "empty": empty, "answers": said, "years": [2024, 2025], "detail": detail,
-        "certainty": Certainty { at_least: 90, may_start: false }, "past": past,
+        "certainty": Certainty { at_least: 90, may_start: false }, "past": past, "past_year": past_year,
     })
 }
 
@@ -508,7 +509,7 @@ fn c1_what_the_page_sends_is_what_the_commands_read() {
         assert_eq!(&back.expect("writes"), sample);
         names.insert(sample["cmd"].as_str().expect("a name").to_owned());
     }
-    let all = "accept always answers category category_kind certainty choose_books correct coverage detail file join no_statement not_same own own_return paid_from past rename rules \
+    let all = "accept always answers category category_kind certainty choose_books correct coverage detail file join no_statement not_same own own_return paid_from past past_year rename rules \
         same_money say_again set_certainty set_headings split take_back that_payment todo transactions would year years";
     assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), all.split_whitespace().collect::<Vec<_>>());
 }

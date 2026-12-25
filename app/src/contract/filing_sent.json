@@ -393,6 +393,12 @@
     "args": {}
   },
   {
+    "cmd": "past_year",
+    "args": {
+      "year": 2025
+    }
+  },
+  {
     "cmd": "choose_books",
     "args": {
       "books": [

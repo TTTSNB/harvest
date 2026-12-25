@@ -227,7 +227,10 @@ fn a_todo_of_one_year_of_12000_payments_within_budget() {
 
 /// What his workbooks cost the records thread (W2-workbooks section 7): 12,000 payments on eight
 /// personal cards and four workbooks of 1,500 rows each. His clicks wait for `past_due`, for the
-/// reader's whole step for one year (it asks, builds and commits) and for `past()`: 300 ms each.
+/// reader's step for one year (it asks, builds and commits), for `past()` (read after every click:
+/// no figures, 100 ms) and for `past_year` (the figures of one question, read when he looks at it, a preview of moving all its payments at once: 2 s, as for `accept`,
+/// like a click). The reader's step is one turn for each year, after his workbooks were read or a paper
+/// came in, never on a click, and gives way to a click that is waiting: 1 s.
 #[test]
 #[ignore = "a timing: run in release"]
 fn his_workbooks_within_budget() {
@@ -284,6 +287,7 @@ fn his_workbooks_within_budget() {
         let due_took = p95("past_due", 5, |_| drop(books.past_due(&BTreeSet::new()).expect("reads")));
         let asked = BTreeSet::from([2025]);
         let past_took = p95("past", 5, |_| assert!(!past(books, 0, &asked).expect("reads").again.is_empty()));
+        let year_took = p95("past_year", 5, |_| assert!(past_year(books, 0, &asked, 2025).expect("reads").is_some()));
         // The reader's whole step for one year: it asks, builds and commits. A year can be moved once.
         let others: Vec<_> = due.into_iter().filter(|d| d.year != 2025).collect();
         let step_took = p95("the reader's step for one year", others.len().min(2), |i| {
@@ -295,6 +299,6 @@ fn his_workbooks_within_budget() {
             let built = model::past_due_change(books, &found.charges, &mut cx).expect("builds");
             commit(books, built);
         });
-        assert_eq!(over(&[("past_due", due_took, 300), ("past", past_took, 300), ("the reader's step", step_took, 300)]), Vec::<String>::new());
+        assert_eq!(over(&[("past_due", due_took, 300), ("past", past_took, 100), ("past_year", year_took, 2_000), ("the reader's step", step_took, 1_000)]), Vec::<String>::new());
     });
 }

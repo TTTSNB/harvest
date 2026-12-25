@@ -338,8 +338,11 @@ export type HeadingLine = {
   /** His word, where he has given one: one of his categories, or no cost of the business. Those he has answered follow the questions, each newest workbook first; only the unanswered are questions. */
   said?: { category: string } | { no_cost: boolean };
 };
-/** Payments his workbooks list as costs, on a card he said is only personal, in a year he has begun or is looking at. */
-export type Again = { year: number; charges: string[]; changes: Change[]; seen: string };
+/** A year with payments his workbooks list as costs, on a card he said is only personal, which he has begun or looked at.
+    No figures: `past` is read after every click. `pastYear` has them. */
+export type Again = { year: number; count: number };
+/** The question of one year: what it would change, and the `seen` that `sayAgain` sends back. */
+export type AgainYear = { year: number; charges: string[]; changes: Change[]; seen: string };
 /** `reading`: workbooks still to be read; nothing is asked about payments while there are any. */
 export type PastView = { reading: number; books: BookLine[]; headings: HeadingLine[]; again: Again[] };
 /** What a heading is said to mean: one of his categories, a new one, or (`null`) no cost of the business. */
@@ -393,6 +396,8 @@ export const category = (name: string, kind: CategoryKind, on: Sorting) => invok
 export const answers = () => invoke<Read<Said[]>>('answers');
 export const years = () => invoke<number[] | { code: Code }>('years');
 export const past = () => invoke<Read<PastView>>('past');
+/** `null`: none is asked of that year (or a workbook still waits to be read). Read when he looks at the question. */
+export const pastYear = (year: number) => invoke<Read<AgainYear | null>>('past_year', { year });
 /** `year: null` is "not a workbook of mine". `last`: the one he picked of each year that has two; without it a year of two is refused. */
 export const chooseBooks = (books: { document: string; year: number | null }[], last: string[]) =>
   invoke<Filed>('choose_books', { books, last });

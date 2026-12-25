@@ -175,7 +175,8 @@ fn a_begun_year_is_left_to_him_and_asked_in_past() {
     assert_eq!(past["again"].as_array().map(Vec::len), Some(1), "{past}");
     assert_eq!((past["again"][0]["year"].clone(), past["reading"].clone()), (2025.into(), 0.into()));
     // He says yes to what he saw: now it is moved, and by his click.
-    let ask = &past["again"][0];
+    assert_eq!(past["again"][0], serde_json::json!({ "year": 2025, "count": 2 }), "no figures in the list");
+    let ask = &intake.look_up(Look::PastYear { year: 2025 });
     let charges: Vec<String> = ask["charges"].as_array().expect("a list").iter().map(|c| c.as_str().expect("text").to_owned()).collect();
     let seen = ask["seen"].as_str().expect("text").to_owned();
     let stale = intake.call(Call::SayAgain { year: 2025, charges: charges.clone(), ask: true, seen: Some("0000000000000000".to_owned()) });
@@ -334,4 +335,19 @@ fn a_refused_commit_is_not_asked_again_and_one_that_broke_stops_work() {
     work(&home, &intake);
     assert_eq!(intake.status().pause, Some(Code::Io));
     assert_eq!(places(&home, &a[0]), [Place::Personal]);
+}
+
+/// Would fail if the reader moved several years in one job: his click would wait for all of them.
+#[test]
+fn each_year_the_reader_moves_is_a_turn_of_its_own() {
+    let (home, intake) = read();
+    decide(&intake, &home, "costs.xlsx");
+    glance(&intake);
+    let told = |intake: &Intake| intake.told().iter().filter(|t| t.why == filing::Cause::Workbook).count();
+    assert!(intake.past_step(), "the first year");
+    assert_eq!(told(&intake), 1);
+    assert!(intake.past_step(), "the next");
+    assert_eq!(told(&intake), 2);
+    assert!(!intake.past_step(), "and then nothing");
+    assert_eq!(told(&intake), 2);
 }
