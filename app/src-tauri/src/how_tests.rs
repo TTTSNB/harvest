@@ -243,7 +243,19 @@ fn network_is_the_update_check_and_what_microsoft_does() {
     holds(id, "the window no longer has the SmartScreen switch set", include_str!("main.rs").contains("webview::stop_reputation_checks"));
     holds(id, "the window's extensions are no longer off", webview.contains("set_are_browser_extensions_enabled(false)"));
     // "Your records are not sent there": the page can open no connection of its own, only the program's own commands.
-    holds(id, "the page's policy allows a connection that is not the program's own", include_str!("../tauri.conf.json").contains("connect-src ipc: http://ipc.localhost;"));
+    let conf = include_str!("../tauri.conf.json");
+    holds(id, "the page's policy allows a connection that is not the program's own", conf.contains("connect-src ipc: https://ipc.localhost;") && conf.contains("connect-src ipc: https://ipc.localhost ws://localhost:1420;"));
+    holds(id, "the page's policy still names the plain http address of the commands", !conf.contains("http://ipc.localhost"));
+    // A request of the page that got past the program's own answer must meet TLS, and no program of his can finish that handshake:
+    // so the page is served over https, and nothing lets a certificate error pass (no handler for it, no flag against it).
+    let main = include_str!("main.rs");
+    holds(id, "the window is no longer served over https", main.contains(".use_https_scheme(true)"));
+    for source in [main, webview, include_str!("worker.rs"), include_str!("updates_app.rs")] {
+        for word in ["ServerCertificateErrorDetected", "ignore-certificate-errors", "allow-insecure-localhost", "ignore-ssl-errors", "ignore-urlfetcher-cert-requests", "test-type"] {
+            holds(id, &format!("the program mentions `{word}`"), !source.contains(word));
+        }
+    }
+    holds(id, "the window's arguments hold more than the three features turned off", webview.matches("set_additional_browser_arguments(").count() == 1 && webview.contains("set_additional_browser_arguments(\"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection\".into())"));
     holds(id, "the sentence no longer says that HARVEST turns off what it can", said("network").contains(" HARVEST turns off what it can. Your records are not sent there."));
     holds(id, "HARVEST sends the report itself", include_str!("report.rs").contains("hand_over"));
 }

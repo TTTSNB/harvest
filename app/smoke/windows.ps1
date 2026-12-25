@@ -59,14 +59,14 @@ function Start-Watcher {
 }
 
 # The web view opens a connection to ::1:80 at each start, the address of its own page. A listener of the test's own
-# on 127.0.0.1:80 and [::1]:80 answers nothing and counts the bytes: any byte is a FAULT (port80.mjs says why).
+# on 127.0.0.1 and [::1], ports 80 and 443, answers nothing: any byte on 80 is a FAULT, on 443 only a TLS handshake may come (port80.mjs says why).
 function Start-Port80 {
   # GitHub's machine comes with a web server of its own (IIS) on port 80. It is stopped there, and nowhere else:
   # on a person's PC the test says who holds the port and ends.
   $web = Get-Service W3SVC -ErrorAction SilentlyContinue
   if ($env:GITHUB_ACTIONS -eq 'true' -and $web -and $web.Status -ne 'Stopped') {
     Stop-Service W3SVC -Force
-    Wait-Until 'the web server of the machine to leave port 80' { -not (Get-NetTCPConnection -State Listen -LocalPort 80 -ErrorAction SilentlyContinue) } 30
+    Wait-Until 'the web server of the machine to leave ports 80 and 443' { -not (Get-NetTCPConnection -State Listen -LocalPort 80,443 -ErrorAction SilentlyContinue) } 30
     Write-Host 'the web server of the machine (IIS) was stopped, to listen on port 80'
   }
   $node = (Get-Command node).Source
@@ -75,7 +75,7 @@ function Start-Port80 {
   Wait-Until 'the listener on port 80' { (Test-Path "$port80Dir\ready") -or (Test-Path "$port80Dir\failed") -or $script:port80.HasExited } 60
   if (-not (Test-Path "$port80Dir\ready")) {
     foreach ($file in @("$port80Dir\failed", "$watchDir\port80-stderr.txt")) { if (Test-Path $file) { Get-Content $file | Write-Host } }
-    Assert $false 'the listener on port 80 could not start: who holds the port is above'
+    Assert $false 'the listener on port 80 or 443 could not start: who holds the port is above'
   }
 }
 
@@ -93,7 +93,7 @@ function Stop-Port80 {
   }
   if (-not $ended -or -not (Test-Path "$port80Dir\port80-result.json")) { return 'the listener on port 80 did not end cleanly' }
   $script:port80Result = Get-Content "$port80Dir\port80-result.json" -Raw | ConvertFrom-Json
-  if ($done.ExitCode -ne 0) { return 'bytes came to port 80, or it could not be listened on (the report is above)' }
+  if ($done.ExitCode -ne 0) { return 'a byte came to port 80, something but a TLS handshake to port 443, or it could not be listened on (the report is above)' }
   return ''
 }
 
@@ -313,4 +313,4 @@ Write-Host 'ok  4 /DELETEAPPDATA removed the web view folder; records and creden
 
 # 5. What it connected to, over the whole test.
 Stop-Watcher $false
-Write-Host "ok  5 harvest.exe and its web view connected to nothing the rule does not allow (docs/measurements/network.md); the listener on port 80 got $($port80Result.connections) connections, $($port80Result.empty) of them without a byte, and no byte at all"
+Write-Host "ok  5 harvest.exe and its web view connected to nothing the rule does not allow (docs/measurements/network.md); the listener on ports 80 and 443 got $($port80Result.connections) connections, $($port80Result.empty) of them without a byte and $($port80Result.hellos) with a TLS handshake only; no byte on port 80"

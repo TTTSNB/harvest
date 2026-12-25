@@ -59,7 +59,7 @@ function publish(version, program = readFileSync(installer(version)), served = p
 // The window of a harvest.exe already running (the installer starts it), or of one started here.
 async function attach() {
   const browser = await until('the debugging port', () => chromium.connectOverCDP(`http://127.0.0.1:${PORT}`).catch(() => null));
-  const page = await until('the page', () => browser.contexts()[0].pages().find((p) => p.url().startsWith('http://tauri.localhost')));
+  const page = await until('the page', () => browser.contexts()[0].pages().find((p) => p.url().startsWith('https://tauri.localhost')));
   page.setDefaultTimeout(90_000);
   return { browser, page };
 }

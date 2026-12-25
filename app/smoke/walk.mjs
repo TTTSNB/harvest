@@ -17,7 +17,7 @@ import { houseScript, HOUSE, measureRegister, within } from './register.mjs';
 
 const exe = process.argv[2];
 const data = join(process.env.LOCALAPPDATA, 'io.github.tttsnb.harvest');
-const OWN = ['http://tauri.localhost', 'http://ipc.localhost'];
+const OWN = ['https://tauri.localhost', 'https://ipc.localhost'];
 // The web view's loader reads this for a program that runs as administrator, as a hosted runner's
 // does, and there ignores the environment variable.
 const POLICY = ['HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments', '/v', 'harvest.exe'];

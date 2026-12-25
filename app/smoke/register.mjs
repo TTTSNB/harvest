@@ -30,7 +30,7 @@ export const houseScript = (count) => `(() => {
   // The app's own \`invoke\` cannot be changed: what it sends goes out by \`fetch\`, and that can.
   const real = window.fetch.bind(window);
   window.fetch = (to, options) => {
-    if (String(to?.url ?? to) !== 'http://ipc.localhost/transactions') return real(to, options);
+    if (String(to?.url ?? to) !== 'https://ipc.localhost/transactions') return real(to, options);
     const sent = options.body;
     const { year } = JSON.parse(typeof sent === 'string' ? sent : new TextDecoder().decode(new Uint8Array(sent)));
     return Promise.resolve(new Response(JSON.stringify(rows(year)), { headers: { 'content-type': 'application/json', 'Tauri-Response': 'ok' } }));
