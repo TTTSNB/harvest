@@ -258,8 +258,9 @@ fn changing_the_year_within_budget() {
 /// What his workbooks cost the records thread (W2-workbooks section 7): 12,000 payments on eight
 /// personal cards and four workbooks of 1,500 rows each. His clicks wait for `past_due`, for the
 /// reader's step for one year (it asks, builds and commits), for `past()` (read after every click:
-/// no figures, 100 ms) and for `past_year` (the figures of one question, read when he looks at it, a preview of moving all its payments at once: 2 s, as for `accept`,
-/// like a click). The reader's step is one turn for each year, after his workbooks were read or a paper
+/// no figures, 100 ms) and for `past_year` (the figures of one year, read when he opens that question.
+/// It is a preview of moving all its payments at once, so 2 s, as for `accept`). The reader's step is
+/// one turn for each year, after his workbooks were read or a paper
 /// came in, never on a click, and gives way to a click that is waiting: 1 s.
 #[test]
 #[ignore = "a timing: run in release"]
