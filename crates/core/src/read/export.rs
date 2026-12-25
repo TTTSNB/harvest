@@ -288,6 +288,10 @@ pub fn layout_of(bytes: &[u8]) -> Option<&'static str> {
 /// # Errors
 /// Why the bytes are not an export that reads and proves.
 pub fn read_table(bytes: &[u8]) -> Result<Reading, Refusal> {
+    // A table of one tab of an export, or its index: kept, and never read for payments.
+    if super::book::mark::in_table(bytes).is_some() {
+        return Err(Refusal::OwnExport);
+    }
     let looks = |separator| recognise(&table::head(bytes, separator, 5));
     // What is no export is never told what is wrong with it.
     if matches!(looks(','), Err(Refusal::UnknownLayout)) {
