@@ -375,6 +375,34 @@ fn a_payments_texts_take_their_keys_from_the_ledger() {
     assert_eq!(some.labels().all().len(), 1, "the key the ledger had read was used");
 }
 
+/// A payment that is held, or pending, cannot be a row's, but it can lie nearer to the row than the
+/// payment that is: the row is then Open, and teaches the shop only.
+#[test]
+fn a_held_payment_is_a_nearer_payment_the_ledger_hands_over_as_seen_only() {
+    use harvest_core::read::Kind;
+    use std::sync::Arc;
+    let mut input = Input::default();
+    let day = |m, d| (2024, m, d);
+    for (n, (at, kind, text)) in [(day(3, 3), Kind::Purchase, "CORNER CAFE 12"), (day(2, 27), Kind::Hold, "CRNR CF 88")].into_iter().enumerate() {
+        let charge = house::row(house::charge_id(n as u64 + 1), 0, at, 1_961, kind, text);
+        input.rows.insert(charge.id.clone(), Arc::new(charge));
+    }
+    input.answers.owned.push(house::owned(1, 0, Whose::Own(UsedFor::Both), None, None));
+    let document = harvest_core::model::ids::DocumentId::of(&[9; 32]);
+    let id = |n: u32| harvest_core::model::ids::AnswerId::parse(&format!("{}x/{:032x}", vocab::ID, n)).expect("an id");
+    input.answers.past_books.push(PastBook { id: id(7), number: 1, document: document.clone(), year: Some(2024) });
+    input.answers.headings.push(HeadingSaid { id: id(8), number: 2, text: compared("Pottery"), category: Some(house::category()) });
+    input.books.insert(document, book(vec![line(1, "Corner Cafe", 1_961, "Pottery", Some((2024, 2, 27)))]));
+    let by_charge = |input: Input| {
+        let ledger = Ledger::new(input, date(TODAY)).expect("ledger");
+        ledger.labels().all().iter().filter(|l| matches!(l.id, LabelId::Charge(_))).count()
+    };
+    assert_eq!(by_charge(input.clone()), 0, "the held payment of the day is nearer: the row is open");
+    // Without it the same row is joined to the payment that agrees.
+    input.rows.retain(|_, r| r.kind != Kind::Hold);
+    assert_eq!(by_charge(input), 1);
+}
+
 /// Changing one answer reads no workbook again: the rows read stay, shared, in what the ledger is
 /// made of.
 #[test]
@@ -415,4 +443,7 @@ fn the_check_gets_the_rows_with_their_joins() {
     assert!(joined.contains(&(3_140, Joined::To(vec![one]))));
     assert!(joined.contains(&(777, Joined::Unmatched)));
     assert!(rows.iter().all(|r| r.1 == 2025));
+    // The first text of each shop's payments, for a person to read.
+    let texts: Vec<String> = s.books.shop_texts().into_values().collect();
+    assert!(texts.iter().any(|t| t == CLAY) && texts.iter().any(|t| t == "RIVER HARDWARE #0412 DOVER NH"), "{texts:?}");
 }

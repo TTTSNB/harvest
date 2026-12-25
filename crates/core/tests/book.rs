@@ -612,6 +612,20 @@ fn headings_of_the_generator_at_the_top_or_under_a_note() {
     }
 }
 
+/// A sheet's title does not take in the words that only name its total: `Pottery supplies`, then
+/// `Total:` beside a number.
+#[test]
+fn a_title_does_not_take_the_words_of_its_total() {
+    for seed in 0..3 {
+        let one = SheetKind::Lines { total: Place::Below, title: Some("Pottery supplies".into()), rows: lines_of_two() };
+        let mut p = plan(vec![sheet("Pots", one)]);
+        (p.seed, p.traits) = (seed, vec![BookTrait::TitleTotal]);
+        let book = equals_the_truth(&make(&p), &format!("seed {seed}"));
+        assert_eq!(book.sheets[0].shape, Shape::Lines);
+        assert_eq!(book.sheets[0].rows[0].heading, "Pottery supplies");
+    }
+}
+
 /// A overview typed by hand has a line for each month and the sums of its columns, which are the totals
 /// of other sheets: it repeats them, and lists no payment.
 #[test]
