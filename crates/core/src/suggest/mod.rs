@@ -3,7 +3,7 @@
 //!
 //! The caller says which merchant a charge belongs to; nothing here reads it out of the text. One that knows no
 //! better can use [`merchant_key`]. A label keeps the name it was given with, so once he has said that two shops
-//! are the same, the caller learns again.
+//! are the same, or when the caller names its shops anew, it learns again.
 
 mod category;
 mod prior;

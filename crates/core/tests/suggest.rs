@@ -153,6 +153,8 @@ fn two_payees_named_apart_never_share_answers() {
     for id in ["25", "26", "27"] { categories.answer(id, Some(alder), REPAIRS, Given::Own); }
     assert_eq!(categories.suggest(Some(alder)).unwrap().total, 3);
     assert_eq!(categories.suggest(Some(birch)), None);
+    assert_eq!(categories.chances(Some(alder))[0].0, REPAIRS);
+    assert_ne!(categories.chances(Some(alder)), categories.chances(Some(birch)));
     assert_eq!(categories.chances(Some(birch)), categories.chances(NOODLES));
 }
 
