@@ -83,6 +83,8 @@ jobs:
       - run: cargo test --locked --release -p harvest-core --test ledger_speed -- --ignored --nocapture --test-threads=1
       # The same for an export of one year.
       - run: cargo test --locked --release -p harvest-core --test model_exports check_a_year_list -- --ignored --nocapture
+      # The export of one year: 12,000 payments and 600 papers of 600 MB, time and memory (docs/measurements/export.md).
+      - run: cargo test --locked --release -p harvest-core --test export_speed -- --ignored --nocapture --test-threads=1
       # What he waits for on a screen: the list of work and his clicks. The build wants a page and PDFium.
       - run: python tools/fetch_pdfium.py
       - run: python -c "import os; os.makedirs('app/dist', exist_ok=True); open('app/dist/index.html', 'w').write('<!doctype html>')"
