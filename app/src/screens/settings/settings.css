@@ -40,3 +40,14 @@
 .rules .rule-more td { padding-top: 0; }
 .rules .rule-more p { margin: 0; }
 .certainty-choices { display: flex; flex-direction: column; }
+
+/* Start over and go back. */
+.again-block .buttons { margin-top: 2px; }
+.again-before { margin-top: 4px; }
+.again-earlier { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.again-earlier li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 4px 0; border-bottom: 1px solid var(--rule); font-weight: 600; }
+.again-dialog { width: 600px; }
+.again-text { display: flex; flex-direction: column; gap: 8px; }
+.again-word { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
+.again-word input { max-width: 200px; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--tint); font: inherit; text-transform: none; }
+.again-closing { position: fixed; inset: 0; z-index: 40; background: var(--paper); }

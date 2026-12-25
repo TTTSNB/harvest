@@ -1,6 +1,8 @@
 // No console window behind the app on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod again;
+mod again_commands;
 mod clock;
 mod commands;
 mod export_commands;
@@ -79,6 +81,9 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     commands::set_version(app.package_info().version.to_string());
     let dir = records_folder(app.path().local_data_dir()?);
     let records = dir.clone();
+    let records_note = dir.join(harvest_core::vault::NOTE_NAME);
+    #[cfg(feature = "test-updates")]
+    let probe_folder = dir.clone();
     let worker = worker::Worker::spawn(move || worker::Session::new(dir, Box::new(os_store::OsStore), commands::build()));
     let open = intake_commands::Open::default();
     intake_commands::at_open(app, &worker, &open, records)?;
@@ -91,6 +96,18 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
         std::process::exit(1);
     }
     updates_app::spawn(&updater);
+    // The first job of the worker, so that a note that asks for the records to be exchanged is done
+    // before any command is answered: every other job waits behind it.
+    worker.first(records_note.exists());
+    // The smoke test of the installed test build asks the app to restart itself, ten times.
+    #[cfg(feature = "test-updates")]
+    {
+        let handle = app.handle().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            worker::again::probe(&probe_folder, || handle.request_restart());
+        });
+    }
     let roots = exporting::files::Roots { documents: app.path().document_dir().ok(), home: app.path().home_dir().ok() };
     let exporter = Arc::new(exporting::Exporter::new(roots, Arc::new(exporting::files::Pc)));
     exporting::recover_when_open(&open, &exporter);
@@ -129,6 +146,10 @@ fn main() {
         commands::restore_step,
         commands::report_text,
         commands::report_open,
+        again_commands::again_look,
+        again_commands::again_start,
+        again_commands::again_back,
+        again_commands::again_waiting,
         intake_commands::intake_status,
         intake_commands::documents,
         intake_commands::add_files,

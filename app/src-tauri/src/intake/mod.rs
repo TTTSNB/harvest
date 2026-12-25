@@ -43,7 +43,12 @@ mod filing_calls;
 pub mod pictures;
 pub mod questions;
 pub mod read;
-mod settings;
+mod again;
+#[cfg(test)]
+pub use again::Earlier;
+pub use again::Look as AgainLook;
+pub(crate) mod settings;
+pub use settings::{after_exchange, forget_earlier};
 mod take;
 
 use harvest_core::{
