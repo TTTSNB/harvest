@@ -1,4 +1,5 @@
 //! `harvest-cli effort` from papers to figures (F19): counts only, and nothing of a charge.
+use harvest_synth::{make, Flaw, Plan, Shape};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -86,6 +87,14 @@ fn what_cannot_be_counted_is_told_in_fixed_words() {
     let (code, out, err) = run(&answers);
     assert!(code == Some(0) && out.starts_with("decisions "), "{err}");
     assert_eq!(err, "papers-not-filed 1\n");
+    // A statement is filed; one that does not add up, and a list with an amount that is none, are left.
+    let card = |flaws| make(&Plan { shape: Shape::TwoDateCard, seed: 3, closing: (2025, 6, 20), lines: 5, flaws, traits: vec![] }).pdf;
+    std::fs::write(papers.join("card.pdf"), card(vec![])).unwrap();
+    std::fs::write(papers.join("more/card.pdf"), card(vec![Flaw::LineOffByCent(1)])).unwrap();
+    std::fs::write(papers.join("more/other.csv"), list.replace("$50.00", "$5x.00")).unwrap();
+    let (code, out, err) = run(&answers);
+    assert!(code == Some(0) && out.starts_with("decisions "), "{err}");
+    assert_eq!(err, "papers-not-filed 3\n");
 }
 
 /// Two lists that may be one account, one of them twice, a file too large for a table, and a year no

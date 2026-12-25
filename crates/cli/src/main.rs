@@ -279,6 +279,7 @@ struct Paper {
     sha256: [u8; 32],
     bytes: u64,
     /// A table, not a PDF.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "read by the acceptance only, which runs on macOS"))]
     table: bool,
     what: What,
 }
@@ -287,7 +288,7 @@ struct Paper {
 enum What {
     /// A statement or a list that proves.
     Read(Box<Reading>),
-    Refused(Refusal),
+    Refused(#[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "read by the acceptance only, which runs on macOS"))] Refusal),
     /// The file cannot be opened at all, so that it has no hash.
     Unopened,
     /// A PDF that PDFium does not open.
@@ -351,6 +352,7 @@ struct Filed {
     taken: usize,
     /// The places, in the slice given, of the papers that read and that the records did not take, with what
     /// the records answered.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "read by the acceptance only, which runs on macOS"))]
     refused: Vec<(usize, &'static str)>,
 }
 
