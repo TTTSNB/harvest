@@ -13,6 +13,7 @@ jobs:
         with: { fetch-depth: 0 }
       - run: python3 tools/test_privacy_guard.py
       - run: python3 tools/test_fetch_pdfium.py
+      - run: python3 tools/test_site.py
       - run: python3 tools/privacy_guard.py --history
   core:
     strategy:

@@ -6,76 +6,279 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Download HARVEST for Windows</title>
-<meta name="description" content="HARVEST keeps the papers of a small rental business in order, on your own PC.">
+<meta name="description" content="HARVEST reads the card statements and payment lists of a small rental business on your own PC, and gets the year ready for your accountant.">
 <style>
 @font-face { font-family: Federo; src: url('federo.woff2') format('woff2'); font-display: swap; }
-:root { color-scheme: light; --ink: #2a1a14; --ink-2: #5a463a; --paper: #f7f2e8; --card: #fff; --rule: #e8decc; --gold: #b98f3f; --accent: #14605f; --accent-dark: #0d4544; --rust: #7a2e17; }
+@font-face { font-family: Inter; font-weight: 400; src: url('inter-400.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: Inter; font-weight: 600; src: url('inter-600.woff2') format('woff2'); font-display: swap; }
+:root { color-scheme: light; --ink: #2a1a14; --ink-2: #5a463a; --paper: #f7f2e8; --card: #fffdf8; --rule: #e0d3ba; --gold: #b98f3f; --accent: #14605f; --accent-dark: #0d4544; --rust: #7a2e17; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/27px 'Segoe UI', system-ui, sans-serif; }
-header, main, footer { max-width: 960px; margin: 0 auto; padding: 0 24px; }
-.word { padding: 18px 0; font: 400 24px/30px Federo, Georgia, serif; letter-spacing: 0.1em; color: var(--rust); border-bottom: 3px double var(--gold); }
-.first { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 48px; align-items: center; padding: 40px 0 48px; }
-h1 { margin: 0 0 14px; font: 400 40px/48px Federo, Georgia, serif; color: var(--rust); }
-h2 { margin: 0 0 8px; font: 400 24px/32px Federo, Georgia, serif; color: var(--rust); }
-p { margin: 0 0 14px; max-width: 64ch; }
-.first p { font-size: 19px; line-height: 30px; }
-.first img { width: 100%; height: 380px; object-fit: cover; object-position: 50% 12%; border-radius: 150px 150px 8px 8px; border: 2px solid var(--gold); display: block; }
-.button { display: inline-block; margin: 10px 0 8px; padding: 14px 28px; border-radius: 5px; background: var(--accent); color: #fff; font-weight: 600; font-size: 19px; text-decoration: none; }
+html { scroll-padding-top: 12px; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1.0625rem/1.6 Inter, 'Segoe UI', system-ui, sans-serif; overflow-wrap: break-word; }
+header, main, footer { max-width: 1040px; margin: 0 auto; padding: 0 32px; }
+h1, h2, h3, p, ol, ul, figure { margin: 0; }
+h1, h2, .word, .over { font-family: Federo, Georgia, serif; font-weight: 400; color: var(--rust); }
+h1 { font-size: 2.875rem; line-height: 1.16; margin-bottom: 18px; }
+h1 span { display: block; }
+h2 { font-size: 1.875rem; line-height: 1.25; margin-bottom: 14px; }
+h3 { font-size: 1.0625rem; line-height: 1.5; font-weight: 600; margin-bottom: 4px; }
+b { font-weight: 600; }
+p { max-width: 66ch; }
+p + p { margin-top: 10px; }
+a { color: var(--accent); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 32px; padding-top: 16px; }
+header::after { content: ''; flex-basis: 100%; margin-top: 8px; border-bottom: 3px double var(--gold); }
+.word { font-size: 1.5rem; letter-spacing: .1em; }
+nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
+nav a { font-size: .9375rem; padding: 5px 0; color: var(--ink-2); text-decoration: none; }
+nav a:hover { color: var(--accent); text-decoration: underline; }
+
+.first { display: grid; grid-template-columns: minmax(0, 1fr) 264px; gap: 64px; align-items: center; padding: 36px 0 52px; }
+.over { font-size: 1.1875rem; margin-bottom: 8px; color: var(--ink-2); }
+.first p.lead { font-size: 1.1875rem; line-height: 1.6; }
+.arch { padding: 6px; border: 2px solid var(--gold); border-radius: 140px 140px 8px 8px; }
+.arch img { display: block; width: 100%; height: 424px; object-fit: cover; object-position: 50% 0; border-radius: 132px 132px 4px 4px; }
+.button { display: inline-block; margin: 26px 0 14px; padding: 15px 32px; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; font-size: 1.25rem; line-height: 1.4; text-decoration: none; }
 .button:hover { background: var(--accent-dark); }
-section { padding: 26px 0; border-top: 1px solid var(--rule); }
-ol { margin: 0; padding-left: 26px; max-width: 64ch; }
-li { margin-bottom: 10px; padding-left: 6px; }
-code { font: 15px/22px Consolas, 'Courier New', monospace; background: var(--card); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 6px; overflow-wrap: anywhere; }
-a { color: var(--accent); }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
-footer { padding-top: 22px; padding-bottom: 48px; font-size: 14px; line-height: 22px; color: var(--ink-2); }
-footer p { max-width: none; margin-bottom: 6px; }
-@media (max-width: 760px) {
-  .first { grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 28px; }
-  .first img { height: 240px; border-radius: 8px; order: 2; }
-  h1 { font-size: 32px; line-height: 40px; }
+.small { font-size: .9375rem; line-height: 1.55; color: var(--ink-2); }
+
+section { padding: 48px 0; border-top: 1px solid var(--rule); }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px; list-style: none; padding: 0; margin: 24px 0 28px; }
+.three svg { display: block; width: 52px; height: 52px; margin-bottom: 12px; }
+.three h3 { font: 400 1.375rem/1.3 Federo, Georgia, serif; color: var(--rust); }
+.l { fill: none; stroke: var(--ink); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.f { fill: var(--card); stroke: var(--ink); stroke-width: 1.3; stroke-linejoin: round; }
+.r { fill: none; stroke: var(--rust); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.g { fill: none; stroke: var(--gold); stroke-width: 1.3; }
+.shot { margin-top: 32px; }
+.shot a { display: block; }
+.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--gold); border-radius: 8px; }
+figcaption { margin-top: 10px; font-size: .9375rem; line-height: 1.55; color: var(--ink-2); max-width: 72ch; }
+
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; margin: 22px 0; }
+.card { background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: 22px 26px; }
+.plain { list-style: none; padding: 0; }
+.plain li { position: relative; padding-left: 20px; }
+.plain li + li { margin-top: 10px; }
+.plain li::before { content: ''; position: absolute; left: 0; top: .62em; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); }
+.card h3 { margin-bottom: 10px; }
+
+.steps { list-style: none; padding: 0; counter-reset: s; max-width: 74ch; margin-top: 22px; }
+.steps li { counter-increment: s; position: relative; min-height: 2.125rem; padding: .1875rem 0 0 3.25rem; }
+.steps li + li { margin-top: 16px; }
+.steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 2.125rem; height: 2.125rem; border: 1.5px solid var(--rust); border-radius: 50%; color: var(--rust); font: 400 1.125rem/1.9375rem Federo, Georgia, serif; text-align: center; }
+.sub { margin: 40px 0 0; font: 400 1.375rem/1.35 Federo, Georgia, serif; color: var(--rust); }
+.warn { margin-top: 18px; }
+.warn + .warn { margin-top: 14px; }
+.warn h3 { margin-bottom: 6px; }
+.rows { margin-top: 22px; }
+.rows > div { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 6px 36px; padding: 20px 0; border-top: 1px solid var(--rule); }
+.rows > div:last-child { padding-bottom: 0; }
+#by-hand { border-top: 0; margin-top: 8px; padding: 34px 40px 38px; background: var(--card); border: 1.5px solid var(--rust); border-radius: 8px; }
+#by-hand + section { border-top: 0; }
+.whole { display: inline-block; }
+code { display: inline-block; max-width: 100%; font: .9375rem/1.5 Consolas, 'Courier New', monospace; background: var(--card); border: 1px solid var(--rule); border-radius: 4px; padding: 2px 7px; overflow-wrap: anywhere; }
+#by-hand code { background: var(--paper); }
+footer { padding-top: 20px; padding-bottom: 44px; }
+footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: none; }
+
+@media (max-width: 860px) {
+  .first { grid-template-columns: minmax(0, 1fr) 200px; gap: 36px; }
+  .arch img { height: 330px; }
+  h1 { font-size: 2.375rem; }
+  .three { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .three li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 0 22px; }
+  .rows > div { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  header, main, footer { padding-left: 22px; padding-right: 22px; }
+  nav { gap: 0 20px; }
+  nav a { padding: 8px 0; }
+  .first { grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 24px 0 40px; }
+  .first p.lead { font-size: 1.0625rem; }
+  h1 { font-size: 2rem; margin-bottom: 12px; }
+  h2 { font-size: 1.625rem; }
+  .button { display: block; text-align: center; margin: 20px 0 12px; }
+  .arch { max-width: 220px; margin: 0 auto; border-radius: 110px 110px 8px 8px; }
+  .arch img { height: 300px; border-radius: 102px 102px 4px 4px; }
+  section { padding: 36px 0; }
+  .two { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .card { padding: 18px 20px; }
+  .steps li { padding-left: 2.875rem; }
+  #by-hand { margin-left: -8px; margin-right: -8px; padding: 24px 18px 26px; }
+}
+@media print {
+  @page { margin: 16mm; }
+  :root { --paper: #fff; --card: #fff; --rule: #bfae8a; }
+  body { font-size: 10.5pt; line-height: 1.45; }
+  header, main, footer { max-width: none; padding-left: 0; padding-right: 0; }
+  nav { display: none; }
+  .first { grid-template-columns: minmax(0, 1fr) 150px; gap: 32px; padding: 14px 0 20px; }
+  .arch img { height: 220px; }
+  .button { color: var(--accent); background: none; border: 1.5px solid var(--accent); padding: 8px 18px; margin: 12px 0 8px; font-size: 12pt; }
+  h1 { font-size: 24pt; }
+  h2 { font-size: 17pt; margin-bottom: 8px; }
+  section { padding: 18px 0; }
+  .three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin: 12px 0; }
+  .three li { display: block; }
+  .two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 12px 0; }
+  .shot { width: 66%; margin-top: 14px; }
+  .rows > div { grid-template-columns: 150px minmax(0, 1fr); padding: 10px 0; }
+  .steps li + li { margin-top: 8px; }
+  h2, h3, .sub { break-after: avoid; }
+  li, .card, .shot, .rows > div, #by-hand { break-inside: avoid; }
+  #help-out a[href^='http']::after { content: ' (' attr(href) ')'; font-size: 9pt; overflow-wrap: anywhere; }
 }
 </style>
 </head>
 <body>
-<header><div class="word">HARVEST</div></header>
+<!-- Checked by tools/test_site.py. A block that begins with "waits for" and the name of a file is left out until that
+     file is in this folder: then take away its first and its last line, as the check asks. -->
+<header>
+  <div class="word">HARVEST</div>
+  <nav aria-label="On this page">
+    <a href="#reads">What it reads</a>
+    <a href="#install">Installing</a>
+    <a href="#records">Your records</a>
+    <a href="#by-hand">If it does not open</a>
+  </nav>
+</header>
 <main>
   <div class="first">
     <div>
-      <h1>HARVEST for Windows</h1>
-      <p>It keeps the papers of a small rental business in order. Your records stay on your PC.</p>
+      <p class="over">HARVEST for Windows</p>
+      <h1>Papers go in. <span>A workbook comes out.</span></h1>
+      <p class="lead">HARVEST is a program on your Windows PC, for a small rental business. It reads your card statements and your bank’s lists of payments. It asks you what it cannot tell by itself. Then it gets your year ready for your accountant.</p>
       <a class="button" href="https://github.com/TTTSNB/harvest/releases/latest/download/HARVEST-setup.exe">Download HARVEST</a>
+      <p class="small">Please install it together with the person who looks after it for you. HARVEST is for the Windows PC. On a phone you can read this page, but you cannot install HARVEST there.</p>
     </div>
-    <img src="autumn.jpg" alt="">
+    <div class="arch"><img src="autumn.jpg" width="553" height="1100" alt="Autumn: a woman with flowers in her hair among grapevines. A poster by Alphonse Mucha."></div>
   </div>
-  <section>
+
+  <section id="does">
+    <h2>What it does for you</h2>
+    <ol class="three">
+      <li>
+        <svg viewBox="0 0 40 40" aria-hidden="true"><path class="f" d="M7 2h18l8 8v28H7z"/><path class="l" d="M25 2v8h8M12 17h16M12 23h16M12 29h10"/></svg>
+        <div><h3>Papers in</h3>
+        <p>You add your statements and lists. HARVEST adds up the lines of a statement and compares the result with the totals or balances printed on it. If they differ, nothing in that statement is counted.</p></div>
+      </li>
+      <li>
+        <svg viewBox="0 0 40 40" aria-hidden="true"><circle class="g" cx="20" cy="20" r="18"/><circle class="g" cx="20" cy="20" r="13.500" style="stroke-width:3.500;stroke-dasharray:2.2 2.420"/><path class="r" d="M20 28V16M20 21c-4 0-5.500-2.500-5.500-5.500 4 0 5.500 2.500 5.500 5.500zM20 18.500c0-4 2.500-5.500 5.500-5.500 0 4-2.500 5.500-5.500 5.500z"/></svg>
+        <div><h3>You answer</h3>
+        <p>HARVEST asks what each account is used for, and where each shop belongs. Every answer is saved at once. You can take back any answer you gave.</p></div>
+      </li>
+      <li>
+        <svg viewBox="0 0 40 40" aria-hidden="true"><path class="f" d="M3 5h34v26H3zM6 31h11v6H6zM17 31h11v6H17z"/><path class="l" d="M3 12h34M3 18.500h34M3 25h34M13 5v26M25 5v26"/></svg>
+        <div><h3>Workbook out</h3>
+        <p>You get a workbook with the income and costs of one year. You send it to your accountant yourself. A second file holds all your papers. That one is for you to keep.</p></div>
+      </li>
+    </ol>
+    <p>HARVEST never pays or moves money. It gives no tax advice. There is no AI model in it.</p>
+    <!-- waits for pictures/overview.png
+    <figure class="shot"><a href="pictures/overview.png"><img src="pictures/overview.png" width="1280" height="760" alt="The Overview screen of HARVEST. It shows where one tax year stands."></a>
+      <figcaption>Overview shows where your year stands. Every shop, amount and account in this picture is invented.</figcaption></figure>
+    -->
+    <!-- waits for pictures/review.png
+    <figure class="shot"><a href="pictures/review.png"><img src="pictures/review.png" width="1280" height="760" alt="The Needs review screen of HARVEST. A list of questions, and beside it one shop with its payments and the buttons to file them."></a>
+      <figcaption>Needs review is where you answer. You can file all waiting payments of a shop at once. Everything here is invented too.</figcaption></figure>
+    -->
+  </section>
+
+  <section id="reads">
+    <h2>What it reads, and what it does not read yet</h2>
+    <div class="two">
+      <div class="card">
+        <h3>It reads</h3>
+        <ul class="plain">
+          <li><b>Card statements as PDF,</b> of some banks. Also a card’s report for a whole year.</li>
+          <li><b>Lists of payments.</b> You download a list from the website of your bank, card or payment app. It is called a CSV file.</li>
+          <li><b>Workbooks of past years,</b> only as a help. HARVEST learns from them where you filed each shop. It counts no amount in them.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>It keeps these safely, but does not read them</h3>
+        <ul class="plain">
+          <li><b>Bank statements as PDF.</b> Use the bank’s list (CSV) instead.</li>
+          <li><b>Photos, receipts and invoices.</b></li>
+          <li><b>Tax forms.</b></li>
+        </ul>
+      </div>
+    </div>
+    <p>HARVEST reads only the layouts it knows: some card statements and some lists. It keeps a paper it cannot read, and does not count it.</p>
+  </section>
+
+  <section id="install">
     <h2>Installing it</h2>
-    <p>Please install HARVEST together with the person who looks after it for you. They can check that the file is the right one.</p>
-    <p>Open the downloaded file. No administrator password is needed.</p>
+    <ol class="steps">
+      <li>Sit down together with the person who looks after HARVEST for you. That person can check that the file is the right one.</li>
+      <li>On your PC, press <b>Download HARVEST</b> at the top of this page. The file is called <b class="whole">HARVEST-setup.exe</b>.</li>
+      <li>Open the downloaded file. You need no administrator password.</li>
+      <li>HARVEST shows eight words when you first open it. Print this recovery sheet twice. Keep both sheets away from the PC, one of them in another building. Nobody can replace this sheet.</li>
+    </ol>
+    <h3 class="sub">Warnings you may see, in this order</h3>
+    <div class="card warn">
+      <h3>1. Your browser may warn you about the file</h3>
+      <p>It may hold the file back, or ask if you want to keep it. The words are not the same in every browser. Read them together with the person who looks after HARVEST. Keep the file only when that person says so. If you are not sure, stop.</p>
+    </div>
+    <div class="card warn">
+      <h3>2. Windows may say “Windows protected your PC”</h3>
+      <p>Windows shows this for programs that few people have downloaded. HARVEST is new and does not have a paid certificate yet. The message does not mean that Windows found something wrong, and it does not mean that Windows has checked it.</p>
+      <p>Go on only when the person who looks after HARVEST says so: choose <b>More info</b>, then <b>Run anyway</b>. If you are not sure, stop and ask them.</p>
+    </div>
+    <div class="card warn">
+      <h3>3. Smart App Control may block it</h3>
+      <p>Then HARVEST cannot be installed on this PC for now. Leave that setting as it is, and tell the person who looks after HARVEST.</p>
+    </div>
   </section>
-  <section>
-    <h2>If Windows says “Windows protected your PC”</h2>
-    <p>Windows shows this for programs that few people have downloaded. HARVEST is new and does not have a paid certificate yet. The message does not mean that Windows found something wrong, and it does not mean that Windows has checked it.</p>
-    <p>Go on only when the person who looks after HARVEST says so: choose “More info”, then “Run anyway”. If you are not sure, stop and ask them.</p>
+
+  <section id="records">
+    <h2>Your records</h2>
+    <div class="rows">
+      <div><h3>Where they are</h3>
+        <p>On your PC, and in the backup place you choose. A USB stick is the best place. If you choose a Google Drive folder, Google’s own app uploads the locked backup.</p></div>
+      <div><h3>Who can open them</h3>
+        <div><p>Your records are encrypted: nobody can read them without the key. On your PC, Windows keeps the key for you, and HARVEST opens with your Windows sign-in. Anywhere else, nobody can open the backup without your recovery sheet.</p>
+        <p>The files in your inbox folder and the two files of an export are ordinary files. Anyone at your PC can open them.</p></div></div>
+      <div><h3>What goes over the internet</h3>
+        <!-- The same words as "What goes over the internet?" in app/src/screens/help/how.json. Change both. -->
+        <p id="network">HARVEST asks GitHub when it starts, and once a day, whether there is a new version. GitHub sees your internet address, as with any website. Nothing about you or your records is sent. The Microsoft component that draws HARVEST's window may send Microsoft basic diagnostic data. HARVEST keeps its own crash reports on this PC and turns off what it can. Google Drive is handled by Google's own app. If you report a problem, you send that email yourself.</p></div>
+    </div>
   </section>
-  <section>
-    <h2>If Smart App Control blocks it</h2>
-    <p>HARVEST cannot be installed on this PC for now. Please leave Smart App Control as it is and tell the person who looks after HARVEST. It will need a certificate first.</p>
-  </section>
+
   <section id="by-hand">
-    <h2>If HARVEST does not open after an update</h2>
-    <p>Your records are safe. They are kept in another place.</p>
+    <h2>If HARVEST does not open</h2>
     <!-- The same words as docs/specs/W1-updater.md, "By hand". Change both. -->
-    <ol>
+    <p>If HARVEST does not open after an update, your records are safe. They are kept in another place.</p>
+    <ol class="steps">
       <li>Press the Windows key and R together. Type <code>%LOCALAPPDATA%\HARVEST Updates</code> and press Enter.</li>
-      <li>Open the file whose name <strong>begins with “HARVEST”</strong>. Press the button that is already marked each time (Next, and if asked Uninstall and Close). Change nothing and tick nothing. Press Finish at the end. HARVEST then opens.</li>
-      <li>If HARVEST still does not open, do the same with the file that <strong>begins with “Go back”</strong>. It may say that a newer version is installed and advise against it, or that this version is already installed. Both are expected. Never choose “Uninstall HARVEST”.</li>
+      <li>Open the file whose name <b>begins with “HARVEST”</b>. Press the button that is already marked each time (Next, and if asked Uninstall and Close). Change nothing and tick nothing. Press Finish at the end. HARVEST then opens.</li>
+      <li>If HARVEST still does not open, do the same with the file that <b>begins with “Go back”</b>. It may say that a newer version is installed and advise against it, or that this version is already installed. Both are expected. Never choose “Uninstall HARVEST”.</li>
       <li>If that does not help, call the person who looks after HARVEST. Do not download it again without them.</li>
     </ol>
   </section>
+
+  <section id="help-out">
+    <h2>For whoever wants it</h2>
+    <div class="rows">
+      <!-- waits for guide.pdf
+      <div><h3>The guide</h3>
+        <p><a href="guide.pdf">The guide to HARVEST</a> (PDF, ten pages). It shows how to set HARVEST up, how to use it and what to do if something looks wrong. You can print it.</p></div>
+      -->
+      <div><h3>Check the file</h3>
+        <div><p>Open PowerShell on the PC. Type this line and press Enter:</p>
+        <p><code>Get-FileHash "$HOME\Downloads\HARVEST-setup.exe"</code></p>
+        <p>Compare the long number under Hash with the one for HARVEST-setup.exe in <b>SHA256SUMS.txt</b>, beside the <a href="https://github.com/TTTSNB/harvest/releases/latest">newest version</a>. Capital and small letters are the same here. If the numbers differ, do not open the file.</p></div></div>
+      <div><h3>All versions</h3>
+        <p><a href="https://github.com/TTTSNB/harvest/releases">Every version of HARVEST</a>, with what is new in each.</p></div>
+      <div><h3>The source</h3>
+        <p><a href="https://github.com/TTTSNB/harvest">The source code of HARVEST</a>, for anyone who wants to read it.</p></div>
+    </div>
+  </section>
 </main>
 <footer>
-  <p>To check the file: its SHA-256 is in <code>SHA256SUMS.txt</code> beside each release. <a href="https://github.com/TTTSNB/harvest/releases">All versions</a></p>
+  <p class="small">Picture: Autumn, from The Seasons by Alphonse Mucha, 1896.</p>
 </footer>
 </body>
 </html>
