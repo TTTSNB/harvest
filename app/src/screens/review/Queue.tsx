@@ -84,9 +84,14 @@ export function Queue({ rows, current, later, year, open, off, tick, chose }: Pr
       {sections.map((section) => (
         <tbody key={section}>
           <tr className="section">
-            <th scope="rowgroup" colSpan={7}>
+            {/* Four columns are always there. The other three are hidden on a narrow screen, so they are not in the span:
+                a span over a hidden column makes an empty one that takes its width from the shops. */}
+            <th scope="rowgroup" colSpan={4}>
               {TEXT.review.sections[section - 1]}
             </th>
+            <td className="col-n" />
+            <td className="col-category" />
+            <td className="col-why" />
           </tr>
           {rows
             .filter((r) => r.section === section)
