@@ -457,7 +457,7 @@ function Coverage_({ year, cover, names, again }: { year: YearView; cover: Cover
                 {names(a.account)}
               </th>
               {marksOf(coverage, a.account, a.months).map((mark, i) => (
-                <td key={i} className="month">
+                <td key={i} className="month" data-month={T.months[i]}>
                   <Mark_ mark={mark} />
                 </td>
               ))}
