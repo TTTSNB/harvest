@@ -23,8 +23,9 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 /// and the stored media type. A name that is new, or that is none of those below, is "not read": the
 /// careful side, which says that its payments may be missing.
 ///
-/// The Documents screen shows the same: a table is judged by `of_a_table` there, and so here only a
-/// table (`text/csv`) is "not counted" for the names of tables, or "empty".
+/// The Documents screen shows the same (`code_of` there): a statement whose layout was known and
+/// whose rows could not all be read is "not counted" whatever its kind; only a PDF of an unknown
+/// layout, with no text or too long, is "not read".
 pub fn group(name: &str, media: &str) -> Group {
     let table = media == "text/csv";
     match name {
@@ -33,10 +34,15 @@ pub fn group(name: &str, media: &str) -> Group {
         // An export that was opened and saved again is one as a list and as a spreadsheet.
         "section-total" | "total" | "balance" | "row-sum" | "broken-chain" | "resaved" => Group::NotCounted,
         _ if name.starts_with("rule-") => Group::NotCounted,
-        "bad-date" | "cut-short" | "bad-table" | "bad-amount" | "unread-row" | "missing-label" | "unknown-word" | "too-large" if table => {
-            Group::NotCounted
-        }
+        // The reader knew a list: an export of a kind it has no name for is still not read.
+        "ambiguous-layout" if table => Group::NotRead,
         "no-rows" if table => Group::Empty,
+        // A statement or list whose layout was known and that could not be read all through: HARVEST
+        // knew what it was, so it says that nothing in it is counted, and not that it did not read it.
+        "bad-date" | "date-outside-period" | "bad-amount" | "unread-row" | "missing-label" | "label-conflict" | "overflow" | "no-rows" | "ambiguous-layout"
+        | "cut-short" | "bad-table" | "unknown-word" => Group::NotCounted,
+        // A PDF of this name is a file too long to read.
+        "too-large" if table => Group::NotCounted,
         _ => Group::NotRead,
     }
 }
@@ -247,6 +253,8 @@ enum Line {
     NotRead,
     NotOver,
     OwnReturn,
+    /// What he left out: said always, and it closes nothing.
+    LeftOut,
     /// What is always said: what the workbook does not hold yet.
     NotYet,
     RestsOn,
@@ -271,7 +279,7 @@ impl Line {
             | Line::NotRead
             | Line::NotOver
             | Line::OwnReturn => true,
-            Line::NotYet | Line::RestsOn | Line::NothingOpen => false,
+            Line::LeftOut | Line::NotYet | Line::RestsOn | Line::NothingOpen => false,
         }
     }
 }
@@ -437,6 +445,13 @@ fn lines(rows: &ExportRows) -> Vec<(Line, OpenItem)> {
         let touches = (rows.year.you_and_business.cents() != 0)
             .then(|| format!("Money between the owner and the business is in no total: {}.", dollars(rows.year.you_and_business)));
         out.push((Line::OwnReturn, OpenItem { says: "HARVEST was not told whether the rental files its own tax return.".to_owned(), touches, about: About::Nothing }));
+    }
+    // Files he left out are no longer open, and are never passed over in silence: a year with one
+    // never reads as if all its statements were here. A file that another took the place of is not one.
+    let left = rows.papers.iter().filter(|p| p.left_out == Some(LeftOut::TakenOut)).count();
+    if left > 0 {
+        let says = if left == 1 { "1 file was left out by the owner. Nothing in it is counted.".to_owned() } else { format!("{left} files were left out by the owner. Nothing in them is counted.") };
+        out.push((Line::LeftOut, item(says, None, About::Nothing)));
     }
     out.push((Line::NotYet, item("Not in this workbook yet: figures from tax forms, receipts and mileage.".to_owned(), None, About::Nothing)));
     // From the facts: no line of a kind that is open, and nothing the ledger lists that has none.

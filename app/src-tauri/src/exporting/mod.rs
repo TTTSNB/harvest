@@ -608,8 +608,11 @@ impl Exporter {
     }
 
     pub fn status(&self) -> Status {
+        // The page stops asking at an end, so an end is told only once its result is there.
+        let run = locked(&self.run);
         let stage = self.progress.get();
-        Status { done: stage.done, of: stage.of, result: locked(&self.run).result.clone(), step: stage.step }
+        let early = run.running && run.result.is_none() && matches!(stage.step, "done" | "failed");
+        Status { done: stage.done, of: stage.of, result: run.result.clone(), step: if early { "checking" } else { stage.step } }
     }
 
     /// Stop: looked at before each piece.
@@ -633,6 +636,8 @@ impl Exporter {
                 return refused(Code::WrongState);
             }
             (run.running, run.result) = (true, None);
+            // Under the same lock: nobody may see the steps of the export before as those of this one.
+            self.progress.reset();
         }
         self.stop.store(false, Ordering::SeqCst);
         intake.set_exporting(true);
@@ -674,7 +679,6 @@ impl Exporter {
             Ok(prepared) => prepared,
             Err(code) => return self.no(refused(code)),
         };
-        self.progress.reset();
         let exporter = Arc::clone(self);
         let intake = Arc::clone(intake);
         std::thread::spawn(move || {

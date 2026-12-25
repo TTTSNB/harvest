@@ -552,7 +552,8 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
         }
         Ask::Remove { document } => {
             let document = DocumentId::parse(document).ok_or_else(|| refused(Code::NotThere))?;
-            return Ok((model::remove_change(books, &document, None, cx).map_err(bad)?, None));
+            let built = model::take_out_change(books, &document, cx);
+            return Ok((built.map_err(bad)?, None));
         }
         Ask::Correct { .. } => mended(books, ask, cx.now.0)?,
         Ask::ThatPayment { charge, with } => that_payment(books, charge, with)?,
