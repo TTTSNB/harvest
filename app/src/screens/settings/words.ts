@@ -65,15 +65,15 @@ export const SET = {
   from: (day: string) => `From ${day}`,
   none: 'None',
   /** All the years it has filed, before he clicks: what stops being filed, and what then files it. */
-  ruleReach: (years: { year: number; count: number; amount: string }[], then: { since: string; as: string; asks: boolean; upTo?: string } | null, byAnswer = 0) => {
+  ruleReach: (years: { year: number; count: number; amount: string }[], then: { since: string; as: string; asks: boolean; upTo?: string } | null) => {
     const without = !then
       ? 'they are asked about again in Needs review.'
       : then.asks
         ? `they are asked about again in Needs review: your rule from ${then.since} says to ask each time.`
         : `your rule from ${then.since} files them again, as ${then.as}.${then.upTo ? ` It asks about a payment above ${then.upTo}.` : ''}`;
-    // His answer filed the payments it was made on, and that is his, not the rule's: the words must not make it sound as if the rule does not work.
-    if (!years.length && byAnswer > 0) return `The rule files later payments of this shop by itself. Without it, ${without}`;
-    if (!years.length) return `It has filed no payment yet. It files later ones of this shop by itself. Without it, ${without}`;
+    // Nothing filed by the rule itself: his own answer filed them, or both sides of a payment were found without it. The words say
+    // what the rule does, and nothing that sounds as if it did not work.
+    if (!years.length) return `The rule files later payments of this shop by itself. Without it, ${without}`;
     const each = years.map((y) => `${many(y.count, 'payment')} in ${y.year} (${y.amount})`);
     return `It files ${joined(each)}, and later ones by itself. Without it, ${without}`;
   },

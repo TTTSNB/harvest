@@ -116,8 +116,9 @@ async function toTop(page) {
 }
 
 /** Text in a rectangle that the program has shortened with "...": a cell, a heading, a button that is too narrow for its words. */
-const shortIn = (page, rect) =>
-  page.evaluate((r) => {
+const shortIn = async (page, rect) => {
+  await ruler(page);
+  return page.evaluate((r) => {
     const out = [];
     for (const el of document.querySelectorAll('*')) {
       const b = el.getBoundingClientRect();
@@ -125,10 +126,11 @@ const shortIn = (page, rect) =>
       if (!(b.width > 8 && b.height > 8) || !(b.right > r.x && b.left < r.x + r.width && b.bottom > r.y && b.top < r.y + r.height)) continue;
       const style = getComputedStyle(el);
       const clipped = style.textOverflow === 'ellipsis' || ['hidden', 'clip'].includes(style.overflowX);
-      if (clipped && el.children.length === 0 && el.scrollWidth > el.clientWidth + 1 && el.textContent.trim()) out.push(`"${el.textContent.trim().slice(0, 30)}" is shortened`);
+      if (clipped && el.children.length === 0 && el.textContent.trim() && window.isCut(el)) out.push(`"${el.textContent.trim().slice(0, 30)}" is shortened`);
     }
     return out;
   }, rect);
+};
 
 const CUTTABLE = 'tr, li, button, input, select, textarea, h1, h2, h3, h4, label, th, [role=group]';
 
@@ -164,16 +166,33 @@ const eyes = (page) => ({
   },
 });
 
+/** Puts `isCut` into the page: whether a text is wider than the room between the paddings of its box. (`scrollWidth` does not tell: a
+ * text that reaches only into the padding is shortened with "…" too.) */
+const ruler = (page) =>
+  page.evaluate(() => {
+    window.isCut = (el) => {
+      const s = getComputedStyle(el);
+      const was = el.style.textOverflow;
+      el.style.textOverflow = 'clip';
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect().width;
+      el.style.textOverflow = was;
+      return el.scrollWidth > el.clientWidth + 1 || text > el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) + 0.5;
+    };
+  });
+
 /** The narrowest window, from this width up, in which no cell of the table of Documents is shortened. */
 async function widthForTable(page, from) {
+  await ruler(page);
   let last = [];
-  for (let width = from; width <= 1140; width += 20) {
+  for (let width = from; width <= 1240; width += 20) {
     await size(page, width, 1000);
     await toTop(page);
-    last = await page.evaluate(() => [...document.querySelectorAll('table.files thead th, table.files tbody tr:nth-child(-n+5) th, table.files tbody tr:nth-child(-n+5) td, table.files tbody tr:nth-child(-n+5) button')].filter((el) => el.scrollWidth > el.clientWidth + 1 && (getComputedStyle(el).textOverflow === 'ellipsis' || getComputedStyle(el).overflowX !== 'visible')).map((el) => `${el.tagName} ${el.textContent.trim().slice(0, 20)} ${el.scrollWidth}>${el.clientWidth}`));
+    last = await page.evaluate(() => [...document.querySelectorAll('table.files thead th, table.files tbody tr:nth-child(-n+5) th, table.files tbody tr:nth-child(-n+5) td, table.files tbody tr:nth-child(-n+5) button')].filter((el) => window.isCut(el) && (getComputedStyle(el).textOverflow === 'ellipsis' || getComputedStyle(el).overflowX !== 'visible')).map((el) => `${el.tagName} ${el.textContent.trim().slice(0, 20)} ${el.scrollWidth}>${el.clientWidth}`));
     if (!last.length) return width;
   }
-  throw new Error(`a cell of the table of Documents is shortened in every window up to 1140 wide: ${last.slice(0, 4).join('; ')}`);
+  throw new Error(`a cell of the table of Documents is shortened in every window up to 1240 wide: ${last.slice(0, 4).join('; ')}`);
 }
 
 /** The height of a window of this width that ends under the nth row of the table of Documents, whole, with the bar at its foot. */

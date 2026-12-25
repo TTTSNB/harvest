@@ -755,7 +755,7 @@ describe('Automatic filing rules', () => {
 
   it('says that a rule that has filed nothing yet has filed nothing, and shows no figure for a year it did not file', async () => {
     await open({ rules: [rule(1, { filed: [], up_to: null })] });
-    expect(inBlock('Automatic filing rules').getByText('It has filed no payment yet. It files later ones of this shop by itself. Without it, they are asked about again in Needs review.')).toBeTruthy();
+    expect(inBlock('Automatic filing rules').getByText('The rule files later payments of this shop by itself. Without it, they are asked about again in Needs review.')).toBeTruthy();
     const row = inBlock('Automatic filing rules').getAllByRole('row')[1];
     expect(row).toHaveTextContent('None');
     expect(block('Automatic filing rules')).not.toHaveTextContent('still asked about');
