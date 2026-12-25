@@ -337,7 +337,7 @@ async function pastWorkbooks(page) {
   }
   await settle();
   await page.getByRole('button', { name: /^Save \d+ (of \d+ )?categor(y|ies)$/ }).click();
-  await page.getByText(/^What \d+ headings? (means|mean) stored\./).first().waitFor();
+  await page.getByText(/^Saved: what \d+ headings? (means|mean)\./).first().waitFor();
   await page.getByRole('button', { name: /^Back to / }).click();
   await heading(page, 'Needs review');
   await until('the row of the past workbooks to go', async () => !(await first.getByRole('rowheader', { name: 'Your past workbooks' }).count()), 60);
