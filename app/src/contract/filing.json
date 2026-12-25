@@ -436,29 +436,7 @@
   "past": {
     "again": [
       {
-        "changes": [
-          {
-            "after": {
-              "amount": "1250.00",
-              "count": 4
-            },
-            "before": {
-              "amount": "1210.00",
-              "count": 3
-            },
-            "place": {
-              "id": "urn:harvest:category/1",
-              "kind": "business",
-              "name": "Supplies"
-            },
-            "year": 2024
-          }
-        ],
-        "charges": [
-          "urn:harvest:txn/1",
-          "urn:harvest:txn/2"
-        ],
-        "seen": "0123456789abcdef",
+        "count": 2,
         "year": 2024
       }
     ],
@@ -590,6 +568,32 @@
       }
     ],
     "reading": 1
+  },
+  "past_year": {
+    "changes": [
+      {
+        "after": {
+          "amount": "1250.00",
+          "count": 4
+        },
+        "before": {
+          "amount": "1210.00",
+          "count": 3
+        },
+        "place": {
+          "id": "urn:harvest:category/1",
+          "kind": "business",
+          "name": "Supplies"
+        },
+        "year": 2024
+      }
+    ],
+    "charges": [
+      "urn:harvest:txn/1",
+      "urn:harvest:txn/2"
+    ],
+    "seen": "0123456789abcdef",
+    "year": 2024
   },
   "refused": [
     {

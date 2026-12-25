@@ -88,10 +88,18 @@ pub struct HeadingLine {
     pub said: Option<HeadingSays>,
 }
 
-/// Payments of one year his workbooks list as costs, on a card he said is only personal, which are
-/// asked about before anything is stored: he has begun the year, or it is the one he is looking at.
+/// A year with payments his workbooks list as costs, on a card he said is only personal, which are
+/// asked about before anything is stored: he has begun the year, or has looked at it. Without the
+/// figures: `past` is read after every click, and the figures cost a preview. `past_year` has them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Again {
+    pub year: i32,
+    pub count: u32,
+}
+
+/// The question of one year, with the figures it would change and what `say_again` must send back.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AgainYear {
     pub year: i32,
     pub charges: Vec<String>,
     pub changes: Vec<Change>,
@@ -420,18 +428,10 @@ fn expense_categories(books: &Books) -> Result<Vec<(CategoryId, String)>, Code> 
 
 // ---- the payments his workbooks list as costs ----
 
-/// What is due for each year: for a year he has begun, or is looking at, the question; the others
-/// the reader stores by itself.
-fn again_lines(books: &Books, looked: &BTreeSet<i32>) -> Result<Vec<Again>, Code> {
+/// The years that are asked about: begun, or looked at. The others the reader stores by itself.
+fn asked_years(books: &Books, looked: &BTreeSet<i32>) -> Result<Vec<harvest_core::file::ledger::PastDue>, Code> {
     let due = books.past_due(&BTreeSet::new()).map_err(|_| Code::Io)?;
-    let mut out = Vec::new();
-    for year in due.into_iter().filter(|d| books.ledger().begun(d.year) || looked.contains(&d.year)) {
-        let (changes, seen) = again_changes(books, year.year, &year.charges).map_err(|_| Code::Io)?;
-        let mut charges: Vec<String> = year.charges.iter().map(|c| c.0.as_str().to_owned()).collect();
-        charges.sort();
-        out.push(Again { year: year.year, charges, changes, seen });
-    }
-    Ok(out)
+    Ok(due.into_iter().filter(|d| books.ledger().begun(d.year) || looked.contains(&d.year)).collect())
 }
 
 /// What he is asked about his workbooks. `reading`: how many of them are still to be read, while
@@ -441,8 +441,27 @@ fn again_lines(books: &Books, looked: &BTreeSet<i32>) -> Result<Vec<Again>, Code
 /// The records are damaged.
 pub fn past(books: &Books, reading: u32, looked: &BTreeSet<i32>) -> Result<PastView, Code> {
     let categories = expense_categories(books)?;
-    let again = if reading == 0 { again_lines(books, looked)? } else { Vec::new() };
+    let again = if reading == 0 {
+        asked_years(books, looked)?.into_iter().map(|d| Again { year: d.year, count: u32::try_from(d.charges.len()).unwrap_or(u32::MAX) }).collect()
+    } else {
+        Vec::new()
+    };
     Ok(PastView { reading, books: book_lines(books), headings: heading_lines(books, &categories), again })
+}
+
+/// The question of one year, with its figures: `None` where none is asked, as while a workbook waits.
+///
+/// # Errors
+/// The records are damaged.
+pub fn past_year(books: &Books, reading: u32, looked: &BTreeSet<i32>, year: i32) -> Result<Option<AgainYear>, Code> {
+    if reading > 0 {
+        return Ok(None);
+    }
+    let Some(due) = asked_years(books, looked)?.into_iter().find(|d| d.year == year) else { return Ok(None) };
+    let (changes, seen) = again_changes(books, year, &due.charges).map_err(|_| Code::Io)?;
+    let mut charges: Vec<String> = due.charges.iter().map(|c| c.0.as_str().to_owned()).collect();
+    charges.sort();
+    Ok(Some(AgainYear { year, charges, changes, seen }))
 }
 
 // ---- what a click about them says ----

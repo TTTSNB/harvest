@@ -71,6 +71,7 @@ impl Intake {
             Look::Years {} => value(Ok(filing::years(books))),
             Look::Certainty {} => value(Ok(filing::certainty(books))),
             Look::Past {} => value(filing::past(books, reading, &looked)),
+            Look::PastYear { year } => value(filing::past_year(books, reading, &looked, year)),
             Look::Detail { charge } => value(filing::detail(books, &charge, &missing)),
         })
     }
@@ -85,7 +86,7 @@ impl Intake {
     /// What his workbooks say of payments on a card he said is only personal (W2-workbooks, section 7),
     /// asked once nothing is left to read, and again only when the records, the labels or the years he has
     /// looked at have moved since. A year he has begun, or has looked at, is left to him: `past` asks. Any
-    /// other year is put under "To sort" in one click for each year, and he is told, with its Undo.
+    /// other year is put under "To sort" in one click for each year, each year a turn of its own, and he is told, with its Undo.
     /// `false`: there was nothing to do.
     pub(super) fn past_step(&self) -> bool {
         if !self.shared.due_again.swap(false, Ordering::SeqCst) {
@@ -130,11 +131,19 @@ impl Intake {
                                 charges: ids.iter().map(|t| t.as_str().to_owned()).collect(),
                             }),
                         });
+                        // One year is one job, so that a click of his waits for one commit at most.
+                        break;
                     }
                     // Nothing new to say of them, or closed for an update: they are not asked again before something changes.
                     Ok(None) | Err(Failure::Asked(_) | Failure::Rejected(_) | Failure::TooLarge | Failure::Shut) => {}
-                    Err(Failure::Full) => failure = Some(Code::DiskFull),
-                    Err(Failure::Broken) => failure = Some(Code::Io),
+                    Err(Failure::Full) => {
+                        failure = Some(Code::DiskFull);
+                        break;
+                    }
+                    Err(Failure::Broken) => {
+                        failure = Some(Code::Io);
+                        break;
+                    }
                 }
             }
             Some((books.stamp(), looked.len(), told, failure))
@@ -144,7 +153,9 @@ impl Intake {
             // Nothing was lost: it is tried again once the trouble has passed, if it does.
             self.shared.set_trouble(failure);
             self.shared.due_again.store(true, Ordering::SeqCst);
-        } else {
+        } else if told.is_empty() {
+            // Nothing left to move: not asked again before something changes. After a move the next
+            // year, if there is one, is the next turn's.
             *locked(&self.shared.due) = Some((stamp, years));
         }
         let moved = !told.is_empty();

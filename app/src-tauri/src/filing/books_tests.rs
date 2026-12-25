@@ -90,6 +90,11 @@ fn open_headings(view: &PastView) -> Vec<&HeadingLine> {
     view.headings.iter().filter(|h| h.said.is_none()).collect()
 }
 
+/// The question of one year, with its figures.
+fn ask_of(books: &Books, year: i32, looked: &[i32]) -> Option<AgainYear> {
+    past_year(books, 0, &looked.iter().copied().collect(), year).expect("reads")
+}
+
 fn line_of<'a>(view: &'a PastView, document: &str) -> &'a BookLine {
     view.books.iter().find(|b| b.document == document).expect("the workbook")
 }
@@ -406,8 +411,9 @@ fn a_begun_year_is_asked_first() {
         let supplies = category(books, "Supplies");
         stored(run(books, Ask::File { charges: gas, used: Used { used: "business".to_owned(), category: Some(supplies), to: vec![] }, payee: None, offered: false }));
         let found = view(books);
-        assert_eq!(found.again.len(), 1);
-        let ask = &found.again[0];
+        assert_eq!(found.again, [Again { year: 2025, count: 2 }], "the list has no figures");
+        assert_eq!(ask_of(books, 2024, &[]), None, "none is asked of a year not begun");
+        let ask = &ask_of(books, 2025, &[]).expect("asked");
         assert_eq!((ask.year, &ask.charges), (2025, &clay));
         assert!(!ask.changes.is_empty() && ask.changes.iter().all(|c| c.year == 2025), "{:?}", ask.changes);
         assert!(ask.changes.iter().any(|c| c.place.kind == "not_filed" && c.after.count > c.before.count));
@@ -461,7 +467,8 @@ fn they_are_personal_is_stored_and_not_asked_again() {
         }
         // The one he left is still asked about; the one he said is personal is not.
         let found = view(books);
-        assert_eq!((found.again.len(), &found.again[0].charges), (1, &clay[1..].to_vec()));
+        assert_eq!(found.again, [Again { year: 2025, count: 1 }]);
+        assert_eq!(ask_of(books, 2025, &[]).map(|a| a.charges), Some(clay[1..].to_vec()));
         assert_eq!(code(&say(books, 2025, &clay[..1], false, None)), Some(Code::SuggestionChanged));
     });
 }
@@ -475,16 +482,18 @@ fn the_year_at_the_top_is_asked_about_and_nothing_while_a_workbook_waits() {
         taught(books);
         assert_eq!(view(books).again, [], "2024 is not begun, and not at the top");
         let found = past(books, 0, &BTreeSet::from([2024])).expect("reads");
-        assert_eq!(found.again.len(), 1);
-        assert_eq!((found.again[0].year, found.again[0].charges.len()), (2024, 1));
-        assert!(found.again[0].changes.iter().all(|c| c.year == 2024), "only the years that matter");
+        assert_eq!(found.again, [Again { year: 2024, count: 1 }]);
+        let ask = ask_of(books, 2024, &[2024]).expect("asked");
+        assert_eq!(ask.charges.len(), 1);
+        assert!(ask.changes.iter().all(|c| c.year == 2024), "only the years that matter");
         // A workbook waits to be read: its labels are not all there.
         let waiting = past(books, 1, &BTreeSet::from([2024])).expect("reads");
         assert_eq!((waiting.reading, &waiting.again), (1, &vec![]));
+        assert_eq!(past_year(books, 1, &BTreeSet::from([2024]), 2024).expect("reads"), None, "nothing is asked while a workbook waits");
         // The year at the top is asked as a begun one is.
-        let Done::Also { seen, .. } = say(books, 2024, &found.again[0].charges, true, None) else { panic!("asks") };
-        assert_eq!(seen, found.again[0].seen);
-        let moved = say(books, 2024, &found.again[0].charges, true, Some(&seen));
+        let Done::Also { seen, .. } = say(books, 2024, &ask.charges, true, None) else { panic!("asks") };
+        assert_eq!(seen, ask.seen);
+        let moved = say(books, 2024, &ask.charges, true, Some(&seen));
         assert!(stored(moved).is_some());
     });
 }
@@ -498,8 +507,7 @@ fn an_exported_year_is_never_asked_about() {
         let gas = charges_of(books, 2025, "PRAIRIE GAS");
         stored(run(books, Ask::File { charges: gas, used: Used { used: "personal".to_owned(), category: None, to: vec![] }, payee: None, offered: false }));
         let clay = charges_of(books, 2025, CLAY);
-        let found = view(books);
-        let seen = found.again[0].seen.clone();
+        let seen = ask_of(books, 2025, &[]).expect("asked").seen;
         let export = ExportKept {
             year: 2025,
             number: 1,

@@ -300,6 +300,7 @@ mod tests {
         "detail",
         "certainty",
         "past",
+        "past_year",
         "update_state",
         "update_check",
         "update_install",

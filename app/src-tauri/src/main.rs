@@ -149,6 +149,7 @@ fn main() {
         filing_commands::answers,
         filing_commands::years,
         filing_commands::past,
+        filing_commands::past_year,
         filing_commands::choose_books,
         filing_commands::set_headings,
         filing_commands::say_again,
