@@ -110,7 +110,7 @@ fn out_in_cells(w: &mut Writer, row: u32, pieces: &[&Piece]) -> Result<(), Expor
 
 /// What the kept figures of the last export say against today's, in words, one line each; none if
 /// no export was made before. Which single payments changed is left for later.
-fn what_changed(cx: &Ctx<'_>, blocks: &[Block<'_>], now: &[Figure]) -> Vec<String> {
+pub(super) fn what_changed(cx: &Ctx<'_>, blocks: &[Block<'_>], now: &[Figure]) -> Vec<String> {
     let Some(last) = &cx.rows.last else { return Vec::new() };
     // Never a day the records do not know: else the number of the export says which it is.
     let lead = match last.day {

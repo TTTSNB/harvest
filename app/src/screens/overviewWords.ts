@@ -41,6 +41,7 @@ export const WORDS = {
     noMoney: 'No money to sort yet',
     allSorted: 'Everything is sorted',
     noQuestion: 'No question is left',
+    exported: (day: string) => `Last export: ${day}.`,
   },
 
   figures: {

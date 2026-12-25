@@ -104,7 +104,7 @@ pub struct SettingsView {
 /// Which folder he chooses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Which { Inbox, Watched, Backup }
+pub enum Which { Inbox, Watched, Backup, Exports }
 
 /// The last two names of a folder, never its path, and never a drive's letter.
 pub fn label(path: &Path) -> String {
@@ -206,6 +206,8 @@ pub struct Intake {
     pub(super) emptying: Emptying,
     pub(super) questions: Questions,
     busy: AtomicUsize,
+    /// An export is running: an update waits for it (W3-export section 10).
+    exporting: AtomicBool,
     pub(super) resting: AtomicBool,
     closed: AtomicBool,
     wake: (Mutex<u64>, Condvar),
@@ -226,7 +228,7 @@ impl Intake {
             ahead: Mutex::default(), turning: AtomicUsize::new(0), hurt: AtomicBool::new(false), aside: AtomicBool::new(false),
             counts: Mutex::default(), inbox_waits: Mutex::default(), inbox_next: Mutex::new(0), watched_waits: Mutex::default(),
             watched: Mutex::default(), handled: Mutex::default(), reader: Mutex::default(), backups: Backups::new(id), emptying: Emptying::default(),
-            questions: Questions::default(), busy: AtomicUsize::new(0), resting: AtomicBool::new(false), closed: AtomicBool::new(false),
+            questions: Questions::default(), busy: AtomicUsize::new(0), exporting: AtomicBool::new(false), resting: AtomicBool::new(false), closed: AtomicBool::new(false),
             wake: (Mutex::new(0), Condvar::new()),
         });
         // Before anything can be written over them.
@@ -790,7 +792,7 @@ impl Intake {
         self.writable_settings()?;
         let now = locked(&self.settings).clone();
         let mut others = vec![self.records.as_path()];
-        let places = [(Which::Inbox, &now.inbox), (Which::Watched, &now.watched), (Which::Backup, &now.backup)];
+        let places = [(Which::Inbox, &now.inbox), (Which::Watched, &now.watched), (Which::Backup, &now.backup), (Which::Exports, &now.exports)];
         others.extend(places.iter().filter(|p| p.0 != which).filter_map(|p| p.1.as_deref()));
         let found = settings::place(chosen, &others)?;
         match which {
@@ -809,6 +811,7 @@ impl Intake {
                 self.backups.forget();
                 self.change(|s| (s.backup, s.good, s.next) = (Some(found), None, String::new()))
             }
+            Which::Exports => self.change(|s| s.exports = Some(found)),
         }
     }
     /// What was known of the watched folder goes with it.
@@ -838,6 +841,8 @@ impl Intake {
     /// For the updater: nothing new is taken, and what is in hand is finished. `false`: not quiet
     /// within `longest`.
     pub fn rest(&self, longest: Duration) -> bool {
+        // An export is not cut off: the update is put off, as it is for a file in hand.
+        if self.exporting.load(Ordering::SeqCst) { return false; }
         self.resting.store(true, Ordering::SeqCst);
         let began = Instant::now();
         // A turn counts from before it asks whether it may work, so none is missed.
@@ -924,6 +929,53 @@ impl Intake {
             })),
         ]
     }
+}
+
+/// What an export asks of the settings (W3-export section 6.1), in one place.
+impl Intake {
+    /// The folder he chose for exports, and the folders an export may have left parts in.
+    pub fn export_places(&self) -> (Option<PathBuf>, Vec<PathBuf>) {
+        let s = locked(&self.settings);
+        (s.exports.clone(), s.exporting.clone())
+    }
+    /// The folder that Google's app copies, if he has one: an export into it is asked about.
+    pub fn watched_folder(&self) -> Option<PathBuf> { locked(&self.settings).watched.clone() }
+    /// A folder for exports with its links resolved, if it lies neither in nor around the records,
+    /// the inbox, the watched folder or the backup. Asked at every export, the default one too.
+    ///
+    /// # Errors
+    /// `place_unusable` or `place_overlap`.
+    pub fn export_place_ok(&self, base: &Path) -> Result<PathBuf, Code> {
+        let s = locked(&self.settings).clone();
+        let mut others = vec![self.records.as_path()];
+        others.extend([&s.inbox, &s.watched, &s.backup].into_iter().filter_map(|p| p.as_deref()));
+        settings::place(base, &others)
+    }
+    /// Notes a folder an export is written into: a start looks there until the note is taken back.
+    ///
+    /// # Errors
+    /// `io` or `disk_full`: nothing was noted.
+    pub fn note_export_folder(&self, folder: &Path) -> Result<(), Code> {
+        self.change(|s| {
+            if !s.exporting.iter().any(|f| f == folder) {
+                s.exporting.push(folder.to_path_buf());
+            }
+        })
+        .map(|_| ())
+    }
+    /// Takes a note back: nothing it speaks of is left.
+    ///
+    /// # Errors
+    /// `io` or `disk_full`: the note stays, and the next start looks again.
+    pub fn forget_export_folder(&self, folder: &Path) -> Result<(), Code> {
+        self.change(|s| s.exporting.retain(|f| f != folder)).map(|_| ())
+    }
+    /// An export runs: an update is put off until it ends.
+    pub fn set_exporting(&self, on: bool) { self.exporting.store(on, Ordering::SeqCst); }
+    /// Whether an export is at work, or a start is dealing with what one left.
+    pub fn is_exporting(&self) -> bool { self.exporting.load(Ordering::SeqCst) }
+    /// Whether an update has put intake to rest: nothing new begins.
+    pub fn is_resting(&self) -> bool { self.resting.load(Ordering::SeqCst) }
 }
 
 /// Time changed, in nanoseconds since 1970.

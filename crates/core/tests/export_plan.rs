@@ -928,6 +928,7 @@ fn what_changed_is_read_from_what_was_stored() {
     let first = the_plan(&rows, &asked(2025));
     let g = Grid::new(&first);
     assert!(text_with(&g, "No figure has changed").is_empty() && text_with(&g, "Since the").is_empty() && text_with(&g, "What changed").is_empty(), "nothing was exported before");
+    assert_eq!(harvest_core::export::changed_since(&rows).expect("lines"), Vec::<String>::new(), "no export before: nothing said, with no paper numbered");
     // Its figures are what he sees: a category with its payments, and the places.
     let count = |plan: &Plan, of: Of| plan.figures.iter().find(|f| f.of == of).map(|f| (f.count, f.amount.cents()));
     assert_eq!(count(&first, Of::Category(s.rent.clone())), Some((1, 12_000)));
@@ -956,6 +957,10 @@ fn what_changed_is_read_from_what_was_stored() {
         Some(format!("Fuel was {} ({} lines), is {} ({}).", dollars(before.1), before.0, dollars(after.1), after.0))
     );
     assert_eq!(g.text(0, from + 2, 1), Some("Not sorted: 1 payment fewer."));
+    // The screen says what the sheet says, from the rows alone.
+    let said = harvest_core::export::changed_since(&rows).expect("lines");
+    assert_eq!(said.first().map(String::as_str), Some("Since the export of Feb 20, 2026:"));
+    assert!(said.len() >= 3 && said.iter().all(|line| g.everything().iter().any(|t| t.contains(line.as_str()))), "{said:?}");
     assert!(g.text(0, from + 3, 1).is_none_or(|t| !t.contains(" was ") && !t.contains("payments fewer")), "no other figure is named");
     // The day of the export is the one the records know: where they know none, no sentence has one.
     let mut dayless = rows.clone();

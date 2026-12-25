@@ -1,0 +1,132 @@
+{
+  "look": {
+    "bytes": 52428800,
+    "changed": [
+      "Since the export of Feb 20, 2026:",
+      "Supplies was $1,210.00 (14 payments), is $1,250.00 (15)."
+    ],
+    "earlier": [
+      {
+        "answer": "urn:harvest:x/00000000000000000000000000000001",
+        "day": "2026-02-20",
+        "files_there": true,
+        "number": 1
+      }
+    ],
+    "folder": "Documents › HARVEST Exports",
+    "only_sums": false,
+    "open": [
+      {
+        "about": "unsorted",
+        "ids": [],
+        "says": "139 payments are not sorted: $8,210.00 paid out, $310.00 received. They are in no total.",
+        "touches": "Costs and income may be higher or lower."
+      },
+      {
+        "about": "account",
+        "ids": [
+          "urn:harvest:a/00000000000000000000000000000001"
+        ],
+        "says": "Card 8820: no statement for Aug 1 to Aug 31, 2025."
+      }
+    ],
+    "papers": {
+      "left_out": 1,
+      "not_counted": 2,
+      "not_read": 23,
+      "personal_only": 3,
+      "statements": 12
+    },
+    "reading": 12,
+    "seen": "0123456789abcdef",
+    "sheets": [
+      {
+        "cents": 125000,
+        "count": 15,
+        "kind": "cost",
+        "name": "Supplies"
+      }
+    ],
+    "unnamed": 0,
+    "unsorted": {
+      "count": 142,
+      "into": 31000,
+      "out": 833000
+    },
+    "year": 2025
+  },
+  "started": [
+    {},
+    {
+      "code": "export_moved"
+    },
+    {
+      "code": "export_synced",
+      "service": "OneDrive"
+    },
+    {
+      "code": "export_overlap"
+    },
+    {
+      "code": "export_place",
+      "folder": "Documents › HARVEST Exports"
+    },
+    {
+      "code": "export_full",
+      "mb": 640
+    }
+  ],
+  "status": [
+    {
+      "done": 0,
+      "of": 0,
+      "step": "idle"
+    },
+    {
+      "done": 12,
+      "of": 57,
+      "step": "papers"
+    },
+    {
+      "done": 57,
+      "of": 57,
+      "result": {
+        "missing": [
+          "march.pdf"
+        ],
+        "not_read": 23,
+        "number": 2,
+        "open": 7,
+        "packet": "HARVEST 2025 ALL papers, keep for yourself, Feb 20 2026.zip",
+        "papers": 57,
+        "sheets": 9,
+        "workbook": "HARVEST 2025 workbook for the accountant, Feb 20 2026.xlsx",
+        "year": 2025
+      },
+      "step": "done"
+    },
+    {
+      "done": 0,
+      "of": 0,
+      "result": {
+        "code": "export_full",
+        "mb": 640
+      },
+      "step": "failed"
+    },
+    {
+      "done": 0,
+      "of": 0,
+      "result": {
+        "code": "export_place",
+        "folder": "Documents › HARVEST Exports"
+      },
+      "step": "failed"
+    },
+    {
+      "done": 3,
+      "of": 57,
+      "step": "stopped"
+    }
+  ]
+}

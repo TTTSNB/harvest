@@ -161,29 +161,22 @@ pub(super) fn out_in(pieces: &[&Piece]) -> Result<(Money, Money), ExportError> {
     Ok((out, into))
 }
 
-/// The plan of the whole export in HARVEST's own layout.
-///
-/// # Errors
-/// [`ExportError::Fault`] if the figures do not fit together, if the rows are of another year or a
-/// paper that is named has no number; [`ExportError::TooLarge`] over the limits of the reader.
-pub fn plan(rows: &ExportRows, layout: &Layout, asked: &Asked) -> Result<Plan, ExportError> {
-    match layout {
-        Layout::Own => {}
-    }
-    if rows.for_year != asked.year || asked.mark.year != asked.year {
-        return fault("the rows are of another year");
-    }
-    let cx = Ctx::new(rows, asked);
-    // An export of another year says nothing of this one.
-    if rows.last.as_ref().is_some_and(|l| l.year != asked.year) {
-        return fault("the last export is of another year");
-    }
-    let sorted = sort_and_check(rows)?;
-    let papers = plan_papers(&cx, &sorted)?;
-    let cited = cited(&cx, &sorted);
+/// What the plan decides before any sheet is written: the papers, the names of the sheets (the fixed
+/// ones first, so that a category of that name is the one that gives way) and the block of each
+/// category that has a payment.
+struct Laid<'a> {
+    papers: Vec<PlanPaper>,
+    start_name: String,
+    not_sorted_name: Option<String>,
+    papers_name: Option<String>,
+    blocks: Vec<builtin::Block<'a>>,
+}
+
+fn lay_out<'a>(cx: &Ctx<'a>, sorted: &Sorted<'a>) -> Result<Laid<'a>, ExportError> {
+    let rows = cx.rows;
+    let papers = plan_papers(cx, sorted)?;
+    let cited = cited(cx, sorted);
     let listed = papers.iter().any(|p| on_the_sheet(p, &cited));
-    // The names of the sheets, the fixed ones first, so that a category of that name is the one that
-    // gives way.
     let mut taken: Vec<String> = Vec::new();
     let mut name = |wanted: &str| {
         let got = xlsx::sheet_name(wanted, &taken);
@@ -202,6 +195,57 @@ pub fn plan(rows: &ExportRows, layout: &Layout, asked: &Asked) -> Result<Plan, E
             blocks.push(builtin::Block { id, title: title.clone(), sheet_name: name(title), index: blocks.len() + 1, kind: *kind, pieces: pieces.clone(), total: shown });
         }
     }
+    Ok(Laid { papers, start_name, not_sorted_name, papers_name, blocks })
+}
+
+/// The lines "What changed since the last export" says of these rows, made as the first sheet makes
+/// them, so that the screen and the sheet never differ. No paper number is needed or given out: the
+/// papers are numbered here only in a copy, to lay the sheets out, and the numbers are not read.
+///
+/// # Errors
+/// As [`plan`].
+pub fn changed_since(rows: &ExportRows) -> Result<Vec<String>, ExportError> {
+    let mut numbered = rows.clone();
+    let mut next = u32::MAX;
+    for p in &mut numbered.papers {
+        if p.number.is_none() {
+            p.number = Some(next);
+            next -= 1;
+        }
+    }
+    let asked = Asked {
+        year: rows.for_year,
+        now: crate::model::lit::Time(0),
+        today: crate::read::Date { year: rows.for_year, month: 1, day: 1 },
+        only_sums: false,
+        mark: super::Mark { year: rows.for_year, number: 0, check: 0 },
+        gone: std::collections::BTreeSet::new(),
+    };
+    let cx = Ctx::new(&numbered, &asked);
+    let sorted = sort_and_check(&numbered)?;
+    let laid = lay_out(&cx, &sorted)?;
+    Ok(start::what_changed(&cx, &laid.blocks, &figures(&numbered, &laid.blocks)))
+}
+
+/// The plan of the whole export in HARVEST's own layout.
+///
+/// # Errors
+/// [`ExportError::Fault`] if the figures do not fit together, if the rows are of another year or a
+/// paper that is named has no number; [`ExportError::TooLarge`] over the limits of the reader.
+pub fn plan(rows: &ExportRows, layout: &Layout, asked: &Asked) -> Result<Plan, ExportError> {
+    match layout {
+        Layout::Own => {}
+    }
+    if rows.for_year != asked.year || asked.mark.year != asked.year {
+        return fault("the rows are of another year");
+    }
+    let cx = Ctx::new(rows, asked);
+    // An export of another year says nothing of this one.
+    if rows.last.as_ref().is_some_and(|l| l.year != asked.year) {
+        return fault("the last export is of another year");
+    }
+    let sorted = sort_and_check(rows)?;
+    let Laid { papers, start_name, not_sorted_name, papers_name, blocks } = lay_out(&cx, &sorted)?;
     check_totals(rows, &blocks, &sorted)?;
 
     let sheet_of: HashMap<&CategoryId, &str> = blocks.iter().map(|b| (b.id, b.sheet_name.as_str())).collect();
