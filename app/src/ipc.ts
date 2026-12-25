@@ -52,6 +52,8 @@ export type Report = {
   missing: number;
   unread: number;
   passed_over: { made: number; why: 'damaged' | 'newer' | 'faulty' }[];
+  /** The number the next new paper gets, when the numbers leapt. */
+  leapt?: number;
 };
 export type Setup = { words: string[]; sheet: string; ask: number };
 export type Refusal = { code: Code; at?: number };
@@ -169,7 +171,8 @@ export type Side = 'backup' | 'here';
 export type Figures = { rows: number; documents?: number; last?: number; made?: number };
 export type RestoreAnswer =
   | AppState
-  | { sheet: string; made: number[] }
+  /** `kept`: the days of `made` marked to stay, made before he started over or went back. */
+  | { sheet: string; made: number[]; kept: number[] }
   | { code: 'parted' | 'live_unread'; here?: Figures; backup: Figures }
   | { code: 'file_unread'; made: number }
   | Refusal;

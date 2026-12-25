@@ -301,6 +301,7 @@ function Restored({ report, system }: { report: ipc.Report; system: ipc.System }
       {report.passed_over.map((p) => (
         <p key={p.made}>{T.passed(moment(p.made), T.why[p.why])}</p>
       ))}
+      {report.leapt !== undefined && <p>{T.leapt(report.leapt)}</p>}
     </div>
   );
 }
