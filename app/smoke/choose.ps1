@@ -1,103 +1,79 @@
-# Chooses a folder in the system's own window "Select Folder" that the app has opened: the path is typed
-# into its field and its button is pressed, through UI Automation. The folder must be there.
-# A failure says what the window held (names and kinds of its parts, never a file's content).
+# Chooses a folder in the system's own window "Select Folder" that the app has opened: the path is set in
+# its field and its button is pressed, with the window messages every version of that window answers. (UI
+# Automation finds the field on the hosted runners, but cannot set it.) The folder must be there.
+# A failure says which windows and controls there were: class, number and title, never a file's name.
 param([Parameter(Mandatory)][string]$Path, [int]$Seconds = 30)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$element = [System.Windows.Automation.AutomationElement]
-$type = [System.Windows.Automation.ControlType]
-$property = [System.Windows.Automation.AutomationElement]
-$scope = [System.Windows.Automation.TreeScope]
 
-# The system's folder window is owned by the app's window, and UI Automation hangs an owned window under
-# its owner, not under the root: it is found by its handle instead.
 Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
-public static class Handles {
+public static class Win {
   delegate bool Each(IntPtr window, IntPtr extra);
   [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr extra);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Each each, IntPtr extra);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int max);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
-  // Every visible top-level window of these processes: handle, class, title.
-  public static List<string[]> Of(int[] ids) {
-    var found = new List<string[]>();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, string l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, StringBuilder l);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+  public class Part { public IntPtr Handle; public string Class; public string Title; public int Id; }
+  static Part Look(IntPtr window) {
+    var name = new StringBuilder(256); var text = new StringBuilder(512);
+    GetClassName(window, name, 256); GetWindowText(window, text, 512);
+    return new Part { Handle = window, Class = name.ToString(), Title = text.ToString(), Id = GetDlgCtrlID(window) };
+  }
+  // Every visible top-level window of these processes, also one that another window owns.
+  public static List<Part> Of(int[] ids) {
+    var found = new List<Part>();
     EnumWindows((window, _) => {
       uint owner; GetWindowThreadProcessId(window, out owner);
-      if (Array.IndexOf(ids, (int)owner) >= 0 && IsWindowVisible(window)) {
-        var name = new StringBuilder(256); var text = new StringBuilder(512);
-        GetClassName(window, name, 256); GetWindowText(window, text, 512);
-        found.Add(new[] { window.ToInt64().ToString(), name.ToString(), text.ToString() });
-      }
+      if (Array.IndexOf(ids, (int)owner) >= 0 && IsWindowVisible(window)) found.Add(Look(window));
       return true;
     }, IntPtr.Zero);
     return found;
   }
+  public static List<Part> Inside(IntPtr parent) {
+    var found = new List<Part>();
+    EnumChildWindows(parent, (window, _) => { found.Add(Look(window)); return true; }, IntPtr.Zero);
+    return found;
+  }
+  public static void Write(IntPtr field, string text) { SendMessage(field, 0x000C, IntPtr.Zero, text); }
+  public static string Read(IntPtr field) { var text = new StringBuilder(2048); SendMessage(field, 0x000D, (IntPtr)2048, text); return text.ToString(); }
+  // Posted: the answer to the press comes only when the window has closed.
+  public static void Press(IntPtr button) { PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
 }
 '@
 
-function Visible { @([Handles]::Of(@(Get-Process harvest -ErrorAction SilentlyContinue | ForEach-Object Id))) }
-
-function Find-Window {
-  $found = Visible | Where-Object { $_[1] -eq '#32770' } | Select-Object -First 1
-  if ($found) { $element::FromHandle([IntPtr][int64]$found[0]) }
-}
-
-# What the window holds, for a failure: the parts of the folder list (list items and what is inside them) are
-# left out, and both ends of what is left are shown, since the files of the folder come first.
+function Visible { [Win]::Of(@(Get-Process harvest -ErrorAction SilentlyContinue | ForEach-Object Id)) }
+function Find-Window { Visible | Where-Object { $_.Class -eq '#32770' } | Select-Object -First 1 }
 function Describe($window) {
-  $all = $window.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-  $lines = New-Object System.Collections.Generic.List[string]
-  foreach ($part in $all) {
-    $kind = $part.Current.ControlType.ProgrammaticName
-    if ($kind -eq 'ControlType.ListItem') { continue }
-    $up = $walker.GetParent($part)
-    $inItem = $false
-    while ($up -and $up.Current.ControlType.ProgrammaticName -ne 'ControlType.Window') {
-      if ($up.Current.ControlType.ProgrammaticName -eq 'ControlType.ListItem') { $inItem = $true; break }
-      $up = $walker.GetParent($up)
-    }
-    if ($inItem) { continue }
-    $lines.Add("  $kind id '$($part.Current.AutomationId)' name '$($part.Current.Name)' class $($part.Current.ClassName)")
-  }
-  $shown = if ($lines.Count -le 80) { @($lines) } else { @($lines | Select-Object -First 40) + "  ... ($($lines.Count - 80) more)" + @($lines | Select-Object -Last 40) }
-  $shown -join "`n"
+  ([Win]::Inside($window.Handle) | ForEach-Object { "  number $($_.Id) class '$($_.Class)'" } | Select-Object -Unique -First 80) -join "`n"
 }
 
 $end = (Get-Date).AddSeconds($Seconds)
-$window = $null
-while (-not $window -and (Get-Date) -lt $end) {
+$field = $select = $null
+# The window is there a moment before its controls are.
+while (-not ($field -and $select) -and (Get-Date) -lt $end) {
   $window = Find-Window
-  if (-not $window) { Start-Sleep -Milliseconds 250 }
+  if ($window) {
+    $parts = [Win]::Inside($window.Handle)
+    $field = $parts | Where-Object { $_.Class -eq 'Edit' -and $_.Id -eq 1152 } | Select-Object -First 1
+    $select = $parts | Where-Object { $_.Class -eq 'Button' -and $_.Id -eq 1 } | Select-Object -First 1
+  }
+  if (-not ($field -and $select)) { Start-Sleep -Milliseconds 250 }
 }
 if (-not $window) {
-  $all = (Visible | ForEach-Object { "  class '$($_[1])' title '$($_[2])'" }) -join "`n"
+  $all = (Visible | ForEach-Object { "  class '$($_.Class)' title '$($_.Title)'" }) -join "`n"
   throw "choose: no window of class #32770 in $Seconds s. The visible windows of harvest processes are:`n$all"
 }
-Write-Host "choose: the window is '$($window.Current.Name)'"
+if (-not ($field -and $select)) { throw "choose: no field 1152 or no button 1 in the window. It holds:`n$(Describe $window)" }
 
-# The field of the folder chooser: the edit with automation id 1152 ("Folder:"); else any edit or combo box
-# called Folder.
-$field = $window.FindFirst($scope::Descendants, [System.Windows.Automation.PropertyCondition]::new($property::AutomationIdProperty, '1152'))
-if (-not $field) {
-  $boxes = $window.FindAll($scope::Descendants, [System.Windows.Automation.OrCondition]::new(
-    [System.Windows.Automation.PropertyCondition]::new($property::ControlTypeProperty, $type::Edit),
-    [System.Windows.Automation.PropertyCondition]::new($property::ControlTypeProperty, $type::ComboBox)))
-  $field = @($boxes | Where-Object { $_.Current.Name -like 'Folder*' }) | Select-Object -First 1
-}
-if (-not $field) { throw "choose: no field for the folder (id 1152, or called Folder) in the window. It holds:`n$(Describe $window)" }
-$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Path)
-
-# The button "Select Folder" is the one with automation id 1 (the default button of the dialog).
-$select = $window.FindFirst($scope::Descendants, [System.Windows.Automation.PropertyCondition]::new($property::AutomationIdProperty, '1'))
-if (-not $select) {
-  $buttons = $window.FindAll($scope::Descendants, [System.Windows.Automation.PropertyCondition]::new($property::ControlTypeProperty, $type::Button))
-  $select = @($buttons | Where-Object { $_.Current.Name -in 'Select Folder', 'Select folder' }) | Select-Object -First 1
-}
-if (-not $select) { throw "choose: no button Select Folder (id 1) in the window. It holds:`n$(Describe $window)" }
-$select.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+[Win]::Write($field.Handle, $Path)
+if ([Win]::Read($field.Handle) -ne $Path) { throw 'choose: the field did not take the path' }
+[Win]::Press($select.Handle)
 
 $gone = (Get-Date).AddSeconds(15)
 while ((Find-Window) -and (Get-Date) -lt $gone) { Start-Sleep -Milliseconds 250 }
