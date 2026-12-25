@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
-import { closeDialog, dayNames, inThePacket, look as exportLook, namesOf, openExport, openFolder, runExport, stopIt, stoppedWords, until as waitFor, YEAR as EXPORT_YEAR } from './export.mjs';
+import { closeDialog, dayNames, inThePacket, look as exportLook, namesOf, openExport, openFolder, runExport, stopIt, stoppedWords, until as waitFor, workbookTotals, YEAR as EXPORT_YEAR } from './export.mjs';
 import { overflowing, sizes } from './fit.mjs';
 import { houseScript, HOUSE, measureRegister, within } from './register.mjs';
 
@@ -601,7 +601,7 @@ const A10_IS_IN = false;
 const CLI = process.env.HARVEST_CLI;
 // What the whole of E11 to E15 may take; the plan allows the smoke job three minutes more than it had.
 const EXPORT_SECONDS = 170;
-const BIG = { count: 6, megabytes: 24 };
+const BIG = { count: 8, megabytes: 40 };
 
 const script = (name, ...args) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dirname, name), ...args], { encoding: 'utf8', timeout: 90_000 });
 const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -625,11 +625,6 @@ async function inExplorer(folder) {
   script('explorer.ps1', '-Close', folder);
 }
 
-const sheetNames = (file) =>
-  execFileSync('powershell.exe', ['-NoProfile', '-Command',
-    "Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [IO.Compression.ZipFile]::OpenRead($env:SMOKE_FILE); try { $r = [IO.StreamReader]::new($z.GetEntry('xl/workbook.xml').Open()); ([xml]$r.ReadToEnd()).workbook.sheets.sheet | ForEach-Object { $_.name } } finally { $z.Dispose() }"],
-  { encoding: 'utf8', env: { ...process.env, SMOKE_FILE: file } }).split('\n').map((line) => line.trim()).filter(Boolean);
-
 // The categories of Overview, each with the figure it shows.
 async function overviewCategories(page) {
   await go(page, 'Overview');
@@ -643,7 +638,9 @@ async function exporting() {
   const documents = powershell("[Environment]::GetFolderPath('MyDocuments')");
   // A comma and a space in the name, as the plan wants for E11.
   const place = join(documents, 'Smoke, Accountant');
-  const folder = join(place, String(EXPORT_YEAR));
+  // Where the files go: the default until the page says that his choice took. Every step after the choice
+  // looks where the page and the settings really send them, so that a failed choice takes no other step with it.
+  let folder = join(documents, 'HARVEST Exports', String(EXPORT_YEAR));
   mkdirSync(place, { recursive: true });
   const { page } = await launch();
   await startSorting(page);
@@ -663,8 +660,16 @@ async function exporting() {
     const was = (await exportLook(page)).folder;
     assert.match(was, /HARVEST Exports/, `the page says the files go to "${was}"`);
     await page.getByRole('button', { name: 'Change', exact: true }).click();
-    console.log(script('choose.ps1', place).trim());
-    const now = await waitFor('the folder he chose', async () => (await exportLook(page)).folder.includes('Smoke, Accountant'), 30);
+    let failed = null;
+    try {
+      console.log(script('choose.ps1', place).trim());
+    } catch (error) {
+      failed = error;
+    }
+    // Whatever the window did, the page says where the files go now.
+    const now = (await exportLook(page)).folder;
+    if (now.includes('Smoke, Accountant')) folder = join(place, String(EXPORT_YEAR));
+    if (failed) throw new Error(`${failed.message.split('\n').slice(0, 12).join('\n')}\nThe page says the files go to "${now}"; the steps that follow use ${folder}`);
     return `the page said "${was}" and now says "${now}"`;
   });
   await soft('E11', 'export 2025 with open items: both files stand in the folder under their names, and the dialog names the open ones', async () => {
@@ -685,21 +690,30 @@ async function exporting() {
   });
   if (one) await closeDialog(page).catch(() => {});
 
-  // E12
-  await soft('E12', 'book-totals of the workbook equals the figures of Overview, to the cent', async () => {
+  // E12 reads the total cells of the workbook in two ways. `workbookTotals` (export.mjs) reads the sheets, plain
+  // XML in a zip, with node alone: it costs nothing, so every pull request runs it. `harvest-cli book-totals`
+  // is the command the plan names, but building it takes about four minutes of the runner (harvest-core is
+  // built once more with the feature `check`), so only `main` and a run by hand build it (app.yml) and set
+  // HARVEST_CLI; then its lines must be the same as the ones read here, which also keeps the reader honest.
+  await soft('E12', 'the total cells of the workbook equal the figures of Overview, to the cent', async () => {
     assert.ok(one, 'no export was made');
-    assert.ok(CLI, 'HARVEST_CLI is not set: the job did not build harvest-cli');
     const file = join(folder, one.workbook);
-    const told = execFileSync(CLI, ['book-totals', file], { encoding: 'utf8' }).trim().split('\n').map((line) => line.split(' '));
-    assert.ok(told.length > 0 && told.every((l) => l[0] === 'sheet' && l.length === 4), `book-totals says: ${told.map((l) => l.join(' ')).join(' | ')}`);
-    const names = sheetNames(file);
+    const read = workbookTotals(file);
+    assert.ok(read.length > 0, 'the workbook holds no total cell');
     const totals = new Map();
-    for (const [, sheet, , amount] of told) totals.set(names[Number(sheet) - 1], [...(totals.get(names[Number(sheet) - 1]) ?? []), cents(amount)]);
+    for (const t of read) totals.set(t.name, [...(totals.get(t.name) ?? []), t.cents]);
     const shown = await overviewCategories(page);
     assert.ok(shown.length > 0, 'Overview shows no category');
     const wrong = shown.filter((c) => !(totals.get(c.name) ?? []).includes(cents(c.shown)));
-    assert.deepEqual(wrong.map((c) => `${c.name}: Overview ${c.shown}, workbook ${JSON.stringify(totals.get(c.name) ?? 'no sheet')}`), [], `sheets of the workbook: ${names.join(', ')}`);
-    return `${shown.length} categories: ${shown.map((c) => `${c.name} ${c.shown}`).join(', ')}; the same to the cent in ${told.length} total cells of ${names.length} sheets`;
+    assert.deepEqual(wrong.map((c) => `${c.name}: Overview ${c.shown}, workbook ${JSON.stringify(totals.get(c.name) ?? 'no sheet')}`), [], `sheets of the workbook: ${[...totals.keys()].join(', ')}`);
+    let how = 'read by the test';
+    if (CLI) {
+      const told = execFileSync(CLI, ['book-totals', file], { encoding: 'utf8' }).trim().split('\n').map((line) => line.split(' '));
+      const cli = told.map(([, sheet, cell, amount]) => `${sheet} ${cell} ${cents(amount)}`);
+      assert.deepEqual(cli, read.map((t) => `${t.sheet} ${t.cell} ${t.cents}`), 'harvest-cli book-totals and the reader of the test disagree');
+      how = 'read by the test and by harvest-cli, the same';
+    }
+    return `${shown.length} categories: ${shown.map((c) => `${c.name} ${c.shown}`).join(', ')}; the same to the cent in ${read.length} total cells (${how})`;
   });
 
   // E13

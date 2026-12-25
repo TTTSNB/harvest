@@ -9,14 +9,39 @@ $type = [System.Windows.Automation.ControlType]
 $property = [System.Windows.Automation.AutomationElement]
 $scope = [System.Windows.Automation.TreeScope]
 
-function Find-Window {
-  foreach ($id in @(Get-Process harvest -ErrorAction SilentlyContinue | ForEach-Object Id)) {
-    $both = [System.Windows.Automation.AndCondition]::new(
-      [System.Windows.Automation.PropertyCondition]::new($property::ProcessIdProperty, $id),
-      [System.Windows.Automation.PropertyCondition]::new($property::ClassNameProperty, '#32770'))
-    $found = $element::RootElement.FindFirst($scope::Children, $both)
-    if ($found) { return $found }
+# The system's folder window is owned by the app's window, and UI Automation hangs an owned window under
+# its owner, not under the root: it is found by its handle instead.
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class Handles {
+  delegate bool Each(IntPtr window, IntPtr extra);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr extra);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int max);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
+  // Every visible top-level window of these processes: handle, class, title.
+  public static List<string[]> Of(int[] ids) {
+    var found = new List<string[]>();
+    EnumWindows((window, _) => {
+      uint owner; GetWindowThreadProcessId(window, out owner);
+      if (Array.IndexOf(ids, (int)owner) >= 0 && IsWindowVisible(window)) {
+        var name = new StringBuilder(256); var text = new StringBuilder(512);
+        GetClassName(window, name, 256); GetWindowText(window, text, 512);
+        found.Add(new[] { window.ToInt64().ToString(), name.ToString(), text.ToString() });
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
   }
+}
+'@
+
+function Visible { @([Handles]::Of(@(Get-Process harvest -ErrorAction SilentlyContinue | ForEach-Object Id))) }
+
+function Find-Window {
+  $found = Visible | Where-Object { $_[1] -eq '#32770' } | Select-Object -First 1
+  if ($found) { $element::FromHandle([IntPtr][int64]$found[0]) }
 }
 
 function Describe($window) {
@@ -31,8 +56,8 @@ while (-not $window -and (Get-Date) -lt $end) {
   if (-not $window) { Start-Sleep -Milliseconds 250 }
 }
 if (-not $window) {
-  $seen = @(Get-Process harvest -ErrorAction SilentlyContinue).Count
-  throw "choose: no window of class #32770 in $Seconds s ($seen harvest processes)"
+  $all = (Visible | ForEach-Object { "  class '$($_[1])' title '$($_[2])'" }) -join "`n"
+  throw "choose: no window of class #32770 in $Seconds s. The visible windows of harvest processes are:`n$all"
 }
 Write-Host "choose: the window is '$($window.Current.Name)'"
 

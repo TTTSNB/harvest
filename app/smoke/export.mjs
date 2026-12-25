@@ -3,6 +3,8 @@
 // (the built page in a browser on a Mac, with the stand-in of the commands below).
 // Every step that fails says what the page showed. All data is invented.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { inflateRawSync } from 'node:zlib';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export const YEAR = 2025;
@@ -57,6 +59,7 @@ export async function look(page) {
 
 /** Clicks the button and reads the dialog "Your export is ready", or says what failed instead. */
 export async function runExport(page, seconds = 120) {
+  if (await readyDialog(page).count()) await closeDialog(page);
   await startButton(page).click();
   const dialog = readyDialog(page);
   const failed = page.locator('.export-failed .error, .look-failed, .export-question');
@@ -95,6 +98,10 @@ export async function closeDialog(page) {
  * when the packet was whole, or had failed, before that could be seen: what comes after was not tried.
  */
 export async function inThePacket(page, seconds = 60) {
+  // The window of a finished run, which he has not closed, would hide the button.
+  if (await readyDialog(page).count()) await closeDialog(page);
+  // What the app says now belongs to the run before: a run counts from its own step, or its own number.
+  const old = JSON.stringify(await status(page));
   const began = Date.now();
   await startButton(page).click();
   const seen = [];
@@ -104,6 +111,11 @@ export async function inThePacket(page, seconds = 60) {
   };
   for (;;) {
     const s = await status(page);
+    if (JSON.stringify(s) === old && ['done', 'failed', 'stopped', 'idle'].includes(s.step)) {
+      if (Date.now() - began > seconds * 1000) throw new Error(`the app said nothing new within ${seconds} s; it still says ${old}`);
+      await sleep(10);
+      continue;
+    }
     note(s);
     if (['checking', 'done', 'failed', 'stopped'].includes(s.step)) return { finished: s.step, seen, took: Date.now() - began, note };
     if (s.step === 'papers' && s.done >= 1) return { finished: null, at: s, seen, took: Date.now() - began, note };
@@ -247,3 +259,61 @@ export const standIn = () => `(() => {
     }
   };
 })()`;
+
+// ---- the totals of a workbook, read without the command line ----
+
+/** The files of a zip, by name, as bytes (stored or deflated; no zip64: a workbook is small). */
+function unzip(bytes) {
+  let end = bytes.length - 22;
+  while (end >= 0 && bytes.readUInt32LE(end) !== 0x06054b50) end -= 1;
+  assert.ok(end >= 0, 'the file is no zip');
+  const entries = bytes.readUInt16LE(end + 10);
+  let at = bytes.readUInt32LE(end + 16);
+  const files = new Map();
+  for (let i = 0; i < entries; i += 1) {
+    assert.equal(bytes.readUInt32LE(at), 0x02014b50, 'the central directory of the zip is damaged');
+    const [method, packed] = [bytes.readUInt16LE(at + 10), bytes.readUInt32LE(at + 20)];
+    const [name, extra, comment, local] = [bytes.readUInt16LE(at + 28), bytes.readUInt16LE(at + 30), bytes.readUInt16LE(at + 32), bytes.readUInt32LE(at + 42)];
+    const entry = bytes.toString('utf8', at + 46, at + 46 + name);
+    const from = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+    const body = bytes.subarray(from, from + packed);
+    files.set(entry, method === 8 ? inflateRawSync(body) : body);
+    at += 46 + name + extra + comment;
+  }
+  return files;
+}
+
+const unescape = (text) => text.replace(/&(amp|lt|gt|quot|apos);/g, (_, n) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[n]);
+const attribute = (tag, name) => unescape(tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?? '');
+
+/**
+ * The total cells of a workbook, as `harvest-cli book-totals` finds them: a cell whose formula begins
+ * with `SUM(` and whose result is stored. `[{ sheet: 2, name: 'Supplies', cell: 'D1', cents: 10550 }]`,
+ * by sheet, row and column. The sheets are plain XML in a zip, so node reads them itself.
+ */
+export function workbookTotals(file) {
+  const parts = unzip(readFileSync(file));
+  const text = (name) => {
+    assert.ok(parts.has(name), `the workbook has no ${name}`);
+    return parts.get(name).toString('utf8');
+  };
+  const targets = new Map([...text('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map(([tag]) => [attribute(tag, 'Id'), attribute(tag, 'Target')]));
+  const out = [];
+  [...text('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)].forEach(([tag], i) => {
+    const target = targets.get(attribute(tag, 'r:id')).replace(/^\//, '');
+    const xml = text(target.startsWith('xl/') ? target : `xl/${target}`);
+    const found = [];
+    for (const [, open, inner] of xml.matchAll(/<c\b([^>]*)>(.*?)<\/c>/gs)) {
+      const formula = inner.match(/<f[^>]*>(.*?)<\/f>/s)?.[1];
+      const value = inner.match(/<v>(.*?)<\/v>/s)?.[1];
+      if (formula === undefined || value === undefined || !unescape(formula).startsWith('SUM(')) continue;
+      const cell = attribute(open, 'r');
+      const [, letters, row] = cell.match(/^([A-Z]+)(\d+)$/);
+      const column = [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+      found.push({ sheet: i + 1, name: attribute(tag, 'name'), cell, cents: Math.round(Number(value) * 100), at: [Number(row), column] });
+    }
+    found.sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]);
+    out.push(...found.map(({ at, ...rest }) => rest));
+  });
+  return out;
+}

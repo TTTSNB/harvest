@@ -44,10 +44,11 @@ jobs:
         run: cargo test --locked -p harvest-app -- --include-ignored --skip within_budget
         env: { HARVEST_I3_SEEDS: "20" }
       - run: npm --prefix app run tauri -- build --bundles nsis
-      # E12 reads the workbook of the export with the command line. It is built here, in release, beside the
-      # app's own build; harvest-core is built once more with the feature that only the command line turns on.
-      # The time it takes is printed.
+      # E12 reads the totals of the workbook in the smoke test itself. The command line the plan names takes about
+      # four minutes to build here (harvest-core is built once more with the feature `check`), too long for every
+      # pull request: it is built on main and on a run by hand, and then the smoke test compares it with its own reading.
       - name: Build harvest-cli for E12
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         run: |
           $took = Measure-Command { cargo build --locked --release -p harvest-cli }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -59,7 +60,9 @@ jobs:
         run: |
           $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
           if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
-          ./app/smoke/windows.ps1 -Installer $built[0].FullName -Cli target/release/harvest-cli.exe
+          $with = @{ Installer = $built[0].FullName }
+          if ('${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}' -eq 'true') { $with.Cli = 'target/release/harvest-cli.exe' }
+          ./app/smoke/windows.ps1 @with
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
