@@ -7,6 +7,7 @@ import type { Code, DocumentRow, Question, Status, System, Which } from '../ipc'
 import { TEXT, codeText, listed, refusalText } from '../messages';
 import { Icon } from '../shell/Emblem';
 import { Heading } from '../shell/Frame';
+import { ReportLink } from './help/Report';
 import { QuestionForm } from './Questions';
 import { WB } from './workbooks/words';
 
@@ -418,9 +419,12 @@ function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy
             <p className="need-what">{p.text}</p>
             {p.about && <p className="note">{p.about}</p>}
             {failed?.text === p.text && (
-              <p className="error" role="alert">
-                {codeText(failed.code, system)}
-              </p>
+              <>
+                <p className="error" role="alert">
+                  {codeText(failed.code, system)}
+                </p>
+                <ReportLink code={failed.code} />
+              </>
             )}
           </div>
           {p.button && (
@@ -487,9 +491,12 @@ function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy
         <span>{T.needsCount(total)}</span>
       </div>
       {moved && (
-        <p className="need error" role="alert">
-          {codeText('question_changed', system)}
-        </p>
+        <>
+          <p className="need error" role="alert">
+            {codeText('question_changed', system)}
+          </p>
+          <ReportLink code="question_changed" />
+        </>
       )}
       <ul>{all ? items : items.slice(0, SHOWN)}</ul>
       {!all && items.length > SHOWN && (
@@ -563,6 +570,7 @@ function Details({ workbooks, system, row, question, answer, remove, countAgain,
           <h3>{T.toDo}</h3>
           {!(asks && question) && <p>{asks ? T.askedAbove : todo(row)}</p>}
         </div>
+        {(T.status[row.code] === 'Not counted' || row.code === 'damaged_file' || row.code === 'reader_stopped') && <ReportLink code={row.code} />}
         {only && (
           <div className="note">
             <p>{T.onlyHere(only.only.length, listed(only.others), only.others.length > 1)}</p>
@@ -598,6 +606,7 @@ function Details({ workbooks, system, row, question, answer, remove, countAgain,
         <p className="error" role="alert">
           {refused && refusalText(refused, system)}
         </p>
+        {refused && <ReportLink code={refused} />}
         {rival && (
           <div className="rival">
             <p>{T.countsNow(rival.other ?? '', rival.name)}</p>

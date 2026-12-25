@@ -12,12 +12,13 @@ export const SEASONS: Record<ScreenId, Season> = {
   reports: 'winter',
   export: 'autumn',
   settings: 'winter',
+  help: 'winter',
 };
 
 const GROUPS: [string, ScreenId[]][] = [
   [TEXT.rail.records, ['overview', 'documents', 'review', 'transactions']],
   [TEXT.rail.yearEnd, ['taxForms', 'reports', 'export']],
-  [TEXT.rail.application, ['settings']],
+  [TEXT.rail.application, ['settings', 'help']],
 ];
 
 /** `waiting`: what needs him in Documents; `questions`: how many Needs review has. */
