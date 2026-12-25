@@ -27,7 +27,7 @@ export const houseScript = (count) => `(() => {
       pieces: [], notes: [], suggestion: { kind: 'new' }, offers_always: false,
     };
   });
-  // The app's own \`invoke\` cannot be changed: what it sends goes out by \`fetch\`, and that can.
+  // The app's own \`invoke\` cannot be changed: what it sends goes out by \`fetch\` (a Mac's stand-in) or by postMessage, and those can.
   const real = window.fetch.bind(window);
   window.fetch = (to, options) => {
     if (String(to?.url ?? to) !== 'https://ipc.localhost/transactions') return real(to, options);
@@ -35,6 +35,18 @@ export const houseScript = (count) => `(() => {
     const { year } = JSON.parse(typeof sent === 'string' ? sent : new TextDecoder().decode(new Uint8Array(sent)));
     return Promise.resolve(new Response(JSON.stringify(rows(year)), { headers: { 'content-type': 'application/json', 'Tauri-Response': 'ok' } }));
   };
+  // The installed app (Windows) leaves its policy no address for \`fetch\`, so the page sends this command by postMessage alone: the
+  // same answer is given there, as the program gives it, by the page's own callback. (WebView2's \`chrome.webview\` only.)
+  const host = window.chrome && window.chrome.webview;
+  if (host && typeof host.postMessage === 'function') {
+    const send = host.postMessage.bind(host);
+    host.postMessage = (text) => {
+      let message = null;
+      try { message = typeof text === 'string' ? JSON.parse(text) : null; } catch { /* not a command of the page */ }
+      if (!message || message.cmd !== 'transactions') return send(text);
+      setTimeout(() => window.__TAURI_INTERNALS__.runCallback(message.callback, rows(message.payload.year)), 0);
+    };
+  }
 })()`;
 
 const p95 = (numbers) => [...numbers].sort((a, b) => a - b)[Math.ceil(numbers.length * 0.95) - 1];

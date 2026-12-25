@@ -242,19 +242,43 @@ fn network_is_the_update_check_and_what_microsoft_does() {
     holds(id, "the documented SmartScreen switch is no longer set to false", webview.contains("SetIsReputationCheckingRequired(false)"));
     holds(id, "the window no longer has the SmartScreen switch set", include_str!("main.rs").contains("webview::stop_reputation_checks"));
     holds(id, "the window's extensions are no longer off", webview.contains("set_are_browser_extensions_enabled(false)"));
-    // "Your records are not sent there": the page can open no connection of its own, only the program's own commands.
+    // "Your records are not sent there": the page can open no connection of its own. On the other systems it may reach the
+    // program's own address of commands only; on Windows it reaches nothing, and its commands go by postMessage alone.
     let conf = include_str!("../tauri.conf.json");
+    let windows_conf = include_str!("../tauri.windows.conf.json");
     holds(id, "the page's policy allows a connection that is not the program's own", conf.contains("connect-src ipc: https://ipc.localhost;") && conf.contains("connect-src ipc: https://ipc.localhost ws://localhost:1420;"));
-    holds(id, "the page's policy still names the plain http address of the commands", !conf.contains("http://ipc.localhost"));
-    // A request of the page that got past the program's own answer must meet TLS, and no program of his can finish that handshake:
-    // so the page is served over https, and nothing lets a certificate error pass (no handler for it, no flag against it).
+    holds(id, "the page's policy still names the plain http address of the commands", !conf.contains("http://ipc.localhost") && !windows_conf.contains("http://ipc.localhost"));
+    holds(id, "on Windows the page's policy allows a request for a command (or any connection)", windows_conf.contains("connect-src 'none';") && !windows_conf.contains("ipc.localhost"));
+    holds(id, "on Windows the development page's policy allows more than its own server", windows_conf.contains("connect-src ws://localhost:1420;") && windows_conf.matches("connect-src").count() == 2);
+    // A request of the page that got past the program's own answer must meet TLS, and no program of his without a certificate
+    // authority this PC trusts can finish that handshake: so the page is served over https, every certificate error is
+    // cancelled (never allowed, never left to the default), and no flag lets one pass.
     let main = include_str!("main.rs");
     holds(id, "the window is no longer served over https", main.contains(".use_https_scheme(true)"));
+    holds(id, "the window no longer cancels every certificate error", main.contains("webview::cancel_certificate_errors") && webview.contains("add_ServerCertificateErrorDetected") && webview.contains("SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)"));
+    holds(id, "a certificate error is allowed, or left to the default, somewhere", webview.matches("SERVER_CERTIFICATE_ERROR_ACTION_").count() == 1 && webview.matches("SetAction(").count() == 1);
     for source in [main, webview, include_str!("worker.rs"), include_str!("updates_app.rs")] {
-        for word in ["ServerCertificateErrorDetected", "ignore-certificate-errors", "allow-insecure-localhost", "ignore-ssl-errors", "ignore-urlfetcher-cert-requests", "test-type"] {
+        for word in ["ignore-certificate-errors", "allow-insecure-localhost", "ignore-ssl-errors", "ignore-urlfetcher-cert-requests", "test-type", "ALWAYS_ALLOW"] {
             holds(id, &format!("the program mentions `{word}`"), !source.contains(word));
         }
     }
+    for source in [main, include_str!("worker.rs"), include_str!("updates_app.rs")] {
+        holds(id, "a certificate error is handled outside webview.rs", !source.contains("ServerCertificateErrorDetected"));
+    }
+    // Every window the program builds has the switch: the sources are read, so that a second window cannot be added without it.
+    let mut builders = 0;
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).expect("src").flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "how_tests.rs" {
+            continue;
+        }
+        let source = std::fs::read_to_string(entry.path()).expect("source");
+        let made = ["WebviewWindowBuilder::new(", "WebviewBuilder::new(", ".add_child("].iter().map(|w| source.matches(w).count()).sum::<usize>();
+        // The count of a test inside main.rs is not a window: tests build none.
+        holds(id, &format!("{name} builds {made} windows and sets the https switch {} times", source.matches(".use_https_scheme(true)").count()), source.matches(".use_https_scheme(true)").count() == made);
+        builders += made;
+    }
+    holds(id, "no window is built", builders == 1);
     holds(id, "the window's arguments hold more than the three features turned off", webview.matches("set_additional_browser_arguments(").count() == 1 && webview.contains("set_additional_browser_arguments(\"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection\".into())"));
     holds(id, "the sentence no longer says that HARVEST turns off what it can", said("network").contains(" HARVEST turns off what it can. Your records are not sent there."));
     holds(id, "HARVEST sends the report itself", include_str!("report.rs").contains("hand_over"));
