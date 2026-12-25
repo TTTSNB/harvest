@@ -146,13 +146,15 @@ export async function startOverSteps(env) {
     for (const year of await invoke(here(), 'years')) rows.push(...(await invoke(here(), 'transactions', { year })));
     const rules = await invoke(here(), 'rules');
     const shown = {
-      sorted: number(/([\d,]+) sorted payments?/), rules: number(/([\d,]+) rules?/), categories: number(/([\d,]+) categor(?:y|ies)/),
+      sorted: number(/([\d,]+) payments? you sorted yourself/), rules: number(/([\d,]+) rules?/), categories: number(/([\d,]+) categor(?:y|ies)/),
       accounts: number(/said about ([\d,]+) accounts?/), files: number(/your ([\d,]+) stored files?/),
     };
     const wrong = [];
     if (shown.files !== first.files.length) wrong.push(`files: the dialog says ${shown.files}, the note ${first.files.length}`);
-    if (shown.sorted !== rows.filter((r) => r.filed).length) wrong.push(`sorted payments: the dialog says ${shown.sorted}, the note ${rows.filter((r) => r.filed).length}`);
+    if (shown.sorted !== rows.filter((r) => r.filed).length) wrong.push(`payments you sorted yourself: the dialog says ${shown.sorted}, the note ${rows.filter((r) => r.filed).length}`);
     if (shown.rules !== (Array.isArray(rules) ? rules.length : -1)) wrong.push(`rules: the dialog says ${shown.rules}, the page lists ${Array.isArray(rules) ? rules.length : 'none'}`);
+    // What no number counts is said in a word, never in a number.
+    if (/your other answers/.test(text) !== before.other > 0) wrong.push(`other answers: the dialog ${/your other answers/.test(text) ? 'names' : 'does not name'} them, the app counted ${before.other}`);
     for (const key of ['sorted', 'rules', 'categories', 'accounts']) if (shown[key] !== before[key]) wrong.push(`${key}: the dialog says ${shown[key]}, the app counted ${before[key]}`);
     assert.deepEqual(wrong, [], 'the dialog and the note differ');
     await confirm('start', dialog);

@@ -447,6 +447,8 @@ export type AgainLook = {
   rules: number;
   categories: number;
   accounts: number;
+  /** What else he said that is cleared and no number above counts. */
+  other: number;
   files: number;
   taken_out: number;
   missing: number;
