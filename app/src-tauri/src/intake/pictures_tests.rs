@@ -86,6 +86,10 @@ fn a_card_number_is_cut_however_it_is_set_apart() {
         let number = ["1111", "2222", "3333", "4444"].join(mark);
         assert_eq!(cut(&format!("card {number} paid")), "card \u{2026}4444 paid", "{mark:?}");
     }
+    // A tax number is cut as the core cuts it everywhere.
+    assert_eq!(cut("W-9 000-12-3456"), "W-9 \u{2026}3456");
+    // And here twelve digits in groups of any length, which a name or a text elsewhere keeps.
+    assert_eq!(cut("123 456 789 012"), "\u{2026}9012");
     // Digits of another script are digits too.
     let wide: String = "1111222233334444".chars().map(|c| char::from_u32(c as u32 - 0x30 + 0xff10).unwrap()).collect();
     assert_eq!(cut(&wide), format!("\u{2026}{}", &wide[wide.len() - 12..]));
