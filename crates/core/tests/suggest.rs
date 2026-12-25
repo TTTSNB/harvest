@@ -488,6 +488,16 @@ fn a_known_merchant_gets_its_category() {
 }
 
 #[test]
+fn a_category_never_shows_100() {
+    // The only category there is: a business charge is in it with certainty.
+    let only = Categories::learn(&[REPAIRS], category_workbook(20, 0)).unwrap().suggest(HARDWARE).unwrap();
+    assert_eq!((only.chance, only.label().as_str()), (1.0, "99%"));
+    let one_of_three = categories().suggest(HARDWARE).unwrap();
+    assert!((one_of_three.answers, one_of_three.total) == (12, 12) && one_of_three.chance > 0.995, "{one_of_three:?}");
+    assert_eq!(one_of_three.label(), "99%");
+}
+
+#[test]
 fn a_new_merchant_gets_none() {
     let mut categories = categories();
     assert_eq!(categories.suggest(NOODLES), None);

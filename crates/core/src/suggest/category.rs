@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::{FilingRule, Given, Label, Labels, Source, Tally};
+use super::{FilingRule, Given, Label, Labels, Source, Tally, percent};
 
 /// The category of one business charge answered before. A charge split between two categories is left out.
 #[derive(Clone)]
@@ -31,6 +31,8 @@ pub struct CategorySuggestion<C> {
 }
 
 impl<C> CategorySuggestion<C> {
+    /// The chance: "83%". Never 100%. The caller knows what the category is called.
+    pub fn label(&self) -> String { percent(self.chance) }
     /// Whether the merchant's record is enough to file by: the test for the business side, on this category.
     /// Never with two different categories among its answers.
     pub fn enough(&self, rule: &FilingRule) -> bool {
@@ -383,6 +385,12 @@ mod tests {
         for (repairs, supplies) in [(20, 0), (13, 7), (3, 38)] {
             let shops: Vec<_> = (0..repairs).map(|_| shop(&[(REPAIRS, 1)])).chain((0..supplies).map(|_| shop(&[(SUPPLIES, 1)]))).collect();
             close(learned(&shops).1, 0.02, 1e-12);
+        }
+    }
+    #[test]
+    fn label_rounds_and_never_says_100() {
+        for (chance, label) in [(0.834, "83%"), (0.836, "84%"), (0.5, "50%"), (0.99, "99%"), (0.9949, "99%"), (0.995, "99%"), (1.0, "99%")] {
+            assert_eq!(suggestion(chance).label(), label, "{chance}");
         }
     }
     #[test]

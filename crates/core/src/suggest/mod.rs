@@ -100,14 +100,17 @@ impl FilingRule {
     }
 }
 
+/// A chance as it is shown: "56%". Never 100%, as no record is proof.
+fn percent(chance: f64) -> String { format!("{}%", (chance * 100.0).round().min(99.0)) }
+
 impl Suggestion {
-    /// The likelier side and its chance: "56% likely Business". Never 100%, as no record is proof.
+    /// The likelier side and its chance: "56% likely Business".
     pub fn label(&self) -> String {
         let (chance, side) = match self.likelier() {
             Side::Business => (self.business, "Business"),
             Side::Personal => (1.0 - self.business, "Personal"),
         };
-        format!("{}% likely {side}", (chance * 100.0).round().min(99.0))
+        format!("{} likely {side}", percent(chance))
     }
     /// The side that the label and the reason name; business at exactly one half.
     fn likelier(&self) -> Side { if self.business >= 0.5 { Side::Business } else { Side::Personal } }
