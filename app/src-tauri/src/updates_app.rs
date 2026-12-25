@@ -219,6 +219,7 @@ const CHANGING: &[&str] = &[
     "choose_books",
     "set_headings",
     "say_again",
+    "export_start",
 ];
 /// The same, where the page expects a status and nothing else.
 const STATUS_ONLY: &[&str] = &[
@@ -300,6 +301,10 @@ mod tests {
         "detail",
         "certainty",
         "past",
+        "export_look",
+        "export_status",
+        "export_stop",
+        "export_folder",
         "update_state",
         "update_check",
         "update_install",

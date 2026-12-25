@@ -1,5 +1,6 @@
 // All wording. Written for Windows; `say` turns it into the Mac's.
 import type { Day } from './clock';
+import type { ExportCode } from './exportIpc';
 import type { Code, System } from './ipc';
 
 export const CODES: Record<Code, string> = {
@@ -995,3 +996,29 @@ export const TEXT = {
     noForms: 'No tax forms yet',
   },
 };
+
+// Why an export did not begin or did not end (W3-export section 9, A8). The page fills `{mb}`, `{folder}`,
+// `{service}` and `{year}`; each sentence stands as it is written there.
+export const EXPORT_WORDS: Record<ExportCode, string> = {
+  export_full: 'There is not enough room on this disk. The export needs about {mb} MB. No file was made.',
+  export_place: 'HARVEST cannot write to {folder}. Is the drive connected? No file was made.',
+  export_overlap: 'This folder is inside the one HARVEST watches for new files. The export would come back in as new papers. Please choose another.',
+  export_too_large: 'This year is too large for one workbook. No file was made. Please tell the person who looks after HARVEST.',
+  export_check: 'HARVEST read the new files back, and they were not right. They were thrown away. Nothing of yours has changed.',
+  export_fault: 'The figures of {year} do not fit together, so HARVEST made no export. Nothing of yours has changed. Please tell the person who looks after HARVEST.',
+  export_moved: 'Something changed while you were looking at this. Please look at the list again, then export.',
+  export_synced: "This folder is copied to the internet by {service}. The packet holds everything, also papers that may show other people's tax numbers. Use it anyway?",
+  export_gone: 'The files are not in that folder any more.',
+  wrong_state: 'An export is being made already.',
+  fault: 'HARVEST could not do this just now. Nothing of yours has changed.',
+  updating: 'HARVEST is being updated. Nothing was changed. It opens again by itself in a moment.',
+};
+
+/** What the bar says of a step that is not an export's own words (section 9). */
+export const EXPORT_STEPS = {
+  workbook: 'Writing the workbook',
+  papers: 'Papers: {done} of {of}',
+  checking: 'Checking both files',
+  stopping: 'Stopping.',
+  stopped: 'Stopped. No file was made.',
+} as const;

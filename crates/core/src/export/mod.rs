@@ -17,7 +17,7 @@ pub mod start;
 pub mod xlsx;
 
 pub use open::seen;
-pub use plan::plan;
+pub use plan::{changed_since, plan};
 pub use prove::prove;
 
 use crate::{
