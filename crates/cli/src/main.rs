@@ -13,6 +13,10 @@
 //! `harvest-cli past-check --year <year> --papers <folder> --books <file> --out <folder>` (macOS only)
 //! does the same with the papers, reads the past workbooks the books file names, and prints counts of
 //! what they taught; `pairs.tsv` in the output folder is for the maintainer's eyes alone.
+//!
+//! `harvest-cli suggest-check <file.tsv> --log <file.jsonl>`: see [`suggest_check`].
+mod suggest_check;
+
 use harvest_cli::{accounts::first_accepted, effort, export};
 use harvest_core::{
     file::ledger::Books,
@@ -41,7 +45,8 @@ const USAGE: &str = "usage: harvest-cli read <path> [--pdfium <library>]
        harvest-cli effort --year <year> --answers <file> --papers <folder> [--pdfium <library>]
        harvest-cli export --year <year> --papers <folder> --out <folder> --now <seconds> [--pdfium <library>]
        harvest-cli book-totals <file>
-       harvest-cli past-check --year <year> --papers <folder> --books <file> --out <folder> [--pdfium <library>]";
+       harvest-cli past-check --year <year> --papers <folder> --books <file> --out <folder> [--pdfium <library>]
+       harvest-cli suggest-check <file.tsv of one account> --log <file.jsonl>";
 /// A larger PDF is not taken into memory.
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
 /// A larger table is refused by the reader, so it is not taken into memory either.
@@ -76,6 +81,9 @@ fn main() -> ExitCode {
     }
     if args.first().is_some_and(|a| a == "past-check") {
         return told(past_check_run(&args[1..]));
+    }
+    if args.first().is_some_and(|a| a == "suggest-check") {
+        return told(suggest_check::run(&args[1..]));
     }
     match run(&args) {
         Ok(tally) => {
