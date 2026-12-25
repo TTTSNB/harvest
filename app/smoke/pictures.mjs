@@ -1,0 +1,387 @@
+// The pictures of the installed program, taken on Windows with an invented household (W4-release T9):
+//   node app/smoke/pictures.mjs <harvest.exe> <folder of synth --family> <folder for the pictures>
+// It installs nothing: `pictures.ps1` does, and sets the clock (see there). It goes through set-up without a picture (the camera
+// refuses until Overview shows, and the recovery words are only typed back, never printed), feeds the inbox, answers until
+// about 70 percent of the money is sorted, makes a backup and an export, and takes the pictures of `pictures-lib.mjs`.
+//   node app/smoke/pictures.mjs --standin <folder of the built page> <folder for the pictures>
+// takes the same pictures from the built page with canned answers on a Mac (`pictures-standin.mjs`), as far as that goes.
+// All data is invented.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { chromium } from 'playwright-core';
+import { choosePlace, openSettings, press } from './backup.mjs';
+import { closeDialog, openExport, runExport, until } from './export.mjs';
+import { answerFor, Camera, FIXED, nextShop, RULE, SORTED, SPLIT, WINDOW, realDays } from './pictures-lib.mjs';
+import { inboxFolder } from './places.mjs';
+
+const OWN = ['https://tauri.localhost', 'https://ipc.localhost'];
+const POLICY = ['HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments', '/v', 'harvest.exe'];
+const YEAR = '2025';
+const SECTION = 'Other shops, the most money first';
+const BACKUP = 'C:\\HARVEST Backup\\Family stick';
+const settle = () => sleep(800); // a button that stores does nothing in the first 600 ms of its pane
+
+const secrets = [];
+const step = (text) => console.log(`ok  ${text}`);
+
+// ---- The page, by the names and roles a person finds things by ----
+const rail = (page, name) => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: new RegExp(`^${name}`) });
+const heading = (page, name) => page.getByRole('heading', { level: 1, name }).waitFor();
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const queue = (page) => page.getByRole('grid', { name: 'Questions' });
+const pane = (page) => page.getByRole('complementary', { name: 'Question' });
+const note = (page, text) => page.getByRole('status').filter({ hasText: text }).first();
+const shops = (page) => queue(page).locator('tbody', { hasText: SECTION });
+const footer = (page) => page.locator('footer.status-bar');
+
+async function go(page, screen) {
+  await rail(page, screen).click();
+  await heading(page, screen === 'Overview' ? /^Overview/ : screen);
+}
+
+const shareOf = async (page) => {
+  const bar = page.getByRole('progressbar');
+  return (await bar.count()) ? bar.first().evaluate((el) => el.value) : 0;
+};
+
+/** The window, as many CSS pixels as asked and twice as many in the file. */
+async function size(page, width = WINDOW.width, height = WINDOW.height) {
+  const cdp = (page.cdp ??= await page.context().newCDPSession(page));
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: WINDOW.scale, mobile: false });
+  await sleep(300);
+}
+
+/** What stands in a rectangle of the window: the text nodes and the values of the fields. */
+const textIn = (page, rect) =>
+  page.evaluate(({ x, y, width, height }) => {
+    const inside = (b) => b.width > 0 && b.right > x && b.left < x + width && b.bottom > y && b.top < y + height;
+    const seen = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!node.textContent.trim() || !parent || ['SCRIPT', 'STYLE'].includes(parent.tagName)) continue;
+      const style = getComputedStyle(parent);
+      if (style.visibility === 'hidden' || style.display === 'none') continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      if ([...range.getClientRects()].some(inside)) seen.push(node.textContent);
+    }
+    for (const field of document.querySelectorAll('input, textarea, select')) {
+      if (inside(field.getBoundingClientRect())) seen.push(field.type === 'password' ? '' : String(field.value ?? ''));
+    }
+    return seen.join('\n');
+  }, rect);
+
+/** The camera's page: what takes a picture of a rectangle, and what reads its words. */
+const eyes = (page) => ({
+  textIn: (clip) => textIn(page, clip),
+  // Asked of the window itself: the page's own screenshot would not know that its pixels are twice as many.
+  shoot: async (file, clip) => {
+    await page.evaluate(() => document.activeElement?.blur());
+    await sleep(300);
+    const cdp = (page.cdp ??= await page.context().newCDPSession(page));
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 }, fromSurface: true });
+    writeFileSync(file, Buffer.from(data, 'base64'));
+  },
+});
+
+/** The window above its status bar: what the bar says of the last backup is the program's own day and is cut off. */
+async function aboveBar(page) {
+  const bar = await footer(page).boundingBox();
+  return { x: 0, y: 0, width: WINDOW.width, height: Math.floor(bar?.y ?? WINDOW.height) };
+}
+
+// ---- The program ----
+const freePort = () => new Promise((resolve) => {
+  const server = createServer();
+  server.listen(0, '127.0.0.1', () => {
+    const { port } = server.address();
+    server.close(() => resolve(port));
+  });
+});
+
+const powershell = (command) => execFileSync('powershell.exe', ['-NoProfile', '-Command', command], { encoding: 'utf8' }).trim();
+const script = (name, ...args) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dirname, name), ...args], { encoding: 'utf8', timeout: 90_000 });
+
+async function launch(exe) {
+  const port = await freePort();
+  const flag = `--remote-debugging-port=${port}`;
+  // The web view's loader reads this for a program that runs as administrator, and there ignores the variable.
+  execFileSync('reg', ['add', ...POLICY, '/d', flag, '/f']);
+  const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: flag }, stdio: 'ignore' });
+  const browser = await until('the debugging port', () => chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null), 90);
+  const page = await until('the page', () => browser.contexts()[0].pages().find((p) => p.url().startsWith(OWN[0])), 90);
+  page.setDefaultTimeout(60_000);
+  spawnSync('reg', ['delete', ...POLICY, '/f']);
+  return { child, browser, page };
+}
+
+/** Set-up: the sheet is printed (the print window of the system is stood in for) and one pair of its words is typed back. No picture. */
+async function setUp(page) {
+  await heading(page, 'Print your recovery sheet');
+  await page.locator('.sheet .words li').first().waitFor();
+  const pairs = await page.$$eval('.sheet .words li', (lines) => lines.map((line) => line.lastChild.textContent));
+  secrets.push(...pairs.flatMap((pair) => pair.split(' ')));
+  await page.evaluate(() => { window.print = () => {}; });
+  await button(page, 'Print recovery sheet').click();
+  await button(page, 'Continue').click();
+  const label = await page.locator('label[for=words]').textContent();
+  const ask = ['first', 'second', 'third', 'fourth'].findIndex((n) => label.includes(`the ${n} pair`));
+  assert.ok(ask >= 0, 'after a print one pair is asked for');
+  try {
+    await page.locator('#words').fill(pairs[ask]);
+  } catch {
+    throw new Error('could not type into the field');
+  }
+  await button(page, 'Finish and open Overview').click();
+  await heading(page, /^Overview, tax year \d{4}$/);
+}
+
+async function feed(page, family) {
+  const inbox = inboxFolder(powershell);
+  await until('the inbox folder', () => existsSync(inbox), 60);
+  const files = readdirSync(family).filter((name) => statSync(join(family, name)).isFile());
+  for (const name of files) copyFileSync(join(family, name), join(inbox, name));
+  await rail(page, 'Documents').click();
+  const table = page.getByRole('table', { name: 'Your documents' });
+  await until(`${files.length} stored files`, async () => (await table.locator('tbody tr').count()) === files.length, 240);
+  await until('the reading to end', async () => (await table.getByText('Waiting', { exact: true }).count()) === 0, 240);
+  return files.length;
+}
+
+// ---- Answers ----
+async function accounts(page) {
+  await go(page, 'Needs review');
+  const first = queue(page).locator('tbody').first();
+  await first.waitFor();
+  await first.getByRole('row').nth(1).click();
+  await pane(page).getByRole('heading', { level: 2, name: 'Your accounts and cards' }).waitFor();
+  const groups = pane(page).getByRole('radiogroup');
+  for (let i = 0; i < (await groups.count()); i += 1) await groups.nth(i).getByRole('radio', { name: 'Both' }).check();
+  await settle();
+  await pane(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await until('the question about accounts to go', async () => (await queue(page).getByRole('rowheader', { name: 'Your accounts and cards' }).count()) === 0, 60);
+}
+
+const names = async (page) => (await shops(page).getByRole('rowheader').allInnerTexts()).map((t) => t.trim());
+
+async function open(page, shop) {
+  await queue(page).getByRole('rowheader', { name: shop, exact: true }).click();
+  await pane(page).getByRole('heading', { level: 2 }).waitFor();
+  await settle();
+}
+
+async function chooseCategory(page, answer) {
+  const under = pane(page).getByRole('combobox', { name: 'File under' });
+  if (!(await under.locator('option', { hasText: answer.category }).count())) {
+    await under.selectOption({ label: 'Add a category' });
+    await pane(page).getByRole('textbox', { name: 'Name', exact: true }).fill(answer.category);
+    await pane(page).getByRole('radio', { name: answer.income ? 'Income' : 'A cost' }).check();
+    await settle();
+    await pane(page).getByRole('button', { name: 'Add', exact: true }).click();
+    await note(page, `New category: ${answer.category}`).waitFor();
+  }
+  await under.selectOption({ label: answer.category });
+  await settle();
+}
+
+async function answer(page, shop, how) {
+  await open(page, shop);
+  if (how.how === 'personal') {
+    await pane(page).getByRole('button', { name: 'Personal', exact: true }).click();
+  } else if (how.how === 'split') {
+    await chooseCategory(page, { category: 'Repairs', income: false });
+    await pane(page).getByRole('button', { name: 'Split', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Split between business and personal' });
+    await dialog.getByRole('textbox', { name: 'Business share, in percent' }).fill(how.share);
+    await dialog.getByRole('textbox', { name: 'Why this share? Your accountant will see it.' }).fill(how.why);
+    await dialog.getByRole('combobox', { name: 'Category' }).selectOption({ label: 'Repairs' });
+    await settle();
+    await dialog.getByRole('button', { name: 'Save split' }).click();
+  } else {
+    await chooseCategory(page, how);
+    if (how.rule) await pane(page).getByRole('checkbox', { name: /Always file this shop this way/ }).check();
+    await pane(page).getByRole('button', { name: /^File \d+ payments?$/ }).click();
+  }
+  await until(`${shop} to leave the list`, async () => (await queue(page).getByRole('rowheader', { name: shop, exact: true }).count()) === 0, 60);
+}
+
+/** The rule and the split first, then the shops with the most money, until about 70 percent of the money is sorted. */
+async function sort(page) {
+  const done = new Set();
+  const must = [RULE, SPLIT.shop];
+  for (;;) {
+    const here = await names(page);
+    const shop = must.find((m) => here.includes(m) && !done.has(m)) ?? ((await shareOf(page)) >= SORTED.least ? null : nextShop(here, done));
+    if (!shop) break;
+    await answer(page, shop, answerFor(shop));
+    done.add(shop);
+  }
+  const share = await shareOf(page);
+  assert.ok(share >= SORTED.least, `only ${share} percent of the money is sorted, ${done.size} shops answered`);
+  assert.ok(share <= 100 && done.has(RULE) && done.has(SPLIT.shop), 'the rule and the split are made');
+  return { share, answered: [...done] };
+}
+
+// ---- The pictures ----
+/** A payment of the shop, open on its statement: the page is drawn and the mark of the line stands inside it. */
+async function detailOfOnePayment(page, camera, bar) {
+  await go(page, 'Transactions');
+  await page.getByRole('textbox', { name: 'Search', exact: true }).fill('FIELDWAY MARKET');
+  const row = page.getByRole('grid').getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'FIELDWAY MARKET' }) }).first();
+  await row.click();
+  await page.getByRole('complementary', { name: 'Payment details' }).waitFor();
+  await page.getByRole('button', { name: 'Open transaction detail' }).click();
+  const canvas = page.getByRole('img', { name: /^Page \d+ of / });
+  await canvas.waitFor();
+  await until('a drawn page', async () => canvas.evaluate((el) => {
+    const { data } = el.getContext('2d').getImageData(0, 0, el.width, el.height);
+    const seen = new Set();
+    for (let i = 0; i < data.length && seen.size < 3; i += 4 * 13) seen.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+    return seen.size > 1;
+  }), 30);
+  await page.getByText('This line').first().waitFor();
+  await sleep(500);
+  await camera.shoot('site', 'detail', await bar());
+
+}
+
+/** Everything the pictures need is there. `export` runs the export once; the dialog of it is the last picture. */
+export async function takePictures(page, camera, { run = true, detail = true, beforeExportDialog = async () => {} } = {}) {
+  await size(page);
+  const bar = () => aboveBar(page);
+
+  await go(page, 'Overview');
+  await page.getByRole('region', { name: 'Totals to date' }).waitFor();
+  await camera.shoot('site', 'overview', await bar());
+
+  await go(page, 'Documents');
+  await page.getByRole('table', { name: 'Your documents' }).waitFor();
+  await camera.shoot('site', 'documents', await bar());
+
+  await go(page, 'Needs review');
+  await open(page, 'FIELDWAY MARKET');
+  await pane(page).getByRole('combobox', { name: 'File under' }).selectOption({ label: 'Supplies' });
+  await camera.shoot('site', 'review', await bar());
+
+  if (detail) await detailOfOnePayment(page, camera, bar);
+
+  // The screen before an export: what an export leaves behind carries the day.
+  await openExport(page);
+  await camera.shoot('site', 'export', await bar());
+
+  await openSettings(page);
+  await page.getByRole('region', { name: 'Backup', exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await sleep(300);
+  await camera.shoot('site', 'settings-backup', await bar());
+
+  await go(page, 'How it works');
+  await sleep(300);
+  await camera.shoot('site', 'how-it-works', await bar());
+
+  // The four of the guide, in its names and cuts (docs/guide/shoot.mjs): each window is so narrow that its words print at 7 points or more.
+  await size(page);
+  await go(page, 'Documents');
+  await size(page, 840, 440);
+  await camera.shoot('guide', 'documents', { x: 0, y: 0, width: 840, height: 440 });
+
+  await size(page);
+  await openSettings(page);
+  await size(page, 580, 900);
+  const backup = page.locator('.panel:has(h2:text-is("Backup"))');
+  await backup.first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await camera.shoot('guide', 'backup', await backup.first().boundingBox());
+
+  await size(page);
+  await go(page, 'Needs review');
+  await open(page, 'FIELDWAY MARKET');
+  await pane(page).getByRole('combobox', { name: 'File under' }).selectOption({ label: 'Supplies' });
+  await size(page, 622, 900);
+  const sheet = await page.locator('.pane').first().boundingBox();
+  const head = await page.locator('.pane').getByRole('heading', { name: 'FIELDWAY MARKET' }).boundingBox();
+  const last = await page.locator('.pane').getByRole('button', { name: 'Decide later' }).boundingBox();
+  await camera.shoot('guide', 'review', { x: sheet.x, y: head.y - 10, width: sheet.width, height: last.y + last.height + 12 - head.y + 10 });
+
+  {
+    await size(page);
+    await beforeExportDialog();
+    await go(page, 'Settings');
+    await openExport(page);
+    if (run) await runExport(page);
+    await page.locator('.export-done').waitFor();
+    await size(page, 420, 900);
+    const box = await page.locator('.export-done').boundingBox();
+    const text = await page.locator('.export-done .note').first().boundingBox();
+    await camera.shoot('guide', 'export', { x: box.x + 2, y: box.y + 2, width: box.width - 4, height: text.y + text.height - 1 - box.y });
+    await size(page);
+    if (run) await closeDialog(page);
+  }
+  await size(page);
+}
+
+// ---- The run ----
+async function main() {
+  const [exe, family, out] = process.argv.slice(2);
+  assert.ok(exe && family && out, 'usage: pictures.mjs <harvest.exe> <folder of synth --family> <folder for the pictures>');
+  // The day the run began, for the check of each picture: pictures.ps1 gives it if it moved the clock.
+  const began = process.env.PICTURES_REAL_DAY ? new Date(`${process.env.PICTURES_REAL_DAY}T12:00:00`) : new Date();
+  mkdirSync(out, { recursive: true });
+  let app = null;
+  try {
+    app = await launch(exe);
+    const { page } = app;
+    // The clock of the page: `today()` and the age of a backup read it. What the program itself prints (the day a file was
+    // added, the last backup, the names of an export) is the clock of the machine, which pictures.ps1 has set.
+    await page.clock.setFixedTime(FIXED);
+    await setUp(page);
+    const camera = new Camera({ page: eyes(page), out, days: realDays(began) });
+    camera.shown();
+    step('set-up done, no picture was taken');
+    const files = await feed(page, family);
+    step(`${files} files read`);
+    await size(page);
+    const box = page.getByRole('combobox', { name: 'Tax year' });
+    if ((await box.inputValue()) !== YEAR) await box.selectOption(YEAR);
+    await accounts(page);
+    const sorted = await sort(page);
+    step(`${sorted.answered.length} shops answered, ${sorted.share} percent of the money sorted`);
+    await openSettings(page);
+    await choosePlace(page, BACKUP, async () => { console.log(script('choose.ps1', BACKUP).trim()); });
+    await press(page, 'Back up now');
+    step('a backup is made');
+    await takePictures(page, camera);
+    const bar = (await footer(page).innerText()).replace(/\s+/g, ' ').trim();
+    const manifest = { ...camera.manifest(), sorted, statusBar: bar };
+    writeFileSync(join(out, 'pictures.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    for (const p of camera.made) console.log(`picture ${p.file} ${Math.round(p.bytes / 1024)} KB`);
+    console.log(`status bar: ${bar}`);
+    const faults = camera.faults();
+    if (faults.length) {
+      console.error(`${faults.length} fault(s) of the pictures:\n${faults.map((f) => `  ${f}`).join('\n')}`);
+      process.exitCode = 1;
+    }
+  } catch (error) {
+    let text = String(error?.stack ?? error);
+    for (const word of secrets) text = text.replace(new RegExp(word, 'gi'), '***');
+    console.error(text);
+    process.exitCode = 1;
+  } finally {
+    if (app) {
+      spawnSync('taskkill', ['/F', '/PID', String(app.child.pid)]);
+      await app.browser.close().catch(() => {});
+    }
+    spawnSync('reg', ['delete', ...POLICY, '/f']);
+  }
+}
+
+if (process.argv[2] === '--standin') {
+  const { standin } = await import('./pictures-standin.mjs');
+  await standin(process.argv[3], process.argv[4], { takePictures, size, eyes, Camera });
+} else {
+  await main();
+  process.exit(process.exitCode ?? 0);
+}

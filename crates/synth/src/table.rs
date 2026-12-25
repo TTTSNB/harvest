@@ -1008,6 +1008,44 @@ pub fn split(plan: &TablePlan, parts: &[[usize; 2]]) -> Vec<TableMade> {
         .collect()
 }
 
+/// One row of a list that the caller gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub day: Day,
+    /// Money that leaves him is positive.
+    pub cents: i64,
+    pub name: String,
+    /// Money moved between the bank and the app, not a payment.
+    pub transfer: bool,
+}
+
+/// A list of exactly these rows, in this order, written as the shape writes it. The app's list opens
+/// with 1,000.00 held; its transfers print as a deposit from the bank on an odd day.
+pub fn list_of(shape: TableShape, seed: u64, rows: &[Listed]) -> TableMade {
+    let events: Vec<Event> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| Event {
+            day: r.day,
+            time: (8 + (i % 12) as u8, (i * 7 % 60) as u8, (i * 13 % 60) as u8),
+            what: if r.transfer { What::Transfer } else { What::Payment },
+            cents: r.cents,
+            fee: 0,
+            tip: 0,
+            pending: false,
+            currency: "USD",
+            id: format!("{}XA{:06}QZ{:06}", 1 + i % 90, i, i * 31 % 1_000_000),
+            name: r.name.clone(),
+            note: String::new(),
+            title: String::new(),
+            other: None,
+        })
+        .collect();
+    let plan = TablePlan { shape, seed, lines: 0, traits: vec![], flaws: vec![] };
+    let truth = render(&plan, &events, OPENING);
+    TableMade { csv: bytes(&plan, &truth), truth }
+}
+
 /// An app, and the card and the bank that feed it: each payment paid straight from one of them
 /// stands there too.
 pub struct FedApp {
