@@ -1376,6 +1376,13 @@ impl Ledger {
         self.input.rows.get(t).map(|r| &**r)
     }
 
+    /// The shop of a charge, by the number that [`Labels`] use too. Charges with one number are of one
+    /// shop: by their texts, or because he said so. The numbers hold for this ledger only: after a
+    /// change they are asked again. `None`: a check, or a charge without a readable name.
+    pub fn merchant(&self, t: &TransactionId) -> Option<u32> {
+        self.merchants.get(t).copied()
+    }
+
     /// What is suggested for a charge.
     pub fn suggestion(&self, t: &TransactionId) -> Suggestion {
         let found = self.input.rows.get(t).zip(self.merchants.get(t));
