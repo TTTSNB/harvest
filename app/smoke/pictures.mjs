@@ -437,8 +437,11 @@ async function detailOfOnePayment(page, camera, bar) {
   }), 30);
   await page.getByText('This line').first().waitFor();
   await sleep(500);
+  // Here the words he searched for may stand in the field at the top; in no other picture.
+  page.keepWords = true;
   await camera.shoot('site', 'detail', await bar());
-
+  page.keepWords = false;
+  await clearWords(page);
 }
 
 /** Everything the pictures need is there. `export` runs the export once; the dialog of it is the last picture. */
