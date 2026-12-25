@@ -328,13 +328,15 @@ export type Read<T> = T | { code: Code };
 /** A workbook of a past year. `year` is his word; `proposed` is what HARVEST suggests where he has given none, and
     `dates_say` the year most of its days are in where the name says another. `why` of `not_used`: `no_totals`, `summary`, `no_amounts` or `hidden`. */
 export type BookLine = {
-  document: string; name: string; added: number; year?: number; proposed?: number; dates_say?: number; rows: number;
+  document: string; name: string; added: number; year?: number; proposed?: number; dates_say?: number; proposed_from?: 'name' | 'dates'; rows: number;
   not_used: { sheet: string; why: 'no_totals' | 'summary' | 'no_amounts' | 'hidden' }[]; in_use: boolean; not_mine: boolean;
 };
 /** `heading` is what `set_headings` sends back. `as` is another heading on the same screen. */
 export type HeadingLine = {
   heading: string; name: string; years: number[]; rows: number; shops: string[];
   proposed?: { category: string } | { as: string } | { new: string };
+  /** His word, where he has given one: one of his categories, or no cost of the business. Those he has answered follow the questions, each newest workbook first; only the unanswered are questions. */
+  said?: { category: string } | { no_cost: boolean };
 };
 /** Payments his workbooks list as costs, on a card he said is only personal, in a year he has begun or is looking at. */
 export type Again = { year: number; charges: string[]; changes: Change[]; seen: string };

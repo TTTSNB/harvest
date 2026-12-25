@@ -489,6 +489,7 @@
           }
         ],
         "proposed": 2021,
+        "proposed_from": "name",
         "rows": 300
       },
       {
@@ -562,6 +563,30 @@
         "years": [
           2021
         ]
+      },
+      {
+        "heading": "FARES",
+        "name": "Fares",
+        "rows": 5,
+        "said": {
+          "no_cost": true
+        },
+        "shops": [
+          "Bus"
+        ],
+        "years": [
+          2020
+        ]
+      },
+      {
+        "heading": "RENT",
+        "name": "Rent",
+        "rows": 0,
+        "said": {
+          "category": "urn:harvest:category/1"
+        },
+        "shops": [],
+        "years": []
       }
     ],
     "reading": 1

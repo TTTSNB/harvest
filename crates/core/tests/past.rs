@@ -494,6 +494,9 @@ fn a_screen_of_headings_is_stored_whole_or_not_at_all() {
     let pottery = s.pottery.clone();
     let heads = |s: &mut Shelf, list: &[(String, HeadingTo)]| headings_change(s.books.model(), list, &mut Context { now: NOW, mint: &mut s.mint });
     let categories = |s: &Shelf| s.books.model().categories().expect("reads").len();
+    // A category of income: a name it has is taken, and a heading cannot be made to mean it by name.
+    let (_, built) = category_change(s.books.model(), "Rent in", CategoryKind::Income, &mut Context { now: NOW, mint: &mut s.mint }).expect("made");
+    s.books.commit(built).expect("commits");
     let before = categories(&s);
     let list = vec![
         (compared("Pottery"), HeadingTo::Existing(pottery.clone())),
@@ -512,7 +515,7 @@ fn a_screen_of_headings_is_stored_whole_or_not_at_all() {
     assert_eq!(said, want.map(|(t, c)| (t.to_owned(), c)));
 
     // A name that is taken refuses the whole screen: no answer, and no category left behind.
-    let again = vec![(compared("Kiln"), HeadingTo::New("Candles".into())), (compared("Clay"), HeadingTo::New("Wax".into()))];
+    let again = vec![(compared("Kiln"), HeadingTo::New("rent IN".into())), (compared("Clay"), HeadingTo::New("Wax".into()))];
     let refused = heads(&mut s, &again).err();
     assert_eq!(refused, Some(BuildError::LabelTaken));
     assert_eq!((categories(&s), heading_answers(&s).len()), (before + 1, 4));
@@ -536,4 +539,30 @@ fn of_two_workbooks_of_one_click_the_later_answer_is_used() {
         let in_use: Vec<_> = s.books.ledger().answers().books_in_use().iter().map(|b| b.document.clone()).collect();
         assert_eq!(in_use, [doc(order[1])], "the answer minted last wins: {order:?}");
     }
+}
+
+/// Would fail if two new names that differ in capitals or by a space at an end made two categories,
+/// or one he has already, of costs, were made twice instead of taken.
+#[test]
+fn equal_new_names_are_one_category_and_a_name_he_has_is_that_one() {
+    let mut s = shelf(false);
+    let candles = s.candles.clone();
+    let heads = |s: &mut Shelf, list: &[(String, HeadingTo)]| {
+        let built = headings_change(s.books.model(), list, &mut Context { now: NOW, mint: &mut s.mint }).expect("builds");
+        s.books.commit(built).expect("commits");
+    };
+    let count = |s: &Shelf| s.books.model().categories().expect("reads").len();
+    let before = count(&s);
+    let new = |h: &str, name: &str| (compared(h), HeadingTo::New(name.to_owned()));
+    heads(&mut s, &[new("A", "Supplies"), new("B", "  SUPPLIES "), new("C", "supplies")]);
+    assert_eq!(count(&s), before + 1, "one category");
+    let said = heading_answers(&s);
+    let supplies = said[0].1.clone().expect("a category");
+    assert!(said.iter().all(|h| h.1.as_ref() == Some(&supplies)), "all three mean it");
+    // Another click with the name: the category he has, not another.
+    heads(&mut s, &[new("D", "supplies"), new("E", "CANDLES")]);
+    assert_eq!(count(&s), before + 1);
+    let said = heading_answers(&s);
+    let of = |t: &str| said.iter().find(|h| h.0 == t).and_then(|h| h.1.clone());
+    assert_eq!((of("D"), of("E")), (Some(supplies), Some(candles)));
 }
