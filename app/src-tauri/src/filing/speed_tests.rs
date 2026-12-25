@@ -129,11 +129,11 @@ fn a_click_within_budget() {
         }
         println!("speed: {} payments of 2025 in {CARDS} accounts", books.ledger().rows(2025).len());
 
-        p95("todo", 20, |_| drop(todo(books, 2025).expect("a list")));
+        let todo_took = p95("todo", 20, |_| drop(todo(books, 2025).expect("a list")));
         let year_took = p95("year", 20, |_| drop(year(books, 2025).expect("a year")));
         let open: Vec<String> = books.ledger().rows(2025).iter().filter(|r| r.filing.is_none()).map(|r| r.id.as_str().to_owned()).collect();
         let personal = used(1);
-        p95("would", 20, |_| drop(would(books, &open[0], &personal, 2025).expect("would")));
+        let would_took = p95("would", 20, |_| drop(would(books, &open[0], &personal, 2025).expect("would")));
 
         let id = harvest_core::model::ids::TransactionId::parse(&open[0]).expect("an id");
         let mut mint = Random;
@@ -175,8 +175,9 @@ fn a_click_within_budget() {
         times.sort_unstable();
         println!("speed: accept of 300, then todo and year: 10 runs, median {:?}, slowest {:?}", times[5], times[9]);
 
-        // `todo` and `would` are printed beside them; their budgets are not this test's.
         let over = over(&[
+            ("todo", todo_took, 300),
+            ("would", would_took, 150),
             ("year", year_took, 60),
             ("a click until the note stands", click_took, 600),
             ("accept of 300 until the note stands", times[9], 2_000),
@@ -221,7 +222,36 @@ fn a_todo_of_one_year_of_12000_payments_within_budget() {
         let owns = |account| Owns { account, card: None, choice: "both".to_owned(), name: None };
         sorted(books, 2023, &Ask::Own { accounts: accounts.into_iter().map(owns).collect() });
         let answers_took = p95("answers, 8 owners", 20, |_| drop(answers(books).expect("answers")));
-        assert_eq!(over(&[("todo", todo_took, 300), ("year", year_took, 60), ("answers", answers_took, 300)]), Vec::<String>::new());
+        // The records' part of "the rows show": the page's part is measured by `app/smoke/walk.mjs`
+        // and the two together are 1 s (docs/measurements/sorting-screens.md).
+        let found = transactions(books, 2023).expect("lists");
+        assert!(found.len() >= 12_000, "{} payments", found.len());
+        let transactions_took = p95("transactions, 12,000 in one year", 20, |_| drop(transactions(books, 2023).expect("lists")));
+        assert_eq!(
+            over(&[("todo", todo_took, 300), ("year", year_took, 60), ("answers", answers_took, 300), ("transactions", transactions_took, 1_000)]),
+            Vec::<String>::new()
+        );
+    });
+}
+
+/// Changing the year until Needs review can show (700 ms): the records' part, which is the list of
+/// work and the year's figures of the year he moves to. 12,000 payments over three years in 8 accounts.
+/// The page's part is measured by `app/smoke/walk.mjs`.
+#[test]
+#[ignore = "a timing: run in release"]
+fn changing_the_year_within_budget() {
+    let home = records();
+    home.look(|books| {
+        let accounts: Vec<String> = year(books, 2025).expect("a year").accounts.into_iter().map(|a| a.id).collect();
+        let owns = |account| Owns { account, card: None, choice: "both".to_owned(), name: None };
+        sorted(books, 2023, &Ask::Own { accounts: accounts.into_iter().map(owns).collect() });
+        // Each run moves to the next of the three years, as the year box does.
+        let took = p95("a change of year: todo and year", 21, |i| {
+            let to = 2023 + (i % 3) as i32;
+            drop(todo(books, to).expect("a list"));
+            drop(year(books, to).expect("a year"));
+        });
+        assert_eq!(over(&[("changing the year", took, 700)]), Vec::<String>::new());
     });
 }
 

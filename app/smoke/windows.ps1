@@ -85,7 +85,7 @@ $new = @(Get-Machine | Where-Object { $before -notcontains $_ })
 Assert ($new.Count -eq 0) "new in Program Files or the machine's uninstall keys: $new"
 Write-Host 'ok  2 installed under LOCALAPPDATA\HARVEST; nothing new in Program Files or HKLM'
 
-# 3. E1 to E4.
+# 3. E1 to E10.
 node "$PSScriptRoot\walk.mjs" $exe
 
 # 4. Removing it leaves the records and their key.
