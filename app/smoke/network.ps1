@@ -37,6 +37,10 @@ $KnownAddresses = @(
     Range = '150.171.0.0/16'; Class = 'webview'; Ports = @(443)
     Why = 'Microsoft Corporation (NetName MSFT, a direct allocation). Seen: the web view''s network service at 150.171.22.17:443 with no name in the DNS client cache, and the same range for crl.microsoft.com (150.171.109.145) in the same log. Source: the ARIN register, https://rdap.arin.net/registry/ip/150.171.22.17 (checked 2026-12-25; RIPEstat shows the same record). Microsoft''s own published lists (the Microsoft 365 endpoints list) do not hold this address'
   }
+  @{
+    Range = '52.122.0.0/15'; Class = 'webview'; Ports = @(443)
+    Why = 'Microsoft Corporation (NetName MSFT, 52.120.0.0 to 52.123.255.255, a direct allocation: https://rdap.arin.net/registry/ip/52.123.251.194), and this part is in the list Microsoft publishes of its own services (https://endpoints.office.com/endpoints/worldwide, entries 11 and 12), so no address a customer can rent. Seen: 52.123.251.194:443 for one second at a start, no name in the DNS client cache (run 51851614210). Checked 2026-12-25. Not the whole allocation: only what that list holds'
+  }
 )
 
 $stop = "$Out\stop"
