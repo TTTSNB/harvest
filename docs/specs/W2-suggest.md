@@ -4,6 +4,8 @@
 
 **Status:** revised 2026-12-23: the model leads, the rule of `W2-filing` is the fallback, and tax categories are included. Tasks 1, 2, 3, 4 and 10 are built, each reviewed and in a pull request of its own; what was settled on the way is under "Settled while building". Tasks 5 to 9 wait for what they name. Nothing in the app calls this code yet, so nothing is filed. This file is public: every shop and amount in it is invented, and it says nothing about the records of the person who uses the app.
 
+**Amended 2026-12-25:** read "Amendment 1" at the end first. Where it differs from the text before it, the amendment holds.
+
 **Goal:** Show, for each charge on an account that mixes household and business spending, a percentage such as "56% likely Business" and the reason for it, and for business charges the likely tax category, such as "83% likely Repairs". File the charge automatically when his own record at that merchant is strong enough.
 
 **Architecture:** A new module in `harvest-core` learns from past answers on one account. Each merchant's chance is a Beta-binomial posterior mean: his business answers there, his total answers there, and two prior numbers fitted across all merchants (empirical Bayes). Nothing is trained on text. It is pure code with no screen, file, clock or network access. Later tasks feed it from the records and show its result. The tax category uses the same count with more than two answers (Dirichlet-multinomial). The model decides first. Where it does not have enough data, the learned rule of `docs/specs/W2-filing.md` section 7 is the fallback, under that spec's own conditions; Task 9 measures both.
@@ -360,3 +362,59 @@ Approved one by one by the classifier's owner, 2026-12-23. None may be changed w
 2. In every held-out year, leaving out merchants answered both ways in the earlier years, the average chance of business is within 10 points of the share that was business.
 3. Learning takes under 2 seconds on the owner's PC.
 4. A charge is filed automatically only when the filing settings allow it. Every automatic filing is marked, can be undone, and never counts as one of his answers.
+
+## Amendment 1 (2026-12-25)
+
+Made after the maintainer's review of the six pull requests of Tasks 1 to 4 and 10. The text above stays as it was approved; where the two differ, this section holds. The success conditions and `docs/plan/PLAN.md` are unchanged. All five changes are built.
+
+### What changes
+
+1. **Automatic filing starts switched off.** `FilingRule::default()` has both sides off, so percentages are shown and nothing is filed. The settled numbers (95% for each side, 3 answers, 2 of his own, under 20% for a true rate below 90%) are `FilingRule::proposed()`, and that is the only place where they are written. They stay adjustable. `suggest-check` runs with them, so its figures say what filing would do once it is on.
+2. **The caller names the merchant.** `learn`, `suggest`, `chances` and `answer` are given it and read no name out of a text. `None` is a charge without a merchant, such as a check or a line without a readable name: a merchant of its own, always "New merchant", never filed. `merchant_key` stays for `suggest-check` and Task 9. A label keeps the name it was given with, so the caller learns again after he has said that two shops are the same, and whenever it names its merchants anew.
+3. **Each label says where it came from:** a workbook, his own answer, or a suggestion he accepted. An accepted suggestion counts towards the chance and the 3 answers in all, replaces a workbook label, and can be undone, as his own answer can. It does not count towards the 2 of his own, so the model cannot confirm itself. His latest answer on a charge is the one that counts, own or accepted.
+4. **The reason names the side that the percentage names.** With a chance of 0.40 and one answer each way: "60% likely Personal", "Personal 1 of 2 times". Before, a tie always named Business.
+5. **A category never shows 100%.** `CategorySuggestion::label()` gives "83%", rounded and held to 99% as the percentage of business or personal is, without the category's name.
+
+### Interfaces as built
+
+```rust
+pub enum Source { Workbook, Own, Accepted }
+pub enum Given { Own, Accepted }                // how he answered in the app
+pub struct Past { pub id: String, pub merchant: Option<String>, pub business: bool, pub source: Source }
+pub struct PastCategory<C> { pub id: String, pub merchant: Option<String>, pub category: C, pub source: Source }
+
+impl Default for FilingRule                     // both sides None, the rest as proposed
+impl FilingRule { pub fn proposed() -> FilingRule; }    // Some(0.95), Some(0.95), 3, 2, 0.90, 0.20
+
+impl Suggester {
+    pub fn suggest(&self, merchant: Option<&str>) -> Suggestion;
+    pub fn answer(&mut self, id: &str, merchant: Option<&str>, business: bool, given: Given);
+}
+impl<C: Ord + Clone> Categories<C> {
+    pub fn chances(&self, merchant: Option<&str>) -> Vec<(C, f64)>;
+    pub fn suggest(&self, merchant: Option<&str>) -> Option<CategorySuggestion<C>>;
+    pub fn answer(&mut self, id: &str, merchant: Option<&str>, category: C, given: Given);
+}
+impl<C> CategorySuggestion<C> { pub fn label(&self) -> String; }
+```
+
+`learn` and `undo` keep their signatures.
+
+### Where the text above no longer holds
+
+| Part | Reads now as |
+|---|---|
+| Settled values, "Enough data to file a side" and the note under the table | "2 of them his own in the app" means answers he gave himself. Accepted suggestions count like workbook labels there: towards the 3, not the 2 |
+| Settled values, "No readable name" | No merchant given by the caller |
+| Task 3, interfaces and rules | The interfaces above. `text` is `merchant`, `own: bool` is `source`, and `reason_text` names the side of `label` |
+| Task 3, tests | `a_tie_names_business` is replaced by `a_tie_names_the_side_of_the_label`. Tests of the filing numbers use `FilingRule::proposed()` |
+| Task 4 | "The default filing settings" are `FilingRule::proposed()`. The command reads the merchant out of the description with `merchant_key` and passes it on; his typed answers are `Source::Own`, all other labels `Source::Workbook` |
+| Task 10, interfaces | As above. Its test for enough data follows the business side, so it is off by default too |
+| Settled while building, on whose answer counts and on undo | "His own answers" are his answers in the app, own and accepted |
+| Task 5, "Two merchants he joined" | Settled by change 2: the caller gives both the one name and learns again |
+| Task 5, "Accepted suggestions" | They reach this module as `Source::Accepted` |
+
+### Still open
+
+- Whether the rule under Task 5 about names that begin with an opening such as `ZELLE PAYMENT TO` is still needed when the caller's own names tell the payees apart. It holds for names made with `merchant_key`.
+- The two questions under "Open decisions": the test of G4, and one certainty setting or two. Filing is off until they are settled.
