@@ -143,7 +143,16 @@ fn restored(from: &[Found], words: &str) -> (Fresh, Restored) {
     let done = fresh.restore(from, words).expect("restores");
     (fresh, done)
 }
-fn export_of(opened: &Opened) -> String { opened.records.export().expect("exports") }
+/// What the restored records hold. A restore that cannot know the highest number given leaps over
+/// it (W3-help section 5): one more statement, which says nothing of what the backup held.
+fn export_of(opened: &Opened) -> String {
+    let text = opened.records.export().expect("exports");
+    text.lines().filter(|l| !l.contains("#papersAbove>") && !l.contains("#exportsAbove>")).collect::<Vec<_>>().join("\n")
+}
+/// The rows of the file the records came from: the leap is a row of its own.
+fn rows_of(opened: &Opened) -> i64 {
+    opened.records.len() - i64::from(opened.records.export().expect("exports").contains("#papersAbove>"))
+}
 
 /// Every file under a folder, with its bytes and time.
 fn tree(dir: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
@@ -252,7 +261,7 @@ fn b2_a_change_between_any_two_steps_does_no_harm() {
     let good = home.backup(target.path()).make(&home.records(), &home.docs, &home, "", T0, &go_on).expect("good");
     assert!(steps.get() >= 8, "{}", steps.get());
     let (_fresh, done) = restored(&find(target.path()), &home.words);
-    assert_eq!(done.opened.records.len(), good.length);
+    assert_eq!(rows_of(&done.opened), good.length);
     assert!(seen.borrow()[&good.length] == export_of(&done.opened));
     assert_eq!(done.missing, 0);
 }
@@ -303,7 +312,7 @@ fn b5_a_lost_document_blocks_nothing() {
     }
     let (_fresh, done) = restored(&find(target.path()), &home.words);
     assert_eq!(done.missing, 1);
-    assert_eq!(done.opened.records.len(), first.length);
+    assert_eq!(rows_of(&done.opened), first.length);
 }
 
 #[test]
@@ -399,7 +408,7 @@ fn b5_records_that_fail_their_check_are_restored_with_a_word_about_it() {
     assert!(!backup.check(&path, &docs, &Still(&records), &|| true).unwrap().findings.is_empty());
     let (_fresh, done) = restored(&find(target.path()), &words);
     assert!(done.fault);
-    assert_eq!(done.opened.records.len(), 2, "the newest");
+    assert_eq!(rows_of(&done.opened), 2, "the newest");
 }
 
 #[test]
@@ -565,10 +574,11 @@ fn b9_a_restored_history_is_not_taken_for_the_old_one() {
     let late = home.good(target.path(), T0 + DAY);
     let found = find(target.path());
     let (fresh, done) = restored(&found[1..], &home.words);
-    assert_eq!(done.opened.records.len(), early.length);
+    assert_eq!(rows_of(&done.opened), early.length);
     let other = Home { dir: fresh.dir, vault: fresh.vault, store: fresh.store, words: home.words.clone(), id: home.id, model: RefCell::new(Model::open(done.opened.records).unwrap()), docs: done.opened.docs, mint: RefCell::new(Counted(1 << 40)) };
     for n in 0..3 { other.category(&format!("new {n}")); }
-    assert_eq!(other.model.borrow().records().len(), late.length);
+    // The computer had nothing to look at, so its numbers leapt: one row more than the file.
+    assert_eq!(other.model.borrow().records().len(), late.length + 1);
     assert_ne!(other.model.borrow().head_at(late.length), Some(late.head), "not backed up");
     // Made with a clock that lags.
     let new = other.good(target.path(), T0);

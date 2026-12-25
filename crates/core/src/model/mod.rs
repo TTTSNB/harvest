@@ -2,6 +2,9 @@
 mod answer;
 mod books;
 mod build;
+mod carry;
+#[cfg(test)]
+mod carry_tests;
 pub mod check;
 mod facts;
 mod files;
@@ -26,6 +29,7 @@ pub mod vocab;
 mod work;
 
 pub use build::*;
+pub use carry::{apply_floors, bring, restore_floors, restore_into, BringError, Carried, CarriedFile, Numbers, Plan, Sure, LEAP, LEAP_EXPORTS};
 pub use files::*;
 pub use said::{
     account_change, always_change, categories_change, party_change, history_change, history_stop, kind_change, past_due_change, rename_change, Always, AlwaysUse, Answers, AskAgain, ExportKept, ExportSaid, HeadingSaid, KeptFigure, EXPORT_PLACES, PastBook, Party, FilesFromHistory, OnCharge, Owned, Owner, PaidFrom, Role, Rule as AlwaysRule, Standing, UsedFor, Whose,
@@ -188,6 +192,10 @@ impl Model {
 
     pub fn records(&self) -> &Records {
         &self.records
+    }
+    /// The records again, without the model: the one connection that writes comes back whole.
+    pub(crate) fn into_records(self) -> Records {
+        self.records
     }
     /// For tests only: look for candidates the slow way, which must change nothing.
     #[doc(hidden)]

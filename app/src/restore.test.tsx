@@ -92,6 +92,13 @@ describe('the words', () => {
     for (const word of ['abandon', 'liar', 'coach']) expect(document.body.innerHTML.toLowerCase()).not.toContain(word);
   });
 
+  it('says beside a backup that it was kept when he started over or went back', async () => {
+    await toWords({ restore: () => contract.restored });
+    const options = within(screen.getByLabelText('Which backup')).getAllByRole('option');
+    expect(options[1]).toHaveTextContent('made before you started over or went back');
+    expect(options[0]).not.toHaveTextContent('made before');
+  });
+
   it('shows what was restored: missing documents and the backups passed over', async () => {
     await toWords({ restore: () => contract.restored, intake_status: () => new Promise(() => {}) });
     await submit();
@@ -101,6 +108,7 @@ describe('the words', () => {
     expect(page()).toContain('was damaged');
     expect(page()).toContain('was made by a newer HARVEST');
     expect(page()).toContain('did not pass a check');
+    expect(page()).toContain('New papers are numbered from P1013 on, so that no number is used twice.');
   });
 
   it.each(contract.refused.filter((r) => r.code !== 'nothing_chosen').map((r) => [r.code as Code, r] as const))('keeps the form after %s', async (code, refusal) => {

@@ -29,6 +29,9 @@
     }
   ],
   "look": {
+    "kept": [
+      1900000000
+    ],
     "made": [
       1900000100,
       1900000000
@@ -64,6 +67,7 @@
       "restored_missing"
     ],
     "restored": {
+      "leapt": 1013,
       "missing": 2,
       "passed_over": [
         {
