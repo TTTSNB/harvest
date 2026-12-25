@@ -16,9 +16,11 @@ pub mod prove;
 pub mod start;
 pub mod xlsx;
 
+pub use open::seen;
+
 use crate::{
     docs::DocError,
-    file::ledger::{Complete, Place, Totals, Year},
+    file::ledger::{Complete, OutIn, Place, Totals, Year},
     model::{ids::*, lit::Time, CategoryKind, Spot},
     money::Money,
     read::Date,
@@ -235,19 +237,30 @@ impl fmt::Debug for YearAccount {
     }
 }
 
-/// An account with costs and a gap in its statements that nobody asks about (`Ledger::quiet_gaps`,
-/// task A3).
+/// An account with business money on it, or with no word of his about it, and something open that
+/// nobody asks about (`Ledger::quiet_gaps`, task A3). Everything that is open on it is here, so
+/// that a year does not read complete with its costs missing.
 #[derive(Clone, PartialEq, Eq)]
 pub struct QuietGap {
     pub account: AccountId,
     /// Whether the question what the account is used for is still open: he has said nothing of it
     /// (`Open::Whose`). `false`: he said it is only personal, and HARVEST does not ask for its
     /// statements.
-    pub asked: bool,
-    /// How many payments of the business stand on it, and their sum.
-    pub costs: (u32, Money),
+    pub whose_open: bool,
+    /// The payments on it that are sorted as costs (categories of costs): how many, what was paid
+    /// out and what came back.
+    pub costs: OutIn,
+    /// The payments on it that are sorted as income: how many, what was received and what was
+    /// paid back (`out`).
+    pub income: OutIn,
     /// Its missing days, as runs from a first to a last day.
     pub missing: Vec<(Date, Date)>,
+    /// Where its balance does not carry over: the closing day of one statement and the day the next
+    /// one opens.
+    pub breaks: Vec<(Date, Date)>,
+    /// The last day of each of its lists that ends where HARVEST cannot tell whether the account
+    /// was used after it.
+    pub list_ends: Vec<Date>,
 }
 
 impl fmt::Debug for QuietGap {
@@ -265,8 +278,9 @@ pub struct PastExport {
     pub year: i32,
     /// 1, 2, 3 of that year.
     pub number: u32,
-    /// His local day of it.
-    pub day: Date,
+    /// His local day of it, where the name of the workbook or the stored time says one: never a
+    /// day that is made up.
+    pub day: Option<Date>,
     /// What the two files hashed to.
     pub workbook: [u8; 32],
     pub packet: [u8; 32],
@@ -514,6 +528,8 @@ pub enum About {
     Documents(Vec<DocumentId>),
     /// The year as a whole: "2025 is not over yet".
     Year,
+    /// The payments that were still pending on their list.
+    Pending,
     Nothing,
 }
 
@@ -524,6 +540,7 @@ impl fmt::Debug for About {
             About::Account(_) => f.write_str("About::Account"),
             About::Documents(d) => write!(f, "About::Documents({})", d.len()),
             About::Year => f.write_str("About::Year"),
+            About::Pending => f.write_str("About::Pending"),
             About::Nothing => f.write_str("About::Nothing"),
         }
     }

@@ -1,6 +1,9 @@
 //! What an export reads of the records that the ledger does not hold (`W3-export` section 4): where
-//! each payment is printed, the reason beside a split or a change, and every stored file. Each is
-//! read in one pass over its kind of fact, never a query for each payment.
+//! each payment is printed, the reason beside a split or a change, and every stored file. The
+//! reasons and the files are read in one pass each. Where each payment is printed is not: the
+//! lines of a payment are asked for one payment at a time (`facts::current_lines`), as `on_paper`
+//! asks them, so that the two cannot differ. That is the time of `Books::export_rows`: linear in
+//! the payments, and nearly all of it (measured in `docs/measurements`, task A11).
 use super::{
     facts,
     ids::*,

@@ -434,7 +434,7 @@ fn nothing_the_records_hold_shows_in_a_debug_line() {
             About, Asked, Entry, ExportRows, Figure, From, Group, Layout, LeftOut, Of, OpenItem, Packet, PastExport, Piece, PlaceKind, PlanPaper, QuietGap,
             YearAccount, YearPaper,
         },
-        file::ledger::{Complete, Place, Totals, Year},
+        file::ledger::{Complete, OutIn, Place, Totals, Year},
         model::{ids::*, vocab::ID, CategoryKind, Spot},
     };
     let planted = ["Zorblat", "123456", "12345678", "123,456", "12,345,678", "Quuxville"];
@@ -464,12 +464,20 @@ fn nothing_the_records_hold_shows_in_a_debug_line() {
         also: vec![category.clone()],
     };
     let figure = Figure { of: Of::Category(category.clone()), count: 2, amount: big };
-    let gap = QuietGap { account: account.clone(), asked: true, costs: (3, big), missing: vec![(day, day)] };
+    let gap = QuietGap {
+        account: account.clone(),
+        whose_open: true,
+        costs: OutIn { count: 3, out: big, into: cents(0) },
+        income: OutIn::default(),
+        missing: vec![(day, day)],
+        breaks: vec![(day, day)],
+        list_ends: vec![day],
+    };
     let past = PastExport {
         answer: answer.clone(),
         year: 2025,
         number: 2,
-        day,
+        day: Some(day),
         workbook: [1; 32],
         packet: [2; 32],
         workbook_name: "Zorblat 2025 workbook.xlsx".to_owned(),
@@ -560,7 +568,7 @@ fn nothing_the_records_hold_shows_in_a_debug_line() {
         format!("{:?}", one.sheets[0]),
         format!("{:?}", plan_cells[1]),
         format!("{MARK:?}"),
-        format!("{:?}", [About::Unsorted, About::Account(account.clone()), About::Year, About::Nothing]),
+        format!("{:?}", [About::Unsorted, About::Account(account.clone()), About::Year, About::Pending, About::Nothing]),
         format!("{:?}", Layout::default()),
         format!("{:?}", ExportError::Fault("a sum of nothing")),
     ];

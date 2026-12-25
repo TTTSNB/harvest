@@ -10,11 +10,12 @@ use common::Day;
 use harvest_core::{
     export::{
         open::{group, group_of, left_out_of, open_items, why_words},
+        seen,
         ExportRows, Figure, Group, LeftOut, Of, OpenItem, Piece, PlaceKind, QuietGap, YearAccount, YearPaper,
     },
     file::{
         days::Missing,
-        ledger::{Books, Complete, Input, Ledger, Open, Place, Why},
+        ledger::{Books, Complete, Input, Ledger, Open, OutIn, Place, Step, Why},
     },
     model::{ids::*, *},
     money::Money,
@@ -79,7 +80,7 @@ fn answered(h: &Household, salt: u64) -> Input {
 fn pieces_are_the_ledgers(l: &Ledger) -> usize {
     let mut seen = 0;
     for year in l.years() {
-        let pieces = l.export_pieces(year);
+        let pieces = l.export_pieces(year).expect("every payment has a place");
         let mut by_charge: BTreeMap<&TransactionId, Vec<&Piece>> = BTreeMap::new();
         for p in &pieces {
             by_charge.entry(&p.charge).or_default().push(p);
@@ -142,7 +143,7 @@ fn every_piece_is_in_it_once() {
         for l in &ledgers {
             seen += pieces_are_the_ledgers(l);
             for year in l.years() {
-                for p in l.export_pieces(year) {
+                for p in l.export_pieces(year).expect("every payment has a place") {
                     places.insert(name_of(&p.place));
                     splits += usize::from(p.amount != p.whole);
                 }
@@ -186,11 +187,14 @@ fn home_world() -> Home {
         shop(450, (2025, 6, 16), "UNKNOWN SHOP"),
         shop(2_000, (2025, 6, 17), "OLD MILL TOOLS"),
         shop(5_000, (2025, 6, 18), "TRANSFER OUT"),
+        shop(1_900, (2025, 6, 19), "PENDING SHOP").kind(Kind::Pending),
     ];
     w.add(1, &card("1111", Some((2025, 5, 21)), (2025, 6, 20), &june));
     // The report of the year shows them once more.
     let account = w.model.documents().into_iter().find(|d| d.id == doc(1)).and_then(|d| d.account).expect("an account");
     w.add_as(2, &report_between("1111", [(2025, 5, 21), (2025, 6, 20)], &june), Account::Existing(account), &[]);
+    // The turn of the year: a payment on Dec 31 and one on Jan 1, on one statement.
+    w.add(9, &card("1111", Some((2025, 12, 21)), (2026, 1, 20), &[shop(777, (2025, 12, 31), "NEW YEAR EVE SHOP"), shop(888, (2026, 1, 1), "NEW YEAR SHOP")]));
     // Another company's card, on a statement of its own.
     w.add_as(5, &card("2222", Some((2025, 5, 21)), (2025, 6, 20), &[shop(6_600, (2025, 6, 19), "OTHER LLC DUES")]), Account::New, &[]);
     let other_card = w.model.documents().into_iter().find(|d| d.id == doc(5)).and_then(|d| d.account).expect("an account");
@@ -240,7 +244,7 @@ fn the_same_as_asking_one_by_one() {
     let h = home_world();
     let rows = h.books.export_rows(2025).expect("rows");
     let (model, ledger) = (h.books.model(), h.books.ledger());
-    let mut reasons = 0;
+    let (mut reasons, mut answers) = (0, 0);
     for p in &rows.pieces {
         let t = &p.charge;
         // The core's own place and amount.
@@ -260,6 +264,14 @@ fn the_same_as_asking_one_by_one() {
             _ => None,
         };
         assert_eq!(p.printed, printed.filter(|m| *m != p.whole), "what the statement says, if he changed it");
+        // The answer a place rests on, where it rests on one.
+        let step = ledger.why(t).into_iter().find(|w| w.0 == p.place && w.1 == p.amount).expect("a piece").2;
+        let answer = match step {
+            Step::Route(a) | Step::Filed(a) | Step::Account(a) | Step::Always(a) | Step::Learned(a, _) => Some(a),
+            Step::Paper | Step::Pair(_) | Step::Nothing => None,
+        };
+        assert_eq!(p.answer, answer, "the answer it rests on");
+        answers += usize::from(answer.is_some());
         // The reason beside a split or a change.
         let past = model.history(t).expect("history");
         let split = past.iter().find(|x| x.holds && matches!(x.did, Did::Filed(Filing::Split(_))));
@@ -274,11 +286,16 @@ fn the_same_as_asking_one_by_one() {
         }
     }
     assert!(reasons >= 3, "the split's three pieces carry its reason: {reasons}");
+    assert!(answers >= 8 && answers < rows.pieces.len(), "his filings carry their answers, a payment from a paper none: {answers}");
     // A payment on two papers shows both.
     assert!(rows.pieces.iter().any(|p| p.on.len() == 2), "a payment the report shows again");
     // Every kind of place a household has is here, among them the split's own categories.
+    // The turn of the year: the day in force says which year a payment is of.
+    let on_day = |rows: &ExportRows, cents: i64| rows.pieces.iter().filter(|p| p.whole.cents() == cents).count();
+    assert_eq!((on_day(&rows, 777), on_day(&rows, 888)), (1, 0), "Dec 31 is of 2025, Jan 1 is not");
+    assert_eq!(on_day(&h.books.export_rows(2026).expect("rows"), 888), 1, "Jan 1 is of 2026");
     let places: BTreeSet<&str> = rows.pieces.iter().map(|p| name_of(&p.place)).collect();
-    for kind in ["business", "personal", "set-aside", "moved", "not-filed", "other-books"] {
+    for kind in ["business", "personal", "set-aside", "moved", "not-filed", "other-books", "not-final"] {
         assert!(places.contains(kind), "no {kind} among {places:?}");
     }
     let split: Vec<&Piece> = rows.pieces.iter().filter(|p| p.whole.cents() == 6_124).collect();
@@ -366,9 +383,30 @@ fn says(rows: &ExportRows) -> Vec<(String, Option<String>)> {
     open_items(rows).into_iter().map(|i| (i.says, i.touches)).collect()
 }
 
-/// The lines before the two that are always there.
+const NOTHING: &str = "Nothing is open for the accounts listed here.";
+
+/// A quiet account with nothing in it but what a case sets.
+fn gap(n: usize, whose_open: bool) -> QuietGap {
+    QuietGap {
+        account: house::account(n),
+        whose_open,
+        costs: OutIn::default(),
+        income: OutIn::default(),
+        missing: vec![],
+        breaks: vec![],
+        list_ends: vec![],
+    }
+}
+
+fn out_in(count: u32, out: i64, into: i64) -> OutIn {
+    OutIn { count, out: money(out), into: money(into) }
+}
+
+/// The lines before the two that are always there. A year with anything open never says that
+/// nothing is: every case that goes through here is checked for it.
 fn extra(rows: &ExportRows) -> Vec<(String, Option<String>)> {
     let all = says(rows);
+    assert!(all.iter().all(|i| i.0 != NOTHING), "something is open, and {NOTHING:?} is said: {all:?}");
     let end = all.iter().position(|i| i.0.starts_with("Not in this workbook yet")).expect("the line that is always there");
     all[..end].to_vec()
 }
@@ -453,7 +491,7 @@ fn each_open_item_has_its_words() {
     r.accounts.push(acct(6, "Card", "6600", &[((2025, 1, 1), (2025, 2, 28))]));
     r.complete.open = vec![Open::Whose(house::account(5)), Open::Whose(house::account(6))];
     let march = (date((2025, 3, 1)), date((2025, 3, 31)));
-    r.quiet = vec![QuietGap { account: house::account(5), asked: true, costs: (0, money(0)), missing: vec![march, (date((2025, 6, 1)), date((2025, 6, 10)))] }];
+    r.quiet = vec![QuietGap { missing: vec![march, (date((2025, 6, 1)), date((2025, 6, 10)))], ..gap(5, true) }];
     assert_eq!(
         extra(&r),
         [
@@ -464,18 +502,83 @@ fn each_open_item_has_its_words() {
             line("HARVEST was not told what Card 6600 is used for.", Some("Costs of the business on it may be missing.")),
         ]
     );
+    // Everything that is open on it: a balance that does not carry over, and a list that ends.
+    r.quiet[0].breaks = vec![(date((2025, 1, 31)), date((2025, 2, 1)))];
+    r.quiet[0].list_ends = vec![date((2025, 12, 20))];
+    assert_eq!(
+        extra(&r)[0],
+        line(
+            "HARVEST was not told what Card 5521 is used for. It has no statement for Mar 1 to Mar 31 and Jun 1 to Jun 10, a balance that does not carry over between Jan 31 and Feb 1 and a list that ends on Dec 20.",
+            Some("Costs of the business on it may be missing.")
+        )
+    );
+    // The question is open, though nothing was raised for it: the account is still named.
     let mut r = calm();
-    r.accounts.push(acct(7, "Card", "8820", &[((2025, 1, 1), (2025, 2, 28))]));
-    r.quiet = vec![QuietGap { account: house::account(7), asked: false, costs: (3, money(21_240)), missing: vec![march] }];
+    r.accounts.push(acct(5, "Card", "5521", &[((2025, 1, 1), (2025, 2, 28))]));
+    r.quiet = vec![QuietGap { breaks: vec![(date((2025, 1, 31)), date((2025, 2, 1)))], ..gap(5, true) }];
     assert_eq!(
         extra(&r),
         [line(
-            "Card 8820 is marked only personal, but 3 payments on it are sorted as costs, $212.40. It has no statement for Mar 1 to Mar 31, and HARVEST does not ask for it.",
+            "HARVEST was not told what Card 5521 is used for. It has a balance that does not carry over between Jan 31 and Feb 1.",
+            Some("Costs of the business on it may be missing.")
+        )]
+    );
+    // Only personal, with costs: all that is open on it, costs and income apart, no minus.
+    let mut r = calm();
+    r.accounts.push(acct(7, "Card", "8820", &[((2025, 1, 1), (2025, 2, 28))]));
+    r.quiet = vec![QuietGap { costs: out_in(3, 21_240, 0), missing: vec![march], ..gap(7, false) }];
+    assert_eq!(
+        extra(&r),
+        [line(
+            "Card 8820 is marked only personal, but 3 payments on it are sorted as costs, $212.40 paid out. It has no statement for Mar 1 to Mar 31, and HARVEST does not ask for it.",
             Some("More costs of the business may be on it.")
         )]
     );
-    r.quiet[0].costs = (1, money(70_000));
-    assert!(extra(&r)[0].0.starts_with("Card 8820 is marked only personal, but 1 payment on it is sorted as a cost, $700.00. "));
+    r.quiet[0].costs = out_in(1, 70_000, 1_000);
+    assert!(extra(&r)[0].0.starts_with("Card 8820 is marked only personal, but 1 payment on it is sorted as a cost, $700.00 paid out and $10.00 received back. It has "));
+    r.quiet[0].costs = out_in(1, 0, 1_000);
+    assert!(extra(&r)[0].0.starts_with("Card 8820 is marked only personal, but 1 payment on it is sorted as a cost, $10.00 received back. It has "));
+    r.quiet[0] = QuietGap { income: out_in(2, 0, 50_000), breaks: vec![(date((2025, 1, 31)), date((2025, 2, 1)))], list_ends: vec![date((2025, 12, 20))], ..gap(7, false) };
+    assert_eq!(
+        extra(&r),
+        [line(
+            "Card 8820 is marked only personal, but 2 payments on it are sorted as income, $500.00 received. It has a balance that does not carry over between Jan 31 and Feb 1 and a list that ends on Dec 20, and HARVEST does not ask for it.",
+            Some("More costs of the business may be on it.")
+        )]
+    );
+    r.quiet[0].costs = out_in(3, 21_240, 0);
+    r.quiet[0].income = out_in(1, 1_000, 50_000);
+    assert!(
+        extra(&r)[0].0.starts_with("Card 8820 is marked only personal, but 3 payments on it are sorted as costs, $212.40 paid out, and 1 payment on it is sorted as income, $500.00 received and $10.00 paid back. "),
+        "{:?}",
+        extra(&r)[0].0
+    );
+
+    // Payments that were still pending on their list: in no total, said apart from the rest.
+    let mut r = calm();
+    r.pieces = vec![
+        piece(1, Place::NotFinal, 10_000, 1),
+        piece(2, Place::NotFinal, 11_410, 1),
+        piece(3, Place::NotFinal, 0, 1),
+        piece(4, Place::Business(house::category()), 5_000, 1),
+    ];
+    let newer = "A newer list from the same place shows whether";
+    assert_eq!(
+        extra(&r),
+        [line(&format!("3 payments were still pending on their list, $214.10 in all. They are not in these totals. {newer} they went through."), None)]
+    );
+    r.pieces.truncate(1);
+    assert_eq!(
+        extra(&r),
+        [line(&format!("1 payment was still pending on its list, $100.00. It is not in these totals. {newer} it went through."), None)]
+    );
+    r.pieces = vec![piece(1, Place::NotFinal, 10_000, 1), piece(2, Place::NotFinal, -2_000, 1)];
+    assert_eq!(
+        extra(&r)[0].0,
+        format!("2 payments were still pending on their list, $100.00 paid out, $20.00 received. They are not in these totals. {newer} they went through.")
+    );
+    r.pieces = vec![piece(1, Place::NotFinal, -2_000, 1)];
+    assert_eq!(extra(&r)[0].0, format!("1 payment was still pending on its list, $20.00 received. It is not in these totals. {newer} it went through."));
 
     // Files, by group.
     let mut r = calm();
@@ -530,28 +633,79 @@ fn each_open_item_has_its_words() {
         "doc 9 is in no row: it is a file that was not read"
     );
 
-    // The year is not over; HARVEST was not told of the rental's own return.
+    // The year is not over.
     let mut r = calm();
     r.complete.open = vec![Open::NotOver];
+    assert_eq!(extra(&r), [line("2025 is not over yet.", Some("The figures go up to the last statements."))]);
+    // HARVEST was not told of the rental's own return; what went between him and the business is
+    // said without a sign, whichever way it went.
+    let mut r = calm();
     r.own_return = None;
-    r.year.you_and_business = money(90_000);
-    assert_eq!(
-        extra(&r),
-        [
-            line("2025 is not over yet.", Some("The figures go up to the last statements.")),
-            line(
-                "HARVEST was not told whether the rental files its own tax return.",
-                Some("Money between the owner and the business is in no total: $900.00.")
-            ),
-        ]
-    );
+    for between in [90_000, -90_000] {
+        r.year.you_and_business = money(between);
+        assert_eq!(
+            extra(&r),
+            [line("HARVEST was not told whether the rental files its own tax return.", Some("Money between the owner and the business is in no total: $900.00."))]
+        );
+    }
     r.year.you_and_business = money(0);
-    assert_eq!(extra(&r)[1].1, None, "with nothing between them there is nothing to say of it");
+    assert_eq!(extra(&r), [line("HARVEST was not told whether the rental files its own tax return.", None)], "with nothing between them there is nothing to say of it");
 
     // Open::Place says nothing of its own: the pieces do.
     let mut r = calm();
     r.complete.open = vec![Open::Place(Place::NotFiled)];
     assert_eq!(extra(&r), []);
+    // Nor does a file that counts, though the ledger listed it: still something is open.
+    let mut r = calm();
+    r.papers = vec![paper(1, "fine.csv", Group::Counted, None)];
+    r.complete.open = vec![Open::Document(doc(1))];
+    assert_eq!(extra(&r), []);
+}
+
+/// Would fail if "Nothing is open" were said beside anything that is open, whatever kind, one at a
+/// time; or if the lines were counted, and not what is open, to decide it.
+#[test]
+fn nothing_is_open_only_when_nothing_is() {
+    let march = (date((2025, 3, 1)), date((2025, 3, 31)));
+    let with = |f: &dyn Fn(&mut ExportRows)| {
+        let mut r = calm();
+        f(&mut r);
+        r
+    };
+    let doc_of = |group: Group| {
+        with(&|r| {
+            r.papers = vec![paper(1, "x.csv", group, None)];
+            r.complete.open = vec![Open::Document(doc(1))];
+        })
+    };
+    let alone = [
+        ("not sorted", with(&|r| r.pieces = vec![piece(1, Place::NotFiled, 100, 1)])),
+        ("held", with(&|r| r.pieces = vec![piece(1, Place::Held(Why::NotMine), 100, 1)])),
+        ("waiting", with(&|r| r.pieces = vec![piece(1, Place::Waiting(house::account(2)), 100, 1)])),
+        ("pending", with(&|r| r.pieces = vec![piece(1, Place::NotFinal, 100, 1)])),
+        ("days", with(&|r| r.complete.open = vec![Open::Missing(Missing::Days(house::account(1), march.0, march.1))])),
+        ("a break", with(&|r| r.complete.open = vec![Open::Missing(Missing::Break(house::account(1), march.0, march.1))])),
+        ("a list end", with(&|r| r.ends = vec![(house::account(1), march.0)])),
+        ("whose", with(&|r| r.complete.open = vec![Open::Whose(house::account(1))])),
+        ("whose, by the quiet gap alone", with(&|r| r.quiet = vec![gap(1, true)])),
+        ("only personal", with(&|r| r.quiet = vec![QuietGap { costs: out_in(1, 100, 0), ..gap(1, false) }])),
+        ("not counted", doc_of(Group::NotCounted)),
+        ("needs an answer", doc_of(Group::NeedsAnswer)),
+        ("not proven", doc_of(Group::NotProven)),
+        ("empty", doc_of(Group::Empty)),
+        ("not read", doc_of(Group::NotRead)),
+        ("not over", with(&|r| r.complete.open = vec![Open::NotOver])),
+        ("the return", with(&|r| r.own_return = None)),
+        ("a place the ledger names with no piece", with(&|r| r.complete.open = vec![Open::Place(Place::NotFinal)])),
+        ("a file that counts, listed", doc_of(Group::Counted)),
+    ];
+    for (what, rows) in &alone {
+        assert!(says(rows).iter().all(|i| i.0 != NOTHING), "{what}: {:?}", says(rows));
+    }
+    // What a year with none says; and a year of pieces that stand where they are sorted.
+    assert_eq!(says(&calm()).last().map(|i| i.0.as_str()), Some(NOTHING));
+    let sorted = with(&|r| r.pieces = vec![piece(1, Place::Business(house::category()), 100, 1), piece(2, Place::Personal, 100, 1), piece(3, Place::Moved, 100, 1)]);
+    assert_eq!(says(&sorted).last().map(|i| i.0.as_str()), Some(NOTHING));
 }
 
 /// Would fail if a reason were worded otherwise than section 4, or if a place that is no reason
@@ -644,6 +798,8 @@ fn papers_of_a_year() {
     for (n, layout, ending) in [(20, "bank-list", "3333"), (21, "app-list", "4444"), (22, "a-layout-nobody-named", "5555")] {
         w.add_as(n, &card_as(layout, Some(ending), Some((2025, 6, 1)), (2025, 6, 30), &lines(1_001, (2025, 6, 8))), Account::New, &[]);
     }
+    // A statement over the turn of the year with a payment of the year before only.
+    w.add_as(9, &card("3939", Some((2024, 12, 21)), (2025, 1, 20), &lines(3_131, (2024, 12, 28))), Account::New, &[]);
     w.add_as(8, &card("2222", Some((2025, 5, 21)), (2025, 6, 20), &lines(4_321, (2025, 6, 7))), Account::New, &[]);
     w.add(5, &card("1111", Some((2025, 6, 21)), (2025, 7, 20), &lines(1_111, (2025, 7, 2))));
     w.remove(5);
@@ -659,6 +815,11 @@ fn papers_of_a_year() {
     stored(&mut w, 16, "locked.pdf", "application/pdf", Refused::Pdf(harvest_core::pdf::PdfError::Locked));
     let card_2222 = w.model.documents().into_iter().find(|d| d.id == doc(8)).and_then(|d| d.account).expect("an account");
     w.answer(Decision::Owner(card_2222, Owner { whose: Whose::Own(UsedFor::Personal), card: None, since: None }));
+    // One payment split in two categories: two pieces of the workbook, one payment on its paper.
+    let (fuel, supplies) = (w.category("Fuel", CategoryKind::Expense), w.category("Supplies", CategoryKind::Expense));
+    let split = w.id(2025, 3_000);
+    let parts = vec![(Use::Business(fuel), money(1_000), None), (Use::Business(supplies), money(2_000), None)];
+    w.answers(&[Answer { decision: Decision::SplitTo(split, parts), reason: Some("two kinds".into()) }]);
     let main = w.model.documents().into_iter().find(|d| d.id == doc(1)).and_then(|d| d.account).expect("an account");
     let built = rename_change(&w.model, main.as_str(), "Checking").expect("renames");
     w.commit(built);
@@ -674,12 +835,13 @@ fn papers_of_a_year() {
     let counted = |n| paper_of(&rows, n).map(|p| (p.group, p.left_out));
     assert_eq!(counted(1), Some((Group::Counted, None)));
     assert_eq!(counted(3), Some((Group::Counted, None)), "its days run into January");
+    assert_eq!(paper_of(&rows, 9).map(|p| (p.group, p.payments)), Some((Group::Counted, 0)), "days that touch the year, and no payment of it on the paper");
     assert_eq!((counted(2), counted(4)), (None, None), "of another year only, and no payment of this one stands on them");
     let first = paper_of(&rows, 1).expect("in");
     assert_eq!((first.number, first.what.as_str(), first.media.as_str(), first.name.as_str()), (Some(1), "Statement", "application/pdf", "file-1.pdf"));
     assert_eq!(first.last, Some(date((2025, 6, 20))));
     assert!(first.first.is_some_and(|d| d <= date((2025, 6, 2))));
-    assert_eq!((first.payments, first.personal_only, first.account.is_some()), (2, false, true), "two payments of this workbook, not sorted yet");
+    assert_eq!((first.payments, first.personal_only, first.account.is_some()), (2, false, true), "two payments of this workbook, one of them split in two");
     // Every kind of file that cannot be read: all of them, since one may belong to this year.
     let unread = paper_of(&rows, 10).expect("an unread file");
     assert_eq!((unread.group, unread.left_out, unread.what.as_str(), unread.number, unread.account.clone()), (Group::NotRead, None, "Not read by HARVEST", Some(2), None));
@@ -708,7 +870,7 @@ fn papers_of_a_year() {
     let said = |name: &str, ending: &str, personal: bool| (name.to_owned(), ending.to_owned(), personal);
     assert_eq!(
         names,
-        [said("Checking", "1111", false), said("Bank account", "3333", false), said("Payment app", "4444", false), said("Account", "5555", false), said("Card", "2222", true)]
+        [said("Checking", "1111", false), said("Bank account", "3333", false), said("Payment app", "4444", false), said("Account", "5555", false), said("Card", "3939", false), said("Card", "2222", true)]
     );
     for a in &rows.accounts {
         assert!(!a.covered.is_empty() && a.covered.iter().all(|r| r.0 <= r.1 && r.0.year == 2025 && r.1.year == 2025));
@@ -723,7 +885,7 @@ fn the_rows_carry_what_the_ledger_says() {
     let mut h = home_world();
     let rows = h.books.export_rows(2025).expect("rows");
     let l = h.books.ledger();
-    assert_eq!((rows.year == l.year(2025).expect("year"), rows.complete == l.complete(2025), rows.quiet == l.quiet_gaps(2025)), (true, true, true));
+    assert_eq!((rows.year == l.year(2025).expect("year"), rows.complete == l.complete(2025), rows.quiet == l.quiet_gaps(2025, |c| if *c == h.fuel || *c == h.supplies { CategoryKind::Expense } else { CategoryKind::NotCounted })), (true, true, true));
     assert_eq!(rows.categories, h.books.model().categories().expect("categories"));
     assert_eq!(rows.own_return, None);
     // The totals are the headline figures with each category's kind.
@@ -775,14 +937,14 @@ fn the_last_export_is_what_was_stored() {
     store(&mut h, kept(2025, 1, "Rental 2025 workbook, Feb 20 2026.xlsx", false, figures.clone()));
     let second = store(&mut h, kept(2025, 2, "Rental 2025 workbook, Mar 3 2026 (2).xlsx", true, vec![]));
     let last = h.books.export_rows(2025).expect("rows").last.expect("the second");
-    assert_eq!((last.year, last.number, last.day, last.only_sums), (2025, 2, date((2026, 3, 3)), true));
+    assert_eq!((last.year, last.number, last.day, last.only_sums), (2025, 2, Some(date((2026, 3, 3))), true));
     assert_eq!((last.workbook, last.packet, last.figures.len()), ([0xab; 32], [0x0c; 32], 0));
     assert_eq!(last.workbook_name, "Rental 2025 workbook, Mar 3 2026 (2).xlsx");
     // "Only a try" brings the first back, with its figures as they were.
     let built = undo_change(h.books.model(), Undo::Click(&second), &mut Context { now: NOW, mint: &mut h.mint }).expect("undoes");
     h.books.commit(built).expect("commits");
     let last = h.books.export_rows(2025).expect("rows").last.expect("the first");
-    assert_eq!((last.number, last.day), (1, date((2026, 2, 20))));
+    assert_eq!((last.number, last.day), (1, Some(date((2026, 2, 20)))));
     let mut want = vec![Figure { of: Of::Category(fuel), count: 14, amount: money(121_000) }, Figure { of: Of::Place(PlaceKind::NotFiled), count: 12, amount: money(-30_000) }];
     let mut got = last.figures.clone();
     for f in [&mut want, &mut got] {
@@ -791,7 +953,7 @@ fn the_last_export_is_what_was_stored() {
     assert!(got == want, "the figures are what was kept");
     // A name that says no day: the day of the time it was stored, in UTC.
     store(&mut h, kept(2025, 3, "Rental 2025 workbook.xlsx", false, vec![]));
-    assert_eq!(h.books.export_rows(2025).expect("rows").last.map(|l| l.day), Some(date((2026, 1, 5))));
+    assert_eq!(h.books.export_rows(2025).expect("rows").last.map(|l| l.day), Some(Some(date((2026, 1, 5)))));
     // The other years have none.
     assert!(h.books.export_rows(2024).expect("rows").last.is_none());
 }
@@ -838,6 +1000,9 @@ fn a_day_in_a_name() {
         ("Rental 2025 workbook, Mar 3 2026 (2).xlsx", Some((2026, 3, 3))),
         ("Rental 2025 ALL papers, keep for yourself, Dec 31 2025 (12).zip", Some((2025, 12, 31))),
         ("Rental 2025 workbook, Feb 30 2026.xlsx", None),
+        ("Rental 2025 workbook, Feb 20 0999.xlsx", None),
+        ("Rental 2025 workbook, Feb 20 1899.xlsx", None),
+        ("Rental 2025 workbook, Feb 20 20260.xlsx", None),
         ("Rental 2025 workbook, Feb 20 26.xlsx", None),
         ("Rental 2025 workbook, Foo 20 2026.xlsx", None),
         ("Rental 2025 workbook, Feb 20 2026 (x).xlsx", None),
@@ -876,4 +1041,106 @@ fn a_file_and_a_place_are_called_what_they_are() {
     for place in [Place::Personal, Place::NotFiled, Place::Business(house::category()), Place::Held(Why::NotMine), Place::Twin, Place::Moved] {
         assert_eq!(account_of(&place), None);
     }
+}
+
+/// One payment of 44.00 with the changes he made to its amount, as the steps say, and what the row
+/// says of its reason and of what the statement printed.
+fn changed(steps: &dyn Fn(&mut World, &TransactionId) -> Vec<Built0>) -> (Option<String>, Option<Money>, Money) {
+    let mut w = World::new();
+    w.add(1, &card("1111", Some((2025, 5, 21)), (2025, 6, 20), &[shop(4_400, (2025, 6, 2), "PRAIRIE GAS")]));
+    let t = w.id(2025, 4_400);
+    steps(&mut w, &t);
+    let World { dir: _dir, model, .. } = w;
+    let rows = Books::open(model, date(TODAY)).expect("opens").export_rows(2025).expect("rows");
+    assert_eq!(rows.pieces.len(), 1);
+    (rows.pieces[0].reason.clone(), rows.pieces[0].printed, rows.pieces[0].whole)
+}
+
+/// Would fail if the reason of a change he took back were shown beside the payment, or the older of
+/// two changes of the amount stood, or the reason did not follow the amount that holds.
+#[test]
+fn a_reason_is_the_one_that_holds() {
+    let amount = |w: &mut World, t: &TransactionId, cents: i64, why: &str| {
+        w.answers(&[Answer { decision: Decision::Amount(t.clone(), money(cents)), reason: Some(why.into()) }])
+    };
+    // Not changed: no reason, nothing printed that differs.
+    assert_eq!(changed(&|_, _| vec![]), (None, None, money(4_400)));
+    // Changed once; and twice: the newer reason stands, the statement still says 44.00.
+    assert_eq!(changed(&|w, t| vec![amount(w, t, 4_500, "the first")]), (Some("the first".into()), Some(money(4_400)), money(4_500)));
+    assert_eq!(
+        changed(&|w, t| vec![amount(w, t, 4_500, "the first"), amount(w, t, 4_600, "the second")]),
+        (Some("the second".into()), Some(money(4_400)), money(4_600))
+    );
+    // The newer one taken back: the first holds again. Both taken back: none.
+    assert_eq!(
+        changed(&|w, t| {
+            let first = amount(w, t, 4_500, "the first");
+            let second = amount(w, t, 4_600, "the second");
+            w.undo(&second);
+            vec![first]
+        }),
+        (Some("the first".into()), Some(money(4_400)), money(4_500))
+    );
+    assert_eq!(
+        changed(&|w, t| {
+            let first = amount(w, t, 4_500, "the first");
+            w.undo(&first);
+            vec![first]
+        }),
+        (None, None, money(4_400)),
+        "a change he took back has no reason beside the payment"
+    );
+    // A change of the day only has its reason too.
+    assert_eq!(
+        changed(&|w, t| vec![w.answers(&[Answer { decision: Decision::Date(t.clone(), date((2025, 6, 3))), reason: Some("the bank was late".into()) }])]).0,
+        Some("the bank was late".into())
+    );
+}
+
+/// A world of one statement with a refused file, to see what a click stores of the numbers.
+fn numbered() -> (World, Vec<DocumentId>) {
+    let mut w = World::new();
+    w.add(1, &card("1111", Some((2025, 5, 21)), (2025, 6, 20), &[shop(4_400, (2025, 6, 2), "PRAIRIE GAS"), shop(1_250, (2025, 6, 9), "CORNER PAPER SUPPLY")]));
+    stored(&mut w, 13, "adds.pdf", "application/pdf", Refused::Reader(harvest_core::read::Refusal::Total));
+    (w, vec![doc(1), doc(13)])
+}
+
+/// Would fail if what he saw changed when the numbers of the papers were stored, so that the first
+/// export of every new paper would be called moved; or if it did not change when a payment was
+/// sorted, or when what is open changed.
+#[test]
+fn what_he_saw_is_the_same_after_the_numbers_are_stored() {
+    let (mut w, all) = numbered();
+    let rows = |w: &World| {
+        let model = harvest_core::model::Model::open(records(w.path())).expect("opens again");
+        Books::open(model, date(TODAY)).expect("opens").export_rows(2025).expect("rows")
+    };
+    let before = rows(&w);
+    let built = numbers_change(&w.model, &all, &mut Context { now: NOW, mint: &mut w.mint }).expect("builds").expect("new numbers");
+    w.commit(built);
+    let after = rows(&w);
+    let named = |r: &ExportRows| open_items(r).into_iter().map(|i| i.says).find(|s| s.contains("adds.pdf")).expect("a line that names the file");
+    assert_eq!((named(&before).as_str(), named(&after).as_str()), ("1 file is not counted: adds.pdf. HARVEST could not read it safely, or it does not add up.", "1 file is not counted: P2 adds.pdf. HARVEST could not read it safely, or it does not add up."));
+    assert_eq!(seen(&before), seen(&after), "the numbers are not what he saw");
+    assert_eq!(seen(&before), seen(&before.clone()));
+    assert!(!seen(&before).is_empty());
+    // A payment sorted, and another file that is not counted: each moves it.
+    let t = w.id(2025, 4_400);
+    let fuel = w.category("Fuel", CategoryKind::Expense);
+    w.answer(Decision::File(t, Filing::Whole(Use::Business(fuel))));
+    let sorted = rows(&w);
+    assert_ne!(seen(&sorted), seen(&after));
+    stored(&mut w, 14, "b.pdf", "application/pdf", Refused::Reader(harvest_core::read::Refusal::Total));
+    assert_ne!(seen(&rows(&w)), seen(&sorted));
+}
+
+/// Would fail if a day were made up where the records say none, or if the day of the name did not
+/// win over the stored time.
+#[test]
+fn the_day_of_an_export() {
+    use harvest_core::export::open::day_of;
+    assert_eq!(day_of("Rental 2025 workbook, Feb 20 2026.xlsx", Some(NOW.0)), Some(date((2026, 2, 20))), "the name is his own day");
+    assert_eq!(day_of("Rental 2025 workbook.xlsx", Some(NOW.0)), Some(date((2026, 1, 5))), "else the day of the time it was stored");
+    assert_eq!(day_of("Rental 2025 workbook.xlsx", None), None, "else none: never 1970");
+    assert_eq!(day_of("Rental 2025 workbook, Feb 20 2026.xlsx", None), Some(date((2026, 2, 20))));
 }

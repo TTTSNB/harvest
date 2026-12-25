@@ -1493,10 +1493,14 @@ impl Ledger {
     /// Every piece of every payment of a year, once, as the ledger has it: its place and amount, by
     /// day, then shop, then id. Where each is printed and the reason beside it are for
     /// `Books::export_rows` to add: the ledger does not hold them.
-    pub fn export_pieces(&self, y: i32) -> Vec<ExportPiece> {
+    ///
+    /// # Errors
+    /// `Damaged` if a payment has no place. Every one has, and one left out would be costs missing
+    /// from the workbook without a word.
+    pub fn export_pieces(&self, y: i32) -> Result<Vec<ExportPiece>, QueryError> {
         let mut out = Vec::new();
         for r in self.rows(y) {
-            let Some(stand) = self.stands.get(&r.id) else { continue };
+            let stand = self.stands.get(&r.id).ok_or(QueryError::Damaged("a payment has no place"))?;
             let categories: BTreeSet<&CategoryId> = stand.pieces.iter().filter_map(|p| if let Place::Business(c) = &p.0 { Some(c) } else { None }).collect();
             for (place, amount, step) in &stand.pieces {
                 // The other categories a split payment also stands in.
@@ -1523,7 +1527,7 @@ impl Ledger {
         }
         // Stable: the pieces of one payment stay in the ledger's order.
         out.sort_by(|a, b| (a.day, &a.shop, &a.charge).cmp(&(b.day, &b.shop, &b.charge)));
-        out
+        Ok(out)
     }
 
     /// The years of which an export is in force.
@@ -1531,52 +1535,75 @@ impl Ledger {
         &self.exported
     }
 
-    /// The accounts of a year with days that no statement covers, that `Ledger::complete` does not
-    /// name: those he has not said what they are used for (`Open::Whose` asks, but the missing days
-    /// are not an `Open::Missing`), and those he said are only personal when payments on them are
-    /// sorted as costs. Without this a year reads complete with costs missing (`W3-export` 7.1).
+    /// The accounts of a year with something open that nobody asks about, with all of it: missing
+    /// days, a balance that does not carry over, a list that ends early. Those are the accounts he
+    /// has not said what they are used for (`Open::Whose` asks, but `Open::Missing` does not name
+    /// them), and those he said are only personal when business money is on them. Without this a
+    /// year reads complete with costs missing (`W3-export` 7.1).
     ///
-    /// An account only personal with no cost on it is none: nothing of the business is lost there.
-    /// `asked` says which: an account with no word of his is asked, and an account he called only
-    /// personal is not. By account.
-    pub fn quiet_gaps(&self, y: i32) -> Vec<QuietGap> {
+    /// Costs and income are counted apart, by the kind of the category (`kind_of`), each with what
+    /// was paid out and what came in: a payment of income is no cost, and a category that is only
+    /// for his own overview is no business money. An account only personal with none of it is
+    /// none: nothing of the business is lost there. `whose_open` says which kind an account is.
+    /// By account.
+    pub fn quiet_gaps(&self, y: i32, kind_of: impl Fn(&CategoryId) -> CategoryKind) -> Vec<QuietGap> {
         let end = Date { year: y, month: 12, day: 31 };
-        let mut missing: BTreeMap<&AccountId, Vec<(Date, Date)>> = BTreeMap::new();
-        let days = self.cover.missing(y);
-        for gap in &days {
-            if let Missing::Days(a, from, to) = gap {
-                missing.entry(a).or_default().push((*from, *to));
+        let mut open: BTreeMap<&AccountId, QuietGap> = BTreeMap::new();
+        let gap = |a: &AccountId| QuietGap {
+            account: a.clone(),
+            whose_open: false,
+            costs: OutIn::default(),
+            income: OutIn::default(),
+            missing: vec![],
+            breaks: vec![],
+            list_ends: vec![],
+        };
+        let missing = self.cover.missing(y);
+        for found in &missing {
+            let (Missing::Days(a, ..) | Missing::Break(a, ..)) = found;
+            let at = open.entry(a).or_insert_with(|| gap(a));
+            match found {
+                Missing::Days(_, from, to) => at.missing.push((*from, *to)),
+                Missing::Break(_, from, to) => at.breaks.push((*from, *to)),
             }
         }
-        if missing.is_empty() {
-            return Vec::new();
+        let list_ends = self.cover.list_ends(y);
+        for (a, last) in &list_ends {
+            open.entry(a).or_insert_with(|| gap(a)).list_ends.push(*last);
         }
-        // What stands as a cost, on each account: the places of the pieces of this year.
-        let mut costs: BTreeMap<&AccountId, (u32, i64)> = BTreeMap::new();
+        // What stands for the business on each account, apart: costs, and income.
         for (t, stand) in self.stands.iter().filter(|s| s.1.year == y) {
             let Some(row) = self.input.rows.get(t) else { continue };
+            let Some(at) = open.get_mut(&row.account) else { continue };
             for (place, amount, _) in &stand.pieces {
-                if matches!(place, Place::Business(_)) {
-                    let sum = costs.entry(&row.account).or_default();
-                    *sum = (sum.0.saturating_add(1), sum.1.saturating_add(amount.cents()));
-                }
+                let Place::Business(category) = place else { continue };
+                let side = match kind_of(category) {
+                    CategoryKind::Expense => &mut at.costs,
+                    CategoryKind::Income => &mut at.income,
+                    // Only for his own overview: no business money.
+                    CategoryKind::NotCounted => continue,
+                };
+                side.count = side.count.saturating_add(1);
+                let (total, cents) = if amount.cents() < 0 { (&mut side.into, -amount.cents()) } else { (&mut side.out, amount.cents()) };
+                *total = Money::from_cents(total.cents().saturating_add(cents));
             }
         }
         let in_year = self.accounts_of(y);
         let mut out = Vec::new();
-        for (account, runs) in missing {
+        for (account, mut found) in open {
+            // An account used for the business has its lines already: `Open::Missing`, and the lists.
             if self.for_business(account, end) {
                 continue;
             }
-            let (count, sum) = costs.get(account).copied().unwrap_or_default();
-            let asked = match self.input.answers.owner(account, None, end) {
+            found.whose_open = match self.input.answers.owner(account, None, end) {
                 // `Open::Whose` is raised for it, if anything of the year is on it.
                 None if in_year.contains(account) => true,
                 None => continue,
-                Some(o) if only_personal(Some(o)) && count > 0 => false,
+                // Only personal, and named only if the business has money on it.
+                Some(o) if only_personal(Some(o)) && found.costs.count + found.income.count > 0 => false,
                 Some(_) => continue,
             };
-            out.push(QuietGap { account: account.clone(), asked, costs: (count, Money::from_cents(sum)), missing: runs });
+            out.push(found);
         }
         out
     }
@@ -1879,6 +1906,9 @@ impl Books {
     ///
     /// # Errors
     /// As the builders of those answers.
+    ///
+    /// It never changes an exported year without the question (D24): a start needs `LEARNED_MAY_START`,
+    /// which is false, and a stop answers a start that therefore cannot exist; nothing calls it yet.
     pub fn learned_due(&self, year: i32, cx: &mut Context) -> Result<Option<Built>, BuildError> {
         let answers = &self.ledger.input.answers;
         let passes = |business| self.ledger.record(business).passes(answers.certainty);
@@ -1952,7 +1982,7 @@ impl Books {
         let categories = self.model.categories()?;
         let kind_of = |c: &CategoryId| categories.iter().find(|x| x.0 == *c).map_or(CategoryKind::NotCounted, |x| x.2);
         // The pieces, once, and what the records say of the charges they are of: all in one pass each.
-        let mut pieces = l.export_pieces(y);
+        let mut pieces = l.export_pieces(y)?;
         let charges: Vec<TransactionId> = pieces.iter().map(|p| p.charge.clone()).collect::<BTreeSet<_>>().into_iter().collect();
         let splits: Vec<(TransactionId, AnswerId)> =
             l.rows(y).into_iter().filter(|r| matches!(r.filing, Some(Filing::Split(_)))).filter_map(|r| Some((r.id.clone(), r.filed_by.clone()?))).collect();
@@ -1962,7 +1992,7 @@ impl Books {
             p.reason = facts.reasons.get(&p.charge).cloned();
         }
         let complete = l.complete(y);
-        let quiet = l.quiet_gaps(y);
+        let quiet = l.quiet_gaps(y, kind_of);
         let ends: Vec<(AccountId, Date)> = l.cover.list_ends(y).into_iter().filter(|(a, _)| l.for_business(a, end)).collect();
         let papers = self.year_papers(y, &pieces, &facts);
         let accounts = self.year_accounts(y, &pieces, &complete, &quiet, &ends, &papers);
@@ -2084,11 +2114,8 @@ impl Books {
     fn last_export(&self, y: i32) -> Result<Option<PastExport>, QueryError> {
         let Some(said) = self.ledger.input.answers.last_export(y) else { return Ok(None) };
         let kept = &said.kept;
-        // The name carries the day of his own PC. Where it does not, the day of the stored time.
-        let day = match open::day_in_name(&kept.workbook_name) {
-            Some(day) => day,
-            None => Date::of_unix(self.model.answer_time(&said.id)?.map_or(0, |t| t.0)),
-        };
+        // The name carries the day of his own PC; else the stored time; else none, never made up.
+        let day = open::day_of(&kept.workbook_name, self.model.answer_time(&said.id)?.map(|t| t.0));
         let mut figures = Vec::with_capacity(kept.figures.len());
         for f in &kept.figures {
             let of = f.category.clone().map(Of::Category).or_else(|| f.place.as_deref().and_then(PlaceKind::from_name).map(Of::Place));

@@ -7,7 +7,7 @@ use crate::{
     cut::long_numbers,
     file::{
         days::Missing,
-        ledger::{Open, Place, Why},
+        ledger::{Open, OutIn, Place, Why},
     },
     model::{ids::*, Held, State},
     money::Money,
@@ -83,6 +83,12 @@ pub fn account_of(place: &Place) -> Option<&AccountId> {
     }
 }
 
+/// The day of an export: the day its name carries, else the day of the time it was stored (UTC),
+/// else none. A day is never made up.
+pub fn day_of(name: &str, stored: Option<i64>) -> Option<Date> {
+    day_in_name(name).or_else(|| stored.map(Date::of_unix))
+}
+
 /// The day a name carries: "Rental 2025 workbook, Feb 20 2026.xlsx", also with "(2)" behind the day.
 /// The core reads no clock and knows no time zone, and the app wrote the day of his own PC into the
 /// name (section 6.1).
@@ -104,7 +110,7 @@ pub fn day_in_name(name: &str) -> Option<Date> {
 
 // ---- words ----
 
-/// "$8,210.00".
+/// "$8,210.00", whatever the sign of the amount.
 fn dollars(m: Money) -> String {
     let c = m.cents().unsigned_abs();
     let whole = (c / 100).to_string();
@@ -115,7 +121,8 @@ fn dollars(m: Money) -> String {
         }
         out.push(ch);
     }
-    format!("{}${out}.{:02}", if m.cents() < 0 { "-" } else { "" }, c % 100)
+    // Never a minus in a sentence: what a sum is, a sentence says in words.
+    format!("${out}.{:02}", c % 100)
 }
 
 fn day(d: Date) -> String {
@@ -218,64 +225,163 @@ fn item(says: String, touches: Option<&str>, about: About) -> OpenItem {
     OpenItem { says, touches: touches.map(str::to_owned), about }
 }
 
+/// Every kind of line there is. A line is "open" or it is not, and that is decided here, once for
+/// each kind: a kind that is new does not compile until it has said which, so that "Nothing is open"
+/// cannot be said beside a line that means something is.
+#[derive(Clone, Copy)]
+enum Line {
+    Unsorted,
+    Waiting,
+    Pending,
+    MissingDays,
+    BalanceBreak,
+    ListEnd,
+    Whose,
+    OnlyPersonal,
+    NotCounted,
+    NeedsAnswer,
+    NotProven,
+    Empty,
+    NotRead,
+    NotOver,
+    OwnReturn,
+    /// What is always said: what the workbook does not hold yet.
+    NotYet,
+    RestsOn,
+    NothingOpen,
+}
+
+impl Line {
+    fn is_open(self) -> bool {
+        match self {
+            Line::Unsorted
+            | Line::Waiting
+            | Line::Pending
+            | Line::MissingDays
+            | Line::BalanceBreak
+            | Line::ListEnd
+            | Line::Whose
+            | Line::OnlyPersonal
+            | Line::NotCounted
+            | Line::NeedsAnswer
+            | Line::NotProven
+            | Line::Empty
+            | Line::NotRead
+            | Line::NotOver
+            | Line::OwnReturn => true,
+            Line::NotYet | Line::RestsOn | Line::NothingOpen => false,
+        }
+    }
+}
+
+/// What a clause says of money that went out and came in, apart: "$10.00", "$5.00 received",
+/// "$10.00 paid out, $5.00 received".
+fn out_and_in(o: OutIn) -> String {
+    let (out, into) = (dollars(Money::from_cents(o.out.cents())), dollars(Money::from_cents(o.into.cents())));
+    match (o.out.cents() != 0, o.into.cents() != 0) {
+        (_, false) => out,
+        (false, true) => format!("{into} received"),
+        (true, true) => format!("{out} paid out, {into} received"),
+    }
+}
+
 /// The lines of section 7.1: what is open, then the accounts the workbook rests on. Pure: the same
-/// rows give the same lines.
+/// rows give the same lines. "Nothing is open for the accounts listed here." is said only when no
+/// line of a kind that is open is there, and nothing the ledger lists is left without a line.
 pub fn open_items(rows: &ExportRows) -> Vec<OpenItem> {
     let name = |a: &AccountId| account_name(&rows.accounts, a);
-    let (mut unsorted, mut waiting) = (Sum::default(), BTreeMap::<&AccountId, Sum>::new());
+    let (mut unsorted, mut pending) = (Sum::default(), Sum::default());
+    let mut waiting = BTreeMap::<&AccountId, Sum>::new();
     for p in &rows.pieces {
         match &p.place {
             Place::NotFiled | Place::Held(_) => unsorted.add(p.amount),
             Place::Waiting(a) => waiting.entry(a).or_default().add(p.amount),
-            Place::Business(_) | Place::Personal | Place::SetAside | Place::Moved | Place::Twin | Place::OtherBooks | Place::NotFinal => {}
+            Place::NotFinal => pending.add(p.amount),
+            Place::Business(_) | Place::Personal | Place::SetAside | Place::Moved | Place::Twin | Place::OtherBooks => {}
         }
     }
-    let mut out = Vec::new();
+    let mut out: Vec<(Line, OpenItem)> = Vec::new();
     let high_or_low = "Costs and income may be higher or lower.";
     if unsorted.count > 0 {
         let (one, number) = (unsorted.count == 1, unsorted.count);
-        out.push(item(
-            format!(
-                "{number} {} not sorted: {} paid out, {} received. {} in no total.",
-                if one { "payment is" } else { "payments are" },
-                dollars(Money::from_cents(unsorted.out)),
-                dollars(Money::from_cents(unsorted.into)),
-                if one { "It is" } else { "They are" }
+        out.push((
+            Line::Unsorted,
+            item(
+                format!(
+                    "{number} {} not sorted: {} paid out, {} received. {} in no total.",
+                    if one { "payment is" } else { "payments are" },
+                    dollars(Money::from_cents(unsorted.out)),
+                    dollars(Money::from_cents(unsorted.into)),
+                    if one { "It is" } else { "They are" }
+                ),
+                Some(high_or_low),
+                About::Unsorted,
             ),
-            Some(high_or_low),
-            About::Unsorted,
         ));
     }
     for (a, sum) in &waiting {
         let one = sum.count == 1;
         let received = if sum.into > 0 { format!(", {} received", dollars(Money::from_cents(sum.into))) } else { String::new() };
-        out.push(item(
-            format!(
-                "{} {}, {} paid out{received}, {} for a statement of {}. {} in no total.",
-                sum.count,
-                if one { "payment" } else { "payments" },
-                dollars(Money::from_cents(sum.out)),
-                if one { "waits" } else { "wait" },
-                name(a),
-                if one { "It is" } else { "They are" }
+        out.push((
+            Line::Waiting,
+            item(
+                format!(
+                    "{} {}, {} paid out{received}, {} for a statement of {}. {} in no total.",
+                    sum.count,
+                    if one { "payment" } else { "payments" },
+                    dollars(Money::from_cents(sum.out)),
+                    if one { "waits" } else { "wait" },
+                    name(a),
+                    if one { "It is" } else { "They are" }
+                ),
+                Some(high_or_low),
+                About::Account((*a).clone()),
             ),
-            Some(high_or_low),
-            About::Account((*a).clone()),
+        ));
+    }
+    if pending.count > 0 {
+        let one = pending.count == 1;
+        // Money in is said apart, as for what waits; "in all" only when it is one sum of many.
+        let money = match (pending.out > 0 && pending.into == 0 && !one, pending.into > 0 || pending.out == 0) {
+            (true, _) => format!("{} in all", dollars(Money::from_cents(pending.out))),
+            (false, false) => dollars(Money::from_cents(pending.out)),
+            (false, true) => out_and_in(OutIn { count: 0, out: Money::from_cents(pending.out), into: Money::from_cents(pending.into) }),
+        };
+        out.push((
+            Line::Pending,
+            item(
+                format!(
+                    "{} {} still pending on {} list, {money}. {} not in these totals. A newer list from the same place shows whether {} went through.",
+                    pending.count,
+                    if one { "payment was" } else { "payments were" },
+                    if one { "its" } else { "their" },
+                    if one { "It is" } else { "They are" },
+                    if one { "it" } else { "they" }
+                ),
+                None,
+                About::Pending,
+            ),
         ));
     }
     let (mut whose, mut documents, mut not_over) = (Vec::new(), Vec::new(), false);
     for open in &rows.complete.open {
         match open {
             Open::NotOver => not_over = true,
-            Open::Missing(Missing::Days(a, from, to)) => out.push(item(
-                format!("{}: no statement for {}.", name(a), if from == to { day_year(*from) } else { format!("{} to {}", day(*from), day_year(*to)) }),
-                Some(format!("Payments of {} in these days are missing from every total.", name(a)).as_str()),
-                About::Account(a.clone()),
+            Open::Missing(Missing::Days(a, from, to)) => out.push((
+                Line::MissingDays,
+                item(
+                    format!("{}: no statement for {}.", name(a), if from == to { day_year(*from) } else { format!("{} to {}", day(*from), day_year(*to)) }),
+                    Some(format!("Payments of {} in these days are missing from every total.", name(a)).as_str()),
+                    About::Account(a.clone()),
+                ),
             )),
-            Open::Missing(Missing::Break(a, from, to)) => out.push(item(
-                format!("{}: the balance does not carry over between {} and {}.", name(a), day(*from), day(*to)),
-                Some("Payments may be missing from every total."),
-                About::Account(a.clone()),
+            Open::Missing(Missing::Break(a, from, to)) => out.push((
+                Line::BalanceBreak,
+                item(
+                    format!("{}: the balance does not carry over between {} and {}.", name(a), day(*from), day(*to)),
+                    Some("Payments may be missing from every total."),
+                    About::Account(a.clone()),
+                ),
             )),
             Open::Whose(a) => whose.push(a),
             Open::Document(d) => documents.push(d),
@@ -284,48 +390,83 @@ pub fn open_items(rows: &ExportRows) -> Vec<OpenItem> {
         }
     }
     for (a, last) in &rows.ends {
-        out.push(item(
-            format!("The list of {} ends on {}. HARVEST was not told whether the account was used after that day.", name(a), day(*last)),
-            Some("Payments may be missing from every total."),
-            About::Account(a.clone()),
+        out.push((
+            Line::ListEnd,
+            item(
+                format!("The list of {} ends on {}. HARVEST was not told whether the account was used after that day.", name(a), day(*last)),
+                Some("Payments may be missing from every total."),
+                About::Account(a.clone()),
+            ),
         ));
     }
-    let quiet = |asked: bool| rows.quiet.iter().filter(move |q| q.asked == asked);
-    for a in whose {
-        let gap = quiet(true).find(|q| q.account == *a);
-        let days = gap.map(|q| format!(" It has no statement for {}.", runs(&q.missing))).unwrap_or_default();
-        out.push(item(
-            format!("HARVEST was not told what {} is used for.{days}", name(a)),
-            Some("Costs of the business on it may be missing."),
-            About::Account(a.clone()),
+    // Whose it is that nobody said: named with all that is open on it, also where the ledger
+    // raised the question under another name (the gap is there, and the question is open).
+    let mut asked: Vec<&AccountId> = whose;
+    asked.extend(rows.quiet.iter().filter(|q| q.whose_open).map(|q| &q.account));
+    asked.sort();
+    asked.dedup();
+    for a in asked {
+        let open = rows.quiet.iter().find(|q| q.account == *a && q.whose_open).map(open_on).unwrap_or_default();
+        let tail = if open.is_empty() { String::new() } else { format!(" It has {}.", list(&open)) };
+        out.push((
+            Line::Whose,
+            item(format!("HARVEST was not told what {} is used for.{tail}", name(a)), Some("Costs of the business on it may be missing."), About::Account(a.clone())),
         ));
     }
-    for q in quiet(false) {
-        out.push(only_personal_with_costs(q, &name));
+    for q in rows.quiet.iter().filter(|q| !q.whose_open) {
+        out.push((Line::OnlyPersonal, only_personal_with_costs(q, &name)));
     }
     out.extend(files(rows, &documents));
     if not_over {
-        out.push(item(format!("{} is not over yet.", rows.for_year), Some("The figures go up to the last statements."), About::Year));
+        out.push((Line::NotOver, item(format!("{} is not over yet.", rows.for_year), Some("The figures go up to the last statements."), About::Year)));
     }
     if rows.own_return.is_none() {
+        // Said without a sign: which way the money went is not what this line is about.
         let touches = (rows.year.you_and_business.cents() != 0)
             .then(|| format!("Money between the owner and the business is in no total: {}.", dollars(rows.year.you_and_business)));
-        out.push(OpenItem { says: "HARVEST was not told whether the rental files its own tax return.".to_owned(), touches, about: About::Nothing });
+        out.push((Line::OwnReturn, OpenItem { says: "HARVEST was not told whether the rental files its own tax return.".to_owned(), touches, about: About::Nothing }));
     }
-    out.push(item("Not in this workbook yet: figures from tax forms, receipts and mileage.".to_owned(), None, About::Nothing));
-    let nothing_open = out.len() == 1;
-    out.push(item(rests_on(&rows.accounts), None, About::Nothing));
+    out.push((Line::NotYet, item("Not in this workbook yet: figures from tax forms, receipts and mileage.".to_owned(), None, About::Nothing)));
+    // From the facts: no line of a kind that is open, and nothing the ledger lists that has none.
+    let nothing_open = !out.iter().any(|(line, _)| line.is_open()) && rows.complete.open.is_empty() && rows.quiet.is_empty() && rows.ends.is_empty();
+    out.push((Line::RestsOn, item(rests_on(&rows.accounts), None, About::Nothing)));
     if nothing_open {
-        out.push(item("Nothing is open for the accounts listed here.".to_owned(), None, About::Nothing));
+        out.push((Line::NothingOpen, item("Nothing is open for the accounts listed here.".to_owned(), None, About::Nothing)));
     }
-    out
+    out.into_iter().map(|(_, item)| item).collect()
 }
 
+/// What is open on an account that nobody asks about, in words that follow "It has".
+fn open_on(q: &QuietGap) -> Vec<String> {
+    let mut parts = Vec::new();
+    if !q.missing.is_empty() {
+        parts.push(format!("no statement for {}", runs(&q.missing)));
+    }
+    parts.extend(q.breaks.iter().map(|b| format!("a balance that does not carry over between {} and {}", day(b.0), day(b.1))));
+    parts.extend(q.list_ends.iter().map(|d| format!("a list that ends on {}", day(*d))));
+    parts
+}
+
+/// "3 payments on it are sorted as costs, $212.40 paid out": the costs, and the income apart.
 fn only_personal_with_costs(q: &QuietGap, name: &dyn Fn(&AccountId) -> String) -> OpenItem {
-    let (count, sum) = q.costs;
-    let costs = if count == 1 { "1 payment on it is sorted as a cost".to_owned() } else { format!("{count} payments on it are sorted as costs") };
+    let one = |n: u32, a: &str, b: &str| if n == 1 { format!("1 payment on it is sorted as {a}") } else { format!("{n} payments on it are sorted as {b}") };
+    let mut sorted = Vec::new();
+    if q.costs.count > 0 {
+        let c = q.costs;
+        let money = match c.out.cents() != 0 {
+            true if c.into.cents() != 0 => format!("{} paid out and {} received back", dollars(c.out), dollars(c.into)),
+            true => format!("{} paid out", dollars(c.out)),
+            false => format!("{} received back", dollars(c.into)),
+        };
+        sorted.push(format!("{}, {money}", one(c.count, "a cost", "costs")));
+    }
+    if q.income.count > 0 {
+        let i = q.income;
+        let money = if i.out.cents() != 0 { format!("{} received and {} paid back", dollars(i.into), dollars(i.out)) } else { format!("{} received", dollars(i.into)) };
+        sorted.push(format!("{}, {money}", one(i.count, "income", "income")));
+    }
     item(
-        format!("{} is marked only personal, but {costs}, {}. It has no statement for {}, and HARVEST does not ask for it.", name(&q.account), dollars(sum), runs(&q.missing)),
+        format!("{} is marked only personal, but {}. It has {}, and HARVEST does not ask for it.", name(&q.account), sorted.join(", and "), list(&open_on(q))),
         Some("More costs of the business may be on it."),
         About::Account(q.account.clone()),
     )
@@ -346,7 +487,7 @@ fn rests_on(accounts: &[YearAccount]) -> String {
 
 /// The lines about stored files, by group, in the order of the table. A file named in no line that
 /// is not in the rows is a file of no group that matters: it is counted as "not read".
-fn files(rows: &ExportRows, open: &[&DocumentId]) -> Vec<OpenItem> {
+fn files(rows: &ExportRows, open: &[&DocumentId]) -> Vec<(Line, OpenItem)> {
     let by_id: HashMap<&DocumentId, &YearPaper> = rows.papers.iter().map(|p| (&p.document, p)).collect();
     let mut in_group: BTreeMap<u8, Vec<&YearPaper>> = BTreeMap::new();
     let mut unknown = Vec::new();
@@ -367,12 +508,12 @@ fn files(rows: &ExportRows, open: &[&DocumentId]) -> Vec<OpenItem> {
             format!("{} files are not counted: {}. HARVEST could not read them safely, or they do not add up.", f.len(), names(f))
         };
         let touches = if one { "What is on it is missing from every total." } else { "What is on them is missing from every total." };
-        out.push(item(says, Some(touches), documents(f)));
+        out.push((Line::NotCounted, item(says, Some(touches), documents(f))));
     }
     if let Some(f) = in_group.get(&rank(Group::NeedsAnswer)) {
         let one = f.len() == 1;
         let says = if one { format!("1 file waits for an answer: {}.", names(f)) } else { format!("{} files wait for an answer: {}.", f.len(), names(f)) };
-        out.push(item(says, until_then(one), documents(f)));
+        out.push((Line::NeedsAnswer, item(says, until_then(one), documents(f))));
     }
     if let Some(f) = in_group.get(&rank(Group::NotProven)) {
         let one = f.len() == 1;
@@ -381,11 +522,11 @@ fn files(rows: &ExportRows, open: &[&DocumentId]) -> Vec<OpenItem> {
         } else {
             format!("{} print no total, and HARVEST was not told that the lists are complete.", names(f))
         };
-        out.push(item(says, until_then(one), documents(f)));
+        out.push((Line::NotProven, item(says, until_then(one), documents(f))));
     }
     if let Some(f) = in_group.get(&rank(Group::Empty)) {
         let says = if f.len() == 1 { format!("{} has no payments in it.", names(f)) } else { format!("{} have no payments in them.", names(f)) };
-        out.push(item(says, None, documents(f)));
+        out.push((Line::Empty, item(says, None, documents(f))));
     }
     let not_read = in_group.remove(&rank(Group::NotRead)).unwrap_or_default();
     let count = not_read.len() + unknown.len();
@@ -394,7 +535,7 @@ fn files(rows: &ExportRows, open: &[&DocumentId]) -> Vec<OpenItem> {
         let touches = if count == 1 { "If it is a statement, its payments are missing from every total." } else { "If one of them is a statement, its payments are missing from every total." };
         let mut all: Vec<DocumentId> = not_read.iter().map(|p| p.document.clone()).collect();
         all.extend(unknown);
-        out.push(item(says, Some(touches), About::Documents(all)));
+        out.push((Line::NotRead, item(says, Some(touches), About::Documents(all))));
     }
     out
 }
@@ -409,4 +550,44 @@ fn rank(g: Group) -> u8 {
         Group::Empty => 4,
         Group::NotRead => 5,
     }
+}
+
+/// What he saw before the click, as one token (a hash, as hex): the figures of the year and the
+/// lines of 7.1, made as if no paper had its number yet. The numbers are given when the export
+/// begins, so what he saw must not hold them: the token is the same before and after, and it moves
+/// when a figure or a line does. The app compares it with the one it makes just before it writes
+/// (`export_moved`).
+pub fn seen(rows: &ExportRows) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    let mut plain = rows.clone();
+    for p in &mut plain.papers {
+        p.number = None;
+    }
+    let mut text = format!("harvest-export-seen-1 {}\n", rows.for_year);
+    let t = rows.totals;
+    for (place, (count, sum)) in &rows.year.places {
+        let _ = writeln!(text, "{place:?} {count} {}", sum.cents());
+    }
+    let _ = writeln!(
+        text,
+        "{} {} {} {} {} {} {} {} {}",
+        t.open.count, t.open.out.cents(), t.open.into.cents(), t.own_only.count, t.own_only.out.cents(), t.own_only.into.cents(), t.income.cents(), t.expenses.cents(), rows.year.you_and_business.cents()
+    );
+    let _ = writeln!(text, "{}", rows.year.on_the_way.cents());
+    for item in open_items(&plain) {
+        let about = match &item.about {
+            About::Unsorted => "unsorted".to_owned(),
+            About::Account(a) => format!("account {}", a.as_str()),
+            About::Documents(d) => format!("documents {}", d.iter().map(DocumentId::as_str).collect::<Vec<_>>().join(" ")),
+            About::Year => "year".to_owned(),
+            About::Pending => "pending".to_owned(),
+            About::Nothing => "nothing".to_owned(),
+        };
+        let _ = writeln!(text, "{}\t{}\t{about}", item.says, item.touches.as_deref().unwrap_or(""));
+    }
+    Sha256::digest(text.as_bytes()).iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
 }
