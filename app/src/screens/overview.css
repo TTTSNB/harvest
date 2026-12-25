@@ -1,0 +1,47 @@
+/* Overview: the one next step, and what stands outside the totals. Colours and sizes are the approved ones. */
+.here { padding: 12px 16px; gap: 8px; }
+.here-body { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.here h2 { font-size: 16px; line-height: 22px; }
+.here .lacks { font-weight: 600; color: var(--rust); }
+.here .notice { align-self: stretch; }
+.outside { list-style: none; margin: 0; padding: 0; }
+.outside li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 0 12px; padding: 7px 12px; border-top: 1px solid var(--rule); }
+.outside li:first-child { border-top: 0; }
+.outside .count { font-variant-numeric: tabular-nums; text-align: right; color: var(--ink-2); }
+.outside .note { grid-column: 1 / -1; }
+.outside .link { align-self: auto; margin: 0; font-size: 13px; text-align: left; }
+.categories .link { margin: 0; font-size: 13px; font-weight: 400; text-align: left; }
+.categories tbody th { font-weight: 400; background: none; color: var(--ink); border-bottom: 1px solid var(--rule); }
+.categories td { padding: 6px 10px; border-bottom: 1px solid var(--rule); text-align: right; }
+.coverage tbody td, .coverage tbody th { padding: 5px 2px; border-bottom: 1px solid var(--rule); font-size: 12px; }
+.coverage tbody th { padding-left: 10px; font-weight: 600; background: none; overflow-wrap: anywhere; color: var(--ink); }
+.coverage td.month { text-align: center; border-left: 1px solid var(--rule); }
+.coverage .bad { color: var(--bad); font-weight: 600; }
+.coverage .late { color: var(--ink-3); }
+/* What needs him is first in the markup; on a wide window it stands beside the figures, on the right. */
+.overview-screen .column.wide { order: 1; }
+.overview-screen .column.side { order: 2; }
+.needs-list { list-style: none; margin: 0; padding: 0; }
+.needs-list > .need + .need, .needs-list + .moved, .moved + .needs-list { border-top: 1px solid var(--rule); }
+.needs-list .buttons, .need .buttons { margin-top: 4px; }
+.panel > .moved { margin: 0; border: 0; border-top: 1px solid var(--rule); border-radius: 0; }
+.panel > .moved:first-of-type { border-top: 0; }
+.side { border-top: 1px solid var(--rule); }
+.side summary { padding: 8px 12px; cursor: pointer; font-weight: 600; color: var(--ink-2); }
+
+.figure.pair { font-size: 17px; line-height: 24px; }
+.here.welcome { padding: 24px 28px; gap: 12px; }
+.here.welcome h2 { font-size: 22px; line-height: 30px; }
+.here.welcome p { max-width: 64ch; }
+/* Where the two columns would squeeze the months, the second goes below the first. */
+@media (max-width: 1180px) {
+  .overview-screen .columns { flex-direction: column; align-items: stretch; }
+  .overview-screen .column { flex: none; width: 100%; }
+  .overview-screen .column.side, .overview-screen .column.wide { order: 0; }
+}
+/* Text at 200% (a window about 512 wide): the steps and figures wrap, nothing scrolls sideways. */
+@media (max-width: 760px) {
+  .overview-screen .strip { flex-wrap: wrap; }
+  .overview-screen .strip .cell { flex: 1 1 220px; border-left: 0; border-top: 1px solid var(--rule); }
+  .overview-screen .coverage { display: block; overflow-x: auto; }
+}
