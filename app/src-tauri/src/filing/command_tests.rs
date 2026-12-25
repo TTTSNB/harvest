@@ -553,6 +553,8 @@ fn none_of_these_refuses_every_pair_shown() {
         let (one, first) = app_question(books);
         let pairs: Vec<[String; 2]> = one.pairs.iter().map(|[a, b]| [a.id.clone(), b.id.clone()]).collect();
         assert_eq!((pairs.len(), &pairs[0]), (2, &first));
+        // Both pairs are equally likely (one amount, one day apart): the newer one comes first, whatever the ids.
+        assert_eq!(first[0], id_of(books, "60.00", "BEA BIRCH"));
         let done = run(books, Ask::NotSame { pairs });
         assert!(matches!(done, Done::Stored { click: Some(_), .. }), "{done:?}");
         assert!(todo(books, 2025).expect("a list").app_names.is_empty());
