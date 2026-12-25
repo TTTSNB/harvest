@@ -1,0 +1,21 @@
+{
+  "no_address": {
+    "address": null,
+    "subject": "HARVEST problem report",
+    "text": "What happened:\n\n\n-- HARVEST wrote the lines below. They hold none of your amounts, names or file names. --\nHARVEST 0.1.4 on Windows, build 26100\nScreen: Settings\nMessage: backup_failed\nBackup: backup_failed\nFiles waiting to be read: 3\n"
+  },
+  "opened": [
+    {},
+    {
+      "code": "report_long"
+    },
+    {
+      "code": "report_no_program"
+    }
+  ],
+  "text": {
+    "address": "help@example.org",
+    "subject": "HARVEST problem report",
+    "text": "What happened:\n\n\n-- HARVEST wrote the lines below. They hold none of your amounts, names or file names. --\nHARVEST 0.1.4 on Windows, build 26100\nScreen: Settings\nMessage: backup_failed\nBackup: backup_failed\nFiles waiting to be read: 3\n"
+  }
+}
