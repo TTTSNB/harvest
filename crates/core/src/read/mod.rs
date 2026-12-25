@@ -26,8 +26,9 @@ use crate::{
 };
 use std::fmt;
 
-/// How files are read. It goes up whenever a layout may read a file differently.
-pub const VERSION: u32 = 3;
+/// How files are read. It goes up whenever a layout may read a file differently. 4: a file with the mark of
+/// an export of HARVEST is `own-export`, whatever it was read as before.
+pub const VERSION: u32 = 4;
 
 /// What the file is: pages of text, or a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +229,9 @@ pub enum Refusal {
     UnknownWord(Region),
     RowSum(Region),
     BrokenChain(Region),
+    /// The file carries the mark of an export HARVEST made (`read::book::mark`): it is kept, and nothing
+    /// in it is read.
+    OwnExport,
 }
 
 impl Refusal {
@@ -254,6 +258,7 @@ impl Refusal {
             Refusal::UnknownWord(_) => "unknown-word",
             Refusal::RowSum(_) => "row-sum",
             Refusal::BrokenChain(_) => "broken-chain",
+            Refusal::OwnExport => "own-export",
         }
     }
 }

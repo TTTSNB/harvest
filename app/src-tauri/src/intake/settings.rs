@@ -69,9 +69,13 @@ pub struct SeenFile {
     /// He has read why it was not taken; a new entry, as for a changed file, says it again.
     #[serde(default)]
     pub dismissed: bool,
+    /// Looked at again at the next sweep, though the file has not changed: what said "a zip file" before
+    /// HARVEST could tell its own packet (`Seen::renewed`).
+    #[serde(default)]
+    pub recheck: bool,
 }
 impl SeenFile {
-    pub fn new(stamp: Stamp, outcome: Outcome) -> SeenFile { SeenFile { size: stamp.size, changed: stamp.changed, outcome, dismissed: false } }
+    pub fn new(stamp: Stamp, outcome: Outcome) -> SeenFile { SeenFile { size: stamp.size, changed: stamp.changed, outcome, dismissed: false, recheck: false } }
     pub fn stamp(&self) -> Stamp { Stamp { size: self.size, changed: self.changed } }
 }
 
@@ -95,6 +99,8 @@ pub struct Seen {
     pub put_back: BTreeSet<[u8; 32]>,
     /// What he said of a document that is not filed yet, by document.
     pub said: BTreeMap<String, Said>,
+    /// How far the list was brought up to what the program knows now (`renewed`).
+    pub looked: u32,
 }
 
 /// The account he chose for a document, or the document whose account it is to share.
@@ -118,7 +124,22 @@ pub struct Said {
     pub account: Option<String>,
     pub word: Option<(u32, i64, i64)>,
 }
+/// What `Seen::renewed` brings the list up to.
+const LOOKED: u32 = 1;
+
 impl Seen {
+    /// A list kept by a program that did not know its own packets: each file that was left where it was as
+    /// "a zip file" is looked at once more, so that a packet he had dropped in before counts as what it is.
+    /// What he had dismissed stays dismissed if the answer is the same (`take::note`).
+    pub fn renewed(mut self) -> Seen {
+        if self.looked < LOOKED {
+            for file in self.inbox.values_mut().chain(self.watched.values_mut()) {
+                file.recheck |= file.outcome == Outcome::NotTaken(Code::Archive);
+            }
+            self.looked = LOOKED;
+        }
+        self
+    }
     pub fn folder(&self, which: Folder) -> &BTreeMap<String, SeenFile> {
         match which { Folder::Inbox => &self.inbox, Folder::Watched => &self.watched }
     }
@@ -138,6 +159,7 @@ impl Seen {
         for (path, hash) in kept.binned { self.binned.entry(path).or_insert(hash); }
         self.put_back.extend(kept.put_back);
         for (document, said) in kept.said { self.said.entry(document).or_insert(said); }
+        self.looked = self.looked.max(kept.looked);
     }
     pub fn choice(&self, sha256: &[u8; 32]) -> Chosen {
         let Some(said) = self.said.get(DocumentId::of(sha256).as_str()) else { return (Noted::Account(model::Account::ByRule), None) };
@@ -200,7 +222,7 @@ fn keep<T: Serialize>(docs: &Docs, what: Small, value: &T) -> Result<(), DocErro
 }
 
 pub fn load(docs: &Docs) -> Result<Settings, Kept> { kept(docs, Small::Settings) }
-pub fn load_seen(docs: &Docs) -> Result<Seen, Kept> { kept(docs, Small::Seen) }
+pub fn load_seen(docs: &Docs) -> Result<Seen, Kept> { kept::<Seen>(docs, Small::Seen).map(Seen::renewed) }
 pub fn save(docs: &Docs, settings: &Settings) -> Result<(), DocError> {
     keep(docs, Small::Settings, settings)
 }
@@ -258,7 +280,9 @@ mod tests {
         seen.dropped.push("dropped".into());
         save_seen(&home.docs, &seen).expect("keeps");
         let back = load_seen(&home.docs).expect("reads");
-        assert_eq!(back, seen);
+        // Kept by a program that did not know its own packets: each zip is looked at once more.
+        assert_eq!(back, seen.clone().renewed());
+        assert!(back.folder(Folder::Watched)["d/b.zip"].recheck && !back.folder(Folder::Inbox)["a.pdf"].recheck);
         assert_eq!(back.folder(Folder::Watched)["d/b.zip"].stamp(), stamp);
     }
 

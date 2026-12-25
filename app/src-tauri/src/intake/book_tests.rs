@@ -87,7 +87,7 @@ pub(super) fn odd() -> (Odd, mpsc::Sender<()>, mpsc::Receiver<()>, Arc<AtomicBoo
 pub(super) fn free() -> Odd { odd().0 }
 pub(super) fn start(home: &Home, pages: Odd) -> Arc<Intake> { open_with(home, home.shared(), engine::on_disk(), Box::new(pages)) }
 
-fn codes(intake: &Intake) -> Vec<(String, Code)> {
+pub(super) fn codes(intake: &Intake) -> Vec<(String, Code)> {
     let mut out: Vec<_> = intake.documents().into_iter().map(|r| (r.name, r.code)).collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
@@ -102,7 +102,7 @@ pub(super) fn stored(home: &Home, name: &str) -> String {
 }
 
 /// The documents that keep the year 2025 from being complete.
-fn waiting(home: &Home) -> usize {
+pub(super) fn waiting(home: &Home) -> usize {
     home.look(|m| m.ledger().complete(2025).open.iter().filter(|o| matches!(o, ledger::Open::Document(_))).count())
 }
 
@@ -181,12 +181,12 @@ fn decide(home: &Home, books: &[(&str, i32)]) -> CategoryId {
 pub(super) fn document_in(b: &ledger::Books, name: &str) -> DocumentId { b.documents().into_iter().find(|d| d.name == name).expect("stored").id }
 
 /// The figures of 2025, and how many suggestions the workbooks give.
-fn figures(home: &Home) -> (ledger::Year, usize) {
+pub(super) fn figures(home: &Home) -> (ledger::Year, usize) {
     home.look(|b| (b.ledger().year(2025).expect("a year"), b.ledger().labels().all().len()))
 }
 
 /// Two workbooks, each of one shop, and the papers of both shops, read and decided about.
-fn two_books() -> (Home, Arc<Intake>, CategoryId) {
+pub(super) fn two_books() -> (Home, Arc<Intake>, CategoryId) {
     let home = Home::new();
     let intake = start(&home, free());
     put(&home.inbox(), "list.csv", &papers());
