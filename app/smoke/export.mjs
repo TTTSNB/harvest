@@ -54,6 +54,11 @@ export async function look(page) {
     changed: (await since.count()) ? await since.locator('.panel-body > p').allInnerTexts() : [],
     folder: (await page.locator('.folder-name').innerText()).trim(),
     button: (await startButton(page).innerText()).trim(),
+    // "2. Papers": how many go to each folder of the packet, and how large it may come to.
+    papers: await page.evaluate(() => ({
+      counts: Object.fromEntries([...document.querySelectorAll('.export-papers > div')].map((d) => [d.querySelector('dt').innerText.trim(), Number(d.querySelector('dd').innerText)])),
+      note: [...document.querySelectorAll('.panel-head span')].map((e) => e.innerText).find((t) => t.includes('The packet comes to')) ?? '',
+    })),
   };
 }
 
@@ -111,7 +116,9 @@ export async function inThePacket(page, seconds = 60) {
   };
   for (;;) {
     const s = await status(page);
-    if (JSON.stringify(s) === old && ['done', 'failed', 'stopped', 'idle'].includes(s.step)) {
+    // Between the click and the first step the app says the step of the run before with no result at all
+    // (it clears the result when it starts, and the step when it has made the plan): that is no run of ours.
+    if (['done', 'failed', 'stopped', 'idle'].includes(s.step) && (JSON.stringify(s) === old || !s.result)) {
       if (Date.now() - began > seconds * 1000) throw new Error(`the app said nothing new within ${seconds} s; it still says ${old}`);
       await sleep(10);
       continue;
@@ -261,6 +268,22 @@ export const standIn = () => `(() => {
 })()`;
 
 // ---- the totals of a workbook, read without the command line ----
+
+/** The entries of a zip with their sizes, from its central directory alone (nothing is unpacked). */
+export function zipEntries(file) {
+  const bytes = readFileSync(file);
+  let end = bytes.length - 22;
+  while (end >= 0 && bytes.readUInt32LE(end) !== 0x06054b50) end -= 1;
+  assert.ok(end >= 0, `${file} is no zip file`);
+  let at = bytes.readUInt32LE(end + 16);
+  const out = [];
+  for (let i = 0; i < bytes.readUInt16LE(end + 10); i += 1) {
+    const [name, extra, comment] = [bytes.readUInt16LE(at + 28), bytes.readUInt16LE(at + 30), bytes.readUInt16LE(at + 32)];
+    out.push({ name: bytes.toString('utf8', at + 46, at + 46 + name), size: bytes.readUInt32LE(at + 24) });
+    at += 46 + name + extra + comment;
+  }
+  return out;
+}
 
 /** The files of a zip, by name, as bytes (stored or deflated; no zip64: a workbook is small). */
 function unzip(bytes) {

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
-import { closeDialog, dayNames, inThePacket, look as exportLook, namesOf, openExport, openFolder, runExport, stopIt, stoppedWords, until as waitFor, workbookTotals, YEAR as EXPORT_YEAR } from './export.mjs';
+import { closeDialog, dayNames, inThePacket, look as exportLook, namesOf, openExport, openFolder, runExport, stopIt, stoppedWords, until as waitFor, workbookTotals, YEAR as EXPORT_YEAR, zipEntries } from './export.mjs';
 import { overflowing, sizes } from './fit.mjs';
 import { houseScript, HOUSE, measureRegister, within } from './register.mjs';
 
@@ -594,9 +594,9 @@ async function sorting() {
 // fails is told as a FAULT, and the next one goes on; the picture is of the page.
 
 // E14 drops what an export made back into the inbox. The app does not know its own files yet: that is
-// task A10 (branch w3/export-back). Set this to true when A10 is in; the step is written as the plan says
-// and has not run.
-const A10_IS_IN = false;
+// task A10 (branch w3/export-back), whose words the step looks for. Set to false to leave the step out
+// while A10 is not in the branch the test runs on.
+const A10_IS_IN = true;
 // `harvest-cli`, built by the job (E12).
 const CLI = process.env.HARVEST_CLI;
 // What the whole of E11 to E15 may take; the plan allows the smoke job three minutes more than it had.
@@ -673,13 +673,27 @@ async function exporting() {
     return `the page said "${was}" and now says "${now}"`;
   });
   await soft('E11', 'export 2025 with open items: both files stand in the folder under their names, and the dialog names the open ones', async () => {
+    const asked = (await exportLook(page)).papers;
     one = await runExport(page);
     namesFor(one, 1);
     assert.ok(one.open >= 1, `the dialog names no open item: ${one.text}`);
     assert.deepEqual(listing().map((l) => l.replace(/ \(\d+ bytes\)$/, '')).sort(), [one.packet, one.workbook].sort(), `the folder holds: ${listing().join('; ')}`);
     for (const name of [one.workbook, one.packet]) assert.equal(readFileSync(join(folder, name)).subarray(0, 2).toString('latin1'), 'PK', `${name} is no zip file`);
     assert.deepEqual(parts(), [], 'a part of a file is left');
-    return `${listing().join('; ')}; the dialog names ${one.open} open things`;
+    // Every paper that belongs in the packet is in it: as many as the page counted for it, none empty, and
+    // each file that this test put in the inbox and that no reader knows (all "not dated") with its own size.
+    const entries = zipEntries(join(folder, one.packet)).filter((e) => !e.name.endsWith('/'));
+    const papers = entries.filter((e) => !/(^|\/)(harvest-export\.txt|Index of papers\.txt)$/.test(e.name));
+    const expected = Object.entries(asked.counts).filter(([kind]) => kind !== 'Left out').reduce((n, [, count]) => n + count, 0);
+    assert.equal(papers.length, expected, `the page counts ${expected} papers for the packet (${JSON.stringify(asked.counts)}), the zip holds ${papers.length}: ${papers.map((e) => e.name).join('; ')}`);
+    assert.deepEqual(papers.filter((e) => e.size === 0).map((e) => e.name), [], 'a paper of the packet is empty');
+    const byName = new Map(papers.map((e) => [e.name.split('/').pop().replace(/^P\d+ /, ''), e.size]));
+    const inbox = join(documents, 'HARVEST Inbox');
+    const owed = readdirSync(inbox).filter((name) => /^invented .*\.txt$/.test(name));
+    assert.ok(owed.length > 0, 'the inbox holds none of the notes this test made');
+    const lacking = owed.filter((name) => byName.get(name) !== statSync(join(inbox, name)).size);
+    assert.deepEqual(lacking, [], `papers of the inbox that are not in the packet with their size (the zip holds: ${[...byName.keys()].join('; ')})`);
+    return `${listing().join('; ')}; the dialog names ${one.open} open things; the packet holds ${papers.length} papers (${papers.reduce((n, e) => n + e.size, 0)} bytes), the page said ${asked.note}`;
   });
   await soft('E11', 'Open folder opens exactly this folder in Explorer', async () => {
     assert.ok(one, 'no export was made');
@@ -770,20 +784,22 @@ async function exporting() {
   await soft('E15', 'Stop in the middle of the packet: the folder is as before, and no part is left', async () => {
     const before = listing();
     await openExport(page);
+    const asked = (await exportLook(page)).papers;
     const started = await inThePacket(page);
-    if (started.finished) throw new Error(`the packet was ${started.finished} after ${started.took} ms, before a stop could reach it; the steps: ${started.seen.join(', ')}${heavy ? '' : ' (the large files were not stored)'}. The stop in the middle was not tried`);
+    if (started.finished) throw new Error(`the packet was ${started.finished} after ${started.took} ms, before a stop could reach it; the steps: ${started.seen.join(', ')}${heavy ? '' : ' (the large files were not stored)'}. The page said: ${asked.note} ${JSON.stringify(asked.counts)}. The folder now: ${listing().join('; ')}. The stop in the middle was not tried`);
     const stop = await stopIt(page, started);
     if (stop.finished) throw new Error(`the export was ${stop.finished} before Stop was answered; the steps: ${stop.seen.join(', ')}`);
     const words = await stoppedWords(page);
     assert.deepEqual(listing(), before, `the folder is not as before. Before: ${before.join('; ')}. Now: ${listing().join('; ')}`);
     assert.deepEqual(parts(), []);
-    return `stopped by ${stop.how} at ${stop.at.done} of ${stop.at.of} papers, "${words}" after ${stop.until} ms; the folder holds the same ${before.length} files`;
+    return `${asked.note} ${JSON.stringify(asked.counts)}; stopped by ${stop.how} at ${stop.at.done} of ${stop.at.of} papers, "${words}" after ${stop.until} ms; the folder holds the same ${before.length} files`;
   });
   await soft('E15', 'the app killed in the middle of the packet: after the next start no part is left and no new file has a good name', async () => {
     const before = listing();
     await openExport(page);
+    const asked = (await exportLook(page)).papers;
     const started = await inThePacket(page);
-    if (started.finished) throw new Error(`the packet was ${started.finished} after ${started.took} ms, before the app could be killed; the steps: ${started.seen.join(', ')}. The kill in the middle was not tried`);
+    if (started.finished) throw new Error(`the packet was ${started.finished} after ${started.took} ms, before the app could be killed; the page said: ${asked.note}; the steps: ${started.seen.join(', ')}. The kill in the middle was not tried`);
     const during = parts();
     await killApp();
     const { page: again } = await launch();
@@ -814,16 +830,24 @@ async function exporting() {
       copyFileSync(join(folder, one.workbook), join(inbox, one.workbook));
       copyFileSync(join(folder, one.packet), join(inbox, one.packet));
       cpSync(unpacked, join(inbox, 'unpacked packet'), { recursive: true });
+      // Words of 6.3, as messages.ts has them (A10): the packet is listed among the files that were not taken in;
+      // the workbook is a stored file, "Made by HARVEST", whose words stand in its details.
+      const ofPacket = 'This is a packet HARVEST made. Its papers are here already. Nothing was taken in.';
+      const ofWorkbook = 'This is a file HARVEST made. It is kept. Nothing in it is counted or learned.';
       // Two sweeps, ten seconds apart, take a file; the reading of the rest follows.
-      await sleep(25_000);
-      await until('the reading to end', async () => (await table.getByText('Waiting', { exact: true }).count()) === 0, 120);
-      const words = ['This is a workbook HARVEST made for 2025. It is kept. Nothing in it is counted or learned.', 'This is a packet HARVEST made. Its papers are here already. Nothing was taken in.', 'already here'];
-      const missing = [];
-      for (const text of words) if ((await view.getByText(text).count()) === 0) missing.push(text);
-      assert.deepEqual(missing, [], 'the words of 6.3 are not on the Documents screen');
-      assert.equal(await table.getByText('Read', { exact: true }).count(), read, 'a new paper was read');
+      await waitFor('the words of the packet', async () => (await view.getByText(ofPacket).count()) > 0, 120)
+        .catch(async (error) => { throw new Error(`${error.message}; the screen says: ${(await view.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 600)}`); });
+      await waitFor('the workbook among the documents', async () => (await table.getByRole('button', { name: one.workbook, exact: true }).count()) > 0, 120);
+      await table.getByRole('button', { name: one.workbook, exact: true }).click();
+      const details = view.getByRole('complementary', { name: 'Document details' });
+      await details.getByText(ofWorkbook).waitFor({ timeout: 10_000 }).catch(async () => { throw new Error(`the details of the workbook say: ${(await details.innerText()).replace(/\s+/g, ' ')}`); });
+      await waitFor('the reading to end', async () => (await table.getByText('Waiting', { exact: true }).count()) === 0, 120);
+      const after = await table.locator('tbody tr').count();
+      // The workbook, and at most the mark and the index that the packet holds as text; no paper of it twice.
+      assert.ok(after - rows <= 3, `${after - rows} documents were added (${rows} before, ${after} now)`);
+      assert.equal(await table.getByText('Read', { exact: true }).count(), read, 'a new statement was read');
       assert.equal(await figures(view), was, 'a figure moved');
-      return `${rows} files before; no figure moved and no new statement was read; the three kinds of words are there`;
+      return `no figure moved and no statement was read; ${after - rows} documents were added (the workbook among them); the packet and the workbook have their words`;
     });
   }
 

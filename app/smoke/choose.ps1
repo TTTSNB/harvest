@@ -44,9 +44,26 @@ function Find-Window {
   if ($found) { $element::FromHandle([IntPtr][int64]$found[0]) }
 }
 
+# What the window holds, for a failure: the parts of the folder list (list items and what is inside them) are
+# left out, and both ends of what is left are shown, since the files of the folder come first.
 function Describe($window) {
   $all = $window.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-  @($all | Select-Object -First 80 | ForEach-Object { "  $($_.Current.ControlType.ProgrammaticName) '$($_.Current.Name)' $($_.Current.ClassName)" }) -join "`n"
+  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $lines = New-Object System.Collections.Generic.List[string]
+  foreach ($part in $all) {
+    $kind = $part.Current.ControlType.ProgrammaticName
+    if ($kind -eq 'ControlType.ListItem') { continue }
+    $up = $walker.GetParent($part)
+    $inItem = $false
+    while ($up -and $up.Current.ControlType.ProgrammaticName -ne 'ControlType.Window') {
+      if ($up.Current.ControlType.ProgrammaticName -eq 'ControlType.ListItem') { $inItem = $true; break }
+      $up = $walker.GetParent($up)
+    }
+    if ($inItem) { continue }
+    $lines.Add("  $kind id '$($part.Current.AutomationId)' name '$($part.Current.Name)' class $($part.Current.ClassName)")
+  }
+  $shown = if ($lines.Count -le 80) { @($lines) } else { @($lines | Select-Object -First 40) + "  ... ($($lines.Count - 80) more)" + @($lines | Select-Object -Last 40) }
+  $shown -join "`n"
 }
 
 $end = (Get-Date).AddSeconds($Seconds)
@@ -61,17 +78,25 @@ if (-not $window) {
 }
 Write-Host "choose: the window is '$($window.Current.Name)'"
 
-# The field "Folder:", an edit (inside a combo box in some versions of Windows).
-$boxes = $window.FindAll($scope::Descendants, [System.Windows.Automation.OrCondition]::new(
-  [System.Windows.Automation.PropertyCondition]::new($property::ControlTypeProperty, $type::Edit),
-  [System.Windows.Automation.PropertyCondition]::new($property::ControlTypeProperty, $type::ComboBox)))
-$field = @($boxes | Where-Object { $_.Current.Name -like 'Folder*' } | Sort-Object { $_.Current.ControlType.ProgrammaticName -ne 'ControlType.Edit' }) | Select-Object -First 1
-if (-not $field) { throw "choose: no field called Folder in the window. It holds:`n$(Describe $window)" }
+# The field of the folder chooser: the edit with automation id 1152 ("Folder:"); else any edit or combo box
+# called Folder.
+$field = $window.FindFirst($scope::Descendants, [System.Windows.Automation.PropertyCondition]::new($property::AutomationIdProperty, '1152'))
+if (-not $field) {
+  $boxes = $window.FindAll($scope::Descendants, [System.Windows.Automation.OrCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($property::ControlTypeProperty, $type::Edit),
+    [System.Windows.Automation.PropertyCondition]::new($property::ControlTypeProperty, $type::ComboBox)))
+  $field = @($boxes | Where-Object { $_.Current.Name -like 'Folder*' }) | Select-Object -First 1
+}
+if (-not $field) { throw "choose: no field for the folder (id 1152, or called Folder) in the window. It holds:`n$(Describe $window)" }
 $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Path)
 
-$buttons = $window.FindAll($scope::Descendants, [System.Windows.Automation.PropertyCondition]::new($property::ControlTypeProperty, $type::Button))
-$select = @($buttons | Where-Object { $_.Current.Name -in 'Select Folder', 'Select folder' }) | Select-Object -First 1
-if (-not $select) { throw "choose: no button Select Folder in the window. It holds:`n$(Describe $window)" }
+# The button "Select Folder" is the one with automation id 1 (the default button of the dialog).
+$select = $window.FindFirst($scope::Descendants, [System.Windows.Automation.PropertyCondition]::new($property::AutomationIdProperty, '1'))
+if (-not $select) {
+  $buttons = $window.FindAll($scope::Descendants, [System.Windows.Automation.PropertyCondition]::new($property::ControlTypeProperty, $type::Button))
+  $select = @($buttons | Where-Object { $_.Current.Name -in 'Select Folder', 'Select folder' }) | Select-Object -First 1
+}
+if (-not $select) { throw "choose: no button Select Folder (id 1) in the window. It holds:`n$(Describe $window)" }
 $select.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 
 $gone = (Get-Date).AddSeconds(15)
