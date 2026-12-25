@@ -1,15 +1,16 @@
-// Prints guide.html to HARVEST-guide.pdf (US Letter) with the Chrome of this Mac:
-//   node docs/guide/print.mjs
+// Prints guide.html as a PDF (US Letter) with the Chrome of this machine:
+//   npm ci --prefix docs/guide && node docs/guide/print.mjs [file]     (without a name: site/guide.pdf, which git ignores)
 // Says FAULT and ends with 1 if a page is too full, a word stands outside its page or drawing, a picture is
-// missing, something is loaded from elsewhere, or there are more than ten pages.
+// missing or so small that its words print under 7 points, something is loaded from elsewhere, or there are not ten pages.
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chromium } from '../../app/node_modules/playwright-core/index.mjs';
+import { chromium } from 'playwright-core';
 
 const HERE = import.meta.dirname;
-const PDF = join(HERE, 'HARVEST-guide.pdf');
-const browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+const PDF = resolve(process.argv[2] ?? join(HERE, '..', '..', 'site', 'guide.pdf'));
+// The letters keep their exact widths on every system, so that a line ends at the same word.
+const browser = await chromium.launch({ channel: 'chrome', args: ['--font-render-hinting=none'] });
 const faults = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1000, height: 1200 } });
@@ -30,7 +31,13 @@ try {
         gap = Math.round((((body.clientHeight - used) / (body.children.length - 1)) * 3) / 4);
         if (gap < 10 || gap > 38) found.push(`${gap} pt between its parts (10 to 38)`);
       }
-      for (const img of el.querySelectorAll('img')) if (!img.naturalWidth) found.push(`no picture ${img.getAttribute('src')}`);
+      for (const img of el.querySelectorAll('img')) {
+        const name = img.getAttribute('src');
+        if (!img.naturalWidth) found.push(`no picture ${name}`);
+        // The small words of the program are 13 pixels high, 26 in a picture; a CSS pixel is 0.75 points.
+        const print = (img.getBoundingClientRect().width / img.naturalWidth) * 26 * 0.75;
+        if (img.naturalWidth && print < 7) found.push(`the words of ${name} print at ${print.toFixed(1)} points`);
+      }
       for (const text of el.querySelectorAll('svg text')) {
         const [t, s] = [text.getBoundingClientRect(), text.closest('svg').getBoundingClientRect()];
         if (t.left < s.left - 1 || t.right > s.right + 1 || t.top < s.top - 1 || t.bottom > s.bottom + 1) found.push(`outside its drawing: ${text.textContent}`);
@@ -48,8 +55,8 @@ try {
   }
   await page.pdf({ path: PDF, width: '8.5in', height: '11in', printBackground: true, preferCSSPageSize: true, tagged: true, outline: true });
   const sheets = (readFileSync(PDF, 'latin1').match(/\/Type\s*\/Page\b/g) ?? []).length;
-  if (sheets !== pages.length || sheets > 10) faults.push(`${sheets} pages printed, ${pages.length} written`);
-  console.log(`${sheets} pages, HARVEST-guide.pdf`);
+  if (sheets !== pages.length || sheets !== 10) faults.push(`${sheets} pages printed, ${pages.length} written`);
+  console.log(`${sheets} pages, ${basename(PDF)}`);
 } finally {
   await browser.close();
 }

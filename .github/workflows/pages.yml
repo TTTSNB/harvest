@@ -1,7 +1,7 @@
 name: pages
 # The download page. The maintainer turns GitHub Pages on, with "GitHub Actions" as its source.
 on:
-  push: { branches: [main], paths: ['site/**', '.github/workflows/pages.yml'] }
+  push: { branches: [main], paths: ['site/**', 'docs/guide/**', '.github/workflows/pages.yml'] }
   workflow_dispatch:
 permissions: {}
 concurrency: { group: pages, cancel-in-progress: false }
@@ -14,6 +14,11 @@ jobs:
     environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 24, package-manager-cache: false }
+      # The guide is not in the repository as a PDF: it is printed here, with the Chrome of the machine.
+      - run: npm ci --prefix docs/guide --ignore-scripts
+      - run: node docs/guide/print.mjs site/guide.pdf
       # Nothing goes out while a picture or the guide is missing.
       - run: python3 tools/test_site.py --release
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5

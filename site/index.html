@@ -125,8 +125,9 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
   .three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin: 12px 0; }
   .three li { display: block; }
   .two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 12px 0; }
-  .shot { display: inline-block; vertical-align: top; width: 48.5%; margin-top: 10px; }
-  .shot + .shot { margin-left: 2%; }
+  .shot { display: inline-block; vertical-align: top; width: 32%; margin-top: 10px; }
+  .shot + .shot { margin-left: 1%; }
+  .shot figcaption { font-size: 8.5pt; line-height: 1.35; }
   .rows > div { grid-template-columns: 150px minmax(0, 1fr); padding: 10px 0; }
   .steps li + li { margin-top: 8px; }
   h2, h3, .sub { break-after: avoid; }
@@ -136,8 +137,7 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
 </style>
 </head>
 <body>
-<!-- Checked by tools/test_site.py. A block that begins with "waits for" and the name of a file is left out until that
-     file is in this folder: then take away its first and its last line, as the check asks. -->
+<!-- Checked by tools/test_site.py. The pictures come from docs/guide/pictures.mjs; guide.pdf is printed when the page goes out. -->
 <header>
   <div class="word">HARVEST</div>
   <nav aria-label="On this page">
@@ -180,14 +180,12 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
       </li>
     </ol>
     <p>HARVEST never pays or moves money. It gives no tax advice. There is no AI model in it.</p>
-    <!-- waits for pictures/overview.png
-    <figure class="shot"><a href="pictures/overview.png"><img src="pictures/overview.png" width="1280" height="760" alt="The Overview screen of HARVEST. It shows where one tax year stands."></a>
-      <figcaption>Overview shows where your year stands. Every shop, amount and account in this picture is invented.</figcaption></figure>
-    -->
-    <!-- waits for pictures/review.png
-    <figure class="shot"><a href="pictures/review.png"><img src="pictures/review.png" width="1280" height="760" alt="The Needs review screen of HARVEST. A list of questions, and beside it one shop with its payments and the buttons to file them."></a>
-      <figcaption>Needs review is where you answer. You can file all waiting payments of a shop at once. Everything here is invented too.</figcaption></figure>
-    -->
+    <figure class="shot"><a href="pictures/overview.webp"><img src="pictures/overview.webp" width="1952" height="1179" alt="The Overview screen for tax year 2025. It says: Next, sort your payments, 22 questions left, money sorted 70 percent. Below are the income received, the business expenses filed, what is not sorted, and for each account and month a check mark where the statement is there."></a>
+      <figcaption>Overview shows where your year stands, and what comes next. Every shop, amount and account in these pictures is invented.</figcaption></figure>
+    <figure class="shot"><a href="pictures/review.webp"><img src="pictures/review.webp" width="1952" height="1179" alt="The Needs review screen. On the left a list of shops, the most money first. On the right one shop, Holloway Home Supply, with its payments, the category Supplies, and the buttons File 9 payments, Personal, Split and Decide later."></a>
+      <figcaption>Needs review is where you answer. You can file all waiting payments of a shop at once.</figcaption></figure>
+    <figure class="shot"><a href="pictures/detail.webp"><img src="pictures/detail.webp" width="1952" height="1179" alt="One payment, Fieldway Market, 91.37 dollars. The page of the card statement is shown, and the line of this payment is marked in yellow with the words This line. Beside it stand the date, the shop, the account and the amount."></a>
+      <figcaption>Click the date of a payment, and you see the line it was read from, on the page of your own statement.</figcaption></figure>
   </section>
 
   <section id="reads">
@@ -266,10 +264,8 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
   <section id="help-out">
     <h2>For whoever wants it</h2>
     <div class="rows">
-      <!-- waits for guide.pdf
       <div><h3>The guide</h3>
         <p><a href="guide.pdf">The guide to HARVEST</a> (PDF, ten pages). It shows how to set HARVEST up, how to use it and what to do if something looks wrong. You can print it.</p></div>
-      -->
       <div><h3>Check the file</h3>
         <div><p>Open PowerShell on the PC. Type this line and press Enter:</p>
         <p><code>Get-FileHash "$HOME\Downloads\HARVEST-setup.exe"</code></p>

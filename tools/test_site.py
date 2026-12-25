@@ -1,7 +1,7 @@
 """The download page, site/index.html, against the rules it has to keep (docs/specs/W4-release.md, T10).
 
-  python3 tools/test_site.py             in ci: a file the page waits for may still be missing, if its block is left out
-  python3 tools/test_site.py --release   before the page goes out (pages.yml): nothing may be missing
+  python3 tools/test_site.py             in ci: site/guide.pdf is not there yet, but docs/guide/guide.html, which it is printed from
+  python3 tools/test_site.py --release   before the page goes out (pages.yml): the printed guide too
 
 The words of a real person, bank or amount are the matter of tools/privacy_guard.py. Each rule is seen to fail below.
 """
@@ -13,11 +13,10 @@ SITE = ROOT / "site"
 SPEC = ROOT / "docs/specs/W1-updater.md"
 HOW = ROOT / "app/src/screens/help/how.json"
 BUTTON = "https://github.com/TTTSNB/harvest/releases/latest/download/HARVEST-setup.exe"
-# Made by other tasks. Each has a block in the page that begins with <!-- waits for NAME and ends with -->.
-WAITED = ("pictures/overview.png", "pictures/review.png", "guide.pdf")
-# The email loads it from the page's address (W4-release, T12); the page itself does not show it.
-EMAILED = ("pictures/export.png",)
-WAITS = re.compile(r"<!--\s*waits for (\S+)\n(.*?)-->", re.S)
+PRINTED = "guide.pdf"
+SOURCE = ROOT / "docs/guide/guide.html"
+# The email loads them from the page's address (W4-release, T12); the page itself does not show them.
+EMAILED = tuple(f"pictures/email/{name}.jpg" for name in ("overview", "detail", "export"))
 # A tag that loads, runs or shows something of its own. A picture is an <img>, a style is in the page.
 FORBIDDEN = {"script", "iframe", "frame", "object", "embed", "link", "base", "form", "video", "audio", "source", "applet"}
 LOADS = ("src", "srcset", "poster", "background", "data", "ping")
@@ -73,33 +72,36 @@ def plain(text):
     return re.sub(r"\s+", " ", re.sub(r"\*\*|`", "", text)).strip()
 
 
+def size(head):
+    """Width and height of a PNG or WebP from its first 30 bytes, in words as an <img> has them."""
+    if head[:4] == b"\x89PNG":
+        return tuple(str(int.from_bytes(head[i:i + 4], "big")) for i in (16, 20))
+    if head[8:16] == b"WEBPVP8X":
+        return tuple(str(int.from_bytes(head[i:i + 3], "little") + 1) for i in (24, 27))
+    if head[8:16] == b"WEBPVP8 ":
+        return tuple(str(int.from_bytes(head[i:i + 2], "little") & 0x3FFF) for i in (26, 28))
+    return None
+
+
 def by_hand(spec):
     """The quoted lines under "By hand" in the specification: a sentence, then numbered steps."""
     found = re.search(r"^\*\*By hand\.\*\*.*\n((?:>.*\n)+)", spec, re.M)
     return [plain(re.sub(r"^>\s*(\d+\.\s+)?", "", line)) for line in found[1].splitlines()] if found else []
 
 
-def faults(html, site, spec, how, release=False):
+def faults(html, site, spec, how, release=False, source=SOURCE):
     out = []
-    # What waits. The rest is checked as if the page were finished, and as it is.
-    waiting = dict(WAITS.findall(html))
-    for name in WAITED:
-        there = (site / name).is_file()
-        if there and name in waiting:
-            out.append(f"{name} is there: take away the first and the last line of its block, so that the page shows it")
-        elif not there and name not in waiting:
-            out.append(f"{name} is not there, and the page does not wait for it")
-        elif not there and release:
-            out.append(f"{name} is still missing: the page cannot go out")
-    out += [f"{name} is still missing: the email shows it" for name in EMAILED if release and not (site / name).is_file()]
-    out += [f"the page waits for {name}, which nobody makes" for name in waiting if name not in WAITED]
+    page = Page(html)
+    printed = site / PRINTED
+    if not any(a.get("href") == PRINTED for t, a in page.tags if t == "a"):
+        out.append("no link to the guide")
+    if not source.is_file():
+        out.append("there is no guide to print")
+    if release and not (printed.is_file() and printed.read_bytes()[:5] == b"%PDF-"):
+        out.append(f"{PRINTED} is not printed: the page cannot go out")
+    out += [f"{name} is not in site/: the email shows it" for name in EMAILED if not (site / name).is_file()]
 
-    page, whole = Page(html), Page(WAITS.sub(r"\2", html))
-    for name in WAITED:
-        if not any(name in (a.get("src"), a.get("href")) for _, a in whole.tags):
-            out.append(f"the page has no place for {name}")
-
-    for tag, attrs in whole.tags:
+    for tag, attrs in page.tags:
         if tag in FORBIDDEN:
             out.append(f"<{tag}> has no place on this page")
         out += [f"a script in {name}" for name in attrs if name.startswith("on")]
@@ -119,7 +121,7 @@ def faults(html, site, spec, how, release=False):
             out.append("no words for a drawing")
         if tag == "meta" and attrs.get("http-equiv", "").lower() == "refresh":
             out.append("the page sends its reader elsewhere")
-    styles = "\n".join(whole.styles + [a["style"] or "" for _, a in whole.tags if "style" in a])
+    styles = "\n".join(page.styles + [a["style"] or "" for _, a in page.tags if "style" in a])
     if "@import" in styles:
         out.append("a style is loaded with @import")
     urls = [u.strip("'\" ") for u in re.findall(r"url\(([^)]*)\)", styles)]
@@ -132,16 +134,14 @@ def faults(html, site, spec, how, release=False):
         if name.startswith("#"):
             if name[1:] not in page.ids:
                 out.append(f"nothing on the page is called {name}")
-        elif name not in WAITED and not (site / name).is_file():
+        elif name != PRINTED and not (site / name).is_file():
             out.append(f"{name} is not in site/")
     for tag, attrs in page.tags:
         file = site / attrs["src"] if tag == "img" and local(attrs.get("src")) else None
-        head = file.read_bytes()[:24] if file and file.is_file() else b""
-        if head[:4] == b"\x89PNG":
-            real = [str(int.from_bytes(head[i:i + 4], "big")) for i in (16, 20)]
-            if real != [attrs.get("width"), attrs.get("height")]:
-                out.append(f"{attrs['src']} is {' by '.join(real)}, and the page says another size")
-    out += [f"two things are called #{i}" for i in sorted({i for i in whole.ids if whole.ids.count(i) > 1})]
+        real = size(file.read_bytes()[:30]) if file and file.is_file() else None
+        if real and real != (attrs.get("width"), attrs.get("height")):
+            out.append(f"{attrs['src']} is {' by '.join(real)}, and the page says another size")
+    out += [f"two things are called #{i}" for i in sorted({i for i in page.ids if page.ids.count(i) > 1})]
 
     policy = [a.get("content", "") for t, a in page.tags if t == "meta" and a.get("http-equiv") == "Content-Security-Policy"]
     if len(policy) != 1 or "default-src 'none'" not in policy[0] or "script-src" in policy[0] or "http" in policy[0]:
@@ -175,7 +175,7 @@ def faults(html, site, spec, how, release=False):
     if not 0 <= seen.find(CONDITION) < seen.find("Download HARVEST", seen.find("Papers go in")):
         out.append("the button comes before its condition")
 
-    text = plain(" ".join(whole.words + [a.get("alt") or "" for _, a in whole.tags] + [a.get("content") or "" for t, a in whole.tags if t == "meta"]))
+    text = plain(" ".join(page.words + [a.get("alt") or "" for _, a in page.tags] + [a.get("content") or "" for t, a in page.tags if t == "meta"]))
     for words in TODAY:
         text = text.replace(words, "", 1)
     out += [f"it speaks of what is not there yet: {m[0]}" for m in PROMISE.finditer(text)]
@@ -201,23 +201,17 @@ class EachRuleFails(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.site = pathlib.Path(tmp.name)
-        (self.site / "pictures").mkdir()
-        for file in SITE.iterdir():
-            if file.is_file() and file.name not in WAITED:
-                (self.site / file.name).write_bytes(b"x")
-        # The page with all three blocks shown, and one with all three waiting.
-        self.shown = WAITS.sub(r"\2", HTML)
-        self.made(*WAITED, *EMAILED)
-        self.assertEqual(self.found(self.shown, release=True), [])
+        for file in SITE.rglob("*"):
+            to = self.site / file.relative_to(SITE)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            if file.is_file():
+                to.write_bytes(b"x")
+        (self.site / PRINTED).write_bytes(b"%PDF-1.4")
+        self.shown = HTML
+        self.assertEqual(self.found(HTML, release=True), [])
 
-    def made(self, *names):
-        for name in WAITED + EMAILED:
-            (self.site / name).unlink(missing_ok=True)
-        for name in names:
-            (self.site / name).write_bytes(b"x")
-
-    def found(self, html, spec=SPEC_TEXT, how=HOW_TEXT, release=False):
-        return faults(html, self.site, spec, how, release)
+    def found(self, html, spec=SPEC_TEXT, how=HOW_TEXT, release=False, source=SOURCE):
+        return faults(html, self.site, spec, how, release, source)
 
     def one(self, why, old="", new="", **more):
         """With `old` put as `new` there is a fault that says `why`."""
@@ -228,21 +222,16 @@ class EachRuleFails(unittest.TestCase):
     def add(self, why, tag):
         self.one(why, "</main>", tag + "</main>")
 
-    def test_what_waits(self):
-        self.made()
-        waits = self.shown
-        for name in WAITED:
-            block = re.search(rf"[^\n]*<(figure|div)[^>]*>(?:(?!</\1>).)*{re.escape(name)}.*?</\1>\n", waits, re.S)
-            waits = waits.replace(block[0], f"<!-- waits for {name}\n{block[0]}-->\n")
-        self.assertEqual(self.found(waits), [])
-        self.assertEqual(len(self.found(waits, release=True)), 4)
-        self.one("guide.pdf is not there, and the page does not wait")
-        self.made(*WAITED)
-        self.one("export.png is still missing: the email", release=True)
-        self.assertEqual(self.found(self.shown), [])
-        self.assertEqual(len([f for f in self.found(waits) if "take away the first" in f]), 3)
-        self.add("which nobody makes", "<!-- waits for film.mp4\n<p>x</p>-->")
-        self.one("no place for guide.pdf", 'href="guide.pdf"', 'href="#reads"')
+    def test_the_guide_and_the_pictures_of_the_email(self):
+        self.one("no link to the guide", 'href="guide.pdf"', 'href="#reads"')
+        self.one("no guide to print", source=self.site / "none.html")
+        for wrong in (b"x", None):
+            (self.site / PRINTED).write_bytes(wrong) if wrong else (self.site / PRINTED).unlink()
+            self.one("guide.pdf is not printed", release=True)
+            self.assertEqual(self.found(HTML), [])
+        for name in EMAILED:
+            (self.site / name).unlink()
+            self.one(f"{name} is not in site/: the email")
 
     def test_nothing_from_elsewhere(self):
         self.one("<img src> loads", 'src="autumn.jpg"', 'src="https://example.com/a.jpg"')
@@ -265,9 +254,14 @@ class EachRuleFails(unittest.TestCase):
         self.one("two things are called #reads", 'id="does"', 'id="reads"')
 
     def test_a_picture_has_the_size_the_page_says(self):
-        for height, good in ((760, True), (800, False)):
-            (self.site / WAITED[0]).write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + (1280).to_bytes(4, "big") + height.to_bytes(4, "big"))
-            self.assertEqual(self.found(self.shown), [] if good else ["pictures/overview.png is 1280 by 800, and the page says another size"])
+        file = self.site / "pictures/overview.webp"
+        riff = b"RIFF\0\0\0\0WEBP"
+        for wide, good in ((1952, True), (1950, False)):
+            w, h, more = (wide - 1).to_bytes(3, "little"), (1178).to_bytes(3, "little"), wide.to_bytes(2, "little") + (1179).to_bytes(2, "little")
+            for head in (riff + b"VP8X" + bytes(8) + w + h, riff + b"VP8 " + bytes(10) + more,
+                         b"\x89PNG" + bytes(12) + wide.to_bytes(4, "big") + (1179).to_bytes(4, "big")):
+                file.write_bytes(head)
+                self.assertEqual(self.found(HTML), [] if good else ["pictures/overview.webp is 1950 by 1179, and the page says another size"])
 
     def test_no_script(self):
         self.add("<script>", "<script>1</script>")
@@ -276,7 +270,7 @@ class EachRuleFails(unittest.TestCase):
 
     def test_every_picture_has_words(self):
         self.one("no words for the picture autumn.jpg", re.search(r'alt="Autumn[^"]*"', self.shown)[0], 'alt=""')
-        self.one("no words for the picture pictures/review.png", re.search(r'alt="The Needs[^"]*"', self.shown)[0], "")
+        self.one("no words for the picture pictures/review.webp", re.search(r'alt="The Needs[^"]*"', self.shown)[0], "")
         self.one("no words for a drawing", ' aria-hidden="true"')
 
     def test_the_button(self):
