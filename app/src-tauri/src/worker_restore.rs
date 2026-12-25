@@ -12,6 +12,9 @@ pub struct Steps { pub done: AtomicU32, pub of: AtomicU32 }
 pub struct Attempt {
     pub typed: Zeroizing<String>,
     pub from: Vec<Found>,
+    /// The files of the backup newer than the one he chose, and those he went on without: their
+    /// numbers are carried, or, where they cannot be read, the numbers leap.
+    pub newer: Vec<Found>,
     /// His side, if he had already given it.
     pub answer: Option<(Side, Shown)>,
 }
@@ -49,7 +52,8 @@ pub struct Figures {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum RestoreAnswer {
-    Look { sheet: String, made: Vec<i64> },
+    /// `kept`: those of `made` that were marked to stay, made before he started over or went back.
+    Look { sheet: String, made: Vec<i64>, kept: Vec<i64> },
     State(AppState),
     /// `parted` or `live_unread`: which of the two is to count is his to say.
     Choose { code: Code, #[serde(skip_serializing_if = "Option::is_none")] here: Option<Figures>, backup: Figures },
@@ -108,15 +112,17 @@ impl Session {
         let Some(sheet) = found.first().map(|f| f.sheet.clone()) else { return refusal(Code::BackupNotFound) };
         found.retain(|f| f.sheet == sheet);
         let made = found.iter().map(|f| f.made).collect();
+        let kept = found.iter().filter(|f| f.kept).map(|f| f.made).collect();
         self.restoring.found = found;
-        RestoreAnswer::Look { sheet, made }
+        RestoreAnswer::Look { sheet, made, kept }
     }
 
     /// Restores from the backup made then, or from an earlier one.
     pub fn restore(&mut self, made: i64, typed: &str, steps: &Steps) -> RestoreAnswer {
         if !self.may_restore() || !self.restoring.found.iter().any(|f| f.made == made) { return refusal(Code::WrongState); }
         let from = self.restoring.found.iter().filter(|f| f.made <= made).cloned().collect();
-        self.attempt(Attempt { typed: Zeroizing::new(typed.to_owned()), from, answer: None }, steps)
+        let newer = self.restoring.found.iter().filter(|f| f.made > made).cloned().collect();
+        self.attempt(Attempt { typed: Zeroizing::new(typed.to_owned()), from, newer, answer: None }, steps)
     }
 
     /// His choice between the records here and those of the backup, for what he was shown.
@@ -137,7 +143,11 @@ impl Session {
     pub fn restore_again(&mut self, without: bool, steps: &Steps) -> RestoreAnswer {
         match self.restoring.open.take() {
             Some((Question::File(file), mut attempt)) if self.may_restore() => {
-                if without { attempt.from.retain(|f| *f != file); }
+                // Left out, a file is still a file whose numbers nobody knows.
+                if without {
+                    attempt.from.retain(|f| *f != file);
+                    attempt.newer.push(file);
+                }
                 self.attempt(attempt, steps)
             }
             other => {
@@ -157,8 +167,8 @@ impl Session {
             true
         };
         let restored = match &attempt.answer {
-            None => vault.restore(&attempt.from, &attempt.typed, &*self.store, &step),
-            Some((side, shown)) => vault.restore_parted(*side, shown, &attempt.from, &attempt.typed, &*self.store, &step),
+            None => vault.restore_with(&attempt.newer, &attempt.from, &attempt.typed, &*self.store, &step),
+            Some((side, shown)) => vault.restore_parted_with(&attempt.newer, *side, shown, &attempt.from, &attempt.typed, &*self.store, &step),
         };
         match restored {
             Ok(restored) => self.restored(restored),

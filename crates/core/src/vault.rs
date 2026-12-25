@@ -6,7 +6,7 @@
 use crate::backup::{self, Found};
 use crate::docs::{self, Cut, Docs, Files, FILES};
 use crate::graph::{self, Records};
-use crate::model::{self, Model, OpenError};
+use crate::model::{self, lit, Carried, Context, Model, OpenError, Random};
 use crate::journal::{self, slot_aad, DataKey, Journal, SlotRow};
 use crate::recovery::{CodeError, RecoveryCode};
 use crate::slot::{self, SlotError, StoreId};
@@ -316,6 +316,13 @@ impl Rows {
     }
 }
 
+/// Whether bringing these would write anything. A source that cannot be read always does: the
+/// numbers leap. Records that cannot be shown carry everything of their own, so they are written.
+fn numbers_needed(sources: &[Option<Carried>], target: Option<&Carried>) -> bool {
+    let Some(target) = target else { return true };
+    sources.iter().any(|source| source.as_ref().is_none_or(|carried| carried.adds_to(target)))
+}
+
 /// Reads the key rows of an existing file, without creating one and without adding tables.
 fn read_rows(path: &Path) -> Result<Rows, VaultError> { rows_of(path, OpenFlags::SQLITE_OPEN_READ_WRITE) }
 /// The same on a connection that cannot write, for a backup.
@@ -559,21 +566,32 @@ impl Vault {
     /// told of each document and can stop. Nothing here is deleted and the backup is not touched.
     /// The caller has dropped any open records of this folder.
     pub fn restore(&self, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
-        self.restore_as(None, from, typed, s, step)
+        self.restore_with(&[], from, typed, s, step)
+    }
+    /// As `restore`, with the files of the backup that are newer than the ones in `from`: the
+    /// numbers they carry are brought along, or, where one cannot be read, the numbers leap.
+    pub fn restore_with(&self, newer: &[Found], from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
+        self.restore_as(None, newer, from, typed, s, step)
     }
     /// His answer after `Parted` or `LiveUnread`, with the figures he was shown. `Here` keeps the
     /// records here. `Backup` sets them aside and restores; if either side is no longer what was
     /// shown, nothing changes and the answer is `Parted` or `LiveUnread` with the new figures.
     pub fn restore_parted(&self, side: Side, shown: &Shown, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
-        self.restore_as(Some((side, shown)), from, typed, s, step)
+        self.restore_parted_with(&[], side, shown, from, typed, s, step)
     }
-    fn restore_as(&self, answer: Option<(Side, &Shown)>, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
+    /// `restore_parted`, with the newer files of `restore_with`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_parted_with(&self, newer: &[Found], side: Side, shown: &Shown, from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
+        self.restore_as(Some((side, shown)), newer, from, typed, s, step)
+    }
+    fn restore_as(&self, answer: Option<(Side, &Shown)>, newer: &[Found], from: &[Found], typed: &str, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
         let code = RecoveryCode::parse(typed).map_err(VaultError::Code)?;
         let mut from: Vec<&Found> = from.iter().collect();
         from.sort_by(|a, b| (b.made, &b.path).cmp(&(a.made, &a.path)));
         if from.is_empty() { return Err(VaultError::NoBackup); }
+        let later: Vec<&Found> = newer.iter().collect();
         let copy = docs::new_name(&self.dir.join("restore"));
-        let done = self.restoring(answer, &from, &code, &copy, s, step);
+        let done = self.restoring(answer, &later, &from, &code, &copy, s, step);
         self.discard(&copy);
         done
     }
@@ -717,7 +735,8 @@ impl Vault {
         Ok(Choice { loaded, passed, fault: faulty.is_some(), newer })
     }
 
-    fn restoring(&self, answer: Option<(Side, &Shown)>, from: &[&Found], code: &RecoveryCode, copy: &Path, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
+    #[allow(clippy::too_many_arguments)]
+    fn restoring(&self, answer: Option<(Side, &Shown)>, later: &[&Found], from: &[&Found], code: &RecoveryCode, copy: &Path, s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool) -> Result<Restored, VaultError> {
         let (id, key, body) = self.key_from(from, code, copy)?;
         // The row the words have just opened, with a fresh proof.
         let (nonce, proof) = prove_key(&key, &slot_aad(&body))?;
@@ -731,7 +750,8 @@ impl Vault {
             return match here {
                 Some(here) => {
                     drop(here);
-                    self.keep_here(keys, from, s, step, Vec::new())
+                    // The two have gone different ways: what the backup holds is carried too.
+                    self.keep_here(keys, Some(later), from, s, step, Vec::new())
                 }
                 None if unreadable => Err(VaultError::Unread),
                 None => Err(VaultError::Damaged),
@@ -745,7 +765,7 @@ impl Vault {
         let here = match (here, &loaded, shown) {
             (Some(here), None, None) => {
                 drop(here);
-                return self.keep_here(keys, from, s, step, passed_over);
+                return self.keep_here(keys, None, from, s, step, passed_over);
             }
             // Which holds more of the same history: the records here, or the copy?
             (Some(here), Some((at, there)), None) => {
@@ -755,7 +775,7 @@ impl Vault {
                 } else if theirs <= mine && here.head_at(theirs) == there.head_at(theirs) {
                     drop(loaded);
                     drop(here);
-                    return self.keep_here(keys, from, s, step, passed_over);
+                    return self.keep_here(keys, None, from, s, step, passed_over);
                 } else {
                     let backup = History { made: Some(from[*at].made), ..history(there.records()) };
                     drop(loaded);
@@ -773,22 +793,31 @@ impl Vault {
         let listed = model::hashes(model.records()).map_err(|_| VaultError::Io)?;
         drop(model);
         // One graph at a time: that of the backup is gone before the one here is loaded.
-        match (here, shown) {
+        let here = match (here, shown) {
             (here, Some(shown)) => {
-                let here = here.map(|h| Records::load(h).map_err(graph_error)).transpose()?.map(|r| history(&r));
-                if (Shown { here, backup }) != shown {
-                    return Err(match here {
+                let records = here.map(|h| Records::load(h).map_err(graph_error)).transpose()?;
+                let seen = records.as_ref().map(history);
+                if (Shown { here: seen, backup }) != shown {
+                    return Err(match seen {
                         Some(here) => VaultError::Parted { here, backup },
                         None => VaultError::LiveUnread { backup },
                     });
                 }
+                records
             }
             (None, None) if unreadable => return Err(VaultError::LiveUnread { backup }),
-            // The records here are behind the backup, or there are none that open.
-            (here, None) => drop(here),
-        }
+            // The records here are behind the backup, or there are none that open. What cannot be
+            // loaded now is not a reason to fail: its numbers are then unknown.
+            (here, None) => here.and_then(|h| Records::load(h).ok()),
+        };
+        // What the records here carry, and no handle on them: they are set aside below.
+        let mut sources = vec![here.and_then(|r| Model::open(r).ok()).and_then(|m| Carried::of(&m).ok())];
         let Keys { id, key, row, docs } = keys;
         let path = self.dir.join(DB);
+        let newer_files: Vec<&Found> = from[..used].iter().chain(later).copied().collect();
+        sources.extend(self.numbers_of(&newer_files, &id, &key));
+        // Before the copy has its name, so that a stop leaves the records as they were.
+        let listed = self.bring_numbers(copy, &key, &sources).unwrap_or(listed);
         let (missing, unread) = self.bring_documents(&docs, &listed, from, step)?;
         // The file must be complete by itself before it gets the records' name.
         if fs::metadata(beside(copy, "-wal")).is_ok_and(|m| m.len() > 0) { return Err(VaultError::Io); }
@@ -809,18 +838,74 @@ impl Vault {
     }
 
     /// Only the keys were lost: the records here are kept, their key saved and key row mended.
-    fn keep_here(&self, keys: Keys, from: &[&Found], s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool, passed_over: Vec<(Found, Passed)>) -> Result<Restored, VaultError> {
+    ///
+    /// `carry` is `Some` when the records here and the backup have gone different ways and he kept
+    /// these: the numbers of the backup's files, and of `newer`, are brought into them.
+    fn keep_here(&self, keys: Keys, carry: Option<&[&Found]>, from: &[&Found], s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool, passed_over: Vec<(Found, Passed)>) -> Result<Restored, VaultError> {
         let Keys { id, key, row, docs } = keys;
         let path = self.dir.join(DB);
         let mut records = open_records(&path, &key)?;
         if !read_rows(&path)?.slot_proof_holds(&key) {
             records.mend_slot(&row).map_err(journal_error)?;
         }
+        if let Some(newer) = carry {
+            let files: Vec<&Found> = from.iter().chain(newer).copied().collect();
+            let sources = self.numbers_of(&files, &id, &key);
+            records = self.carry_live(records, &path, &key, &sources)?;
+        }
         let key_saved = save_key(s, &id, &key);
         let listed = model::hashes(&records).map_err(|_| VaultError::Io)?;
         let (missing, unread) = self.bring_documents(&docs, &listed, from, step)?;
         let opened = Opened { records, sheet_ok: true, key_saved, docs };
         Ok(Restored { opened, missing, unread, kept_live: true, fault: false, used: None, passed_over })
+    }
+
+    /// What each of these files carries, in a scratch copy. `None`: it cannot be read now or says
+    /// nothing a key opens, so its numbers are not known. A file of another store is none of his.
+    fn numbers_of(&self, files: &[&Found], id: &StoreId, key: &DataKey) -> Vec<Option<Carried>> {
+        let scratch = docs::new_name(&self.dir.join("restore"));
+        let out = files.iter().filter_map(|file| self.numbers_in(file, id, key, &scratch)).collect();
+        self.discard(&scratch);
+        out
+    }
+    /// `None`: not one of his files. `Some(None)`: his, and it cannot be read.
+    fn numbers_in(&self, file: &Found, id: &StoreId, key: &DataKey, scratch: &Path) -> Option<Option<Carried>> {
+        // A disk here that takes no copy, a file that cannot be read, a version of another time:
+        // each leaves the numbers unknown and none stops a restore.
+        if !self.bring(&file.path, scratch).unwrap_or(false) { return Some(None); }
+        let Ok(rows) = read_rows(scratch) else { return Some(None) };
+        if rows.id != *id { return None; }
+        if !rows.store_proof_holds(key) { return Some(None); }
+        Some(Journal::read_only(scratch, key).ok()
+            .and_then(|journal| Records::load(journal).ok())
+            .and_then(|records| Model::open(records).ok())
+            .and_then(|model| Carried::of(&model).ok()))
+    }
+
+    /// Brings what other records carry into the copy of a restore, which has no name yet: a stop
+    /// leaves the records as they were. This never fails the restore. Where a source is unknown,
+    /// or a bringing fails, the numbers leap. The documents the copy names then; `None`: nothing
+    /// was written.
+    fn bring_numbers(&self, copy: &Path, key: &DataKey, sources: &[Option<Carried>]) -> Option<Vec<[u8; 32]>> {
+        let target = Journal::read_only(copy, key).ok()
+            .and_then(|journal| Records::load(journal).ok())
+            .and_then(|records| Model::open(records).ok())
+            .and_then(|model| Carried::of(&model).ok());
+        if !numbers_needed(sources, target.as_ref()) { return None; }
+        let mut model = Model::open(open_records(copy, key).ok()?).ok()?;
+        let now = lit::Time(model::last_time(model.records()).unwrap_or(0));
+        model::restore_into(&mut model, sources, &mut Context { now, mint: &mut Random });
+        model::hashes(model.records()).ok()
+    }
+
+    /// The same for the records here, which he kept: a model over them, and the records back.
+    fn carry_live(&self, records: Records, path: &Path, key: &DataKey, sources: &[Option<Carried>]) -> Result<Records, VaultError> {
+        let Ok(mut model) = Model::open(records) else { return open_records(path, key) };
+        if numbers_needed(sources, Carried::of(&model).ok().as_ref()) {
+            let now = lit::Time(model::last_time(model.records()).unwrap_or(0));
+            model::restore_into(&mut model, sources, &mut Context { now, mint: &mut Random });
+        }
+        Ok(model.into_records())
     }
 
     /// Copies each listed document into the store, proved. Good ones already there stay, so an
@@ -1190,6 +1275,12 @@ mod tests {
         (target, words, export)
     }
 
+    /// The statements of records without the floor of the numbers, which a restore that cannot
+    /// know the highest number given adds: it leaps over it (W3-help section 5).
+    fn plain(records: &Records) -> String {
+        records.export().unwrap().lines().filter(|l| !l.contains("#numbersAbove>")).collect::<Vec<_>>().join("\n")
+    }
+
     /// Our files and their bytes. Windows refuses to read the lock file while it is held.
     fn contents(dir: &Path) -> Vec<(String, Vec<u8>)> {
         let ours = |e: &fs::DirEntry| e.path().is_file() && e.file_name() != "harvest.lock";
@@ -1237,7 +1328,7 @@ mod tests {
                 vault.steps = REAL;
                 assert!(kept(dir.path()), "stop {stop}: the old bytes");
                 match vault.start(&s) {
-                    Ok(Start::Open(o)) => assert_eq!(o.records.export().unwrap(), export, "stop {stop}"),
+                    Ok(Start::Open(o)) => assert_eq!(plain(&o.records), export, "stop {stop}"),
                     Err(VaultError::Damaged | VaultError::RecordsGone) => {}
                     Ok(Start::NeedsCode { .. }) => assert!(damaged_first, "stop {stop}"),
                     // Nothing of the records had reached this folder yet.
@@ -1248,7 +1339,7 @@ mod tests {
                 let done_already = matches!(vault.start(&s), Ok(Start::Open(_)));
                 let before: Vec<Vec<u8>> = contents(dir.path()).into_iter().filter(|(n, _)| n == DB || n == WAL || n.contains("set aside")).map(|(_, b)| b).collect();
                 let again = vault.restore(&found, &words, &s, &|_, _| true).unwrap_or_else(|e| panic!("stop {stop}: {e:?}"));
-                assert_eq!((again.opened.records.export().unwrap(), again.missing), (export.clone(), 0), "stop {stop}");
+                assert_eq!((plain(&again.opened.records), again.missing), (export.clone(), 0), "stop {stop}");
                 let after = contents(dir.path());
                 if !done_already {
                     assert!(before.iter().all(|bytes| after.iter().any(|(_, b)| b == bytes)), "stop {stop}: the old bytes, after the second");
@@ -1328,7 +1419,7 @@ mod tests {
         assert!(!dir.path().join(DB).exists());
         // He leaves it out.
         let done = vault.restore(&found[1..], &words, &One::default(), &|_, _| true).unwrap();
-        assert_eq!(done.opened.records.export().unwrap(), export);
+        assert_eq!(plain(&done.opened.records), export);
         assert_eq!(done.used.as_ref(), Some(&found[1]));
     }
 

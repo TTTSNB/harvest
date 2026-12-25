@@ -863,6 +863,7 @@ export const TEXT = {
     found: (when: string) => `Latest backup: ${when}.`,
     which: 'Which backup',
     latest: (when: string) => `${when} (latest)`,
+    keptNote: (when: string) => `${when}, made before you started over or went back`,
     wordsLead: 'Type the eight words from your recovery sheet. HARVEST then brings your records and documents back onto this PC.',
     field: 'Type the eight words from your sheet',
     go: 'Restore',

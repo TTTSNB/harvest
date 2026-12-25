@@ -50,7 +50,8 @@ pub fn numbers_change(m: &Model, documents: &[ids::DocumentId], _cx: &mut Contex
         return Ok(None);
     }
     // After the highest of any file there is, taken out or not: a number is never given again.
-    let mut next = 1;
+    // And after the floor, which says that numbers may have been given that these records cannot show.
+    let mut next = v.int(&place::records_node(), vocab::NUMBERS_ABOVE)?.unwrap_or(0) + 1;
     for node in v.all_of(vocab::class::DOCUMENT)? {
         next = next.max(v.int(&node, vocab::PAPER_NUMBER)?.unwrap_or(0) + 1);
     }

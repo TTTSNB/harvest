@@ -12,7 +12,7 @@ import { QUIET } from './quiet';
 
 const T = TEXT.restore;
 
-type Look = { sheet: string; made: number[] };
+type Look = { sheet: string; made: number[]; kept: number[] };
 type Choose = Extract<RestoreAnswer, { backup: ipc.Figures }>;
 type File = Extract<RestoreAnswer, { code: 'file_unread' }>;
 type Props = { system: System; apply: Apply; lost: () => void; back: () => void };
@@ -156,15 +156,18 @@ export function Restore({ system, apply, lost, back }: Props) {
             <div className="field">
               <label htmlFor="which">{T.which}</label>
               <select id="which" value={made} onChange={(e) => setMade(Number(e.target.value))}>
-                {look.made.map((at, i) => (
-                  <option key={at} value={at}>
-                    {i === 0 ? T.latest(moment(at)) : moment(at)}
-                  </option>
-                ))}
+                {look.made.map((at, i) => {
+                  const when = look.kept.includes(at) ? T.keptNote(moment(at)) : moment(at);
+                  return (
+                    <option key={at} value={at}>
+                      {i === 0 ? T.latest(when) : when}
+                    </option>
+                  );
+                })}
               </select>
             </div>
           ) : (
-            <p>{T.found(moment(look.made[0]))}</p>
+            <p>{T.found(look.kept.includes(look.made[0]) ? T.keptNote(moment(look.made[0])) : moment(look.made[0]))}</p>
           )}
           <div className="field">
             <label htmlFor="words">{T.field}</label>

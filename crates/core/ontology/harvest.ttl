@@ -161,6 +161,9 @@ h:paperNumber a owl:DatatypeProperty ;
 h:exportNumber a owl:DatatypeProperty ;
     rdfs:label "export number" ;
     rdfs:comment "1, 2, 3 of the exports of one year; an undone export's number is not given again." .
+h:numbersAbove a owl:DatatypeProperty ;
+    rdfs:label "numbers above" ;
+    rdfs:comment "On the records node: no paper and no export is given a number at or below this one. Raised when numbers may have been given that these records cannot show." .
 h:workbookHash a owl:DatatypeProperty ;
     rdfs:label "workbook hash" ;
     rdfs:comment "The SHA-256 of the workbook of an export, in 64 lower-case hex digits." .

@@ -17,7 +17,7 @@ use super::{
     build::{self, BuildError, Built, CategoryKind, Context, Decision},
     facts,
     ids::{to_hex, *},
-    lit, query,
+    lit, place, query,
     view::View,
     vocab::{self, class},
     work::Work,
@@ -562,7 +562,8 @@ impl Model {
     /// The records could not be read.
     pub fn next_export(&self, year: i32) -> Result<u32, QueryError> {
         let v = View(self.records().store(), None);
-        let mut highest = 0;
+        // The floor of `carry`: for exports given where these records cannot see.
+        let mut highest = v.int(&place::records_node(), vocab::NUMBERS_ABOVE)?.unwrap_or(0);
         for node in v.all_of(class::EXPORT)? {
             if v.int(&node, vocab::YEAR)? == Some(i64::from(year)) {
                 highest = highest.max(need(v.int(&node, vocab::EXPORT_NUMBER)?)?);
@@ -1094,6 +1095,20 @@ fn export(work: &mut Work<'_>, cx: &mut Context, kept: &ExportKept, reason: Opti
         work.state(&answer, vocab::FIGURE, node)?;
     }
     Ok(())
+}
+
+/// Every export ever stored, an undone one's too: a number once given is what the files with his
+/// accountant say, whether or not he took the export back. By year and number.
+pub(super) fn exports_ever(v: View<'_>) -> Result<Vec<ExportKept>, QueryError> {
+    let mut out = vec![];
+    for node in v.all_of(class::EXPORT)? {
+        let said = v.about(&node)?;
+        let number = need(View(&said, None).int(&node, vocab::NUMBER)?)?;
+        let number = u32::try_from(number).map_err(|_| QueryError::Damaged("a number is too large"))?;
+        out.push(kept_of(v, &Stored { number, node, said })?);
+    }
+    out.sort_by_key(|k| (k.year, k.number));
+    Ok(out)
 }
 
 /// What a stored export kept, its figures in the order of their headings.

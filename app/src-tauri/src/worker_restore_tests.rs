@@ -78,7 +78,7 @@ fn code(answer: &RestoreAnswer) -> Code {
     }
 }
 fn made(answer: RestoreAnswer) -> Vec<i64> {
-    let RestoreAnswer::Look { made, sheet } = answer else { panic!("{answer:?}") };
+    let RestoreAnswer::Look { made, sheet, .. } = answer else { panic!("{answer:?}") };
     assert_eq!(sheet.len(), 9);
     made
 }
@@ -193,7 +193,7 @@ fn each_of_the_three_answers_of_the_vault_has_its_own_code_and_can_be_answered()
     let steps = Steps::default();
     let history = History { rows: 7, head: [9; 32], last: Some(5), documents: Some(3), made: None };
     let from = Backup::find(&stick).expect("finds");
-    let asked = |pc: &mut Pc, e: VaultError| pc.session.not_restored(e, Attempt { typed: Zeroizing::new(typed.clone()), from: from.clone(), answer: None });
+    let asked = |pc: &mut Pc, e: VaultError| pc.session.not_restored(e, Attempt { typed: Zeroizing::new(typed.clone()), from: from.clone(), newer: vec![], answer: None });
     let shown = Figures { rows: 7, documents: Some(3), last: Some(5), made: None };
     assert_eq!(asked(&mut pc, VaultError::LiveUnread { backup: history }), RestoreAnswer::Choose { code: Code::LiveUnread, here: None, backup: shown.clone() });
     assert_eq!(asked(&mut pc, VaultError::Parted { here: history, backup: history }), RestoreAnswer::Choose { code: Code::Parted, here: Some(shown.clone()), backup: shown });
@@ -329,7 +329,7 @@ fn records_that_could_not_be_read_leave_the_question_open_for_another_try() {
     let from = Backup::find(&stick).expect("finds");
     let history = History { rows: 7, head: [9; 32], last: Some(5), documents: None, made: None };
     let shown = Shown { here: Some(history), backup: history };
-    let attempt = Attempt { typed: Zeroizing::new(typed), from, answer: Some((Side::Here, shown)) };
+    let attempt = Attempt { typed: Zeroizing::new(typed), from, newer: vec![], answer: Some((Side::Here, shown)) };
     assert_eq!(code(&pc.session.not_restored(VaultError::Unread, attempt)), Code::RecordsUnread);
     let RestoreAnswer::State(state) = pc.session.restore_side(Side::Here, &steps) else { panic!("asked again") };
     assert_eq!(state.screen, Screen::Open);
@@ -340,7 +340,7 @@ fn a_vault_in_the_wrong_state_is_looked_at_afresh() {
     let dir = tempfile::tempdir().expect("a folder");
     let (mut pc, typed, stick) = parted(dir.path());
     let from = Backup::find(&stick).expect("finds");
-    let attempt = Attempt { typed: Zeroizing::new(typed), from, answer: None };
+    let attempt = Attempt { typed: Zeroizing::new(typed), from, newer: vec![], answer: None };
     assert_eq!(code(&pc.session.not_restored(VaultError::WrongState, attempt)), Code::WrongState);
     assert_eq!(pc.session.app_state().screen, Screen::Problem);
 }
@@ -368,7 +368,7 @@ fn c1_the_restore_answers_are_in_the_contract_file() {
         passed_over: vec![PassedOver { made: 1_900_000_100, why: Why::Damaged }, PassedOver { made: 1_900_000_200, why: Why::Newer }, PassedOver { made: 1_900_000_300, why: Why::Faulty }],
     });
     contract("restore.json", serde_json::json!({
-        "look": RestoreAnswer::Look { sheet: "1111-1111".to_owned(), made: vec![1_900_000_100, 1_900_000_000] },
+        "look": RestoreAnswer::Look { sheet: "1111-1111".to_owned(), made: vec![1_900_000_100, 1_900_000_000], kept: vec![1_900_000_000] },
         "restored": RestoreAnswer::State(state),
         "choose": [
             RestoreAnswer::Choose { code: Code::Parted, here: Some(figures(120, 11, None)), backup: backup() },
