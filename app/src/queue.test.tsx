@@ -9,6 +9,9 @@ import {
 } from './reviewing';
 import { quiet, STATUS } from './testing';
 
+// The page of one payment is task 12's: a stand-in says which payment it was handed.
+vi.mock('./screens/detail/Detail', () => ({ Detail: (p: { charge: string }) => <h1>Detail of {p.charge}</h1> }));
+
 afterEach(() => vi.useRealTimers());
 
 const SINGLE: FilingCode[] = [
@@ -287,7 +290,7 @@ describe('keyboard and the pane', () => {
     expect(pane()).not.toHaveTextContent('+$');
     expect(pane()).toHaveTextContent('Checking 4417');
     await userEvent.click(within(pane()).getByRole('button', { name: 'See it on the statement: Mar 4, 2031, $12.50 received' }));
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Needs review');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Detail of p');
   });
 
   it('has no Decide later for the accounts', async () => {
