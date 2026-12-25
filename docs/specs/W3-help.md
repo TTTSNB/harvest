@@ -63,7 +63,7 @@ Not in it: the layout of a statement (it can say which bank), a day, the ending 
 | Settings, block "Help" | "If something is wrong or unclear, you can write to the person who looks after HARVEST. You see the whole email first." | **Report a problem** / How it works |
 | Dialog "Report a problem" | "This is the whole email. Change it as you like. Your email program or email website gets this text when it opens. It goes to the person who looks after HARVEST only when you press Send there." *To*, *Subject*, the field. "Please do not add recovery words or whole account numbers. An email can be read by others on its way." "If no email window opens, press Copy the text, and paste it into an email to {address}." | **Open my email program** / Copy the text / Close |
 | The same, a build without an address | "This is the whole report. This copy of HARVEST has no address to send it to. Copy it and give it to the person who looks after HARVEST." | **Copy the text** / Close |
-| Opened | "Your email program should be open now. Look at the email there and press Send." | the same |
+| Opened | "Your email program should be open now. Look at the email there and press Send. If nothing opened, press Copy the text and paste it into an email." | the same |
 | `report_no_program` | "Windows found no email program. Press Copy the text, and paste it into an email to {address}." | the same |
 | `report_long` | "This is too long to open that way. Press Copy the text, and paste it into an email to {address}." | the same |
 | Copied; could not copy | "Copied." / the text is selected, and "Press Ctrl+C to copy it." | the same |
@@ -75,7 +75,7 @@ The dialog keeps focus, Escape is Close, focus returns to the link. What he type
 ### 4.1 What goes and what comes, in each direction
 | Thing | Starting over | Going back to an earlier set |
 |---|---|---|
-| Answers: sorted payments, splits, reasons, changed amounts, rules, shops joined | gone | those of then. Those given since are not in it |
+| Answers: payments he sorted himself, splits, reasons, changed amounts, rules, shops joined | gone | those of then. Those given since are not in it |
 | Accounts, their names and use; the company question; categories; what a past workbook's year and headings are | gone; asked again. The workbooks stay stored | those of then |
 | "Stop counting" and "left out" of a file | gone: the file **is read and counted again**, or asked about | as then |
 | Stored files | stay, and are read again | all stay, also those added since; these are read |
@@ -146,9 +146,10 @@ The last block of Settings, "Start over". Counts come from `again_look`.
 |---|---|---|
 | Block | "Clear all your answers and begin again. Your files stay, and HARVEST reads them again." | **Start over** |
 | with earlier sets | "Your records from before are kept on this PC:" and a line for each: "As they were on Dec 25, 2026, 2:14 PM" | Go back to these |
-| Nothing answered yet | "You have not answered anything yet, so there is nothing to clear." | |
+| Nothing answered yet (none of the five numbers) | "You have not answered anything yet, so there is nothing to clear." | |
+| Only what no number counts | "**This clears** all your answers: the ones that are not counted here, such as how you answered about your company, a changed amount, shops you joined, or a file you took out. HARVEST will ask you again." | **Start over** |
 | No backup place | "HARVEST makes a backup first. Choose a place for backups, then come back here." | Choose a place |
-| Dialog "Start over?" | "**This clears** all your answers: 412 sorted payments, 14 rules, 9 categories, and what you said about 5 accounts. HARVEST will ask you again." "**This stays:** your 57 stored files, your folders and backups, your recovery sheet, and how sure HARVEST must be before it files by itself. Files in Google Drive are not touched." "HARVEST makes a backup first. You can go back later in Settings. A copy of your records stays on this PC, so this does not delete them." | |
+| Dialog "Start over?" | "**This clears** all your answers: 412 payments you sorted yourself, 14 rules, 9 categories, what you said about 5 accounts, and your other answers. HARVEST will ask you again." "**This stays:** your 57 stored files, your folders and backups, your recovery sheet, and how sure HARVEST must be before it files by itself. Files in Google Drive are not touched." "HARVEST makes a backup first. You can go back later in Settings. A copy of your records stays on this PC, so this does not delete them." | |
 | files taken out; an export; missing files, each only if so | "3 files you had taken out will be read and counted again." / "Your accountant may have your workbook of 2025. A new one will show other figures until everything is sorted again." / "2 stored files are missing. Their payments will be gone until you add those files again." | |
 | the word | "To go on, type CLEAR." | **Make a backup and start over** (off until the word stands there) / Cancel |
 | Dialog "Go back to these records?" | "HARVEST opens your records as they were on Dec 25, 2026, 2:14 PM. Files you added since then stay. The answers you gave since then will not be in them; they are kept as a set of their own. Half-typed answers are not kept." | **Make a backup and go back** / Cancel |
@@ -156,6 +157,8 @@ The last block of Settings, "Start over". Counts come from `again_look`.
 | Before it closes | "HARVEST now closes and opens again by itself. If it is not back after two minutes, open it yourself." | |
 | At the start, until the records open | "HARVEST is putting your records in order. This takes about a minute. Please leave it open." | |
 | Done, a notice at the top | "You have started over. HARVEST is reading your files again. If you change your mind, you can go back in Settings." / "Your records from before are open again." | |
+
+**Five numbers.** `Cleared` has the four of the dialog and `other`: his live answers (his own hand, not taken back) of every kind that no number counts, the filings on payments whose paper is gone, and exports in force. `carry::KINDS` names, for each class of the records, the number that counts it or that it stays, and `every_kind_of_answer_is_counted_by_a_number_of_the_start_over_or_stays_by_name` fails for a class that is in no row. "Payments you sorted yourself" are the payments with his own filing in force; payments placed by a rule, by what he said of an account or by HARVEST from his earlier filings are cleared too and are in "rules", "accounts" or "other answers", so the number is smaller than the share on Overview. `other` is told in a word, never as a number.
 
 The word is compared without regard to capitals and spaces at the ends. Cancel has the focus when a dialog opens. "Undo" is not said here: Undo is one click for one answer.
 
