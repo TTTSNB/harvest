@@ -563,7 +563,7 @@ impl Model {
     pub fn next_export(&self, year: i32) -> Result<u32, QueryError> {
         let v = View(self.records().store(), None);
         // The floor of `carry`: for exports given where these records cannot see.
-        let mut highest = v.int(&place::records_node(), vocab::NUMBERS_ABOVE)?.unwrap_or(0);
+        let mut highest = v.int(&place::records_node(), vocab::EXPORTS_ABOVE)?.unwrap_or(0);
         for node in v.all_of(class::EXPORT)? {
             if v.int(&node, vocab::YEAR)? == Some(i64::from(year)) {
                 highest = highest.max(need(v.int(&node, vocab::EXPORT_NUMBER)?)?);

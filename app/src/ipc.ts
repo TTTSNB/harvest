@@ -52,6 +52,8 @@ export type Report = {
   missing: number;
   unread: number;
   passed_over: { made: number; why: 'damaged' | 'newer' | 'faulty' }[];
+  /** The number the next new paper gets, when the numbers leapt. */
+  leapt?: number;
 };
 export type Setup = { words: string[]; sheet: string; ask: number };
 export type Refusal = { code: Code; at?: number };

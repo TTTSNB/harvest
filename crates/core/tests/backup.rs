@@ -147,11 +147,11 @@ fn restored(from: &[Found], words: &str) -> (Fresh, Restored) {
 /// it (W3-help section 5): one more statement, which says nothing of what the backup held.
 fn export_of(opened: &Opened) -> String {
     let text = opened.records.export().expect("exports");
-    text.lines().filter(|l| !l.contains("#numbersAbove>")).collect::<Vec<_>>().join("\n")
+    text.lines().filter(|l| !l.contains("#papersAbove>") && !l.contains("#exportsAbove>")).collect::<Vec<_>>().join("\n")
 }
 /// The rows of the file the records came from: the leap is a row of its own.
 fn rows_of(opened: &Opened) -> i64 {
-    opened.records.len() - i64::from(opened.records.export().expect("exports").contains("#numbersAbove>"))
+    opened.records.len() - i64::from(opened.records.export().expect("exports").contains("#papersAbove>"))
 }
 
 /// Every file under a folder, with its bytes and time.

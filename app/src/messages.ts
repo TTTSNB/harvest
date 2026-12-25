@@ -922,6 +922,7 @@ export const TEXT = {
     again: 'Try again',
     without: 'Go on without it',
     used: (when: string) => `Restored from the backup of ${when}.`,
+    leapt: (n: number) => `New papers are numbered from P${n} on, so that no number is used twice.`,
     keptHere: 'The records on this PC were kept.',
     passed: (when: string, why: string) => `The backup of ${when} was passed over: it ${why}.`,
     why: { damaged: 'was damaged', newer: 'was made by a newer HARVEST', faulty: 'did not pass a check' },

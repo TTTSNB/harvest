@@ -50,7 +50,7 @@ terms! {
     PAST_BOOK = "PastBook" 1, HEADING = "Heading" 1, ASK_AGAIN = "AskAgain" 1, YEAR = "year" 1,
     EXPORT = "Export" 1, FIGURE_CLASS = "Figure" 1,
     PAPER_NUMBER = "paperNumber" 1, EXPORT_NUMBER = "exportNumber" 1, WORKBOOK_HASH = "workbookHash" 1, PACKET_HASH = "packetHash" 1,
-    NUMBERS_ABOVE = "numbersAbove" 1,
+    PAPERS_ABOVE = "papersAbove" 1, EXPORTS_ABOVE = "exportsAbove" 1,
     WORKBOOK_NAME = "workbookName" 1, PACKET_NAME = "packetName" 1, ONLY_SUMS = "onlySums" 1, FIGURE = "figure" 1, PLACE = "place" 1, COUNT = "count" 1,
 }
 

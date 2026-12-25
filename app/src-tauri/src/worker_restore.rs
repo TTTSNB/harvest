@@ -31,6 +31,9 @@ pub struct Report {
     pub missing: u32,
     pub unread: u32,
     pub passed_over: Vec<PassedOver>,
+    /// The number the next new paper gets, when the numbers leapt: said once, quietly.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leapt: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -183,6 +186,7 @@ impl Session {
             missing: restored.missing,
             unread: restored.unread,
             passed_over: restored.passed_over.iter().map(|(file, passed)| PassedOver { made: file.made, why: why(*passed) }).collect(),
+            leapt: restored.leapt,
         };
         let mut state = self.opened(restored.opened);
         if state.screen == Screen::Open {

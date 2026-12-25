@@ -364,7 +364,7 @@ fn c1_the_restore_answers_are_in_the_contract_file() {
     let refused = |code, at| RestoreAnswer::Refused(Refusal { code, at });
     let mut state = AppState::new(BUILD, Screen::Open, None, None, vec![Code::RestoredMissing]);
     state.restored = Some(Report {
-        used: Some(1_900_000_000), missing: 2, unread: 0,
+        used: Some(1_900_000_000), missing: 2, unread: 0, leapt: Some(1_013),
         passed_over: vec![PassedOver { made: 1_900_000_100, why: Why::Damaged }, PassedOver { made: 1_900_000_200, why: Why::Newer }, PassedOver { made: 1_900_000_300, why: Why::Faulty }],
     });
     contract("restore.json", serde_json::json!({

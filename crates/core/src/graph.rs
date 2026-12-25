@@ -54,6 +54,23 @@ fn parse(seq: i64, nquads: &[u8]) -> impl Iterator<Item = Result<Quad, Error>> +
     RdfParser::from_format(RdfFormat::NQuads).for_slice(nquads).map(move |q| q.map_err(|_| Error::Change(seq)))
 }
 
+/// Whether a row only sets a floor of the numbers (`papersAbove`, `exportsAbove`): what a restore
+/// that could not know the highest number writes, and nothing of his.
+pub(crate) fn is_floor_row(bytes: &[u8]) -> bool {
+    use crate::model::vocab;
+    let Ok((removed, added)) = sections(0, bytes) else { return false };
+    let mut any = false;
+    for nquads in [removed, added] {
+        for quad in parse(0, nquads) {
+            match quad {
+                Ok(q) if [vocab::PAPERS_ABOVE, vocab::EXPORTS_ABOVE].contains(&q.predicate.as_str()) => any = true,
+                _ => return false,
+            }
+        }
+    }
+    any
+}
+
 pub struct Records { journal: Journal, store: Store }
 impl Records {
     pub fn load(journal: Journal) -> Result<Self, Error> {
@@ -70,6 +87,8 @@ impl Records {
     pub fn len(&self) -> i64 { self.journal.len() }
     pub fn is_empty(&self) -> bool { self.journal.is_empty() }
     pub fn head_at(&self, length: i64) -> Option<[u8; 32]> { self.journal.head_at(length) }
+    /// How many rows at the end only set a floor of the numbers.
+    pub(crate) fn trailing_floor_rows(&self) -> i64 { self.journal.trailing(is_floor_row) }
     pub fn mend_slot(&mut self, row: &SlotRow) -> Result<(), JournalError> { self.journal.mend_slot(row) }
     pub(crate) fn writable(&mut self, path: &std::path::Path) -> Result<(), JournalError> { self.journal.writable(path) }
     /// The journal without the graph, to compare heads without holding the records.

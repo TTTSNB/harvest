@@ -108,6 +108,7 @@ describe('the words', () => {
     expect(page()).toContain('was damaged');
     expect(page()).toContain('was made by a newer HARVEST');
     expect(page()).toContain('did not pass a check');
+    expect(page()).toContain('New papers are numbered from P1013 on, so that no number is used twice.');
   });
 
   it.each(contract.refused.filter((r) => r.code !== 'nothing_chosen').map((r) => [r.code as Code, r] as const))('keeps the form after %s', async (code, refusal) => {
