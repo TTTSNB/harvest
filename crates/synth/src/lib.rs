@@ -89,6 +89,11 @@ pub enum Trait {
     PointsAbove,
     /// Each further card starts a page, its heading above the column header.
     CardAbove,
+    /// One account over many statements: its four digits and the balance it opens with, so that each
+    /// statement can open with what the one before closed with.
+    Chained(u16, i64),
+    /// The page with this number (from 0) is not in the file: what a lost scan is.
+    PageDropped(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1248,9 +1253,12 @@ fn draw(plan: &Plan, given: Option<Vec<Entry>>) -> (Vec<Vec<Item>>, Truth) {
     let flawed = |f: Flaw| plan.flaws.contains(&f);
     let unknown = flawed(Flaw::UnknownLayout);
     let entries = given.unwrap_or_else(|| entries(plan, &mut rng));
-    let previous = if has(plan, Trait::CreditBalance) { -5_000 } else { OPENING_BALANCE };
+    let chained = plan.traits.iter().find_map(|t| if let Trait::Chained(ending, opening) = t { Some((*ending, *opening)) } else { None });
+    let previous = chained.map_or(if has(plan, Trait::CreditBalance) { -5_000 } else { OPENING_BALANCE }, |(_, opening)| opening);
     let new = previous + entries.iter().map(|e| e.cents).sum::<i64>();
-    let ending = format!("{:04}", 1_000 + rng.below(9_000));
+    // Drawn in any case: what follows is drawn from the same numbers.
+    let drawn = format!("{:04}", 1_000 + rng.below(9_000));
+    let ending = chained.map_or(drawn, |(ending, _)| format!("{ending:04}"));
     let other_ending = if ending == "4321" { "8765" } else { "4321" };
 
     let mut sheet = Sheet::default();
@@ -1555,6 +1563,13 @@ pub fn make(plan: &Plan) -> Made {
     let (mut pages, truth) = draw(plan, None);
     restyle(plan, &mut pages);
     hide(&plan.flaws, &mut pages);
+    for t in &plan.traits {
+        if let Trait::PageDropped(n) = t {
+            if *n < pages.len() {
+                pages.remove(*n);
+            }
+        }
+    }
     if has(plan, Trait::NotesPage) {
         pages.push(notes_page("Invented notes on how charges are worked out."));
     }

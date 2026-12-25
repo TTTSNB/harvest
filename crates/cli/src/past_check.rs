@@ -109,7 +109,7 @@ pub fn read_plan(text: &str) -> Result<Plan, BadLine> {
 pub use crate::export::{refuse_out, Refused};
 
 /// Days since 1970 of a date: for how far apart two days are.
-fn day_number(d: &Date) -> i64 {
+pub fn day_number(d: &Date) -> i64 {
     let year = i64::from(d.year) - i64::from(d.month <= 2);
     let era = year.div_euclid(400);
     let yoe = year - era * 400;
@@ -357,7 +357,7 @@ fn apart(p: &Pair) -> i64 {
     }
 }
 
-fn column_letters(mut column: u32) -> String {
+pub fn column_letters(mut column: u32) -> String {
     let mut letters = Vec::new();
     while column > 0 {
         column -= 1;
@@ -367,13 +367,13 @@ fn column_letters(mut column: u32) -> String {
     letters.iter().rev().map(|&b| char::from(b)).collect()
 }
 
-fn day_text(d: &Date) -> String {
+pub fn day_text(d: &Date) -> String {
     format!("{:04}-{:02}-{:02}", d.year, d.month, d.day)
 }
 
 /// A text cannot move a column, start a line, or be a formula when the file is opened in a
 /// spreadsheet program: a `'` stands before a leading `=`, `+`, `-` or `@`.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let flat: String = text.chars().map(|c| if matches!(c, '\t' | '\r' | '\n') { ' ' } else { c }).collect();
     if flat.starts_with(['=', '+', '-', '@']) { format!("'{flat}") } else { flat }
 }
