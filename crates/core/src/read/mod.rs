@@ -27,7 +27,7 @@ use crate::{
 use std::fmt;
 
 /// How files are read. It goes up whenever a layout may read a file differently.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// What the file is: pages of text, or a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

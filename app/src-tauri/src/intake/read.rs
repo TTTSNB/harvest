@@ -4,12 +4,13 @@
 use super::{locked, other_years, settings::{Chosen, Noted}, write, Code, Failure, Shared};
 use harvest_core::{
     docs::{DocError, Small},
+    kind,
     model::{self, ids::{AccountId, DocumentId}, BuildError, Model, Refused, State},
     pdf::{Engine, Page, PdfError},
-    read::{self, Reading},
+    read::{self, book::{self, Book, BookError}, Reading},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::{HashMap, HashSet, VecDeque}, panic::{catch_unwind, AssertUnwindSafe}, sync::atomic::Ordering};
+use std::{collections::{HashMap, HashSet, VecDeque}, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::Ordering, Arc}};
 
 /// A read that lasts longer counts as both starts.
 pub const LONGEST: i64 = 60;
@@ -22,6 +23,9 @@ pub trait Pages {
     fn works(&self) -> bool { true }
     /// See `Engine::picture`. A stand-in that only reads has no page to draw.
     fn picture(&self, _: &[u8], _: u32, _: u32) -> Result<Option<Vec<u8>>, PdfError> { Ok(None) }
+    /// A workbook's rows. It needs no library, so only a stand-in changes it: to fail or to wait
+    /// where the real reader cannot be made to.
+    fn book(&self, bytes: &[u8]) -> Result<Book, BookError> { read::book::read(bytes) }
 }
 /// The PDF library as the installed app has it. One that did not load reads nothing.
 pub struct Pdfium(Option<Engine>);
@@ -46,12 +50,13 @@ impl Pages for Engine {
 
 /// What reads a kind of file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum With { Pdf, Table }
+pub enum With { Pdf, Table, Book }
 /// The one place that says which reader takes a stored file; a new reader is added here.
 pub fn reader_for(media_type: &str) -> Option<With> {
     match media_type {
         "application/pdf" => Some(With::Pdf),
         "text/csv" => Some(With::Table),
+        kind::WORKBOOK | kind::OLD_OFFICE => Some(With::Book),
         _ => None,
     }
 }
@@ -61,6 +66,19 @@ type Outcome = Result<(Option<u32>, Result<Reading, read::Refusal>), PdfError>;
 pub(super) fn read_of(pages: &dyn Pages, media_type: &str, bytes: &[u8]) -> Outcome {
     if reader_for(media_type) == Some(With::Table) { return Ok((None, read::read_table(bytes))); }
     pages.pages(bytes).map(|p| (u32::try_from(p.len()).ok(), read::read(&p)))
+}
+
+/// What a workbook came to: why it is stored as it is, and its rows where it teaches something
+/// (only a workbook of a past year does). The reader of workbooks is the same as for any other file;
+/// it differs in what it hands over.
+fn book_of(pages: &dyn Pages, bytes: &[u8]) -> (Refused, Option<Arc<Book>>) {
+    match pages.book(bytes) {
+        Ok(book) => (Refused::Book(book.outcome), (book.outcome == book::Outcome::Past).then(|| Arc::new(book))),
+        Err(BookError::Old) => (Refused::Book(book::Outcome::Old), None),
+        Err(BookError::Damaged) => (Refused::Book(book::Outcome::Damaged), None),
+        Err(BookError::TooLarge) => (Refused::Book(book::Outcome::TooLarge), None),
+        Err(BookError::Resaved) => (Refused::Reader(read::Refusal::Resaved), None),
+    }
 }
 
 /// The read in hand.
@@ -110,6 +128,14 @@ fn set_mark(shared: &Shared, mark: Option<&Mark>) -> Result<(), DocError> {
     shared.docs.keep(Small::Reading, &serde_json::to_vec(&mark).map_err(|_| DocError::Io)?)
 }
 
+/// The workbooks of past years, read by this version, whose rows are not yet in memory: they are
+/// read again at each start, and their suggestions come when they are.
+fn books_to_load(m: &Model, version: u32) -> Vec<[u8; 32]> {
+    let past = |d: &model::Queued| {
+        matches!(&d.state, State::Refused { name, .. } if name == book::Outcome::Past.name()) && d.read_by.is_some_and(|v| v >= version)
+    };
+    m.queue().iter().filter(|d| past(d)).map(|d| d.id.sha256()).collect()
+}
 /// What still needs reading, oldest first.
 fn unread(m: &Model, version: u32) -> Vec<[u8; 32]> {
     let wanted = |d: &model::Queued| {
@@ -138,6 +164,7 @@ pub(super) fn refusal_of(failure: Failure) -> Result<Refused, Failure> {
             _ => Refused::Rule("NotBuilt"),
         },
         Failure::Rejected(rule) => Refused::Rule(rule),
+        Failure::TooLarge => Refused::Reader(read::Refusal::TooLarge),
         other => return Err(other),
     })
 }
@@ -188,6 +215,8 @@ pub(super) fn noted(shared: &Shared, sha256: &[u8; 32]) -> (Chosen, bool) {
 enum End {
     Reading(Box<Reading>),
     Refused(Refused),
+    /// A workbook: why it is stored as it is, and the rows it gives the ledger.
+    Book(Refused, Option<Arc<Book>>),
 }
 
 /// What the sealed file says of the document. The records keep the name they have.
@@ -206,8 +235,13 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
     let ((noted, accepted), first_waits) = noted(shared, &sha256);
     let done = shared.desk.ask(move |m| {
         let file = model::File { sha256: stored.sha256, name: &stored.name, bytes: stored.bytes, media_type: stored.media_type, pages: count };
+        let mut rows = None;
         let why = match end {
             End::Refused(why) => why,
+            End::Book(why, book) => {
+                rows = Some(book);
+                why
+            }
             End::Reading(reading) => match account_of(m, &m.paper_accounts(), &noted, first_waits) {
                 // Once the other one is filed, this one is read again.
                 None => Refused::WhichAccount,
@@ -224,7 +258,13 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
                 }
             },
         };
-        write(m, now, commit, |m, cx| model::refused_change(m, &file, why.clone(), cx)).map(|_| (false, None))
+        let written = write(m, now, commit, |m, cx| model::refused_change(m, &file, why.clone(), cx)).map(|_| (false, None));
+        // After its outcome, and whatever the ledger makes of it: the rows only suggest, so a workbook
+        // that cannot be given to it is no fault of the records, and no figure waits for it.
+        if let (Ok(_), Some(rows)) = (&written, rows) {
+            let _ = m.set_book(DocumentId::of(&file.sha256), rows);
+        }
+        written
     });
     let done = done.unwrap_or(Err(Failure::Broken)).map(|(new, told)| {
         shared.tell(told);
@@ -245,7 +285,12 @@ impl Reader {
     fn next(&mut self, shared: &Shared) -> Option<[u8; 32]> {
         if self.queue.is_empty() {
             let version = self.version;
-            let mut found = shared.desk.ask(move |m| unread(m, version))?;
+            // The workbooks of past years first: their rows are what the unread papers are then sorted by.
+            let mut found = shared.desk.ask(move |m| {
+                let mut found = books_to_load(m, version);
+                found.extend(unread(m, version));
+                found
+            })?;
             let now = shared.now();
             found.retain(|d| !self.passed.contains(d) && !locked(&shared.missing).contains(d) && self.later.get(d).is_none_or(|at| *at <= now));
             // A round without him: something has changed since the questions were asked.
@@ -292,12 +337,19 @@ impl Reader {
                 return false;
             }
             *locked(&shared.reading) = Some(InHand { document, version: self.version, since: shared.now(), stuck: false });
-            let read = catch_unwind(AssertUnwindSafe(|| read_of(pages, stored.media_type, &bytes)));
-            match read {
-                Err(_) => (None, End::Refused(Refused::Stopped)),
-                Ok(Err(e)) => (None, End::Refused(Refused::Pdf(e))),
-                Ok(Ok((count, Err(e)))) => (count, End::Refused(Refused::Reader(e))),
-                Ok(Ok((count, Ok(reading)))) => (count, End::Reading(Box::new(reading))),
+            if reader_for(stored.media_type) == Some(With::Book) {
+                match catch_unwind(AssertUnwindSafe(|| book_of(pages, &bytes))) {
+                    Err(_) => (None, End::Refused(Refused::Stopped)),
+                    Ok((why, rows)) => (None, End::Book(why, rows)),
+                }
+            } else {
+                let read = catch_unwind(AssertUnwindSafe(|| read_of(pages, stored.media_type, &bytes)));
+                match read {
+                    Err(_) => (None, End::Refused(Refused::Stopped)),
+                    Ok(Err(e)) => (None, End::Refused(Refused::Pdf(e))),
+                    Ok(Ok((count, Err(e)))) => (count, End::Refused(Refused::Reader(e))),
+                    Ok(Ok((count, Ok(reading)))) => (count, End::Reading(Box::new(reading))),
+                }
             }
         };
         let done = record(shared, stored, end, count);
@@ -358,6 +410,7 @@ mod tests {
         assert_eq!(asked(BuildError::Graph("x".into())), Err(F::Broken));
         assert_eq!(asked(BuildError::Random), Err(F::Broken));
         assert_eq!(refusal_of(F::Rejected("OneFact")), Ok(Refused::Rule("OneFact")));
+        assert_eq!(refusal_of(F::TooLarge), Ok(Refused::Reader(read::Refusal::TooLarge)));
         assert_eq!(refusal_of(F::Full), Err(F::Full));
     }
 }

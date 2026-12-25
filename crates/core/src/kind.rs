@@ -21,6 +21,11 @@ pub enum Class {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotTaken { Empty, Archive, Program, Shortcut, GoogleLink }
 
+/// A workbook: told by its parts, and read for the labels of a past year.
+pub const WORKBOOK: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+/// The old Office form, which a password-protected workbook shares. It is read only to say what to do.
+pub const OLD_OFFICE: &str = "application/x-ole-storage";
+
 pub fn of(bytes: &[u8]) -> Kind {
     use Class::{Later, ReadNow, Unknown};
     let kind = |class, media_type| Kind { class, media_type };
@@ -43,10 +48,10 @@ pub fn of(bytes: &[u8]) -> Kind {
     } else if heif(bytes) {
         kind(Later, "image/heic")
     } else if starts(b"\xd0\xcf\x11\xe0") {
-        kind(Later, "application/x-ole-storage")
+        kind(ReadNow, OLD_OFFICE)
     } else if starts(b"PK\x03\x04") || starts(b"PK\x05\x06") || starts(b"PK\x07\x08") {
         match office(bytes) {
-            Some(media_type) => kind(Later, media_type),
+            Some(media_type) => kind(if media_type == WORKBOOK { ReadNow } else { Later }, media_type),
             None => not(NotTaken::Archive, "application/zip"),
         }
     } else if starts(b"Rar!\x1a\x07") {
@@ -104,7 +109,7 @@ fn office(bytes: &[u8]) -> Option<&'static str> {
         at = at.checked_add(46 + name + extra + comment)?;
     }
     match (types, sheet, document) {
-        (true, true, _) => Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        (true, true, _) => Some(WORKBOOK),
         (true, _, true) => Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
         _ => None,
     }
