@@ -1741,3 +1741,20 @@ fn a_second_export_elsewhere_is_not_blocked_by_a_note() {
     exported(&w);
     assert_eq!((part.exists(), noted(&w)), (false, vec![]), "tried again before the next export");
 }
+
+/// The page stops asking at `done`. Would fail if it were told `done` or `failed` before the result is
+/// there, as at the end of a run, or while the next export is only being prepared.
+#[test]
+fn an_end_is_told_only_with_its_result() {
+    let w = world();
+    for end in ["done", "failed"] {
+        w.exporter.progress.set(end);
+        *locked(&w.exporter.run) = Run { running: true, result: None };
+        assert_eq!(w.exporter.status().step, "checking", "{end}");
+        locked(&w.exporter.run).result = Some(Outcome::Failed(Problem { code: Code::ExportFault, folder: None, mb: None }));
+        assert_eq!(w.exporter.status().step, end);
+    }
+    w.exporter.progress.set("stopped");
+    *locked(&w.exporter.run) = Run { running: true, result: None };
+    assert_eq!(w.exporter.status().step, "stopped", "a stop has no result");
+}
