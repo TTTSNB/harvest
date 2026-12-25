@@ -159,13 +159,13 @@ Each document gets a number when it first goes into an export: 1, 2, 3, over all
   Statements/Personal only/Card 8820/P9 card.pdf
   Not counted/P7 april.pdf             the groups "not counted" and "needs an answer" of 7.1
   Not read by HARVEST/P12 scan0007.jpg the groups "not read" and "empty"
-  Index of papers.xlsx                 always the last: it says what really went in
+  Index of papers.txt                  always the last: it says what really went in (plain text: it opens on any PC, and no name in it can be a formula)
 ```
 "Personal only" holds the papers of accounts he said are only personal and on which no payment of this workbook or of "Not sorted" stands. Later folders, when their readers exist: `Receipts`, `Tax forms`, `Other people's tax numbers`. An empty folder is not made.
 
 - *Name:* `P<number> <his name>`. The number in front makes two files of one name different, and names such as `CON` harmless.
-- His name stays as it is here, long numbers too: he and his accountant know the file by it, and the statement shows the number anyway. Only `< > : " / \ | ? *`, control characters and marks that turn the direction of writing become `_`; dots and spaces at the end go. The part before the ending is cut to 80 characters, never inside a character; a folder's name to 40; the whole path to 160, so that Windows can unpack it.
-- No ending: the one of the stored type. An ending Windows would run (`.exe .js .vbs .bat .cmd .ps1 .hta .scr .lnk .msi`): `.txt` is added.
+- His name stays as it is here, long numbers too: he and his accountant know the file by it, and the statement shows the number anyway. Only `< > : " / \ | ? *`, control characters and marks that turn the direction of writing become `_`; dots and spaces at the end go. The part before the ending is cut to 80 characters (never inside a code point; an accent may be parted from its letter); a folder's name to 40; the whole path inside the zip to **120** UTF-16 units, so that Windows can unpack it (the sum is in 6.1). If the path is too long, the folder names are shortened first (to 20, 12, 8, 4 characters), his own file name last. Signs nobody sees (zero-width signs, soft hyphen) become `_`; a no-break space or an ideographic space at the end goes like a space. "é" as one sign and as two make two folders that look the same; nothing falls on anything.
+- *Ending:* decided on the finished name: the text after its last dot, any length, in lower case. One that Windows would run or hide gets `.txt` behind it, and the index says so under that paper: `.exe .js .vbs .bat .cmd .ps1 .hta .scr .lnk .msi .com .pif .jar .vbe .jse .wsf .wsh .reg .url .scf .inf .cpl .msc .chm .hlp .xll .iso .img .vhd .vhdx .gadget .application .appref-ms .settingcontent-ms .library-ms .search-ms .psm1 .psd1 .msix .appx`. Macro files (`.docm .dotm .xlsm .xltm .xlam .pptm`) stay as they are, since his accountant must open them; the index says "can hold a macro". A name whose own ending is none of those of papers (`pdf jpg jpeg png gif tif tiff webp heic txt csv zip doc docx xls xlsx xlsm ppt pptx rtf odt ods xml json htm html eml msg ofx qfx qbo`), such as "Dr.Smith", gets the one of the stored type.
 - The bytes are his, unchanged.
 
 ### 5.4 Papers that may hold another person's tax number (behaviour 14) (B)
@@ -195,7 +195,7 @@ Rental 2025 workbook, Feb 20 2026.xlsx                        for his accountant
 Rental 2025 ALL papers, keep for yourself, Feb 20 2026.zip    complete, stays with him
 Rental 2025 papers to send, Feb 20 2026.zip                   (B) for his accountant, by 5.4
 ```
-A second export of one day has "(2)" behind the day in all its names. "Rental" is the name of the business if the records have one, cleaned as in 5.3 and cut to 40. The day is his local one, from the app's clock (`clock::on`), handed to the core; the core reads no clock.
+A second export of one day has "(2)" behind the day in all its names. "Rental" is the name of the business if the records have one, cleaned as in 5.3 and cut to **20**. The sum that Explorer needs: `C:\Users\` 9 + a user name of 20 + `\Documents\HARVEST Exports\2025\` 32 + the folder of the zip (20 business name + 48 `2025 ALL papers, keep for yourself, Feb 20 2026` + 4 for " (2)") + 1 + the path inside the zip 120 = 254, and Windows takes 259. A user name longer than 25 breaks it, and `packet.rs` holds the 120. The day is his local one, from the app's clock (`clock::on`), handed to the core; the core reads no clock.
 
 **Order of the steps**, so that no crash leaves a half file with a good name, or an export nobody noted:
 1. Store the paper numbers. Note the folder in `Settings.exporting`. 2. Write both files as `<16 hex>.harvest-part` there, flushed. 3. Read both back (section 11). 4. Store `h:Export` with both hashes and names. 5. Give both files their names, never over another file. 6. Clear `Settings.exporting`. (B: 7. The copy to send.)

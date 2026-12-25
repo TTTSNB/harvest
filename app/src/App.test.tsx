@@ -295,7 +295,8 @@ describe('U3: the words stay where they belong', () => {
     backend({ app_state: () => state('open', { version: '9.8.7' }) });
     start();
     await heading('Overview, tax year 2031');
-    expect(screen.getAllByText(/^[1-4]$/).map((e) => e.textContent)).toEqual(['1', '2', '3', '4']);
+    // The heading stands before the records have answered, the steps after.
+    expect((await screen.findAllByText(/^[1-4]$/)).map((e) => e.textContent)).toEqual(['1', '2', '3', '4']);
     const clone = document.body.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('.step-number').forEach((e) => e.remove());
     // The tax year, the year the panels were painted, and the version.
