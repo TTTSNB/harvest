@@ -12,6 +12,7 @@ use super::{
     take::{self, Taken, Waits},
     Code, Shared,
 };
+use crate::exporting::files::{self, Pc, System};
 use harvest_core::{slot::StoreId, sweep::{self, Sort, Stamp}};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -97,8 +98,19 @@ pub struct SettingsView {
     pub paused: bool,
     pub backup: Option<String>,
     pub empty_inbox: bool,
-    /// `settings_lost`.
+    /// Who copies the inbox to the internet, if anyone (`exporting::files::copied_by`).
+    pub inbox_cloud: Option<&'static str>,
+    /// `settings_lost`, `inbox_moved`.
     pub code: Option<Code>,
+}
+
+/// What choosing a folder came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Chosen {
+    Done(SettingsView),
+    Refused(Code),
+    /// The inbox would be copied to the internet by this service: he is asked, and `choose_pending` is his yes.
+    Asked(&'static str),
 }
 
 /// Which folder he chooses.
@@ -183,6 +195,10 @@ pub struct Intake {
     unread: AtomicBool,
     /// The inbox to make when none has been chosen.
     inbox: Option<PathBuf>,
+    /// Where the inbox of Documents would be now. Windows moves Documents into OneDrive when it is switched on for it.
+    documents_inbox: Mutex<Option<PathBuf>>,
+    /// A folder in a cloud that he was asked about: the page holds no path, so his "use it anyway" finds it here.
+    pending: Mutex<Option<PathBuf>>,
     /// Dropped files with a time ahead of the clock: what was seen of each, and when.
     ahead: Mutex<HashMap<PathBuf, (Stamp, i64)>>,
     /// Turns begun and not ended, which `rest` waits for.
@@ -224,7 +240,7 @@ impl Intake {
         };
         let intake = Arc::new(Intake {
             shared, pages, folders, records: records.to_path_buf(), settings: Mutex::new(kept),
-            lost: AtomicBool::new(lost), unread: AtomicBool::new(unread), inbox: inbox.map(Path::to_path_buf),
+            lost: AtomicBool::new(lost), unread: AtomicBool::new(unread), inbox: inbox.map(Path::to_path_buf), documents_inbox: Mutex::default(), pending: Mutex::default(),
             ahead: Mutex::default(), turning: AtomicUsize::new(0), hurt: AtomicBool::new(false), aside: AtomicBool::new(false),
             counts: Mutex::default(), inbox_waits: Mutex::default(), inbox_next: Mutex::new(0), watched_waits: Mutex::default(),
             watched: Mutex::default(), handled: Mutex::default(), reader: Mutex::default(), backups: Backups::new(id), emptying: Emptying::default(),
@@ -694,7 +710,8 @@ impl Intake {
                 .or((stuck || !self.pages.works()).then_some(Code::ReaderStuck))
                 .or((self.unread.load(Ordering::SeqCst) || self.shared.seen_unread.load(Ordering::SeqCst)).then_some(Code::ListUnread))
                 .or(self.shared.seen_lost.load(Ordering::SeqCst).then_some(Code::ListLost))
-                .or(self.lost.load(Ordering::SeqCst).then_some(Code::SettingsLost)),
+                .or(self.lost.load(Ordering::SeqCst).then_some(Code::SettingsLost))
+                .or(self.documents_moved(&settings).then_some(Code::InboxMoved)),
         }
     }
 
@@ -755,18 +772,42 @@ impl Intake {
     }
 
     pub fn settings(&self) -> SettingsView {
-        let s = locked(&self.settings);
+        let s = locked(&self.settings).clone();
         SettingsView {
             inbox: s.inbox.as_deref().map(label).unwrap_or_default(),
             watched: s.watched.as_deref().map(label),
             paused: s.paused,
             backup: s.backup.as_deref().map(label),
             empty_inbox: s.empty_inbox,
+            inbox_cloud: s.inbox.as_deref().and_then(|inbox| self.copied_by(inbox, s.watched.as_deref())),
             code: match () {
                 () if self.unread.load(Ordering::SeqCst) => Some(Code::ListUnread),
-                () => self.lost.load(Ordering::SeqCst).then_some(Code::SettingsLost),
+                () if self.lost.load(Ordering::SeqCst) => Some(Code::SettingsLost),
+                () => self.documents_moved(&s).then_some(Code::InboxMoved),
             },
         }
+    }
+
+    /// The one rule of the exports (`copied_by`), asked of this PC.
+    fn copied_by(&self, folder: &Path, watched: Option<&Path>) -> Option<&'static str> { files::copied_by(&Pc, folder, watched) }
+    fn resolved(&self, path: &Path) -> PathBuf { Pc.resolve(path).unwrap_or_else(|_| path.to_path_buf()) }
+
+    /// Where the inbox of Documents would be now, when Documents is somewhere else than it was.
+    pub fn set_documents_inbox(&self, path: PathBuf) {
+        *locked(&self.documents_inbox) = Some(path);
+    }
+    /// Whether the inbox was made in Documents, and Documents has since moved into a cloud (Windows does it
+    /// when OneDrive is switched on for it). The old place is then missing, or there beside the new one;
+    /// HARVEST keeps watching the old place only and makes nothing at either, so he is told.
+    fn documents_moved(&self, settings: &Settings) -> bool {
+        let (Some(kept), Some(now)) = (settings.inbox.as_deref(), locked(&self.documents_inbox).clone()) else { return false };
+        let name = |p: &Path| p.file_name().map(std::ffi::OsStr::to_os_string);
+        let parent = |p: &Path| p.parent().and_then(name);
+        name(kept) == name(&now)
+            && parent(kept) == parent(&now)
+            && self.resolved(kept) != self.resolved(&now)
+            && self.copied_by(&now, None).is_some()
+            && self.copied_by(kept, settings.watched.as_deref()).is_none()
     }
 
     /// Changes the settings and keeps them.
@@ -791,10 +832,7 @@ impl Intake {
     pub fn choose(&self, which: Which, chosen: &Path) -> Result<SettingsView, Code> {
         self.writable_settings()?;
         let now = locked(&self.settings).clone();
-        let mut others = vec![self.records.as_path()];
-        let places = [(Which::Inbox, &now.inbox), (Which::Watched, &now.watched), (Which::Backup, &now.backup), (Which::Exports, &now.exports)];
-        others.extend(places.iter().filter(|p| p.0 != which).filter_map(|p| p.1.as_deref()));
-        let found = settings::place(chosen, &others)?;
+        let found = self.place_for(which, chosen)?;
         match which {
             Which::Inbox => {
                 if now.inbox.as_ref() != Some(&found) { locked(&self.shared.seen).folder_mut(Folder::Inbox).clear(); }
@@ -813,6 +851,40 @@ impl Intake {
             }
             Which::Exports => self.change(|s| s.exports = Some(found)),
         }
+    }
+    /// The folder as it will be kept, if no other place of HARVEST is in it or around it.
+    fn place_for(&self, which: Which, chosen: &Path) -> Result<PathBuf, Code> {
+        let now = locked(&self.settings).clone();
+        let mut others = vec![self.records.as_path()];
+        let places = [(Which::Inbox, &now.inbox), (Which::Watched, &now.watched), (Which::Backup, &now.backup), (Which::Exports, &now.exports)];
+        others.extend(places.iter().filter(|p| p.0 != which).filter_map(|p| p.1.as_deref()));
+        settings::place(chosen, &others)
+    }
+
+    /// `choose`, except that an inbox in a cloud is asked about first (W3-export 6.1, for the inbox): the
+    /// folder is kept for `choose_pending`, his "use it anyway". The Drive folder HARVEST reads, the backup
+    /// and the exports are not asked about here.
+    pub fn choose_checked(&self, which: Which, chosen: &Path) -> Chosen {
+        *locked(&self.pending) = None;
+        if which == Which::Inbox {
+            if let Err(code) = self.writable_settings() { return Chosen::Refused(code); }
+            let watched = locked(&self.settings).watched.clone();
+            match self.place_for(which, chosen) {
+                Ok(found) => {
+                    if let Some(service) = self.copied_by(&found, watched.as_deref()) {
+                        *locked(&self.pending) = Some(found);
+                        return Chosen::Asked(service);
+                    }
+                }
+                Err(code) => return Chosen::Refused(code),
+            }
+        }
+        self.choose(which, chosen).map_or_else(Chosen::Refused, Chosen::Done)
+    }
+    /// His yes: the folder that was asked about, once. `wrong_state` when none is.
+    pub fn choose_pending(&self) -> Chosen {
+        let Some(found) = locked(&self.pending).take() else { return Chosen::Refused(Code::WrongState) };
+        self.choose(Which::Inbox, &found).map_or_else(Chosen::Refused, Chosen::Done)
     }
     /// What was known of the watched folder goes with it.
     fn drop_watched(&self) {

@@ -238,15 +238,27 @@ pub fn folder_name() -> &'static str {
 }
 
 
+/// The name of the inbox in Documents; a development build has its own.
+pub fn inbox_name() -> &'static str {
+    if cfg!(debug_assertions) { "HARVEST Inbox (development)" } else { "HARVEST Inbox" }
+}
+
 /// Where exports go when he has chosen nothing: `HARVEST Exports` in Documents; if Documents lies in
 /// OneDrive, in his user folder, since the packet is complete and would be on the internet without a
 /// click of his.
-pub fn default_base(sys: &dyn System, roots: &Roots) -> Option<PathBuf> {
+pub fn default_base(sys: &dyn System, roots: &Roots) -> Option<PathBuf> { default_in(sys, roots, folder_name()) }
+
+/// Where the inbox is made when he has chosen nothing: the same rule, for the same reason (his
+/// statements would be copied to a cloud he never chose).
+pub fn default_inbox(sys: &dyn System, roots: &Roots) -> Option<PathBuf> { default_in(sys, roots, inbox_name()) }
+
+/// The one rule: `name` in Documents, unless `copied_by` knows Documents, and then in his user folder.
+fn default_in(sys: &dyn System, roots: &Roots, name: &str) -> Option<PathBuf> {
     let documents = roots.documents.as_ref().map(|d| sys.resolve(d).unwrap_or_else(|_| d.clone()));
     match (documents, &roots.home) {
-        (Some(documents), _) if copied_by(sys, &documents, None).is_none() => Some(documents.join(folder_name())),
-        (_, Some(home)) => Some(home.join(folder_name())),
-        (Some(documents), None) => Some(documents.join(folder_name())),
+        (Some(documents), _) if copied_by(sys, &documents, None).is_none() => Some(documents.join(name)),
+        (_, Some(home)) => Some(home.join(name)),
+        (Some(documents), None) => Some(documents.join(name)),
         (None, None) => None,
     }
 }
@@ -517,6 +529,28 @@ mod tests {
         assert_eq!(default_base(&Pc, &Roots::default()), None);
         let alone = Roots { documents: Some("/nowhere/OneDrive/Documents".into()), home: None };
         assert_eq!(default_base(&Pc, &alone), Some(Path::new("/nowhere/OneDrive/Documents").join(folder_name())), "no user folder: Documents it is");
+    }
+
+    /// Would fail if the inbox had a rule of its own, or none: the same four cases as the exports, and the
+    /// same answer for both wherever Documents lies.
+    #[test]
+    fn the_default_inbox_keeps_out_of_onedrive_by_the_rule_of_the_exports() {
+        let roots = |d: Option<&str>, h: Option<&str>| Roots { documents: d.map(Into::into), home: h.map(Into::into) };
+        let plain = default_inbox(&Pc, &roots(Some("/nowhere/Documents"), Some("/nowhere/me")));
+        assert_eq!(plain, Some(Path::new("/nowhere/Documents").join(inbox_name())));
+        let cloud = default_inbox(&Pc, &roots(Some("/nowhere/OneDrive/Documents"), Some("/nowhere/me")));
+        assert_eq!(cloud, Some(Path::new("/nowhere/me").join(inbox_name())), "his user folder, not OneDrive");
+        let alone = default_inbox(&Pc, &roots(Some("/nowhere/OneDrive/Documents"), None));
+        assert_eq!(alone, Some(Path::new("/nowhere/OneDrive/Documents").join(inbox_name())), "no user folder: Documents it is");
+        assert_eq!(default_inbox(&Pc, &roots(None, Some("/nowhere/me"))), Some(Path::new("/nowhere/me").join(inbox_name())));
+        assert_eq!(default_inbox(&Pc, &Roots::default()), None);
+        // One rule: the folders of the two differ in their name only.
+        for (d, h) in [("/nowhere/Documents", "/nowhere/me"), ("/nowhere/OneDrive/Documents", "/nowhere/me"), ("/nowhere/OneDrive/x", "")] {
+            let r = roots(Some(d), (!h.is_empty()).then_some(h));
+            let parent = |p: Option<PathBuf>| p.and_then(|p| p.parent().map(Path::to_path_buf));
+            assert_eq!(parent(default_inbox(&Pc, &r)), parent(default_base(&Pc, &r)), "{d}");
+        }
+        assert_ne!(inbox_name(), folder_name());
     }
 
     #[test]
