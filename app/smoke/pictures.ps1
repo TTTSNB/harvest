@@ -1,6 +1,6 @@
 # The pictures of the installed program (docs/specs/W4-release.md, T9), on a hosted Windows runner that is thrown away.
 # It installs the program for the runner's account, moves the clock of the machine to a fixed day for the time the program runs,
-# and runs pictures.mjs, which takes the pictures. Run `tools/pictures.py` on the folder it fills.
+# and runs pictures.mjs, which takes the pictures. Run `docs/guide/pictures.mjs` on the folder it fills.
 #
 # Why the clock: the program prints the day of the machine in places no cut of a picture can leave out: the Added column of
 # Documents, the last backup in the bar at the foot, the names of the files of an export. A picture of them taken today would name

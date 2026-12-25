@@ -22,7 +22,7 @@ const OWN = ['https://tauri.localhost', 'https://ipc.localhost'];
 const POLICY = ['HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments', '/v', 'harvest.exe'];
 const YEAR = '2025';
 const SECTION = 'Other shops, the most money first';
-const BACKUP = 'C:\\HARVEST Backup\\Family stick';
+const BACKUP = 'C:\\Family stick\\HARVEST Backup';
 const settle = () => sleep(800); // a button that stores does nothing in the first 600 ms of its pane
 
 const secrets = [];
@@ -507,7 +507,7 @@ export async function takePictures(page, camera, { run = true, detail = true, be
   await toTop(page);
   await camera.shoot('site', 'how-it-works', await bar(), { edges: top });
 
-  // The four of the guide, in its names and cuts (docs/guide/shoot.mjs): each window is so narrow that its words print at 7 points or more.
+  // The four of the guide, in its names and cuts (docs/guide/pictures.mjs): each window is so narrow that its words print at 7 points or more.
   // Documents: heading, "Choose files", "Needs you" and five whole rows above the bar at the foot (a sixth would peep out of it).
   await size(page);
   await go(page, 'Documents');

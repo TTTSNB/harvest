@@ -256,7 +256,7 @@ jobs:
         timeout-minutes: 5
         env: { HARVEST_I3_FROM: "${{ matrix.from }}", HARVEST_I3_SEEDS: "25" }
   # The pictures of the installed program with an invented household (docs/specs/W4-release.md, T9): by hand only, with the input
-  # `pictures`. Nothing else of this workflow runs then. Fetch the artifact and run `python3 tools/pictures.py <folder>`.
+  # `pictures`. Nothing else of this workflow runs then. Fetch the artifact and run `node docs/guide/pictures.mjs <folder>`.
   pictures:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pictures }}
     runs-on: windows-latest
