@@ -394,26 +394,18 @@ impl Rules {
 
     /// Copies what one shape can reach from a node.
     fn copy(&self, t: &Transaction<'_>, node: &NamedOrBlankNode, m: &Constraints, out: &mut Graph) -> Result<(), String> {
-        // A closed shape needs every statement of the node; its own properties are then among them.
-        let mut own = None;
+        let ty = rdf_type();
+        for o in objects(t, node, &ty)? {
+            out.insert(TripleRef::new(node, &ty, &o));
+        }
         if m.closed {
-            let all = t.quads_for_pattern(Some(node.as_ref()), None, None, None).collect::<Result<Vec<_>, _>>().map_err(s)?;
-            for q in &all {
+            for q in t.quads_for_pattern(Some(node.as_ref()), None, None, None) {
+                let q = q.map_err(s)?;
                 out.insert(TripleRef::new(&q.subject, &q.predicate, &q.object));
-            }
-            own = Some(all);
-        } else {
-            let ty = rdf_type();
-            for o in objects(t, node, &ty)? {
-                out.insert(TripleRef::new(node, &ty, &o));
             }
         }
         for (path, child) in &m.properties {
-            let values = match (&own, path.as_slice()) {
-                (Some(all), [step]) if !step.inverse => all.iter().filter(|q| q.predicate == step.predicate).filter_map(|q| as_node(q.object.clone())).collect(),
-                _ => self.forward(t, node, path, out)?,
-            };
-            for value in values {
+            for value in self.forward(t, node, path, out)? {
                 self.copy(t, &value, child, out)?;
             }
         }
