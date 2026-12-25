@@ -8,7 +8,7 @@
 
 s:Document a sh:NodeShape ;
     sh:targetClass h:Document ;
-    sh:property s:DocumentName, s:DocumentAdded, s:DocumentSize, s:DocumentType, s:DocumentPages ;
+    sh:property s:DocumentName, s:DocumentAdded, s:DocumentSize, s:DocumentType, s:DocumentPages, s:DocumentNumber ;
     sh:message "A file is missing something it needs." .
 s:DocumentName a sh:PropertyShape ; sh:path h:fileName ;
     sh:minCount 1 ; sh:pattern "[^ \\t\\r\\n]" ;
@@ -766,6 +766,62 @@ s:AskAgainCategory a sh:PropertyShape ; sh:path h:category ;
 s:AskAgainBy a sh:PropertyShape ; sh:path h:by ;
     sh:in ( "owner" "workbook" ) ;
     sh:message "He or HARVEST asked again." .
+s:DocumentNumber a sh:PropertyShape ; sh:path h:paperNumber ;
+    sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 1 ;
+    sh:message "A paper has one number, from 1." .
+s:Export a sh:NodeShape ;
+    sh:targetClass h:Export ;
+    sh:property s:ExportAbout, s:ExportYear, s:ExportNumber, s:ExportWorkbookHash, s:ExportPacketHash, s:ExportWorkbookName, s:ExportPacketName, s:ExportOnlySums, s:ExportFigure ;
+    sh:message "This answer is not in order." .
+s:ExportAbout a sh:PropertyShape ; sh:path h:about ;
+    sh:maxCount 0 ;
+    sh:message "This answer is about nothing." .
+s:ExportYear a sh:PropertyShape ; sh:path h:year ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 1990 ; sh:maxInclusive 2999 ;
+    sh:message "The year is from 1990 to 2999." .
+s:ExportNumber a sh:PropertyShape ; sh:path h:exportNumber ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 1 ; sh:maxInclusive 4294967295 ;
+    sh:message "An export has one number, from 1." .
+s:ExportWorkbookHash a sh:PropertyShape ; sh:path h:workbookHash ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[0-9a-f]{64}$" ;
+    sh:message "A hash is 64 lower-case hex digits." .
+s:ExportPacketHash a sh:PropertyShape ; sh:path h:packetHash ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[0-9a-f]{64}$" ;
+    sh:message "A hash is 64 lower-case hex digits." .
+s:ExportWorkbookName a sh:PropertyShape ; sh:path h:workbookName ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[^\\x00-\\x1f\\x7f\\\\/:*?\"<>|]{1,250}[.]xlsx$" ;
+    sh:message "A workbook is named as a file, ending in .xlsx." .
+s:ExportPacketName a sh:PropertyShape ; sh:path h:packetName ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[^\\x00-\\x1f\\x7f\\\\/:*?\"<>|]{1,251}[.]zip$" ;
+    sh:message "A packet is named as a file, ending in .zip." .
+s:ExportOnlySums a sh:PropertyShape ; sh:path h:onlySums ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "yes" "no" ) ;
+    sh:message "Only sums: yes or no." .
+s:ExportFigure a sh:PropertyShape ; sh:path h:figure ;
+    sh:class h:Figure ;
+    sh:message "A heading of an export is a figure." .
+s:Figure a sh:NodeShape ;
+    sh:targetClass h:Figure ;
+    sh:property s:FigureCategory, s:FigurePlace, s:FigureCount, s:FigureAmount ;
+    sh:message "A figure is not in order." .
+s:FigureCategory a sh:PropertyShape ; sh:path h:category ;
+    sh:maxCount 1 ; sh:class h:Category ;
+    sh:message "A figure is of one category." .
+s:FigurePlace a sh:PropertyShape ; sh:path h:place ;
+    sh:maxCount 1 ; sh:in ( "personal" "set-aside" "moved" "twin" "other-books" "not-final" "waiting" "held" "not-filed" ) ;
+    sh:message "A figure is of one of the places." .
+s:FigureCount a sh:PropertyShape ; sh:path h:count ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ; sh:maxInclusive 4294967295 ;
+    sh:message "A figure counts payments, from none." .
+s:FigureAmount a sh:PropertyShape ; sh:path h:amount ;
+    sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:decimal ; sh:pattern "^-?[0-9]{1,10}([.][0-9]{1,2})?$" ;
+    sh:message "An amount is money with at most two decimals." .
+s:FigureOf a sh:NodeShape ;
+    sh:targetClass h:Figure ;
+    sh:sparql s:FigureOfRule ;
+    sh:message "A figure is of a category or of a place, not both and not neither." .
+s:FigureOfRule sh:select """SELECT $this WHERE { $this a <https://github.com/TTTSNB/harvest/ns#Figure> . OPTIONAL { $this <https://github.com/TTTSNB/harvest/ns#category> ?c } OPTIONAL { $this <https://github.com/TTTSNB/harvest/ns#place> ?p } FILTER (BOUND(?c) = BOUND(?p)) }""" ;
+    h:reads ( h:category ), ( h:place ) .
 s:FilingTo a sh:NodeShape ;
     sh:targetClass h:Filing ;
     sh:targetClass h:Part ;
@@ -805,6 +861,7 @@ s:NotByHistory a sh:NodeShape ;
     sh:targetClass h:Certainty ;
     sh:targetClass h:PastBook ;
     sh:targetClass h:Heading ;
+    sh:targetClass h:Export ;
     sh:property s:ByAPerson ;
     sh:message "Only HARVEST's own filing from history is written by history." .
 s:ByAPerson a sh:PropertyShape ; sh:path h:by ;

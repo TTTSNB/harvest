@@ -145,9 +145,46 @@ h:AskAgain a owl:Class ;
     rdfs:label "Ask again" ;
     rdfs:comment "A charge on a card he said is only personal is asked about again, because his workbooks list it as a cost." ;
     rdfs:subClassOf h:Answer .
+h:Export a owl:Class ;
+    rdfs:label "Export" ;
+    rdfs:comment "What he may have sent his accountant: a workbook and a packet of one year, and the figures they showed." ;
+    rdfs:subClassOf h:Answer .
+h:Figure a owl:Class ;
+    rdfs:label "Figure" ;
+    rdfs:comment "How many payments and what sum stood under one heading of an export: a category or a place." .
 h:year a owl:DatatypeProperty ;
     rdfs:label "year" ;
-    rdfs:comment "The year of a workbook." .
+    rdfs:comment "The year of a workbook or of an export." .
+h:paperNumber a owl:DatatypeProperty ;
+    rdfs:label "paper number" ;
+    rdfs:comment "The number a file got when it first went into an export: given once, never changed, never given again." .
+h:exportNumber a owl:DatatypeProperty ;
+    rdfs:label "export number" ;
+    rdfs:comment "1, 2, 3 of the exports of one year; an undone export's number is not given again." .
+h:workbookHash a owl:DatatypeProperty ;
+    rdfs:label "workbook hash" ;
+    rdfs:comment "The SHA-256 of the workbook of an export, in 64 lower-case hex digits." .
+h:packetHash a owl:DatatypeProperty ;
+    rdfs:label "packet hash" ;
+    rdfs:comment "The SHA-256 of the complete packet of an export." .
+h:workbookName a owl:DatatypeProperty ;
+    rdfs:label "workbook name" ;
+    rdfs:comment "The name the workbook was given, ending in .xlsx." .
+h:packetName a owl:DatatypeProperty ;
+    rdfs:label "packet name" ;
+    rdfs:comment "The name the packet was given, ending in .zip." .
+h:onlySums a owl:DatatypeProperty ;
+    rdfs:label "only sums" ;
+    rdfs:comment "yes: the export named no shop of a payment that is not sorted." .
+h:figure a owl:ObjectProperty ;
+    rdfs:label "figure" ;
+    rdfs:comment "A heading of an export with its count and sum." .
+h:place a owl:DatatypeProperty ;
+    rdfs:label "place" ;
+    rdfs:comment "Where payments stand that are no category of the business: personal, set aside, not filed." .
+h:count a owl:DatatypeProperty ;
+    rdfs:label "count" ;
+    rdfs:comment "How many payments stood under a heading." .
 h:role a owl:DatatypeProperty ;
     rdfs:label "role" ;
     rdfs:comment "business, self or other." .
