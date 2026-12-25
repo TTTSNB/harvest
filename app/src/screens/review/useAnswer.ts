@@ -16,6 +16,8 @@ export type Props = {
   go: (to: ScreenId, document?: string) => void;
   /** The file window. */
   add: () => void;
+  /** The page of his past workbooks. */
+  workbooks: () => void;
 };
 
 /** `together`: a question that belongs to the payments that belong together, whose note says when

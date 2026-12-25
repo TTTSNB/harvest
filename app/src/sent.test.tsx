@@ -55,6 +55,16 @@ describe('the filing commands', () => {
     void certainty();
     void setCertainty(95, on);
     void setCertainty(100, { year: 2025, seen: '0123456789abcdef' });
+    void ipc.past();
+    void ipc.pastYear(2025);
+    void ipc.chooseBooks([{ document: id('document', 1), year: 2021 }, { document: id('document', 2), year: null }], [id('document', 1)]);
+    void ipc.setHeadings([
+      { heading: 'POTTERY', to: { category } },
+      { heading: 'STUDIORENT', to: { new: 'Studio rent' } },
+      { heading: 'FARES', to: null },
+    ]);
+    void ipc.sayAgain(2025, [a, b], true, '0123456789abcdef');
+    void ipc.sayAgain(2025, [a], false);
     expect(calls).toEqual(sent);
   });
 });

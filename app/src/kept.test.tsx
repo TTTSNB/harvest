@@ -68,6 +68,21 @@ describe('the shape', () => {
     expect(sent()).toEqual([TEXT]);
   });
 
+  it('leaves the drafts of the page of his past workbooks alone when the queue is read', async () => {
+    const keeper = await open();
+    keeper.at(2025);
+    keeper.setDraft({ code: 'past:years', first: '' }, { chose: { 'year:urn:harvest:document/1': '2020' } });
+    keeper.queue(2025, []);
+    await tick();
+    expect(draftOf(keeper.get(), { code: 'past:years', first: '' })).toEqual({
+      code: 'past:years', first: '', typed: {}, chose: { 'year:urn:harvest:document/1': '2020' }, unticked: [], year: 2025,
+    });
+    // Whereas the draft of a question that is not asked any more starts its days.
+    keeper.setDraft(ROW, { chose: { used: 'personal' } });
+    keeper.queue(2025, []);
+    expect(draftOf(keeper.get(), ROW)!.gone).toBe(AT);
+  });
+
   it('writes the contract from what the screens tell it', async () => {
     const keeper = await open();
     const [draft] = CONTRACT.drafts;
@@ -276,6 +291,36 @@ describe('a line of what changed without a click', () => {
     keeper.heard([moved(LINE, '15.00'), more]);
     expect(keeper.get().lines).toEqual([moved(LINE, '15.00'), more]);
     expect(keeper.get().dismissed).toEqual([]);
+  });
+});
+
+describe('a line of what his workbooks moved', () => {
+  const WORKBOOK: Told = { ...LINE, why: 'workbook', document: 'urn:harvest:document/02', click: 'urn:harvest:click/2', moved: { year: 2022, count: 4 } };
+
+  it('is kept, one for each year, and comes back after a restart', async () => {
+    let keeper = await open();
+    const next = { ...WORKBOOK, moved: { year: 2023, count: 1 } };
+    keeper.heard([WORKBOOK, next]);
+    keeper = await restart(keeper);
+    expect(keeper.get().lines).toEqual([WORKBOOK, next]);
+  });
+
+  it('stays away once dismissed, and returns when more payments were moved', async () => {
+    let keeper = await open();
+    keeper.heard([WORKBOOK]);
+    keeper.dismiss(WORKBOOK);
+    keeper = await restart(keeper);
+    keeper.heard([WORKBOOK]);
+    expect(keeper.get().lines).toEqual([]);
+    const more = { ...WORKBOOK, moved: { year: 2022, count: 5 } };
+    keeper.heard([more]);
+    expect(keeper.get().lines).toEqual([more]);
+  });
+
+  it('is dropped by what is read back if it is not in the form the app sends', async () => {
+    const bad = { ...WORKBOOK, moved: { year: '2022', count: 4 } };
+    const keeper = await open(JSON.stringify({ ...CONTRACT, lines: [WORKBOOK, bad] }));
+    expect(keeper.get().lines).toEqual([WORKBOOK]);
   });
 });
 

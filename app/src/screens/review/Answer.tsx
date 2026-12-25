@@ -4,6 +4,7 @@ import { Accounts, OwnReturn } from './Accounts';
 import { AppName, Route, WhichSource } from './Belong';
 import { Held } from './Held';
 import { Unbuilt } from './Pane';
+import { PastPane } from '../workbooks/Pane';
 import { Pairs } from './Pairs';
 import { Single } from './Single';
 import type { Props } from './useAnswer';
@@ -15,6 +16,8 @@ export function Answer(props: Props) {
       return <Accounts {...props} />;
     case 'own_return':
       return <OwnReturn {...props} />;
+    case 'past_books':
+      return <PastPane row={row} workbooks={props.workbooks} />;
     case 'which_source':
       return <WhichSource {...props} />;
     case 'app_name':

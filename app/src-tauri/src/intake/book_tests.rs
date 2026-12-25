@@ -29,7 +29,7 @@ const HEADINGS: [&str; 5] = ["Clay", "Glaze", "Kiln", "Crates", "Fares"];
 
 /// A workbook of a year with a column for each category: the given payments (name, day of March,
 /// cents) under "Clay", and a line in every other column, so that its sums are proved.
-fn workbook(year: i32, paid: &[(&str, u8, i64)], flaws: &[BookFlaw]) -> Vec<u8> {
+pub(super) fn workbook(year: i32, paid: &[(&str, u8, i64)], flaws: &[BookFlaw]) -> Vec<u8> {
     let line = |name: &str, day: u8, column: usize, cents: i64| RowPlan {
         name: Some(name.to_owned()),
         day: DayPlan::Real((year, 3, day)),
@@ -56,15 +56,15 @@ fn export(paid: &[(i32, &str, u8, i64)]) -> Vec<u8> {
     text.into_bytes()
 }
 
-const KILN: (&str, u8, i64) = ("Cedar Kiln Works", 3, 4_000);
-const SHOP: (&str, u8, i64) = ("Invented Shop", 5, 700);
-const SHOPS: [(&str, u8, i64); 2] = [KILN, SHOP];
+pub(super) const KILN: (&str, u8, i64) = ("Cedar Kiln Works", 3, 4_000);
+pub(super) const SHOP: (&str, u8, i64) = ("Invented Shop", 5, 700);
+pub(super) const SHOPS: [(&str, u8, i64); 2] = [KILN, SHOP];
 /// What the papers show: the shop in 2024, and both in 2025.
 fn papers() -> Vec<u8> { export(&[(2024, SHOP.0, SHOP.1, SHOP.2), (2025, KILN.0, KILN.1, KILN.2), (2025, SHOP.0, SHOP.1, SHOP.2)]) }
 
 /// The workbook reader as a test wants it: a file that ends in `wait` holds the reader until it is
 /// let go, one that ends in `panic` panics, `other` makes every workbook an unknown spreadsheet.
-struct Odd { wait: Mutex<mpsc::Receiver<()>>, began: mpsc::Sender<()>, other: Arc<AtomicBool> }
+pub(super) struct Odd { wait: Mutex<mpsc::Receiver<()>>, began: mpsc::Sender<()>, other: Arc<AtomicBool> }
 impl Pages for Odd {
     fn pages(&self, _: &[u8]) -> Result<Vec<Page>, PdfError> { Err(PdfError::Damaged) }
     fn book(&self, bytes: &[u8]) -> Result<Book, BookError> {
@@ -80,19 +80,19 @@ impl Pages for Odd {
     }
 }
 /// The reader, the way to let a held read go (dropping it lets every one go), and the signal that a read began.
-fn odd() -> (Odd, mpsc::Sender<()>, mpsc::Receiver<()>, Arc<AtomicBool>) {
+pub(super) fn odd() -> (Odd, mpsc::Sender<()>, mpsc::Receiver<()>, Arc<AtomicBool>) {
     let ((release, wait), (began, begun), other) = (mpsc::channel(), mpsc::channel(), Arc::new(AtomicBool::new(false)));
     (Odd { wait: Mutex::new(wait), began, other: Arc::clone(&other) }, release, begun, other)
 }
-fn free() -> Odd { odd().0 }
-fn start(home: &Home, pages: Odd) -> Arc<Intake> { open_with(home, home.shared(), engine::on_disk(), Box::new(pages)) }
+pub(super) fn free() -> Odd { odd().0 }
+pub(super) fn start(home: &Home, pages: Odd) -> Arc<Intake> { open_with(home, home.shared(), engine::on_disk(), Box::new(pages)) }
 
 fn codes(intake: &Intake) -> Vec<(String, Code)> {
     let mut out: Vec<_> = intake.documents().into_iter().map(|r| (r.name, r.code)).collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
 }
-fn stored(home: &Home, name: &str) -> String {
+pub(super) fn stored(home: &Home, name: &str) -> String {
     match states(home).into_iter().find(|s| s.0 == name).expect("stored").1 {
         State::Refused { name, .. } => name,
         State::Waiting => "waiting".to_owned(),
@@ -178,7 +178,7 @@ fn decide(home: &Home, books: &[(&str, i32)]) -> CategoryId {
         pottery
     })
 }
-fn document_in(b: &ledger::Books, name: &str) -> DocumentId { b.documents().into_iter().find(|d| d.name == name).expect("stored").id }
+pub(super) fn document_in(b: &ledger::Books, name: &str) -> DocumentId { b.documents().into_iter().find(|d| d.name == name).expect("stored").id }
 
 /// The figures of 2025, and how many suggestions the workbooks give.
 fn figures(home: &Home) -> (ledger::Year, usize) {
@@ -199,11 +199,11 @@ fn two_books() -> (Home, Arc<Intake>, CategoryId) {
     (home, intake, pottery)
 }
 
-fn sealed(home: &Home) -> BTreeSet<PathBuf> {
+pub(super) fn sealed(home: &Home) -> BTreeSet<PathBuf> {
     fs::read_dir(home.dir.path().join("records/documents")).expect("lists").map(|e| e.expect("entry").path()).collect()
 }
 /// Stores a file's sealed copy again, and says where it is.
-fn put_back(home: &Home, name: &str, bytes: &[u8]) -> PathBuf {
+pub(super) fn put_back(home: &Home, name: &str, bytes: &[u8]) -> PathBuf {
     let before = sealed(home);
     home.docs.put(&Sha256::digest(bytes).into(), bytes.to_vec(), name, 0).expect("puts");
     sealed(home).difference(&before).next().cloned().expect("a new file")

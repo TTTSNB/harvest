@@ -8,6 +8,7 @@ import * as ipc from '../../ipc';
 import type { Said } from '../../ipc';
 import { Block, LIMIT, Ready, useLedger } from './Block';
 import { toldGroups, type Entry, type Group } from './said';
+import { WB } from '../workbooks/words';
 import { SET } from './words';
 
 type Take = { focus: () => void };
@@ -99,7 +100,7 @@ function Groups({ groups, take }: { groups: Group[]; take: Take }) {
   );
 }
 
-export function Told() {
+export function Told({ workbooks }: { workbooks: () => void }) {
   const answers = useBook('answers');
   const year = useLedger();
   const head = useRef<HTMLHeadingElement>(null);
@@ -107,6 +108,14 @@ export function Told() {
   const groups = useMemo(() => (answers.data && year.data ? toldGroups(answers.data, year.data) : []), [answers.data, year.data]);
   return (
     <Block title={SET.told} note={SET.toldNote} head={head}>
+      <div className="told-group">
+        <p>{WB.toldBooks}</p>
+        <div className="buttons">
+          <button type="button" className="button small" onClick={workbooks}>
+            {WB.look}
+          </button>
+        </div>
+      </div>
       <Ready of={[answers, year]}>{() => <Groups groups={groups} take={take} />}</Ready>
     </Block>
   );

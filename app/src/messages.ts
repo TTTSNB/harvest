@@ -162,6 +162,9 @@ export const CODES: Record<Code, string> = {
   file_question: 'A question about this file is open under Documents. HARVEST counts the payment once you have answered it.',
   waiting_answer: 'This waits for a question of {year}. HARVEST asks it there.',
   updating: 'HARVEST is being updated. Nothing was changed. It opens again by itself in a moment.',
+  two_of_a_year: 'You have more than one workbook for {year}. Which is the last one? Nothing was changed.',
+  reading_books: 'HARVEST is still reading your workbooks. Nothing was changed. Please try again in a moment.',
+  year_out_of_range: 'That year is not possible. Please use a year from 1990 to 2999.',
 };
 
 /** What stands in a filing question where the answer brought no name. */
@@ -173,7 +176,7 @@ const UNNAMED = {
 const NAMED = new Set<Code>([
   'other_party_perhaps', 'waiting_answer',
   'whose_card', 'which_source', 'route', 'which_payment', 'filed_twice', 'filed_but_moved', 'not_shown', 'waiting_paper', 'split_zero',
-  'app_name', 'list_ends', 'also_changes', 'also_changed', 'empty_year',
+  'app_name', 'list_ends', 'also_changes', 'also_changed', 'empty_year', 'two_of_a_year',
 ]);
 /** The two questions that read otherwise without a number. */
 const NO_ENDING: Partial<Record<Code, string>> = {
@@ -580,6 +583,25 @@ export const TEXT = {
   /** The note of a click that changed years he has not begun: they are told, not asked. */
   alsoSet: (years: number[]) => `This also set ${joined(years)}.`,
   seeChanged: 'See what changed',
+  /** What he is asked and told about his past workbooks. */
+  workbooks: {
+    /** Why a sheet of a workbook is left out. */
+    notUsed: { no_totals: 'no totals that fit', summary: 'a summary of other sheets', no_amounts: 'no amounts', hidden: 'hidden' } as Record<string, string>,
+    /** The name says one year and most of the days in it another. */
+    datesSay: (name: number, days: number) => `The name says ${name}, most dates in it are from ${days}.`,
+    /** Of two workbooks of one year, the one that does not count. */
+    notUsedFor: (year: number) => `Not used: another workbook of ${year} is`,
+    /** What the workbooks put under "To sort" by themselves, in a year he has not begun. */
+    moved: (n: number, year: number) =>
+      `${many(n, 'payment')} of ${year} ${n === 1 ? 'is' : 'are'} now under “To sort”: your workbooks list ${n === 1 ? 'it as a cost' : 'them as costs'}, and the card is only personal.`,
+    /** What he is asked in a year he has begun. */
+    asked: (n: number, year: number) => `Your workbooks list ${many(n, 'payment')} of ${year} as ${n === 1 ? 'a cost' : 'costs'}, on a card you said is only personal.`,
+    /** What Undo of that does, and what it says once it has. */
+    undoWhat: (n: number, year: number) => `Put ${many(n, 'payment')} of ${year} back as personal`,
+    stays: (n: number) => (n === 1 ? 'It stays personal, and HARVEST will not put it under “To sort” again.' : 'They stay personal, and HARVEST will not put them under “To sort” again.'),
+    put: 'Put them under “To sort”',
+    personal: 'They are personal',
+  },
   /** How many a question may free: never a promise of so many. */
   upTo: (n: number) => (n === 1 ? 'Up to 1 payment' : `Up to ${n} payments`),
   /** A click of his that a full disk refused: it is not taken up again by itself. */
@@ -634,6 +656,7 @@ export const TEXT = {
     label: 'Status',
     adding: (stored: number, found: number) => `Adding ${stored} of ${found}`,
     reading: (read: number, total: number) => `Reading ${read} of ${total}`,
+    workbooks: 'Reading your workbooks',
     diskFull: 'Stopped: the disk is full',
     stuck: 'Stuck on one file',
     version: (v: string) => `Version ${v}`,

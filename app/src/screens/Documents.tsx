@@ -8,6 +8,7 @@ import { TEXT, codeText, listed, refusalText } from '../messages';
 import { Icon } from '../shell/Emblem';
 import { Heading } from '../shell/Frame';
 import { QuestionForm } from './Questions';
+import { WB } from './workbooks/words';
 
 const T = TEXT.documents;
 /** Files that wait for a step from him. */
@@ -85,11 +86,13 @@ type Props = {
   asked: Question[] | null;
   reload: () => void;
   openSettings: () => void;
+  /** The page of his past workbooks. */
+  workbooks: () => void;
   /** The file whose question is to be open. */
   wanted?: string;
 };
 
-export function Documents({ system, status, refresh, rows, asked, reload, openSettings, wanted }: Props) {
+export function Documents({ system, status, refresh, rows, asked, reload, openSettings, wanted, workbooks }: Props) {
   // What he is asked before "Count again" takes another file out.
   const [rival, setRival] = useState<Question | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -289,6 +292,7 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
         {row && (
           <Details
             key={row.id}
+            workbooks={workbooks}
             system={system}
             row={row}
             question={questions.find((q) => q.id === row.id || q.batch?.some((f) => f.id === row.id)) ?? null}
@@ -498,6 +502,7 @@ function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy
 }
 
 type DetailsProps = {
+  workbooks: () => void;
   system: System;
   row: DocumentRow;
   question: Question | null;
@@ -513,7 +518,7 @@ type DetailsProps = {
   close: () => void;
 };
 
-function Details({ system, row, question, answer, remove, countAgain, onePayment, rival, choose, refused, busy, close }: DetailsProps) {
+function Details({ workbooks, system, row, question, answer, remove, countAgain, onePayment, rival, choose, refused, busy, close }: DetailsProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   // The button he pressed has gone with the status it changed.
@@ -611,6 +616,11 @@ function Details({ system, row, question, answer, remove, countAgain, onePayment
           {question && (
             <button type="button" className="button primary" onClick={() => answer(question.id)}>
               {T.answerThis}
+            </button>
+          )}
+          {row.code === 'past_workbook' && (
+            <button type="button" className="button" onClick={workbooks}>
+              {WB.look}
             </button>
           )}
           {inForce && (

@@ -756,6 +756,65 @@ pub fn answer_change(m: &Model, answers: &[Answer], cx: &mut Context) -> Result<
     Ok(work.finish())
 }
 
+/// What his word about a heading is, for `headings_change`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadingTo {
+    Existing(CategoryId),
+    /// A category of this name, made in the same change.
+    New(String),
+    /// No cost of the business.
+    NoCost,
+}
+
+/// The category of costs with this name, if there is one. A category of another kind with the name
+/// is not found: making one of that name is refused as ever.
+fn expense_named(work: &Work<'_>, label: &str) -> Result<Option<CategoryId>, BuildError> {
+    let plain = |s: &str| s.trim().to_lowercase();
+    let v = work.view();
+    for node in v.all_of(class::CATEGORY)? {
+        if v.text(&node, vocab::LABEL)?.is_some_and(|l| plain(&l) == plain(label)) && v.text(&node, vocab::KIND)?.as_deref() == Some("expense") {
+            return Ok(CategoryId::parse(node.as_str()));
+        }
+    }
+    Ok(None)
+}
+
+/// One screen's answers about headings, with the categories they make: all, or none.
+///
+/// # Errors
+/// The list is empty or names a heading twice; a new name is blank or taken; a category is not there.
+pub fn headings_change(m: &Model, list: &[(String, HeadingTo)], cx: &mut Context) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    if list.is_empty() {
+        return Err(BuildError::Empty);
+    }
+    let plain = |s: &str| s.trim().to_lowercase();
+    // Two headings that name one new category share it.
+    let mut made: Vec<(String, CategoryId)> = Vec::new();
+    let mut answers = Vec::new();
+    for (text, to) in list {
+        let category = match to {
+            HeadingTo::Existing(category) => Some(category.clone()),
+            HeadingTo::NoCost => None,
+            HeadingTo::New(name) => match made.iter().find(|(n, _)| *n == plain(name)) {
+                Some((_, id)) => Some(id.clone()),
+                None => {
+                    // A name he already has is that category, if it is one of costs.
+                    let id = match expense_named(&work, name)? {
+                        Some(id) => id,
+                        None => add_category(&mut work, cx, name, CategoryKind::Expense)?,
+                    };
+                    made.push((plain(name), id.clone()));
+                    Some(id)
+                }
+            },
+        };
+        answers.push(Answer { decision: Decision::Heading(text.clone(), category), reason: None });
+    }
+    answer::answers(&mut work, cx, &answers)?;
+    Ok(work.finish())
+}
+
 /// Takes answers back; undoing an undo brings them back.
 ///
 /// # Errors

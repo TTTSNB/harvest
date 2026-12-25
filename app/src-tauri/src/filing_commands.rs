@@ -1,7 +1,7 @@
 //! The filing commands: the shells only. What they do is in `intake/filing_calls.rs`, where the
 //! tests reach it.
 use crate::{
-    filing::{Accepted, Call, Done, Look, Owns, Sorting, Sources, Split, Used},
+    filing::{Accepted, BookChoice, Call, Done, HeadingChoice, Look, Owns, Sorting, Sources, Split, Used},
     intake_commands::{with, Open},
 };
 use serde_json::Value;
@@ -35,6 +35,12 @@ pub async fn years(open: State<'_, Open>) -> Result<Value, ()> { look(open, Look
 
 #[tauri::command]
 pub async fn certainty(open: State<'_, Open>) -> Result<Value, ()> { look(open, Look::Certainty {}).await }
+
+#[tauri::command]
+pub async fn past(open: State<'_, Open>) -> Result<Value, ()> { look(open, Look::Past {}).await }
+
+#[tauri::command]
+pub async fn past_year(open: State<'_, Open>, year: i32) -> Result<Value, ()> { look(open, Look::PastYear { year }).await }
 
 #[tauri::command]
 pub async fn detail(open: State<'_, Open>, charge: String) -> Result<Value, ()> { look(open, Look::Detail { charge }).await }
@@ -110,4 +116,16 @@ pub async fn correct(open: State<'_, Open>, charge: String, amount: Option<Strin
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_certainty(open: State<'_, Open>, at_least: u8, on: Sorting) -> Result<Done, ()> {
     change(open, Call::SetCertainty { at_least, on }).await
+}
+#[tauri::command]
+pub async fn choose_books(open: State<'_, Open>, books: Vec<BookChoice>, last: Vec<String>) -> Result<Done, ()> {
+    change(open, Call::ChooseBooks { books, last }).await
+}
+#[tauri::command]
+pub async fn set_headings(open: State<'_, Open>, headings: Vec<HeadingChoice>) -> Result<Done, ()> {
+    change(open, Call::SetHeadings { headings }).await
+}
+#[tauri::command]
+pub async fn say_again(open: State<'_, Open>, year: i32, charges: Vec<String>, ask: bool, seen: Option<String>) -> Result<Done, ()> {
+    change(open, Call::SayAgain { year, charges, ask, seen }).await
 }
