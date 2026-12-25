@@ -2,13 +2,12 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { Detail } from './screens/detail/Detail';
+import { NotReady } from './screens/NotReady';
 import { backend, opened, start } from './testing';
 
 describe('a screen that is not built', () => {
-  it('says so under the name of the screen a payment was opened from', () => {
-    const nothing = () => {};
-    render(<Detail system="windows" status={null} go={nothing} open={nothing} add={nothing} charge="c" from="transactions" back={nothing} />);
+  it('says so under the name of the screen', () => {
+    render(<NotReady screen="transactions" />);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Transactions');
     expect(screen.getByText('This screen is not ready yet.')).toBeInTheDocument();
   });

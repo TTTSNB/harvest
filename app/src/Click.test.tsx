@@ -353,7 +353,7 @@ describe('another year he has begun', () => {
     const next: Request = { form: 'pane', what: 'Say it again', keys: [], send: (on) => ipc.own([], on), partly: 'The first step stands.' };
     await open({ request: { next }, handlers: { own: () => ({ code: 'disk_full' }) } });
     await press('File');
-    expect(screen.getByRole('alert')).toHaveTextContent(`${TEXT.refusedFull} The first step stands.`);
+    expect(screen.getByRole('alert')).toHaveTextContent(`The first step stands. The second step: ${TEXT.refusedFull}`);
   });
 });
 
