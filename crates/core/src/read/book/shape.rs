@@ -492,6 +492,8 @@ struct Product {
     factors: [u32; 2],
     /// The sum of its own column that covers it.
     run: usize,
+    /// The amount is the two factors multiplied, by its formula or typed so.
+    multiplied: bool,
 }
 
 /// The products of one column, of the same two columns, that a sum of that column covers: the most
@@ -511,7 +513,7 @@ fn products(page: &Page<'_>) -> Vec<Product> {
         let Ok(place) = numbers.binary_search_by_key(&row, |n| n.row) else { continue };
         let Some((_, Some(run))) = page.covered.get(&column).and_then(|c| c.get(place)) else { continue };
         let factors = [a.min(b), a.max(b)];
-        found.entry((column, factors)).or_default().push(Product { at: (row, column), factors, run: *run });
+        found.entry((column, factors)).or_default().push(Product { at: (row, column), factors, run: *run, multiplied: true });
     }
     // Of two as long, the left one.
     let mut best: Vec<Product> = Vec::new();
@@ -522,6 +524,27 @@ fn products(page: &Page<'_>) -> Vec<Product> {
     }
     best.sort_by_key(|p| p.at);
     best
+}
+
+/// The products, and with them every other amount of their column that one of their sums adds: a result
+/// he typed over the formula, or a number without factors. What a total counts is a line, so that the
+/// lines of a sheet come to its total.
+fn with_typed(page: &Page<'_>, mut lines: Vec<Product>) -> Vec<Product> {
+    let Some(first) = lines.first() else { return lines };
+    let (column, factors) = (first.at.1, first.factors);
+    let runs: BTreeSet<usize> = lines.iter().map(|p| p.run).collect();
+    let known: BTreeSet<u32> = lines.iter().map(|p| p.at.0).collect();
+    let (Some(numbers), Some(marks)) = (page.numbers.0.get(&column), page.covered.get(&column)) else { return lines };
+    for (number, mark) in numbers.iter().zip(marks) {
+        let at = (number.row, column);
+        let Some(run) = mark.1.filter(|run| runs.contains(run)) else { continue };
+        if known.contains(&at.0) || page.cells.get(&at).and_then(|c| money(c)).is_none_or(|m| m.0 == 0) {
+            continue;
+        }
+        lines.push(Product { at, factors, run, multiplied: is_product(page, at, factors.map(|f| (at.0, f))) });
+    }
+    lines.sort_by_key(|p| p.at);
+    lines
 }
 
 /// Whether the stored result of a cell is the product of two others, to the cent.
@@ -572,7 +595,7 @@ fn lines_of(page: &Page<'_>, runs: &BTreeSet<usize>) -> BTreeMap<u32, usize> {
 
 /// A sheet of one category: a line for each shop or bill, and the sums of one column over them.
 fn read_lines(page: &Page<'_>, heading: &str) -> Read {
-    let lines = products(page);
+    let lines = with_typed(page, products(page));
     let Some(first) = lines.first() else { return Read::default() };
     let (column, factors) = (first.at.1, first.factors);
     let amounts: BTreeSet<u32> = factors.into_iter().chain([column]).collect();
@@ -609,6 +632,8 @@ fn read_lines(page: &Page<'_>, heading: &str) -> Read {
         let price = side.map(|s| (line, factors[1 - s]));
         let amount = match () {
             () if counted == 0 => (Sort::Empty, 0),
+            () if matches!(page.formulas.get(&product.at), Some(Formula::Sum(_))) => (Sort::Sum, counted),
+            () if !product.multiplied => (Sort::Estimate, counted),
             () if factors.into_iter().any(|f| worked_out(page, (line, f))) => (Sort::Sum, counted),
             () if shared(page, product.at) => (Sort::Shared, counted),
             () => match (how_often, price.and_then(|at| page.cells.get(&at)).and_then(|c| money(c))) {

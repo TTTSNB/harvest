@@ -228,10 +228,10 @@ fn listing(reading: &Reading) -> Option<Listing> {
     Some(Listing { rows, out: sum(1), into: sum(-1), ends: [1, rows] })
 }
 
-/// Files one paper; `false`: it is not taken. Where it fits several accounts by rule, the account
-/// whose papers came first that the records accept takes it (`came`: when each account's first paper
-/// was filed), never the first of the list, whose order is that of random ids.
-fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now: Time, came: &BTreeMap<AccountId, usize>, mint: &mut dyn Mint) -> bool {
+/// Files one paper; `None`: it is taken, else the words for what the records answer. Where it fits several
+/// accounts by rule, the account whose papers came first that the records accept takes it (`came`: when
+/// each account's first paper was filed), never the first of the list, whose order is that of random ids.
+fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now: Time, came: &BTreeMap<AccountId, usize>, mint: &mut dyn Mint) -> Option<&'static str> {
     let file = model::File { sha256, name: "paper", bytes, media_type: "application/octet-stream", pages: None };
     let mut try_with = |model: &Model, account: Account| {
         let intake = model::Intake { file, reading, account, pairs: &[], accepted: listing(reading), click: None };
@@ -243,15 +243,29 @@ fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now:
             let accepts = |a: &AccountId| try_with(model, Account::Existing(a.clone())).is_ok();
             match first_accepted(fit, |a| came.get(a).copied().unwrap_or(usize::MAX), accepts) {
                 Some(account) => Account::Existing(account),
-                None => return false,
+                None => return Some(ASKS_WHICH),
             }
         }
         _ => Account::ByRule,
     };
     match try_with(model, account) {
-        Ok(Some(built)) => model.commit(built).is_ok(),
-        Ok(None) => true,
-        Err(_) => false,
+        Ok(Some(built)) => model.commit(built).err().map(|_| REFUSED),
+        Ok(None) => None,
+        Err(why) => Some(words_for(&why)),
+    }
+}
+
+/// What the records answer of a paper they do not take, as the tables say it.
+const ASKS_WHICH: &str = "asks-which-account";
+const ASKS_ELSE: &str = "asks-something-else";
+const REFUSED: &str = "refused";
+
+fn words_for(why: &BuildError) -> &'static str {
+    match why {
+        BuildError::WhichAccount(_) => ASKS_WHICH,
+        BuildError::MayRepeat(_) | BuildError::ReportDisagrees(_) | BuildError::Replaces(_) | BuildError::Overlaps(_) => ASKS_ELSE,
+        BuildError::WouldConflict(_) | BuildError::NotProven(_) | BuildError::OtherAccount => ASKS_ELSE,
+        _ => REFUSED,
     }
 }
 
@@ -335,9 +349,10 @@ struct Filed {
     left: usize,
     places: Taken,
     taken: usize,
-    /// The places, in the slice given, of the papers that read and that the records did not take.
+    /// The places, in the slice given, of the papers that read and that the records did not take, with what
+    /// the records answered.
     #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "read by the acceptance only, which runs on macOS"))]
-    refused: Vec<usize>,
+    refused: Vec<(usize, &'static str)>,
 }
 
 /// Files the papers that read into records of their own, in the order given. With a counted `mint` the
@@ -362,7 +377,8 @@ fn file_papers(papers: &[&Paper], folder: &Path, journal: &Path, now: Time, mint
             }
             What::Unopened | What::TooLarge | What::Other => continue,
         };
-        if take(&mut model, paper.sha256, paper.bytes, reading, now, &came, &mut *mint) {
+        let answer = take(&mut model, paper.sha256, paper.bytes, reading, now, &came, &mut *mint);
+        if answer.is_none() {
             taken += 1;
             let account = model.documents().into_iter().find(|d| d.id == DocumentId::of(&paper.sha256)).and_then(|d| d.account);
             let next = came.len();
@@ -374,7 +390,7 @@ fn file_papers(papers: &[&Paper], folder: &Path, journal: &Path, now: Time, mint
             places.push((DocumentId::of(&paper.sha256), named.join("/")));
         } else {
             left += 1;
-            refused.push(n);
+            refused.push((n, answer.unwrap_or(REFUSED)));
         }
     }
     Ok(Filed { model, left, places, taken, refused })
@@ -732,21 +748,21 @@ mod past {
     const MAX_BOOK: u64 = 200 * 1024 * 1024;
 
     /// A workbook that is his workbook of a year.
-    struct InUse {
-        document: DocumentId,
-        year: i32,
-        book: Arc<Book>,
+    pub struct InUse {
+        pub document: DocumentId,
+        pub year: i32,
+        pub book: Arc<Book>,
         sha256: [u8; 32],
         bytes: u64,
     }
 
     /// The workbooks of the books file: what each is, and those in use with the year he gave.
-    struct Opening {
+    pub struct Opening {
         opened: Vec<Opened>,
-        in_use: Vec<InUse>,
+        pub in_use: Vec<InUse>,
     }
 
-    fn open_books(plan: &Plan) -> Opening {
+    pub fn open_books(plan: &Plan) -> Opening {
         let mut out = Opening { opened: vec![], in_use: vec![] };
         let mut seen = HashSet::new();
         for (path, year) in &plan.books {
@@ -773,7 +789,7 @@ mod past {
     }
 
     /// The answers that stand in for his clicks: each workbook's year, and what each heading means.
-    fn said(books: &mut Books, plan: &Plan, opening: &Opening, now: Time) -> Result<(), String> {
+    pub fn said(books: &mut Books, plan: &Plan, opening: &Opening, now: Time) -> Result<(), String> {
         let mut made: BTreeMap<&str, CategoryId> = BTreeMap::new();
         for name in plan.headings.iter().filter_map(|h| h.1.as_deref()) {
             if !made.contains_key(name) {
@@ -904,5 +920,21 @@ mod past {
             eprintln!("papers-not-filed {left}");
         }
         Ok(counts)
+    }
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::{words_for, BuildError, ASKS_ELSE, ASKS_WHICH, REFUSED};
+
+    /// Would fail if a question of the records were told as a refusal, or a refusal as a question: the
+    /// tables would then ask the maintainer to sign what the owner only has to answer.
+    #[test]
+    fn a_question_is_told_from_a_refusal() {
+        assert_eq!(words_for(&BuildError::WhichAccount(vec![])), ASKS_WHICH);
+        for asks in [BuildError::MayRepeat(vec![]), BuildError::OtherAccount] {
+            assert_eq!(words_for(&asks), ASKS_ELSE, "{asks:?}");
+        }
+        assert_eq!(words_for(&BuildError::TooLarge), REFUSED);
     }
 }
