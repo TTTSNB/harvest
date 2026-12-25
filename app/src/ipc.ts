@@ -235,8 +235,6 @@ export type YearView = {
   papers: boolean;
   sorted: boolean;
   open: OpenRef[];
-  /** The day, `YYYY-MM-DD`, of the last export of this year in force; none yet: null. */
-  exported?: string | null;
   categories: { id: string; name: string; kind: CategoryKind }[];
   accounts: { id: string; name: string | null; ending: string | null; layout: string | null }[];
 };
