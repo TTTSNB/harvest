@@ -21,6 +21,18 @@ import { houseScript, HOUSE, measureRegister, within } from './register.mjs';
 const exe = process.argv[2];
 const data = join(process.env.LOCALAPPDATA, 'io.github.tttsnb.harvest');
 const OWN = ['https://tauri.localhost', 'https://ipc.localhost'];
+// The page's policy leaves no address for a request for a command (tauri.windows.conf.json: connect-src 'none'): its commands
+// go by postMessage alone, and no request to this address is ever made. Tauri says so in the console, for the commands of the start only.
+const IPC = 'https://ipc.localhost';
+// The browser may still tell of the fetch it refused (as "blocked by the policy"); a request that is not that was sent.
+const BLOCKED = 'net::ERR_BLOCKED_BY_CSP';
+const watchIpc = (page) => {
+  const seen = [];
+  page.on('request', (request) => { if (new URL(request.url()).origin === IPC) seen.push(request); });
+  return seen;
+};
+const sent = (seen) => seen.filter((request) => request.failure()?.errorText !== BLOCKED).map((request) => request.url());
+const FALLBACK = 'IPC custom protocol failed';
 // The web view's loader reads this for a program that runs as administrator, as a hosted runner's
 // does, and there ignores the environment variable.
 const POLICY = ['HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments', '/v', 'harvest.exe'];
@@ -166,6 +178,9 @@ async function firstRun() {
   // Loaded once more, so that every request the page makes is seen.
   const requests = [];
   page.on('request', (request) => requests.push(request.url()));
+  const ipcSeen = watchIpc(page);
+  const warned = [];
+  page.on('console', (message) => { if (message.text().includes(FALLBACK)) warned.push(message.text()); });
   await page.reload();
   await page.locator('.sheet .words li').first().waitFor();
   const pairs = await page.$$eval('.sheet .words li', (lines) => lines.map((line) => line.lastChild.textContent));
@@ -214,7 +229,13 @@ async function firstRun() {
   assert.ok(requests.length > 0, 'E1: no request was seen');
   const origins = [...new Set(requests.map((url) => new URL(url).origin))];
   assert.deepEqual(origins.filter((origin) => !OWN.includes(origin)), [], 'E1: a request left the app');
-  step(`E1 ${requests.length} requests, all to ${origins.join(' and ')}`);
+  await sleep(500);
+  assert.deepEqual(sent(ipcSeen), [], 'E1: a request for a command was sent, and the page may not send one');
+  // Tauri tries its address first and says each time that it was refused. The commands of the page's start go out together,
+  // so it may say so for each of them; after that it does not try again (held below, once every screen was opened).
+  const atStart = warned.length;
+  assert.ok(atStart <= 4, `E1: Tauri said ${atStart} times that its address of commands failed; the commands of the start are fewer`);
+  step(`E1 ${requests.length} requests, all to ${origins.join(' and ')}, none sent for a command (${ipcSeen.length} refused by the policy); the console said so ${atStart} time(s)`);
 
   for (const screen of SCREENS) {
     // The rail adds what waits for him: "Documents, 1 needs you".
@@ -222,6 +243,7 @@ async function firstRun() {
     await heading(page, screen === 'Overview' ? /^Overview/ : screen);
     await narrow(page, screen);
   }
+  assert.equal(warned.length, atStart, 'E1: after its start the page tried the address of commands again');
   step('E4 no screen of the open app scrolls sideways at 1024 by 700, nor the set-up screens');
 
   const wer = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\Windows Error Reporting\\ExcludedApplications', '/v', 'harvest.exe'], { encoding: 'utf8' });
@@ -319,6 +341,7 @@ const SECTION = 'Other shops, the most money first';
 const CATEGORY = 'Smoke supplies';
 // Where the page's requests go, over all the starts of E6 to E10.
 const asked = [];
+const askedIpc = [];
 
 const settle = () => sleep(800); // a button that stores does nothing in the first 600 ms of its pane
 
@@ -367,7 +390,7 @@ async function go(page, screen) {
 }
 
 async function startSorting(page) {
-  page.on('request', (request) => asked.push(request.url()));
+  page.on('request', (request) => { asked.push(request.url()); if (new URL(request.url()).origin === IPC) askedIpc.push(request); });
   // The window of a hosted runner is about 1030 wide; there a question takes the place of the list.
   // The steps go through both side by side; `sizes` looks at the narrow ones.
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -538,6 +561,20 @@ async function sorting() {
     return sizes(view, 'Transactions with the payment open');
   });
   await look('E9', 'the detail draws a page that is not of one colour, with the mark inside it, and a right-click opens no menu', async () => {
+    // What the detail asks for is kept as the page sends it (the page sends its commands by postMessage alone, and only
+    // chrome.webview.postMessage can be wrapped), to be asked again below, by the same call and the same size.
+    await view.evaluate(() => {
+      const host = window.chrome.webview;
+      const send = host.postMessage.bind(host);
+      window.imageAsk = null;
+      host.postMessage = (text) => {
+        try {
+          const message = JSON.parse(text);
+          if (message.cmd === 'page_image' && !window.imageAsk) window.imageAsk = message.payload;
+        } catch { /* not a command of the page */ }
+        return send(text);
+      };
+    });
     await view.getByRole('button', { name: 'Open transaction detail' }).click();
     const canvas = view.getByRole('img', { name: /^Page \d+ of / });
     await canvas.waitFor();
@@ -563,6 +600,61 @@ async function sorting() {
     return `the page is drawn in more than one colour, the mark lies inside it, and a right-click is refused`;
   });
   await soft('E10', 'the detail fits and Tab reaches its buttons', () => sizes(view, 'the detail of one payment'));
+  // The cost of having no address for requests: the page's answer comes by the page's own callback, as one packed string
+  // (pack.rs). The time of the call in the page, from the call to the pixels, 12 times at the size the detail asks for and
+  // at the widest the core draws; the packed bytes are printed too.
+  const PICTURE_LIMIT_MS = 1000;
+  const WIDEST_ASKED = 2000;
+  await soft('E9', `page_image takes no more than ${PICTURE_LIMIT_MS} ms, at the size of the detail and at the widest`, async () => {
+    const ask = await view.evaluate(() => window.imageAsk);
+    assert.ok(ask && ask.document && ask.width > 0, `the page's first page_image was not seen (${JSON.stringify(ask)})`);
+    const found = [];
+    for (const width of [ask.width, WIDEST_ASKED]) {
+      const { times, packed, pixels } = await view.evaluate(async ({ ask, width }) => {
+        // As readPicture of pageIpc.ts takes the answer apart, without its checks: the string, then the tokens.
+        const unpack = (answer) => {
+          const text = atob(answer);
+          const at = (i) => text.charCodeAt(i);
+          const [w, h] = [0, 1].map((n) => at(n * 4) + at(n * 4 + 1) * 256 + at(n * 4 + 2) * 65536);
+          const out = new Uint8ClampedArray(w * h * 4);
+          let from = 16;
+          let done = 0;
+          while (done < w * h) {
+            const kind = at(from++);
+            let n = 0;
+            for (let shift = 0, next = 128; next & 128; shift += 7) { next = at(from++); n += (next & 127) * 2 ** shift; }
+            if (kind === 0) { for (let k = done * 4, stop = from + n * 4; from < stop; k++, from++) out[k] = at(from); }
+            else {
+              for (let k = 0; k < 4; k++) out[done * 4 + k] = at(from + k);
+              from += 4;
+              for (let filled = 4; filled < n * 4; filled *= 2) out.copyWithin(done * 4 + filled, done * 4, done * 4 + Math.min(filled, n * 4 - filled));
+            }
+            done += n;
+          }
+          return out.length;
+        };
+        const times = [];
+        let packed = 0;
+        let pixels = 0;
+        for (let i = 0; i < 12; i++) {
+          const began = performance.now();
+          const got = await window.__TAURI_INTERNALS__.invoke('page_image', { ...ask, width });
+          if (typeof got !== 'string') throw new Error(`page_image answered ${JSON.stringify(got).slice(0, 80)}`);
+          pixels = unpack(got);
+          times.push(performance.now() - began);
+          packed = got.length;
+        }
+        return { times, packed, pixels };
+      }, { ask, width });
+      const sorted = [...times].sort((a, b) => a - b);
+      const [median, slowest] = [sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]];
+      found.push({ width, packed, pixels, median, slowest, runs: times.length });
+    }
+    const said = found.map((f) => `${f.width} px: ${f.packed} packed characters of ${f.pixels} bytes, median ${Math.round(f.median)} ms, slowest ${Math.round(f.slowest)} ms of ${f.runs}`).join('; ');
+    const over = found.filter((f) => f.slowest > PICTURE_LIMIT_MS);
+    assert.deepEqual(over, [], `page_image over the limit of ${PICTURE_LIMIT_MS} ms: ${said}`);
+    return `page_image ${said}`;
+  });
 
   // E10 for every screen of the rail, with the year chosen.
   for (const screen of SCREENS) {
@@ -572,7 +664,8 @@ async function sorting() {
   await look('E10', 'only the app\'s own addresses were asked', async () => {
     const origins = [...new Set(asked.map((url) => new URL(url).origin))];
     assert.deepEqual(origins.filter((origin) => !OWN.includes(origin)), [], 'a request left the app');
-    return `${asked.length} requests since E6, all to ${origins.join(' and ')}`;
+    assert.deepEqual(sent(askedIpc), [], 'a request for a command was sent, and the page may not send one');
+    return `${asked.length} requests since E6, all to ${origins.join(' and ')}, none sent for a command (${askedIpc.length} refused by the policy)`;
   });
 
   // Speed, as far as only a page can show it.

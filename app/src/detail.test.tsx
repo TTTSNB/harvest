@@ -59,13 +59,15 @@ const view = (more: Partial<DetailView> = {}): DetailView => ({
   ...more,
 });
 
+/** The answer of `page_image`: a white page, packed as the app packs it (one run). */
 const bytes = (width = 4, height = 3, pageWidth = 61200, pageHeight = 79200) => {
-  const out = new ArrayBuffer(16 + width * height * 4);
-  new DataView(out).setUint32(0, width, true);
-  new DataView(out).setUint32(4, height, true);
-  new DataView(out).setUint32(8, pageWidth, true);
-  new DataView(out).setUint32(12, pageHeight, true);
-  return out;
+  const head = new Uint8Array(new Uint32Array([width, height, pageWidth, pageHeight]).buffer);
+  const length: number[] = [];
+  for (let n = width * height; ; n = Math.floor(n / 128)) {
+    length.push(n >= 128 ? (n % 128) | 128 : n);
+    if (n < 128) break;
+  }
+  return btoa(String.fromCharCode(...head, 1, ...length, 255, 255, 255, 255));
 };
 
 type Args = Record<string, unknown>;
