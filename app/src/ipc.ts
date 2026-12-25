@@ -25,7 +25,7 @@ export type Code =
   | 'backup_not_found' | 'backup_place_missing' | 'nothing_chosen' | 'parted' | 'live_unread' | 'file_unread' | 'records_unread'
   // Files and folders.
   | 'empty' | 'too_big' | 'program' | 'archive' | 'own_packet' | 'shortcut' | 'google_link' | 'in_use' | 'disk_full' | 'folder_missing'
-  | 'too_many_files' | 'place_overlap' | 'place_unusable' | 'settings_lost' | 'reader_stuck' | 'bad_name'
+  | 'too_many_files' | 'place_overlap' | 'place_unusable' | 'place_synced' | 'inbox_moved' | 'settings_lost' | 'reader_stuck' | 'bad_name'
   | 'watching' | 'paused' | 'drive_waiting' | 'drive_slow' | 'bin_refused' | 'started'
   | 'not_found' | 'unreadable' | 'list_unread' | 'list_lost' | 'part_stopped'
   // A stored file.
@@ -167,6 +167,8 @@ export type Settings = {
   paused: boolean;
   backup: string | null;
   empty_inbox: boolean;
+  /** Who copies the inbox to the internet, if anyone. */
+  inbox_cloud: string | null;
   code: Code | null;
 };
 /** `exports`: where the export for his accountant is saved. */
@@ -188,7 +190,10 @@ export const addFiles = () => invoke<{ code: Code }>('add_files');
 export const lookNow = () => invoke<Status>('look_now');
 export const setPaused = (paused: boolean) => invoke<Status | { code: Code }>('set_paused', { paused });
 export const settings = () => invoke<Settings>('settings');
-export const choosePlace = (which: Which) => invoke<Settings | { code: Code }>('choose_place', { which });
+/** `place_synced` (the inbox only): the folder is copied by `service`, and he is asked; `usePlaceAnyway` is his yes. */
+export type PlaceAsked = { code: 'place_synced'; service: string };
+export const choosePlace = (which: Which) => invoke<Settings | { code: Code } | PlaceAsked>('choose_place', { which });
+export const usePlaceAnyway = () => invoke<Settings | { code: Code }>('use_place_anyway');
 export const forgetPlace = (which: Which) => invoke<Settings | { code: Code }>('forget_place', { which });
 export const setEmptyInbox = (on: boolean) => invoke<Settings | { code: Code }>('set_empty_inbox', { on });
 export const questions = () => invoke<Question[]>('questions');

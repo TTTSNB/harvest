@@ -9,6 +9,7 @@ import { Icon } from '../shell/Emblem';
 import { Heading } from '../shell/Frame';
 import { ReportLink } from './help/Report';
 import { QuestionForm } from './Questions';
+import { CloudQuestion } from './settings/CloudQuestion';
 import { WB } from './workbooks/words';
 
 const T = TEXT.documents;
@@ -44,6 +45,9 @@ function problems(system: System, status: Status): Problem[] {
   // Those that only closing and opening HARVEST can mend say so, and have no button.
   if (pause && ['disk_full', 'reader_stuck', 'list_unread', 'list_lost', 'part_stopped'].includes(pause)) out.push({ text: codeText(pause, system) });
   if (pause === 'settings_lost') out.push({ text: codeText(pause, system), button: button(T.openSettings, 'settings') });
+  // Windows has moved Documents into OneDrive: this says why the inbox is not where it was, so the plain "cannot find" is left out.
+  const moved = pause === 'inbox_moved';
+  if (moved) out.push({ text: codeText(pause, system), button: button(T.inboxFolder, { choose: 'inbox' }) });
   // "Everything else is backed up" is said only when it is.
   if (b.missing && b.code === 'backup_good') out.push({ text: codeText('documents_missing', system, { n: b.missing }) });
   const text = () => codeText(b.code, system, { days: b.at === null ? undefined : daysSince(b.at) });
@@ -54,7 +58,7 @@ function problems(system: System, status: Status): Problem[] {
   if (overdue && (b.code === 'backup_place_missing' || b.code === 'backup_failed')) out.push({ text: text(), button: button(T.backUp, 'backup') });
   if (overdue && b.code === 'backup_full') out.push({ text: text(), button: button(T.anotherPlace, { choose: 'backup' }) });
   if (b.code === 'records_fault') out.push({ text: TEXT.settings.fault, button: button(T.checkBackup, 'check') });
-  if (inbox.state === 'folder_missing' || inbox.state === 'too_many_files') {
+  if ((inbox.state === 'folder_missing' && !moved) || inbox.state === 'too_many_files') {
     const lost = inbox.state === 'folder_missing' ? T.inboxLost : T.inboxMany;
     out.push({ text: lost, button: button(T.inboxFolder, { choose: 'inbox' }) });
   }
@@ -102,7 +106,7 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
   const root = useRef<HTMLDivElement>(null);
   // The question just answered, until the list without it is here.
   const answered = useRef<string | null>(null);
-  const [failed, setFailed] = useState<{ text: string; code: Code } | null>(null);
+  const [failed, setFailed] = useState<{ text: string; code: Code; service?: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(wanted ?? null);
   const [refused, setRefused] = useState<Code | null>(null);
@@ -180,19 +184,23 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
       },
     });
   };
-  /** The one button of a problem. */
-  const solve = ({ text, button: b }: Problem) => {
-    const todo = b!.act;
-    if (todo === 'settings') return openSettings();
+  /** Runs what a problem's button does, or his answer to the question it led to. */
+  const run = (text: string, call: Promise<object>) => {
     setFailed(null);
-    const call: Promise<object> = todo === 'backup' ? ipc.backupNow() : todo === 'check' ? ipc.checkBackup() : ipc.choosePlace(todo.choose);
     call.then(
       (answer) => {
-        if ('code' in answer && answer.code !== 'nothing_chosen') setFailed({ text, code: answer.code as Code });
+        if ('code' in answer && answer.code === 'place_synced' && 'service' in answer) setFailed({ text, code: 'place_synced', service: String(answer.service) });
+        else if ('code' in answer && answer.code !== 'nothing_chosen') setFailed({ text, code: answer.code as Code });
         refresh();
       },
       () => setFailed({ text, code: 'io' }),
     );
+  };
+  /** The one button of a problem. */
+  const solve = ({ text, button: b }: Problem) => {
+    const todo = b!.act;
+    if (todo === 'settings') return openSettings();
+    run(text, todo === 'backup' ? ipc.backupNow() : todo === 'check' ? ipc.checkBackup() : ipc.choosePlace(todo.choose));
   };
   const choose = () => {
     ipc.addFiles().then(refresh, () => {});
@@ -241,6 +249,7 @@ export function Documents({ system, status, refresh, rows, asked, reload, openSe
         }
         solve={solve}
         failed={failed}
+        answer={(text, yes) => run(text, yes ? ipc.usePlaceAnyway() : ipc.choosePlace('inbox'))}
         dismiss={(token) => {
           ipc.dismissDropped(token).then(refresh, () => {});
         }}
@@ -380,7 +389,9 @@ type NeedsProps = {
   reply: (question: Question, reply: ipc.Reply) => void;
   dismiss: (token: string) => void;
   solve: (problem: Problem) => void;
-  failed: { text: string; code: Code } | null;
+  failed: { text: string; code: Code; service?: string } | null;
+  /** His answer to the question about a folder that is copied: yes, or another folder. */
+  answer: (text: string, yes: boolean) => void;
 };
 
 /** The line that says what is asked, before its form is opened. */
@@ -410,7 +421,7 @@ function joinedRows(answer: Answered, line: Line): string[] | undefined {
   return rows;
 }
 
-function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy, refused, named, reply, dismiss, solve, failed }: NeedsProps) {
+function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy, refused, named, reply, dismiss, solve, failed, answer }: NeedsProps) {
   const [all, setAll] = useState(false);
   const { wrong, steps, left, total } = needs(system, status, rows, questions);
   // The changed question may now be asked of another file: say so all the same.
@@ -423,7 +434,10 @@ function NeedsYou({ system, status, rows, questions, open, setOpen, select, busy
           <div>
             <p className="need-what">{p.text}</p>
             {p.about && <p className="note">{p.about}</p>}
-            {failed?.text === p.text && (
+            {failed?.text === p.text && failed.service && (
+              <CloudQuestion service={failed.service} system={system} yes={() => answer(p.text, true)} another={() => answer(p.text, false)} />
+            )}
+            {failed?.text === p.text && !failed.service && (
               <>
                 <p className="error" role="alert">
                   {codeText(failed.code, system)}

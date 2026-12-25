@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { restartTen } from './again.mjs';
+import { inboxFolder } from './places.mjs';
 import { serve } from './serve.mjs';
 
 const [installers, key, work] = process.argv.slice(2).map((p) => resolve(p));
@@ -188,7 +189,7 @@ async function stopped() {
   rmSync(updates, { recursive: true, force: true });
 }
 
-const inbox = () => join(powershell("[Environment]::GetFolderPath('MyDocuments')"), 'HARVEST Inbox');
+const inbox = () => inboxFolder(powershell);
 function drop(name) {
   mkdirSync(inbox(), { recursive: true });
   writeFileSync(join(inbox(), name), `an invented note: ${name}`);

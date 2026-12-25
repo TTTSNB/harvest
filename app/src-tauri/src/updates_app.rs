@@ -204,6 +204,7 @@ const CHANGING: &[&str] = &[
     "add_files",
     "set_paused",
     "choose_place",
+    "use_place_anyway",
     "forget_place",
     "set_empty_inbox",
     "answer",
