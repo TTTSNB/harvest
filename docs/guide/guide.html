@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HARVEST: a guide to keep beside the PC</title>
+<style>
+@font-face { font-family: Federo; src: url('fonts/federo.woff2') format('woff2'); }
+@font-face { font-family: Inter; font-weight: 400; src: url('fonts/inter-400.woff2') format('woff2'); }
+@font-face { font-family: Inter; font-weight: 600; src: url('fonts/inter-600.woff2') format('woff2'); }
+@page { size: 8.5in 11in; margin: 0; }
+:root { --ink: #2a1a14; --ink-2: #5a463a; --paper: #fbf7ed; --card: #fff; --rule: #dccfb4; --gold: #b98f3f; --rust: #7a2e17; }
+* { box-sizing: border-box; }
+html { background: #e9e0cf; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; color: var(--ink); font: 10.5pt/15pt Inter, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
+.page { position: relative; width: 8.5in; height: 11in; margin: 0 auto; padding: 46pt 61pt 0; background: var(--paper); overflow: hidden; break-after: page; }
+.page:last-child { break-after: auto; }
+@media print { :root { --paper: #fff; --rule: #bfae8a; } }
+@media screen { .page { margin: 18px auto; box-shadow: 0 1px 8px #0003; } }
+.body { height: 676pt; display: flex; flex-direction: column; justify-content: space-between; }
+.body > * { flex: none; }
+.foot { position: absolute; left: 61pt; right: 61pt; bottom: 24pt; padding-top: 6pt; border-top: 3px double var(--gold); display: flex; justify-content: space-between; font-size: 9pt; line-height: 12pt; color: var(--ink-2); }
+h1, h2, h3, p, ol, ul, dl, dd, figure, table { margin: 0; }
+h1 { font: 400 25pt/30pt Federo, Georgia, serif; color: var(--rust); }
+h2 { font: 400 15.5pt/20pt Federo, Georgia, serif; color: var(--rust); margin-bottom: 4pt; }
+h3 { font-size: 10.5pt; line-height: 15pt; font-weight: 600; }
+b { font-weight: 600; }
+p + p { margin-top: 5pt; }
+.part { font: 400 11pt/14pt Federo, Georgia, serif; letter-spacing: .04em; color: var(--ink-2); margin-bottom: 3pt; }
+.lead { font-size: 11.5pt; line-height: 17pt; margin-top: 5pt; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24pt; }
+.three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 20pt; }
+ol.steps { list-style: none; padding: 0; counter-reset: s; }
+ol.steps > li { counter-increment: s; position: relative; padding-left: 30pt; min-height: 21pt; margin-bottom: 6pt; }
+ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: -2.5pt; width: 20pt; height: 20pt; border: 1.2pt solid var(--rust); border-radius: 50%; font: 400 12pt/19.4pt Federo, serif; text-align: center; color: var(--rust); }
+ol.steps > li:last-child { margin-bottom: 0; }
+h2 + ol.steps { margin-top: 7pt; }
+ul.plain { list-style: none; padding: 0; }
+ul.plain li { padding-left: 12pt; position: relative; margin-bottom: 3pt; }
+ul.plain li::before { content: ''; position: absolute; left: 0; top: 6pt; width: 4pt; height: 4pt; border-radius: 50%; background: var(--gold); }
+.box { background: var(--card); border: 1px solid var(--rule); border-radius: 4pt; padding: 9pt 13pt; }
+
+.short { max-width: 400pt; }
+.cut { border-bottom: 1.2pt dashed var(--gold); border-radius: 4pt 4pt 0 0; }
+.key { border: 1.3pt solid var(--rust); }
+figure svg { display: block; width: 100%; height: auto; }
+figcaption { font-size: 9.5pt; line-height: 13pt; color: var(--ink-2); margin-top: 4pt; }
+figure img { display: block; width: 100%; border: 1px solid var(--rule); border-radius: 4pt; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 600; vertical-align: top; }
+td { vertical-align: top; }
+thead th { font-size: 9.5pt; line-height: 13pt; color: var(--ink-2); border-bottom: 1pt solid var(--gold); padding: 0 0 3pt; }
+tbody th, tbody td { border-bottom: 1px solid var(--rule); padding: 3.5pt 0; }
+tbody th { padding-right: 14pt; }
+tbody tr:last-child > * { border-bottom: 0; }
+#p10 tbody th, #p10 tbody td { padding: 2.5pt 0; }
+.nb { white-space: nowrap; }
+/* The drawings: one line, one ink, one accent; one unit is one point of the printed page. */
+svg text { font: 400 9.5px Inter, sans-serif; fill: var(--ink); }
+svg .b { font-weight: 600; }
+svg .big { font: 400 15px Federo, serif; fill: var(--rust); }
+svg .q { fill: var(--ink-2); }
+svg .m { text-anchor: middle; }
+svg .e { text-anchor: end; }
+.l { fill: none; stroke: var(--ink); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.f { fill: var(--card); stroke: var(--ink); stroke-width: 1.2; stroke-linejoin: round; }
+.r { fill: none; stroke: var(--rust); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.g { fill: none; stroke: var(--gold); stroke-width: 1.2; }
+.d { stroke-dasharray: 3 3; }
+.h { fill: #f0d999; stroke: var(--rust); stroke-width: 2.2; stroke-linejoin: round; }
+.bg { fill: var(--paper); }
+/* Cover */
+.cover { padding: 0; }
+.cover .arch { position: absolute; left: 61pt; top: 66pt; width: 214pt; height: 424pt; border-radius: 107pt 107pt 6pt 6pt; border: 1.6pt solid var(--gold); padding: 4pt; }
+.cover .arch div { width: 100%; height: 100%; border-radius: 102pt 102pt 4pt 4pt; background: url('pictures/autumn.jpg') 50% 0 / cover; }
+.cover .name { position: absolute; left: 311pt; top: 158pt; right: 61pt; }
+.cover .name strong { display: block; font: 400 47pt/54pt Federo, serif; letter-spacing: .06em; color: var(--rust); }
+.cover .name p { font: 400 17pt/24pt Federo, serif; margin-top: 16pt; padding-top: 16pt; border-top: 3px double var(--gold); }
+.cover ol { position: absolute; left: 61pt; right: 61pt; top: 536pt; list-style: none; padding: 0; }
+.cover li { display: flex; align-items: baseline; gap: 12pt; padding: 5pt 0; border-bottom: 1px solid var(--rule); font-size: 11pt; }
+.cover li i { font: 400 15pt/19pt Federo, serif; color: var(--rust); width: 14pt; }
+.cover li b { width: 126pt; }
+.cover li span { flex: 1; color: var(--ink-2); font-size: 10.5pt; }
+.cover a { color: inherit; text-decoration: none; display: contents; }
+.cover small { position: absolute; left: 61pt; right: 61pt; bottom: 30pt; font-size: 9pt; line-height: 12.5pt; color: var(--ink-2); }
+/* A picture with numbered places */
+.shot { position: relative; }
+.shot i { position: absolute; width: 17pt; height: 17pt; margin: -8.5pt 0 0 -8.5pt; border-radius: 50%; background: var(--rust); border: 1.4pt solid #fff; color: #fff; font: 600 9.5pt/14.2pt Inter, sans-serif; text-align: center; }
+.marks { display: grid; grid-template-columns: 1fr 1fr; gap: 3pt 22pt; margin-top: 7pt; font-size: 10pt; line-height: 14pt; }
+.marks div { padding-left: 21pt; position: relative; }
+.marks i { position: absolute; left: 0; top: 0; width: 14pt; height: 14pt; border-radius: 50%; background: var(--rust); color: #fff; font: 600 9pt/14pt Inter, sans-serif; text-align: center; }
+.write { display: grid; grid-template-columns: 1.2fr 1fr 1.4fr; gap: 0 18pt; margin-top: 17pt; }
+.write span { border-top: 1pt solid var(--ink); font-size: 9pt; line-height: 13pt; color: var(--ink-2); }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="paper" viewBox="0 0 32 40"><path class="f" d="M3 2h18l8 8v28H3z"/><path class="l" d="M21 2v8h8M8 17h16M8 23h16M8 29h10"/></symbol>
+    <symbol id="list" viewBox="0 0 32 40"><path class="f" d="M3 5h26v30H3z"/><path class="l" d="M3 12h26M3 20h26M3 27.500h26M20 5v30"/></symbol>
+    <symbol id="book" viewBox="0 0 40 40"><path class="f" d="M3 5h34v26H3zM6 31h11v6H6zM17 31h11v6H17z"/><path class="l" d="M3 12h34M3 18.500h34M3 25h34M13 5v26M25 5v26"/></symbol>
+    <symbol id="packet" viewBox="0 0 40 40"><path class="f" d="M10 3h20v12H10z"/><path class="l" d="M14 8h12"/><path class="f" d="M3 13h34v23H3z"/><path class="l" d="M3 13l17 12 17-12"/></symbol>
+    <symbol id="folder" viewBox="0 0 40 32"><path class="f" d="M3 5h12l4 4h18v20H3z"/><path class="l" d="M3 14h34"/></symbol>
+    <symbol id="category" viewBox="0 0 40 32"><path class="f" d="M3 16L14 4h23v24H14z"/><circle class="l" cx="14" cy="16" r="2.500"/><path class="l" d="M21 12h11M21 20h11"/></symbol>
+    <symbol id="payment" viewBox="0 0 40 24"><path class="f" d="M2 3h36v18H2z"/><path class="l" d="M7 9h11M7 15h7M27 15h6"/></symbol>
+    <symbol id="pc" viewBox="0 0 56 44"><path class="f" d="M9 3h38v27H9z"/><path class="f" d="M9 30h38l6 7v3H3v-3z"/><path class="l" d="M23 35h10"/></symbol>
+    <symbol id="stick" viewBox="0 0 28 44"><path class="f" d="M8 2h12v11H8z"/><path class="l" d="M12 6v2M16 6v2"/><path class="f" d="M4 13h20v25a4 4 0 01-4 4H8a4 4 0 01-4-4z"/><path class="l" d="M10 34h8"/></symbol>
+    <symbol id="sheet" viewBox="0 0 34 44"><path class="f" d="M3 2h28v40H3z"/><path class="l" d="M8 9h18"/><path class="r" d="M8 17h7M19 17h7M8 23h7M19 23h7M8 29h7M19 29h7M8 35h7M19 35h7"/></symbol>
+    <symbol id="mark" viewBox="0 0 28 28"><circle class="g" cx="14" cy="14" r="13"/><circle class="g" cx="14" cy="14" r="9.500" style="stroke-width:3;stroke-dasharray:1.6 1.7"/><path class="r" d="M14 20V11M14 15c-3 0-4-2-4-4 3 0 4 2 4 4zM14 13c0-3 2-4 4-4 0 3-2 4-4 4z"/></symbol>
+    <marker id="to" viewBox="0 0 8 8" refX="6.500" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1l5.500 3L1 7" fill="none" stroke="#2a1a14" stroke-width="1.200" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+</svg>
+
+<section class="page cover">
+  <div class="arch"><div role="img" aria-label="Autumn, from The Seasons by Alphonse Mucha, 1896"></div></div>
+  <div class="name"><strong>HARVEST</strong><p>A guide to keep<br>beside the PC</p></div>
+  <ol>
+    <li><a href="#p2"><i>1</i><b>What it is</b><span>What goes in, what comes out, what you decide</span>2</a></li>
+    <li><a href="#p3"><i>2</i><b>Setting it up</b><span>Install, the sheet with eight words, the backup</span>3</a></li>
+    <li><a href="#p5"><i>3</i><b>Using it</b><span>Add papers, sort payments, export the year</span>5</a></li>
+    <li><a href="#p8"><i>4</i><b>How it works</b><span>Why you can check every number</span>8</a></li>
+    <li><a href="#p9"><i>5</i><b>Year after year</b><span>Updates, a new PC, and if something looks wrong</span>9</a></li>
+  </ol>
+  <small>For HARVEST 0.1 on Windows. Every shop, amount and account in this guide is invented.<br>Picture: Autumn, from The Seasons by Alphonse Mucha, 1896.</small>
+</section>
+
+<section class="page" id="p2"><div class="body">
+  <header><div class="part">1 &nbsp; What it is</div><h1>Papers go in. A workbook comes out.</h1>
+  <p class="lead">HARVEST is a program on your Windows PC. It reads your card statements and your bank’s lists of payments. It asks you what it cannot tell by itself. Then it gets your year ready for your accountant.</p></header>
+
+  <figure><svg viewBox="0 0 490 196" role="img" aria-label="On the left three kinds of papers: card statements, lists of payments and past workbooks. Arrows lead to HARVEST in the middle, which reads, checks and asks you. Arrows lead on to two things on the right: a workbook for your accountant and a packet for you to keep.">
+    <use href="#paper" x="4" y="6" width="32" height="40"/><text class="b" x="46" y="24">Card statements</text><text class="q" x="46" y="37">as PDF</text>
+    <use href="#list" x="4" y="76" width="32" height="40"/><text class="b" x="46" y="94">Lists of payments</text><text class="q" x="46" y="107">bank, card, payment app</text>
+    <use href="#book" x="0" y="148" width="40" height="40"/><text class="b" x="46" y="165">Past workbooks</text><text class="q" x="46" y="178">only as a help</text>
+    <path class="l" d="M134 26c34 0 28 56 50 62" marker-end="url(#to)"/><path class="l" d="M168 98h17" marker-end="url(#to)"/><path class="l d" d="M134 168c34 0 28-54 50-60" marker-end="url(#to)"/>
+    <rect class="f" x="192" y="28" width="116" height="140" rx="58"/><rect class="g" x="196" y="32" width="108" height="132" rx="54"/>
+    <use href="#mark" x="232" y="42" width="36" height="36"/><text class="big m" x="250" y="98">HARVEST</text>
+    <text class="m" x="250" y="117">reads, checks,</text><text class="m" x="250" y="130">and asks you</text>
+    <path class="l" d="M312 88c22-4 20-42 44-42" marker-end="url(#to)"/><path class="l" d="M312 108c22 4 20 42 44 42" marker-end="url(#to)"/>
+    <use href="#book" x="362" y="26" width="40" height="40"/><text class="b" x="410" y="40">The workbook</text><text class="q" x="410" y="53">for your</text><text class="q" x="410" y="65">accountant</text>
+    <use href="#packet" x="362" y="130" width="40" height="40"/><text class="b" x="410" y="143">The packet</text><text class="q" x="410" y="156">all your papers,</text><text class="q" x="410" y="168">for you to keep</text>
+  </svg><figcaption>What goes in, what HARVEST does with it, and the two files that come out.</figcaption></figure>
+
+  <div class="three">
+    <div><h2>What goes in</h2><p>Card statements as PDF.</p><p>Lists of payments. You download a list from the website of your bank, card or payment app. It is called a CSV file.</p><p>Workbooks of past years.</p></div>
+    <div><h2>What comes out</h2><p>A workbook with the income and costs of one year. It opens in Excel.</p><p>A packet: one zip file with your papers inside.</p></div>
+    <div><h2>What you decide</h2><p>What each account is used for, and where each shop belongs.</p><p>HARVEST can suggest. A suggestion counts only when you accept it.</p></div>
+  </div>
+
+  <div class="box"><h2>What it does not do</h2>
+    <ul class="plain">
+      <li>It does not read bank statements as PDF. Use the bank’s list (CSV) instead.</li>
+      <li>It does not read photos, receipts, invoices or tax forms. It keeps them safely.</li>
+      <li>It reads only the layouts it knows: some card statements and some lists.</li>
+      <li>It never pays or moves money, and it sends nothing to your accountant.</li>
+      <li>It gives no tax advice.</li>
+    </ul></div>
+</div><div class="foot"><span>What it is</span><span>2</span></div></section>
+
+<section class="page" id="p3"><div class="body">
+  <header><div class="part">2 &nbsp; Setting it up</div><h1>Install it, then print your sheet</h1></header>
+
+  <figure><svg viewBox="0 0 490 92" role="img" aria-label="Five steps in a row: install, print the sheet, choose the backup stick, find your folders, add your papers.">
+    <path class="g" d="M45 78H445"/>
+    <use href="#pc" x="22" y="4" width="46" height="36"/><use href="#sheet" x="130.500" y="2" width="29" height="38"/><use href="#stick" x="233" y="2" width="24" height="38"/><use href="#folder" x="325" y="6" width="40" height="32"/><use href="#paper" x="430" y="2" width="30" height="38"/>
+    <text class="b m" x="45" y="56">Install</text><text class="b m" x="145" y="56">Print the sheet</text><text class="b m" x="245" y="56">Choose the stick</text><text class="b m" x="345" y="56">Find your folders</text><text class="b m" x="445" y="56">Add papers</text>
+    <g class="f"><circle cx="45" cy="78" r="9"/><circle cx="145" cy="78" r="9"/><circle cx="245" cy="78" r="9"/><circle cx="345" cy="78" r="9"/><circle cx="445" cy="78" r="9"/></g>
+    <text class="b m" x="45" y="81.500">1</text><text class="b m" x="145" y="81.500">2</text><text class="b m" x="245" y="81.500">3</text><text class="b m" x="345" y="81.500">4</text><text class="b m" x="445" y="81.500">5</text>
+  </svg><figcaption>The first day in five steps. Steps 1 and 2 are on this page, 3 and 4 on the next, 5 after that.</figcaption></figure>
+
+  <div><h2>Install it with the person who looks after HARVEST</h2>
+  <ol class="steps">
+    <li>Sit down together. That person can check that the file is the right one.</li>
+    <li>Open the page <b class="nb">tttsnb.github.io/harvest</b> and press <b>Download HARVEST</b>.</li>
+    <li>Open the downloaded file. You need no administrator password.</li>
+    <li>If Windows says <b>Windows protected your PC</b>, stop and ask. If that person says yes, choose <b>More info</b>, then <b>Run anyway</b>.</li>
+  </ol></div>
+
+  <div class="box two" style="grid-template-columns:1.55fr 1fr">
+    <div><h3>Why the warning comes</h3><p>Windows shows it for programs that few people have downloaded. HARVEST is new and has no paid certificate yet. The warning does not mean that Windows found something wrong, or that it has checked the file. Your browser may warn you as well.</p></div>
+    <div><h3>If Smart App Control blocks it</h3><p>Then HARVEST cannot be installed on this PC for now. Leave that setting as it is, and tell the person who looks after HARVEST.</p></div>
+  </div>
+
+  <div class="two" style="grid-template-columns:1fr 214pt">
+    <div><h2>Print your sheet, twice</h2>
+    <ol class="steps">
+      <li>HARVEST shows eight words when you first open it. Press <b>Print recovery sheet</b>, and print it twice.</li>
+      <li>Press <b>Continue</b>. Type the two words it asks for, from your paper. Press <b>Finish and open Overview</b>.</li>
+      <li>Keep both sheets away from the PC and the stick, one of them in another building.</li>
+    </ol></div>
+    <div class="box key"><p><b>Nobody can replace this sheet, and HARVEST cannot print it again.</b></p><p>Without a sheet, your records end with this PC. If it breaks or is stolen, or if Windows is reset, they are gone.</p><p>Do not keep the words in a file or a photo.</p></div>
+  </div>
+
+  <p class="short"><b>No printer today?</b> Write the eight words and the sheet number on paper. HARVEST then asks for all eight. If you close HARVEST before you finish, it shows new words next time. Then throw the first paper away.</p>
+</div><div class="foot"><span>Setting it up</span><span>3</span></div></section>
+
+<section class="page" id="p4"><div class="body">
+  <header><div class="part">2 &nbsp; Setting it up</div><h1>Three things that belong together</h1></header>
+
+  <figure><svg viewBox="0 5 490 204" role="img" aria-label="The PC, the sheet and the stick side by side. Alone, the PC opens your records every day; the sheet opens nothing; the stick opens nothing. The PC and the sheet open your records if Windows has lost the key. The sheet and the stick bring everything back on a new PC. The PC and the stick make the backups.">
+    <path class="l" d="M75 26V14H415v12"/><rect class="bg" x="166" y="4" width="158" height="20"/><text class="m" x="245" y="17.500"><tspan class="b">PC + stick:</tspan> makes the backups</text>
+    <use href="#pc" x="47" y="34" width="56" height="44"/><use href="#sheet" x="228" y="34" width="34" height="44"/><use href="#stick" x="401" y="34" width="28" height="44"/>
+    <text class="big m" x="75" y="98">The PC</text><text class="big m" x="245" y="98">The sheet</text><text class="big m" x="415" y="98">The stick</text>
+    <text class="m" x="75" y="114">alone, opens your</text><text class="m" x="75" y="127">records every day</text>
+    <text class="m" x="245" y="114">alone, opens nothing</text>
+    <text class="m" x="415" y="114">alone, opens nothing:</text><text class="m" x="415" y="127">its copies are locked</text>
+    <path class="l" d="M75 136v12H238v-22M252 126v22H415v-12"/><path class="l" d="M150 148v10M344 148v10"/>
+    <rect class="f" x="58" y="158" width="184" height="46" rx="4"/><text class="b m" x="150" y="177">PC + sheet</text><text class="m" x="150" y="192">if Windows has lost your key</text>
+    <rect class="h" x="252" y="158" width="184" height="46" rx="4"/><text class="b m" x="344" y="177">Sheet + stick</text><text class="m" x="344" y="192">all of it back, on a new PC</text>
+  </svg><figcaption>Lose any one of the three, and you still have your records. Lose the PC together with the stick, or the PC together with every sheet, and they are gone.</figcaption></figure>
+
+  <div class="two" style="grid-template-columns:1fr 1.06fr">
+    <div><h2>Give the backup its stick</h2>
+    <ol class="steps">
+      <li>Put a USB stick into the PC.</li>
+      <li>Open <b>Settings</b>. Under <b>Backup</b>, press <b>Choose a place</b> and pick the stick.</li>
+      <li>Press <b>Back up now</b>. The line <b>Last backup</b> shows the day and time.</li>
+    </ol></div>
+    <figure><img src="pictures/backup.png" alt="The part Backup in Settings, with the last backup, the place and the buttons Back up now, Check backup and Change."><figcaption>Settings, Backup, once a place is chosen.</figcaption></figure>
+  </div>
+  <p style="max-width:430pt">Leave the stick in the PC while you work. HARVEST makes a backup a few minutes after a change. The line at the bottom of the window says if the stick is missing. A fire or a theft that takes the PC and the stick takes your records.</p>
+
+  <div class="two">
+    <div><h2>The inbox takes in new files</h2>
+    <p>HARVEST makes a folder called <b>HARVEST Inbox</b>. As a rule it is in Documents. <b>Settings</b> shows you where.</p>
+    <p>Save a statement there, and HARVEST adds it. The file stays in the inbox. To keep it tidy, tick the line about the <b>Recycle Bin</b>. A statement then goes there once it is read, counted and backed up.</p></div>
+    <div><h2>A Drive folder, for your phone</h2>
+    <p>You can skip this. It needs Google’s Drive app. Set it up with the person who looks after HARVEST.</p>
+    <p>Make a folder in your Google Drive. In <b>Settings</b>, under <b>Google Drive folder</b>, press <b>Choose folder</b>.</p>
+    <p>HARVEST adds what you put in and never changes the folder. Photos are kept, not read.</p></div>
+  </div>
+</div><div class="foot"><span>Setting it up</span><span>4</span></div></section>
+
+<section class="page" id="p5"><div class="body">
+  <header><div class="part">3 &nbsp; Using it</div><h1>Add your papers as they come</h1></header>
+
+  <figure><div class="shot"><img src="pictures/documents.png" alt="The HARVEST window with the screen Documents. Five places are marked with numbers.">
+    <i style="left:45.600%;top:4.900%">1</i><i style="left:79.600%;top:4.900%">2</i><i style="left:43.500%;top:63.700%">3</i><i style="left:26.500%;top:36.700%">4</i><i style="left:96%;top:97%">5</i></div>
+    <div class="marks">
+      <div><i>1</i><b>Tax year:</b> the year you work on.</div>
+      <div><i>2</i><b>Add documents,</b> on every screen.</div>
+      <div><i>3</i><b>Needs you</b> is about files. HARVEST needs a step or an answer from you.</div>
+      <div><i>4</i><b>Needs review</b> is about payments. HARVEST asks where they belong.</div>
+      <div><i>5</i>Your folders and the <b>last backup.</b></div>
+      <div style="padding:0"><b>Reports</b> and <b>Tax forms</b> are not ready yet.</div>
+    </div></figure>
+
+  <div class="two">
+    <div><h2>Three ways to add a paper</h2>
+    <ul class="plain"><li>Press <b>Add documents</b> and choose the files.</li><li>Drop files or a whole folder on <b>Documents</b>.</li><li>Save them in your inbox or Drive folder.</li></ul></div>
+    <div><h2>Add it as you got it</h2>
+    <p>Do not open a list (CSV) in Excel and save it before you add it. That changes numbers and dates. Then HARVEST does not count it.</p></div>
+  </div>
+
+  <figure><svg viewBox="0 0 490 138" role="img" aria-label="The path of one statement. You add it, HARVEST keeps it, reads each line and compares the sum with the printed total. If they agree, it counts and its payments can be sorted. If not, nothing of it counts, Needs you tells you, and you add a fresh copy.">
+    <use href="#paper" x="22" y="14" width="32" height="40"/><text class="b m" x="38" y="70">You add it</text>
+    <path class="l" d="M62 34h30" marker-end="url(#to)"/>
+    <use href="#pc" x="100" y="12" width="54" height="42"/><text class="b m" x="127" y="70">Kept, locked</text>
+    <path class="l" d="M162 34h32" marker-end="url(#to)"/>
+    <use href="#list" x="202" y="14" width="32" height="40"/><text class="b m" x="218" y="70">Read</text>
+    <path class="l" d="M242 34h30" marker-end="url(#to)"/>
+    <path class="f" d="M328 2l52 32-52 32-52-32z"/><text class="m" x="328" y="31">Same as the</text><text class="m" x="328" y="43">printed total?</text>
+    <path class="l" d="M382 34h30" marker-end="url(#to)"/><text class="b m" x="395" y="27">yes</text>
+    <path class="h" d="M420 12h66v44h-66z"/><text class="b m" x="453" y="38">It counts</text><text class="m" x="453" y="70">Now sort it</text>
+    <path class="l" d="M328 68v14" marker-end="url(#to)"/><text class="b" x="336" y="79">no</text>
+    <path class="f" d="M262 89h132v44H262z"/><text class="b m" x="328" y="107">Nothing in it counts</text><text class="m" x="328" y="122"><tspan class="b">Needs you</tspan> says so</text>
+    <path class="l d" d="M256 111H38V80" marker-end="url(#to)"/><rect class="bg" x="78" y="102" width="140" height="18"/><text class="m" x="148" y="114.500">You download a fresh copy</text>
+  </svg><figcaption>The path of one statement. A list that prints no total waits until you say that it is complete.</figcaption></figure>
+
+  <p><b>“Stored” means kept, but not counted:</b> a photo, a tax form, or a paper HARVEST cannot read. <b>Needs you</b> does not mention these.</p>
+</div><div class="foot"><span>Using it</span><span>5</span></div></section>
+
+<section class="page" id="p6"><div class="body">
+  <header><div class="part">3 &nbsp; Using it</div><h1>Sort the shops, the biggest first</h1>
+  <p class="lead">Open <b>Needs review</b> and go down the list. Every answer is saved at once.</p></header>
+
+  <div class="two" style="grid-template-columns:1fr 234pt">
+    <div>
+      <ol class="steps">
+        <li>Say what each account is used for: business, personal, both, or someone else’s.</li>
+        <li>Open a shop. You can file all its waiting payments at once.</li>
+        <li>Look at the ticks. Take one away if a payment does not belong with the others.</li>
+        <li>Choose a category under <b>File under</b>. Use the names your accountant knows. <b>Add a category</b> makes a new one.</li>
+        <li>Press <b>File 3 payments</b>. The button always says how many.</li>
+      </ol>
+      <p style="margin-top:9pt">For a shop you filed before, HARVEST may suggest the same again. One button above the list accepts all of these shops.</p>
+    </div>
+    <figure><img src="pictures/review.png" alt="The question about the shop Fieldway Market: three payments with ticks, the list File under, and the buttons File 3 payments, Personal, Split and Decide later."><figcaption>A click on a date opens the statement.</figcaption></figure>
+  </div>
+
+  <div><h2>Your choices for a shop</h2>
+  <table><tbody>
+    <tr><th style="width:152pt">File under</th><td>A cost or income of the business, in the category you choose.</td></tr>
+    <tr><th>Personal</th><td>It is in no business total.</td></tr>
+    <tr><th>Split</th><td>Part business, part personal, with your reason. Prairie Gas, $120.00 at 40 percent: $48.00 is business.</td></tr>
+    <tr><th class="nb">Moved between my accounts</th><td>The money was not spent.</td></tr>
+    <tr><th>Not counted again</th><td>It is already counted somewhere else.</td></tr>
+    <tr><th>Decide later</th><td>It stays in the list. Until you answer, it is in no total.</td></tr>
+  </tbody></table></div>
+
+  <div class="two">
+    <div><h2>Make a rule for a shop</h2><p>Tick <b>Always file this shop this way</b>. HARVEST then files this shop by itself, also later payments. It still asks about one that is more than twice the largest.</p></div>
+    <div><h2>Take an answer back</h2><p>Press <b>Undo</b> right after a click. Later, open the payment under <b>Transactions</b> and press <b>Send to Needs review</b>. Other answers are in <b>Settings</b>, under <b>What you told HARVEST</b>.</p></div>
+  </div>
+</div><div class="foot"><span>Using it</span><span>6</span></div></section>
+
+<section class="page" id="p7"><div class="body">
+  <header><div class="part">3 &nbsp; Using it</div><h1>From a payment to the finished year</h1></header>
+
+  <figure><svg viewBox="0 0 490 166" role="img" aria-label="A payment of 91.37 dollars at Fieldway Market starts as not sorted and is in no total. If you or your rule file it under Supplies, the total of Supplies grows from 1,193.23 to 1,284.60 dollars. If it is personal, it is in no business total. With Decide later it stays not sorted. Undo leads back.">
+    <use href="#payment" x="10" y="67" width="44" height="26.400"/><text class="b" x="3" y="112">Fieldway Market</text><text x="3" y="125">Dec 5, $91.37</text>
+    <path class="l" d="M68 80h31" marker-end="url(#to)"/>
+    <rect class="f" x="106" y="54" width="92" height="52" rx="4"/><text class="b m" x="152" y="77">Not sorted</text><text class="m" x="152" y="92">in no total</text>
+    <path class="l" d="M202 66c30-6 20-34 52-34" marker-end="url(#to)"/><path class="l" d="M152 110c0 24 40 28 102 28" marker-end="url(#to)"/>
+    <text class="b" x="262" y="29">You file it,</text><text class="b" x="262" y="42">or your rule does</text>
+    <path class="l" d="M350 34h20" marker-end="url(#to)"/>
+    <path class="h" d="M378 2h110v78H378z"/><use href="#category" x="386" y="7" width="26" height="21"/><text class="b" x="418" y="22">Supplies</text><text class="q" x="386" y="43">before</text><text class="e" x="480" y="43">$1,193.23</text><text class="q" x="386" y="57">this one</text><text class="e" x="480" y="57">$91.37</text><path class="l" d="M386 62h94"/><text class="b" x="386" y="74">total</text><text class="b e" x="480" y="74">$1,284.60</text>
+    <text class="b" x="262" y="141.500">You say Personal</text><path class="l" d="M350 138h20" marker-end="url(#to)"/>
+    <rect class="f" x="378" y="116" width="110" height="44" rx="4"/><text class="m" x="433" y="135">in no</text><text class="m" x="433" y="149">business total</text>
+    <path class="l d" d="M432 84v28"/><path class="l d" d="M432 92H206" marker-end="url(#to)"/><rect class="bg" x="288" y="84" width="34" height="16"/><text class="b m" x="305" y="95.500">Undo</text>
+    <path class="l" d="M134 52c-6-26 42-26 37-3" marker-end="url(#to)"/><text class="b m" x="152" y="25">Decide later</text>
+  </svg><figcaption>The life of one payment, from “not sorted” to a total. With Undo it goes back.</figcaption></figure>
+
+  <div class="two">
+    <div><h2>Know when to stop</h2><p>In <b>Needs review</b>, <b>Money sorted</b> shows how far you are. At 90 percent HARVEST tells you that you can stop. What is left stays in the list. Your accountant sees it as not sorted.</p></div>
+    <div><h2>Let past workbooks help</h2><p>Add the workbooks of past years, as .xlsx files. HARVEST learns where you filed each shop. It counts no amount in them. Open an old .xls file in Excel and save it as .xlsx first.</p></div>
+  </div>
+
+  <div class="two" style="grid-template-columns:1fr 240pt">
+    <div><h2>Export the year</h2>
+    <ol class="steps">
+      <li>Choose the <b>Tax year</b> at the top.</li>
+      <li>Open <b>Export for accountant</b>. Read the list <b>Still open</b>. Your accountant will see it too.</li>
+      <li>Press <b>Export 2025 for accountant</b>.</li>
+      <li>Press <b>Open folder</b>. Send the <b>workbook</b> to your accountant yourself.</li>
+      <li>Keep the other file, <b>ALL papers</b>.</li>
+    </ol></div>
+    <figure><img class="cut" src="pictures/export.png" alt="The upper part of the message Your export is ready. It names the workbook for your accountant and the packet for you to keep."><figcaption><b>Send:</b> HARVEST 2025 workbook for the accountant.<br><b>Keep:</b> HARVEST 2025 ALL papers, keep for yourself.</figcaption></figure>
+  </div>
+
+  <div class="box key"><p><b>Do not send ALL papers as it is.</b> It holds everything, also your personal statements. If your accountant asks for a paper, take that one out of the packet.</p></div>
+
+  <div><h2>One tax year at a time</h2><p>When papers of another year come in, the year at the top stays, and HARVEST tells you. If an answer would also change another year you have worked on, HARVEST asks you first.</p></div>
+</div><div class="foot"><span>Using it</span><span>7</span></div></section>
+
+<section class="page" id="p8"><div class="body">
+  <header><div class="part">4 &nbsp; How it works</div><h1>Every number leads back to its paper</h1></header>
+
+  <figure><svg viewBox="0 0 490 206" role="img" aria-label="Three steps from a number to the paper. The workbook shows a total of 1,284.60 dollars for Supplies. One of its rows is Fieldway Market, 91.37 dollars, with paper P12 and page 2. On page 2 of paper P12 the same line is printed. The lines of this statement add up to 823.01 dollars, the total printed on it.">
+    <text class="big" x="0" y="13">1. The total</text><text class="big" x="150" y="13">2. The row</text><text class="big" x="334" y="13">3. The paper</text>
+    <path class="f" d="M1 28h116v92H1z"/><path class="l" d="M1 46h116M1 64h116M1 82h116"/><text class="b" x="8" y="41">Supplies</text><text class="q" x="8" y="59">Nov 18</text><text class="e" x="110" y="59">86.20</text><text class="q" x="8" y="77">Dec 5</text><text class="e" x="110" y="77">91.37</text><text class="q" x="8" y="94">and others</text><path class="h" d="M1 100h116v20H1z"/><text class="b" x="8" y="114">Total</text><text class="b e" x="110" y="114">1,284.60</text>
+    <path class="l" d="M121 73h22" marker-end="url(#to)"/>
+    <path class="f" d="M150 28h152v92H150z"/><path class="l" d="M150 50h152M150 73h152M150 96h152"/><text class="q" x="158" y="43">Shop</text><text class="e" x="294" y="43">Fieldway Market</text><text class="q" x="158" y="65">Amount</text><text class="e" x="294" y="65">91.37</text><text class="q" x="158" y="88">Paper</text><text class="b e" x="294" y="88">P12</text><text class="q" x="158" y="111">Where</text><text class="b e" x="294" y="111">page 2</text>
+    <path class="l" d="M306 93h22" marker-end="url(#to)"/>
+    <path class="f" d="M334 28h133l22 22v150H334z"/><path class="l" d="M467 28v22h22"/><text class="b" x="344" y="45">P12, page 2</text><path class="l" d="M344 57h100"/><text x="344" y="76">Dec 5</text><text x="379" y="76">City Parking</text><text class="e" x="481" y="76">8.96</text><path class="h" d="M338 83h148v18H338z"/><text class="b" x="344" y="96">Dec 5</text><text class="b" x="379" y="96">Fieldway</text><text class="b e" x="481" y="96">91.37</text><text x="344" y="116">Dec 12</text><text x="379" y="116">SignPost Ads</text><text class="e" x="481" y="116">44.17</text><text class="q" x="344" y="133">and 9 more lines</text><path class="l" d="M344 141h137"/><text class="b" x="344" y="156">Printed total</text><text class="b e" x="481" y="156">823.01</text><text x="344" y="173">Sum of 12 lines</text><text class="e" x="481" y="173">823.01</text><path class="r" style="stroke-width:1.800" d="M345 187l4 4 8-9"/><text class="b" x="362" y="191">They agree</text>
+    <text class="b" x="1" y="146">In HARVEST it takes one click.</text><text class="q" x="1" y="161">Click the date of a payment in Needs review.</text><text class="q" x="1" y="174">You see the page of the statement, with</text><text class="q" x="1" y="187">the line marked.</text>
+  </svg><figcaption>From a total back to the line on the statement. The sheet <b>Papers</b> in the workbook says which file P12 is.</figcaption></figure>
+
+  <div class="two" style="row-gap:12pt">
+    <div><h2>A statement proves itself</h2><p>HARVEST adds up the lines. Then it compares the result with the totals or balances printed on the statement, to the cent. If they differ, nothing in that statement is counted.</p></div>
+    <div><h2>One payment counts once</h2><p>The same file is stored once. A payment that stands on two lists, your bank’s and an app’s, counts once. HARVEST asks you when it is not sure. Money moved between your own accounts is set apart.</p></div>
+    <div><h2>Fixed rules, and no AI</h2><p>There is no AI model in HARVEST, and it uses no online AI. It files by your answers, by your rules and by what the statements show.</p><p>In <b>Settings</b>, <b>Filing by itself</b> asks how sure HARVEST must be before it files from your past answers. It is set to 90 percent. HARVEST does not file that way yet. It only suggests.</p></div>
+    <div><h2>Your records stay with you</h2><p>They are on this PC, encrypted: nobody can read them without the key. Windows keeps the key for you. Your eight words can bring it back. The backup is locked the same way.</p><p>The files in your inbox and the two files of an export are ordinary files. Anyone at this PC can open them.</p></div>
+  </div>
+
+  <div class="box"><h2>What goes over the internet</h2>
+  <ul class="plain">
+    <li>When it starts, and once a day, HARVEST asks the website GitHub for a new version. GitHub sees your internet address. Nothing about you or your records is sent.</li>
+    <li>The Microsoft part that draws the window may send Microsoft basic diagnostic data.</li>
+    <li>If you use a Drive folder, Google’s own app handles it. If you report a problem, you send that email yourself.</li>
+  </ul></div>
+</div><div class="foot"><span>How it works</span><span>8</span></div></section>
+
+<section class="page" id="p9"><div class="body">
+  <header><div class="part">5 &nbsp; Year after year</div><h1>The same small round, every year</h1></header>
+
+  <figure><svg viewBox="0 0 490 218" role="img" aria-label="The year as a ring of twelve months with a dot on each. Each month: add your papers and look at Needs you. In January: finish the old year and export it. After that, when your accountant is done: bring HARVEST up to date. Once a year, in a month you write down: check the backup and look for both sheets.">
+    <circle class="f" cx="104" cy="112" r="96"/><path class="h" d="M104.0 50.0L104.0 16.0A96 96 0 0 1 152.0 28.9L135.0 58.3A62 62 0 0 0 104.0 50.0z"/><circle class="g" cx="104" cy="112" r="62"/>
+    <g><text class="m" x="124.4" y="39.0">Jan</text><text class="m" x="159.9" y="59.4">Feb</text><text class="m" x="180.3" y="94.9">Mar</text><text class="m" x="180.3" y="135.7">Apr</text><text class="m" x="159.9" y="171.2">May</text><text class="m" x="124.4" y="191.6">Jun</text><text class="m" x="83.6" y="191.6">Jul</text><text class="m" x="48.1" y="171.2">Aug</text><text class="m" x="27.7" y="135.7">Sep</text><text class="m" x="27.7" y="94.9">Oct</text><text class="m" x="48.1" y="59.4">Nov</text><text class="m" x="83.6" y="39.0">Dec</text></g><g fill="#7a2e17"><circle cx="128.8" cy="19.3" r="3.600"/><circle cx="171.9" cy="44.1" r="3.600"/><circle cx="196.7" cy="87.2" r="3.600"/><circle cx="196.7" cy="136.8" r="3.600"/><circle cx="171.9" cy="179.9" r="3.600"/><circle cx="128.8" cy="204.7" r="3.600"/><circle cx="79.2" cy="204.7" r="3.600"/><circle cx="36.1" cy="179.9" r="3.600"/><circle cx="11.3" cy="136.8" r="3.600"/><circle cx="11.3" cy="87.2" r="3.600"/><circle cx="36.1" cy="44.1" r="3.600"/><circle cx="79.2" cy="19.3" r="3.600"/></g>
+    <text class="big m" x="104" y="103">Each month</text><text class="m" x="104" y="120">add your papers,</text><text class="m" x="104" y="133">look at <tspan class="b">Needs you</tspan></text>
+    <path class="r d" style="stroke-width:1.800" d="M160.2 22.1A106 106 0 0 1 197.6 161.8"/>
+    <path class="l" d="M134 12h88"/><text class="big" x="230" y="17">In January</text><text x="230" y="34">Set <tspan class="b">Tax year</tspan> to the old year. Add its last papers.</text><text x="230" y="47">Sort. Export. Send the workbook.</text>
+    <path class="l" d="M210 84h12"/><text class="big" x="230" y="89">When your accountant is done</text><text x="230" y="106">If a figure had to change, change it in HARVEST too</text><text x="230" y="119">and export again. The old files stay as they are.</text>
+    <text class="big" x="230" y="161">Once a year</text><text x="230" y="178">Press <tspan class="b">Check backup</tspan> in Settings. Look for both sheets.</text>
+    <text class="b" x="230" y="208">My month for this:</text><path class="l" d="M324 210h164"/>
+  </svg><figcaption>The year in HARVEST. A dot stands for the monthly papers. The dashed line is the time after your export.</figcaption></figure>
+
+  <div class="two">
+    <div><h2>Updates: you are asked first</h2>
+    <p>The line at the bottom says <b>Update ready</b>. Have the stick in. In <b>Settings</b>, under <b>Updates</b>, read what is new and press <b>Update now</b>. You can wait as long as you like.</p>
+    <p>HARVEST saves your records, closes, installs and opens again. This takes a few minutes. Do not open it yourself while it does.</p></div>
+    <div><h2>Start over, and go back</h2>
+    <p><b>Start over</b>, at the end of <b>Settings</b>, clears all your answers. Your files stay and are read again. HARVEST makes a backup, closes and opens again. <b>Go back to these</b> brings your earlier records back.</p>
+    <p>Until you have sorted again, a new workbook shows other figures than the one your accountant has.</p></div>
+  </div>
+
+  <div><h2>A new PC: the stick and the sheet bring it all back</h2>
+  <ol class="steps short">
+    <li>Install HARVEST on the new PC. It shows eight new words. Do not print them, and do not press <b>Continue</b>. If you did, <b>Show the words again</b> takes you back.</li>
+    <li>Put in the stick. Press <b>I have a backup</b>, then <b>Choose the backup folder</b>, and pick the stick.</li>
+    <li>Type the eight words from your old sheet and press <b>Restore</b>. That sheet stays good.</li>
+    <li>In <b>Settings</b>, choose the place for the backup and your Drive folder again.</li>
+  </ol></div>
+</div><div class="foot"><span>Year after year</span><span>9</span></div></section>
+
+<section class="page" id="p10"><div class="body">
+  <header><div class="part">5 &nbsp; Year after year</div><h1>If something looks wrong</h1></header>
+
+  <table>
+    <tbody>
+      <tr><th style="width:172pt">A statement says “Not counted”</th><td>Download a fresh copy and add it. If that fails, report it.</td></tr>
+      <tr><th>A file says “Stored”</th><td>It is kept, not counted. For a bank statement, add the bank’s list (CSV). For a card statement or a list, report it.</td></tr>
+      <tr><th>A month says “Missing”</th><td>Add the statement, or say <b>There is none</b> on Overview.</td></tr>
+      <tr><th>“Backup drive not connected”</th><td>Put the stick in. Press <b>Back up now</b> in Settings.</td></tr>
+      <tr><th>“Google Drive: not found”</th><td>Start Google’s Drive app. HARVEST keeps trying.</td></tr>
+      <tr><th>It asks for the eight words</th><td>Type them from the sheet with the same number.</td></tr>
+      <tr><th>You cannot find a sheet</th><td>HARVEST still opens on this PC. If both are lost, nobody can open your backup. Call the person who looks after HARVEST this week. Until then, export each year and keep both files.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="box"><h2>HARVEST does not open after an update</h2>
+  <p style="margin-bottom:6pt">Your records are safe. They are kept in another place.</p>
+  <div class="two" style="grid-template-columns:1.12fr 1fr;column-gap:14pt"><ol class="steps">
+    <li>Press the Windows key and R together. Type <b>%LOCALAPPDATA%\HARVEST Updates</b> and press Enter.</li>
+    <li>Open the file whose name <b>begins with “HARVEST”</b>. Press the button that is already marked each time (Next, and if asked Uninstall and Close). Change nothing and tick nothing. Press Finish at the end. HARVEST then opens.</li>
+  </ol><ol class="steps" style="counter-reset:s 2">
+    <li>If HARVEST still does not open, do the same with the file that <b>begins with “Go back”</b>. It may say that a newer version is installed and advise against it, or that this version is already installed. Both are expected. Never choose “Uninstall HARVEST”.</li>
+    <li>If that does not help, call the person who looks after HARVEST. Do not download it again without them.</li>
+  </ol></div></div>
+
+  <div><h2>Report a problem</h2><div class="two">
+    <p>In <b>Settings</b>, under <b>Help</b>, press <b>Report a problem</b>. You see the whole email first. Write what happened, never the eight words or a whole account number. It goes out only when you press Send.</p>
+    <p style="margin:0">If no email opens, press <b>Copy the text</b> and paste it into an email to that person. HARVEST adds its version, the Windows build, the screen, the message, the state of the backup and how many files wait. It adds none of your amounts, names or file names.</p>
+  </div></div>
+
+  <div class="box key" style="padding-bottom:6pt"><h3>The person who looks after my HARVEST</h3>
+    <div class="write"><span>Name</span><span>Phone</span><span>Email</span></div></div>
+</div><div class="foot"><span>Year after year</span><span>10</span></div></section>
+</body>
+</html>
