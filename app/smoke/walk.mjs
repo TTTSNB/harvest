@@ -600,32 +600,60 @@ async function sorting() {
     return `the page is drawn in more than one colour, the mark lies inside it, and a right-click is refused`;
   });
   await soft('E10', 'the detail fits and Tab reaches its buttons', () => sizes(view, 'the detail of one payment'));
-  // The cost of having no address for requests: a picture of a page comes back by the page's own callback, as a list of numbers.
-  // The time of the call in the page, from the call to the bytes taken as the picture reads them, 12 times at the size the detail asks for.
+  // The cost of having no address for requests: the page's answer comes by the page's own callback, as one packed string
+  // (pack.rs). The time of the call in the page, from the call to the pixels, 12 times at the size the detail asks for and
+  // at the widest the core draws; the packed bytes are printed too.
   const PICTURE_LIMIT_MS = 1000;
-  await soft('E9', `page_image takes no more than ${PICTURE_LIMIT_MS} ms at the size of the detail`, async () => {
+  const WIDEST_ASKED = 2000;
+  await soft('E9', `page_image takes no more than ${PICTURE_LIMIT_MS} ms, at the size of the detail and at the widest`, async () => {
     const ask = await view.evaluate(() => window.imageAsk);
     assert.ok(ask && ask.document && ask.width > 0, `the page's first page_image was not seen (${JSON.stringify(ask)})`);
-    const { times, bytes, kind } = await view.evaluate(async (ask) => {
-      const times = [];
-      let bytes = 0;
-      let kind = '';
-      for (let i = 0; i < 12; i++) {
-        const began = performance.now();
-        const got = await window.__TAURI_INTERNALS__.invoke('page_image', ask);
-        if (got && got.code) throw new Error(`page_image answered ${got.code}`);
-        const taken = Array.isArray(got) ? Uint8Array.from(got) : new Uint8Array(got);
-        times.push(performance.now() - began);
-        bytes = taken.byteLength;
-        kind = Array.isArray(got) ? 'a list of numbers' : 'an ArrayBuffer';
-      }
-      return { times, bytes, kind };
-    }, ask);
-    const sorted = [...times].sort((a, b) => a - b);
-    const [median, slowest] = [sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]];
-    const said = `page_image ${ask.width} px wide, ${bytes} bytes, came as ${kind}: median ${Math.round(median)} ms, slowest ${Math.round(slowest)} ms of ${times.length}`;
-    assert.ok(slowest <= PICTURE_LIMIT_MS, `${said}, over the limit of ${PICTURE_LIMIT_MS} ms`);
-    return said;
+    const found = [];
+    for (const width of [ask.width, WIDEST_ASKED]) {
+      const { times, packed, pixels } = await view.evaluate(async ({ ask, width }) => {
+        // As readPicture of pageIpc.ts takes the answer apart, without its checks: the string, then the tokens.
+        const unpack = (answer) => {
+          const text = atob(answer);
+          const at = (i) => text.charCodeAt(i);
+          const [w, h] = [0, 1].map((n) => at(n * 4) + at(n * 4 + 1) * 256 + at(n * 4 + 2) * 65536);
+          const out = new Uint8ClampedArray(w * h * 4);
+          let from = 16;
+          let done = 0;
+          while (done < w * h) {
+            const kind = at(from++);
+            let n = 0;
+            for (let shift = 0, next = 128; next & 128; shift += 7) { next = at(from++); n += (next & 127) * 2 ** shift; }
+            if (kind === 0) { for (let k = done * 4, stop = from + n * 4; from < stop; k++, from++) out[k] = at(from); }
+            else {
+              for (let k = 0; k < 4; k++) out[done * 4 + k] = at(from + k);
+              from += 4;
+              for (let filled = 4; filled < n * 4; filled *= 2) out.copyWithin(done * 4 + filled, done * 4, done * 4 + Math.min(filled, n * 4 - filled));
+            }
+            done += n;
+          }
+          return out.length;
+        };
+        const times = [];
+        let packed = 0;
+        let pixels = 0;
+        for (let i = 0; i < 12; i++) {
+          const began = performance.now();
+          const got = await window.__TAURI_INTERNALS__.invoke('page_image', { ...ask, width });
+          if (typeof got !== 'string') throw new Error(`page_image answered ${JSON.stringify(got).slice(0, 80)}`);
+          pixels = unpack(got);
+          times.push(performance.now() - began);
+          packed = got.length;
+        }
+        return { times, packed, pixels };
+      }, { ask, width });
+      const sorted = [...times].sort((a, b) => a - b);
+      const [median, slowest] = [sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]];
+      found.push({ width, packed, pixels, median, slowest, runs: times.length });
+    }
+    const said = found.map((f) => `${f.width} px: ${f.packed} packed characters of ${f.pixels} bytes, median ${Math.round(f.median)} ms, slowest ${Math.round(f.slowest)} ms of ${f.runs}`).join('; ');
+    const over = found.filter((f) => f.slowest > PICTURE_LIMIT_MS);
+    assert.deepEqual(over, [], `page_image over the limit of ${PICTURE_LIMIT_MS} ms: ${said}`);
+    return `page_image ${said}`;
   });
 
   // E10 for every screen of the rail, with the year chosen.
