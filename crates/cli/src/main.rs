@@ -14,7 +14,13 @@
 //! does the same with the papers, reads the past workbooks the books file names, and prints counts of
 //! what they taught; `pairs.tsv` in the output folder is for the maintainer's eyes alone.
 //!
+//! `harvest-cli accept --folder <folder> [--pdfium <library>]` (macOS only) runs the papers of three years
+//! through the program's own reading, records, ledger and plan and says, check by check, yes or no: see
+//! [`harvest_cli::accept`]; the usage text holds the layout of the folder. The screen holds counts only.
+//!
 //! `harvest-cli suggest-check <file.tsv> --log <file.jsonl>`: see [`suggest_check`].
+#[cfg(target_os = "macos")]
+mod accept_run;
 mod suggest_check;
 
 use harvest_cli::{accounts::first_accepted, effort, export};
@@ -46,6 +52,7 @@ const USAGE: &str = "usage: harvest-cli read <path> [--pdfium <library>]
        harvest-cli export --year <year> --papers <folder> --out <folder> --now <seconds> [--pdfium <library>]
        harvest-cli book-totals <file>
        harvest-cli past-check --year <year> --papers <folder> --books <file> --out <folder> [--pdfium <library>]
+       harvest-cli accept --folder <folder> [--pdfium <library>]
        harvest-cli suggest-check <file.tsv of one account> --log <file.jsonl>";
 /// A larger PDF is not taken into memory.
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
@@ -82,6 +89,9 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|a| a == "past-check") {
         return told(past_check_run(&args[1..]));
     }
+    if args.first().is_some_and(|a| a == "accept") {
+        return accepted(&args[1..]);
+    }
     if args.first().is_some_and(|a| a == "suggest-check") {
         return told(suggest_check::run(&args[1..]));
     }
@@ -95,6 +105,27 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// The screen of the acceptance, and 0 only if every line of it says yes.
+#[cfg(target_os = "macos")]
+fn accepted(args: &[OsString]) -> ExitCode {
+    match accept_run::run(args) {
+        Ok((screen, yes)) => {
+            print!("{screen}");
+            ExitCode::from(u8::from(!yes))
+        }
+        Err(why) => {
+            eprintln!("{why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn accepted(_args: &[OsString]) -> ExitCode {
+    eprintln!("accept runs on macOS only");
+    ExitCode::from(2)
 }
 
 #[derive(Default)]
@@ -227,11 +258,91 @@ fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now:
 /// Each paper that was taken, with its place below the folder.
 type Taken = Vec<(DocumentId, String)>;
 
-/// The papers of a folder in records of their own, how many were not taken, and where each one that
-/// was is. With `by_hash` they are filed in the order of their contents and not of their names, so that
-/// the same papers in another order of the folder are filed the same way, and with a counted `mint`
-/// the records are the same.
-fn filed_papers(engine: &Engine, folder: &Path, journal: &Path, now: Time, mint: &mut dyn Mint, by_hash: bool) -> Result<(Model, usize, Taken), String> {
+/// A file of the papers' folder as it was read.
+struct Paper {
+    path: PathBuf,
+    sha256: [u8; 32],
+    bytes: u64,
+    /// A table, not a PDF.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "read by the acceptance only, which runs on macOS"))]
+    table: bool,
+    what: What,
+}
+
+/// What came of reading a file.
+enum What {
+    /// A statement or a list that proves.
+    Read(Box<Reading>),
+    Refused(#[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "read by the acceptance only, which runs on macOS"))] Refusal),
+    /// The file cannot be opened at all, so that it has no hash.
+    Unopened,
+    /// A PDF that PDFium does not open.
+    Unreadable,
+    /// Text too large to be read as a table, whose first bytes are one's.
+    TooLarge,
+    /// Neither a PDF nor a table.
+    Other,
+}
+
+/// Every file below `folder` read once. With `by_hash` they come in the order of their contents and
+/// not of their names, so that the same papers in another order of the folder are filed the same way.
+/// `progress` is told how many files are read of how many.
+fn read_papers(engine: &Engine, folder: &Path, by_hash: bool, progress: &mut dyn FnMut(usize, usize)) -> Vec<Paper> {
+    let mut paths = vec![];
+    papers_below(folder, &mut paths);
+    let total = paths.len();
+    let mut papers = Vec::with_capacity(total);
+    for (n, path) in paths.into_iter().enumerate() {
+        progress(n + 1, total);
+        let Ok((hash, content)) = contents(&path) else {
+            papers.push(Paper { path, sha256: [0; 32], bytes: 0, table: false, what: What::Unopened });
+            continue;
+        };
+        let Ok(sha256) = <[u8; 32]>::try_from(hash) else { continue };
+        let table = matches!(content, Content::Text(_) | Content::LargeText(_));
+        let (bytes, what) = match content {
+            Content::Pdf(bytes) => {
+                let what = match engine.pages(&bytes) {
+                    Ok(pages) => {
+                        #[cfg(debug_assertions)]
+                        panic_if_asked(&pages);
+                        read(&pages).map_or_else(What::Refused, |reading| What::Read(Box::new(reading)))
+                    }
+                    Err(_) => What::Unreadable,
+                };
+                (bytes.len(), what)
+            }
+            Content::Text(bytes) => (bytes.len(), match read_table(&bytes) {
+                Ok(reading) => What::Read(Box::new(reading)),
+                Err(refusal) => What::Refused(refusal),
+            }),
+            // A large log is no more an export than a small note is.
+            Content::LargeText(head) if layout_of(&head).is_some() => (0, What::TooLarge),
+            Content::LargeText(_) | Content::Other => (0, What::Other),
+        };
+        papers.push(Paper { path, sha256, bytes: bytes as u64, table, what });
+    }
+    if by_hash {
+        papers.sort_by_key(|paper| paper.sha256);
+    }
+    papers
+}
+
+/// Papers filed into records, how many were not taken, where each that was is, and which of the
+/// papers given were not taken.
+struct Filed {
+    model: Model,
+    left: usize,
+    places: Taken,
+    taken: usize,
+    /// The places, in the slice given, of the papers that read and that the records did not take.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "read by the acceptance only, which runs on macOS"))]
+    refused: Vec<usize>,
+}
+
+/// Files the papers that read into records of their own, in the order given. With a counted `mint` the
+/// records are the same for the same papers.
+fn file_papers(papers: &[&Paper], folder: &Path, journal: &Path, now: Time, mint: &mut dyn Mint) -> Result<Filed, String> {
     let failed = || "the records could not be made".to_owned();
     let mut key = [0; 32];
     for half in key.chunks_mut(16) {
@@ -239,45 +350,48 @@ fn filed_papers(engine: &Engine, folder: &Path, journal: &Path, now: Time, mint:
     }
     let journal = Journal::open(journal, &DataKey::from_bytes(key)).map_err(|_| failed())?;
     let mut model = Model::open(Records::load(journal).map_err(|_| failed())?).map_err(|_| failed())?;
-    let mut paths = vec![];
-    papers_below(folder, &mut paths);
-    if by_hash {
-        let mut keyed: Vec<(Vec<u8>, PathBuf)> = paths.into_iter().filter_map(|path| Some((contents(&path).ok()?.0, path))).collect();
-        keyed.sort();
-        paths = keyed.into_iter().map(|(_, path)| path).collect();
-    }
-    let (mut left, mut taken, mut places) = (0, 0, Taken::new());
+    let (mut left, mut taken, mut places, mut refused) = (0, 0, Taken::new(), vec![]);
     // When each account's first paper was filed: what tells accounts apart that nothing else does.
     let mut came: BTreeMap<AccountId, usize> = BTreeMap::new();
-    for path in paths {
-        let Ok((hash, content)) = contents(&path) else { continue };
-        let Ok(sha256) = <[u8; 32]>::try_from(hash) else { continue };
-        let (bytes, reading) = match content {
-            Content::Pdf(bytes) => {
-                let pages = engine.pages(&bytes).ok();
-                (bytes.len(), pages.and_then(|p| read(&p).ok()))
+    for (n, paper) in papers.iter().enumerate() {
+        let reading = match &paper.what {
+            What::Read(reading) => reading,
+            What::Refused(_) | What::Unreadable => {
+                left += 1;
+                continue;
             }
-            Content::Text(bytes) => (bytes.len(), read_table(&bytes).ok()),
-            Content::LargeText(_) | Content::Other => continue,
+            What::Unopened | What::TooLarge | What::Other => continue,
         };
-        if reading.is_some_and(|r| take(&mut model, sha256, bytes as u64, &r, now, &came, &mut *mint)) {
+        if take(&mut model, paper.sha256, paper.bytes, reading, now, &came, &mut *mint) {
             taken += 1;
-            let account = model.documents().into_iter().find(|d| d.id == DocumentId::of(&sha256)).and_then(|d| d.account);
+            let account = model.documents().into_iter().find(|d| d.id == DocumentId::of(&paper.sha256)).and_then(|d| d.account);
             let next = came.len();
             if let Some(account) = account {
                 came.entry(account).or_insert(next);
             }
-            let below = path.strip_prefix(folder).unwrap_or(&path);
+            let below = paper.path.strip_prefix(folder).unwrap_or(&paper.path);
             let named: Vec<_> = below.components().map(|c| c.as_os_str().to_string_lossy()).collect();
-            places.push((DocumentId::of(&sha256), named.join("/")));
+            places.push((DocumentId::of(&paper.sha256), named.join("/")));
         } else {
             left += 1;
+            refused.push(n);
         }
     }
-    if taken == 0 {
+    Ok(Filed { model, left, places, taken, refused })
+}
+
+/// The papers of a folder in records of their own, how many were not taken, and where each one that
+/// was is. With `by_hash` they are filed in the order of their contents and not of their names, so that
+/// the same papers in another order of the folder are filed the same way, and with a counted `mint`
+/// the records are the same.
+fn filed_papers(engine: &Engine, folder: &Path, journal: &Path, now: Time, mint: &mut dyn Mint, by_hash: bool) -> Result<(Model, usize, Taken), String> {
+    let papers = read_papers(engine, folder, by_hash, &mut |_, _| {});
+    let all: Vec<&Paper> = papers.iter().collect();
+    let filed = file_papers(&all, folder, journal, now, mint)?;
+    if filed.taken == 0 {
         return Err("no paper could be filed".to_owned());
     }
-    Ok((model, left, places))
+    Ok((filed.model, filed.left, filed.places))
 }
 
 /// The day, in whole days since 1970.
@@ -394,6 +508,15 @@ fn exported(engine: &Engine, args: &export::Args, journal: &Path) -> Result<(exp
 fn totals_run(args: &[OsString]) -> Result<String, String> {
     let [path] = args else { return Err(export::USAGE_TOTALS.to_owned()) };
     export::totals_of(Path::new(path))
+}
+
+/// The words for what went wrong and never what was in it: one function, not a closure at each place.
+#[cfg(target_os = "macos")]
+fn or_say<T, E>(result: Result<T, E>, words: &str) -> Result<T, String> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(_) => Err(words.to_owned()),
+    }
 }
 
 /// The first source that is set is the only one tried.
@@ -578,7 +701,7 @@ fn past_check_run(args: &[OsString]) -> Result<String, String> {
 /// refusal or a count, and what is left of the records is removed also after an error.
 #[cfg(target_os = "macos")]
 mod past {
-    use super::{day_of, filed_papers, library, set_up, Taken};
+    use super::{day_of, filed_papers, library, or_say, set_up, Taken};
     use harvest_cli::past_check::{self as check, Args, Labelled, Opened, Pair, Plan, Reach};
     use harvest_core::{
         file::{history::Suggestion, ledger::Books, past::compared},
@@ -604,13 +727,6 @@ mod past {
 
     const SETUP: &str = "the workbooks could not be set up";
 
-    /// The words for what went wrong and never what was in it: one function, not a closure at each place.
-    fn or_say<T, E>(result: Result<T, E>, words: &str) -> Result<T, String> {
-        match result {
-            Ok(value) => Ok(value),
-            Err(_) => Err(words.to_owned()),
-        }
-    }
     const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     /// A larger file is not taken into memory.
     const MAX_BOOK: u64 = 200 * 1024 * 1024;
