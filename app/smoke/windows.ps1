@@ -1,6 +1,7 @@
 # The smoke test of the built installer, on a hosted Windows runner. Any failure stops the job.
 # It installs and removes HARVEST and adds a user: run it on a machine that is thrown away.
-param([Parameter(Mandatory)][string]$Installer)
+# -Cli is `harvest-cli.exe`, for E12 (the totals of the workbook).
+param([Parameter(Mandatory)][string]$Installer, [string]$Cli)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
@@ -85,7 +86,8 @@ $new = @(Get-Machine | Where-Object { $before -notcontains $_ })
 Assert ($new.Count -eq 0) "new in Program Files or the machine's uninstall keys: $new"
 Write-Host 'ok  2 installed under LOCALAPPDATA\HARVEST; nothing new in Program Files or HKLM'
 
-# 3. E1 to E10.
+# 3. E1 to E15.
+if ($Cli) { $env:HARVEST_CLI = (Resolve-Path $Cli).Path }
 node "$PSScriptRoot\walk.mjs" $exe
 
 # 4. Removing it leaves the records and their key.

@@ -44,14 +44,22 @@ jobs:
         run: cargo test --locked -p harvest-app -- --include-ignored --skip within_budget
         env: { HARVEST_I3_SEEDS: "20" }
       - run: npm --prefix app run tauri -- build --bundles nsis
+      # E12 reads the workbook of the export with the command line. It is built here, in release, beside the
+      # app's own build; harvest-core is built once more with the feature that only the command line turns on.
+      # The time it takes is printed.
+      - name: Build harvest-cli for E12
+        run: |
+          $took = Measure-Command { cargo build --locked --release -p harvest-cli }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "harvest-cli was built in $([int]$took.TotalSeconds) s"
       - name: Smoke test the installed app
-        timeout-minutes: 15
+        timeout-minutes: 18
         # A failed step of E6 to E10 leaves a picture here; all that is on the screens is invented.
         env: { SMOKE_PICTURES: "${{ runner.temp }}\\smoke-pictures" }
         run: |
           $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
           if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
-          ./app/smoke/windows.ps1 -Installer $built[0].FullName
+          ./app/smoke/windows.ps1 -Installer $built[0].FullName -Cli target/release/harvest-cli.exe
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

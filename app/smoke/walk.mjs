@@ -1,14 +1,16 @@
-// E1 to E10 against the installed app, through the web view's debugging port.
+// E1 to E15 against the installed app, through the web view's debugging port.
 // The recovery words are read from the page, typed back and never printed. E1 to E5 take no picture; a
 // failed step of E6 to E10 saves one (all that is on those screens is invented) to $SMOKE_PICTURES.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import { closeDialog, dayNames, inThePacket, look as exportLook, namesOf, openExport, openFolder, runExport, stopIt, stoppedWords, until as waitFor, YEAR as EXPORT_YEAR } from './export.mjs';
 import { overflowing, sizes } from './fit.mjs';
 import { houseScript, HOUSE, measureRegister, within } from './register.mjs';
 
@@ -587,11 +589,244 @@ async function sorting() {
   await killApp();
 }
 
+// E11 to E15: the export for the accountant, in the installed app. The folder is chosen in the system's own
+// window, which is driven by `choose.ps1`; what Explorer shows is read by `explorer.ps1`. A step that
+// fails is told as a FAULT, and the next one goes on; the picture is of the page.
+
+// E14 drops what an export made back into the inbox. The app does not know its own files yet: that is
+// task A10 (branch w3/export-back). Set this to true when A10 is in; the step is written as the plan says
+// and has not run.
+const A10_IS_IN = false;
+// `harvest-cli`, built by the job (E12).
+const CLI = process.env.HARVEST_CLI;
+// What the whole of E11 to E15 may take; the plan allows the smoke job three minutes more than it had.
+const EXPORT_SECONDS = 170;
+const BIG = { count: 6, megabytes: 24 };
+
+const script = (name, ...args) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dirname, name), ...args], { encoding: 'utf8', timeout: 90_000 });
+const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+const cents = (text) => Math.round(Number(text.replace(/[^0-9.\-]/g, '')) * 100);
+const same = (a, b) => a.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase() === b.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase();
+
+// The folders that Explorer's windows show now.
+const explorerWindows = () =>
+  script('explorer.ps1').split('\n').map((line) => line.trim()).filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+const shownPath = (window) => window.path ?? (window.url?.startsWith('file:///') ? decodeURIComponent(window.url.slice(8)) : null);
+
+// Waits for a window of Explorer that shows `folder` exactly, closes it, and says which it was.
+async function inExplorer(folder) {
+  let seen = [];
+  await waitFor(`Explorer to show ${folder}`, () => {
+    seen = explorerWindows().map(shownPath);
+    return seen.some((path) => path && same(path, folder));
+  }, 30).catch((error) => {
+    throw new Error(`${error.message}. Its windows show: ${seen.length ? seen.map((p) => `"${p}"`).join(', ') : 'nothing'}`);
+  });
+  script('explorer.ps1', '-Close', folder);
+}
+
+const sheetNames = (file) =>
+  execFileSync('powershell.exe', ['-NoProfile', '-Command',
+    "Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [IO.Compression.ZipFile]::OpenRead($env:SMOKE_FILE); try { $r = [IO.StreamReader]::new($z.GetEntry('xl/workbook.xml').Open()); ([xml]$r.ReadToEnd()).workbook.sheets.sheet | ForEach-Object { $_.name } } finally { $z.Dispose() }"],
+  { encoding: 'utf8', env: { ...process.env, SMOKE_FILE: file } }).split('\n').map((line) => line.trim()).filter(Boolean);
+
+// The categories of Overview, each with the figure it shows.
+async function overviewCategories(page) {
+  await go(page, 'Overview');
+  const rows = page.locator('table.categories tbody tr[data-pieces]');
+  await rows.first().waitFor();
+  return rows.evaluateAll((all) => all.map((row) => ({ name: row.querySelector('th').innerText.trim(), shown: row.querySelectorAll('td')[1].innerText.trim() })));
+}
+
+async function exporting() {
+  const began = Date.now();
+  const documents = powershell("[Environment]::GetFolderPath('MyDocuments')");
+  // A comma and a space in the name, as the plan wants for E11.
+  const place = join(documents, 'Smoke, Accountant');
+  const folder = join(place, String(EXPORT_YEAR));
+  mkdirSync(place, { recursive: true });
+  const { page } = await launch();
+  await startSorting(page);
+  await openExport(page);
+  const listing = () => (existsSync(folder) ? readdirSync(folder).sort().map((name) => `${name} (${statSync(join(folder, name)).size} bytes)`) : []);
+  const parts = () => (existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith('.harvest-part')) : []);
+  const days = dayNames();
+  const namesFor = (made, nth) => {
+    const wanted = days.map((day) => namesOf(day, nth));
+    const ok = wanted.find((n) => n.workbook === made.workbook && n.packet === made.packet);
+    assert.ok(ok, `the dialog names "${made.workbook}" and "${made.packet}"; wanted "${wanted[0].workbook}" and "${wanted[0].packet}"`);
+  };
+  let one = null;
+
+  // E11
+  await soft('E11', 'the default folder is in Documents, and he can choose another in the system\'s own window', async () => {
+    const was = (await exportLook(page)).folder;
+    assert.match(was, /HARVEST Exports/, `the page says the files go to "${was}"`);
+    await page.getByRole('button', { name: 'Change', exact: true }).click();
+    console.log(script('choose.ps1', place).trim());
+    const now = await waitFor('the folder he chose', async () => (await exportLook(page)).folder.includes('Smoke, Accountant'), 30);
+    return `the page said "${was}" and now says "${now}"`;
+  });
+  await soft('E11', 'export 2025 with open items: both files stand in the folder under their names, and the dialog names the open ones', async () => {
+    one = await runExport(page);
+    namesFor(one, 1);
+    assert.ok(one.open >= 1, `the dialog names no open item: ${one.text}`);
+    assert.deepEqual(listing().map((l) => l.replace(/ \(\d+ bytes\)$/, '')).sort(), [one.packet, one.workbook].sort(), `the folder holds: ${listing().join('; ')}`);
+    for (const name of [one.workbook, one.packet]) assert.equal(readFileSync(join(folder, name)).subarray(0, 2).toString('latin1'), 'PK', `${name} is no zip file`);
+    assert.deepEqual(parts(), [], 'a part of a file is left');
+    return `${listing().join('; ')}; the dialog names ${one.open} open things`;
+  });
+  await soft('E11', 'Open folder opens exactly this folder in Explorer', async () => {
+    assert.ok(one, 'no export was made');
+    const refused = await openFolder(page);
+    assert.equal(refused, '', `the app said: ${refused}`);
+    await inExplorer(folder);
+    return `Explorer showed ${folder}`;
+  });
+  if (one) await closeDialog(page).catch(() => {});
+
+  // E12
+  await soft('E12', 'book-totals of the workbook equals the figures of Overview, to the cent', async () => {
+    assert.ok(one, 'no export was made');
+    assert.ok(CLI, 'HARVEST_CLI is not set: the job did not build harvest-cli');
+    const file = join(folder, one.workbook);
+    const told = execFileSync(CLI, ['book-totals', file], { encoding: 'utf8' }).trim().split('\n').map((line) => line.split(' '));
+    assert.ok(told.length > 0 && told.every((l) => l[0] === 'sheet' && l.length === 4), `book-totals says: ${told.map((l) => l.join(' ')).join(' | ')}`);
+    const names = sheetNames(file);
+    const totals = new Map();
+    for (const [, sheet, , amount] of told) totals.set(names[Number(sheet) - 1], [...(totals.get(names[Number(sheet) - 1]) ?? []), cents(amount)]);
+    const shown = await overviewCategories(page);
+    assert.ok(shown.length > 0, 'Overview shows no category');
+    const wrong = shown.filter((c) => !(totals.get(c.name) ?? []).includes(cents(c.shown)));
+    assert.deepEqual(wrong.map((c) => `${c.name}: Overview ${c.shown}, workbook ${JSON.stringify(totals.get(c.name) ?? 'no sheet')}`), [], `sheets of the workbook: ${names.join(', ')}`);
+    return `${shown.length} categories: ${shown.map((c) => `${c.name} ${c.shown}`).join(', ')}; the same to the cent in ${told.length} total cells of ${names.length} sheets`;
+  });
+
+  // E13
+  let two = null;
+  await soft('E13', 'export again: two more files, the first two byte for byte as they were, "No figure has changed"', async () => {
+    assert.ok(one, 'no export was made');
+    const first = [one.workbook, one.packet].map((name) => sha(join(folder, name)));
+    await openExport(page);
+    const said = await waitFor('"No figure has changed" before the click', async () => (await exportLook(page)).changed.find((line) => line.startsWith('No figure has changed')), 20)
+      .catch(async (error) => { throw new Error(`${error.message}; the page says: ${JSON.stringify((await exportLook(page)).changed)}`); });
+    two = await runExport(page);
+    namesFor(two, 2);
+    assert.deepEqual([one.workbook, one.packet].map((name) => sha(join(folder, name))), first, 'the first two files are not as they were');
+    assert.equal(listing().length, 4, `the folder holds: ${listing().join('; ')}`);
+    assert.deepEqual(parts(), []);
+    await closeDialog(page);
+    return `"${said}"; ${two.workbook} and ${two.packet} are new, the first two have the same hashes`;
+  });
+  await soft('E13', 'one payment sorted and exported again: the category is named with both figures', async () => {
+    assert.ok(two, 'no second export was made');
+    await go(page, 'Needs review');
+    const row = shops(page).getByRole('row').nth(1);
+    await row.waitFor({ timeout: 10_000 }).catch(() => { throw new Error('no shop is left to sort in "Other shops"'); });
+    await row.click();
+    await pane(page).getByRole('heading', { level: 2 }).waitFor();
+    await settle();
+    await pane(page).getByRole('combobox', { name: 'File under' }).selectOption({ label: CATEGORY });
+    await settle();
+    await pane(page).getByRole('button', { name: /^File \d+ payments?$/ }).click();
+    const filed = await note(page, /Filed \d+ payments?/).innerText();
+    await openExport(page);
+    const both = new RegExp(`^${CATEGORY} was -?\\$[\\d,]+\\.\\d\\d \\(.+\\), is -?\\$[\\d,]+\\.\\d\\d \\(\\d+\\)\\.$`);
+    const said = await waitFor('the category with both figures', async () => (await exportLook(page)).changed.find((line) => both.test(line)), 20)
+      .catch(async (error) => { throw new Error(`${error.message}; the page says: ${JSON.stringify((await exportLook(page)).changed)}`); });
+    const three = await runExport(page);
+    namesFor(three, 3);
+    await closeDialog(page);
+    return `${filed.replace(/\s+/g, ' ')} Then "${said}"; the third export is ${three.workbook}`;
+  });
+
+  // E15 needs a packet that takes a moment to write: six invented files of 24 MB each, which no reader
+  // knows, go into the inbox first. They stay in the records, and the later steps take them along.
+  let heavy = false;
+  await soft('E15', 'six large invented files are stored, so that the packet takes a few seconds', async () => {
+    const inbox = join(documents, 'HARVEST Inbox');
+    await go(page, 'Documents');
+    const table = page.getByRole('table', { name: 'Your documents' });
+    const stored = await table.locator('tbody tr').count();
+    for (let i = 0; i < BIG.count; i += 1) writeFileSync(join(inbox, `invented big ${i}.bin`), randomBytes(BIG.megabytes * 1024 * 1024));
+    await waitFor(`${BIG.count} more stored files`, async () => (await table.locator('tbody tr').count()) === stored + BIG.count, 150);
+    heavy = true;
+    return `${stored} files before, ${stored + BIG.count} now`;
+  });
+  await soft('E15', 'Stop in the middle of the packet: the folder is as before, and no part is left', async () => {
+    const before = listing();
+    await openExport(page);
+    const started = await inThePacket(page);
+    if (started.finished) throw new Error(`the packet was ${started.finished} after ${started.took} ms, before a stop could reach it; the steps: ${started.seen.join(', ')}${heavy ? '' : ' (the large files were not stored)'}. The stop in the middle was not tried`);
+    const stop = await stopIt(page, started);
+    if (stop.finished) throw new Error(`the export was ${stop.finished} before Stop was answered; the steps: ${stop.seen.join(', ')}`);
+    const words = await stoppedWords(page);
+    assert.deepEqual(listing(), before, `the folder is not as before. Before: ${before.join('; ')}. Now: ${listing().join('; ')}`);
+    assert.deepEqual(parts(), []);
+    return `stopped by ${stop.how} at ${stop.at.done} of ${stop.at.of} papers, "${words}" after ${stop.until} ms; the folder holds the same ${before.length} files`;
+  });
+  await soft('E15', 'the app killed in the middle of the packet: after the next start no part is left and no new file has a good name', async () => {
+    const before = listing();
+    await openExport(page);
+    const started = await inThePacket(page);
+    if (started.finished) throw new Error(`the packet was ${started.finished} after ${started.took} ms, before the app could be killed; the steps: ${started.seen.join(', ')}. The kill in the middle was not tried`);
+    const during = parts();
+    await killApp();
+    const { page: again } = await launch();
+    await startSorting(again);
+    await waitFor('the parts to be removed by the start', () => parts().length === 0, 60).catch(() => {
+      throw new Error(`after the start the folder holds: ${listing().join('; ')}`);
+    });
+    assert.deepEqual(listing(), before, `the folder is not as before. Before: ${before.join('; ')}. Now: ${listing().join('; ')}`);
+    return `killed at ${started.at.done} of ${started.at.of} papers with ${during.length} parts in the folder; after the start the folder holds the same ${before.length} files`;
+  });
+
+  // E14, last: the files come back in.
+  if (!A10_IS_IN) {
+    console.log('ok  E14 not run: the app does not know its own files yet (task A10, branch w3/export-back); set A10_IS_IN in walk.mjs when it is in');
+  } else {
+    await soft('E14', 'the workbook, the zip and the whole unpacked packet dropped into the inbox: no figure moves, no new paper, each has its words', async () => {
+      assert.ok(one, 'no export was made');
+      const inbox = join(documents, 'HARVEST Inbox');
+      const { page: view } = app;
+      await go(view, 'Documents');
+      const table = view.getByRole('table', { name: 'Your documents' });
+      const rows = await table.locator('tbody tr').count();
+      const read = await table.getByText('Read', { exact: true }).count();
+      const was = await figures(view);
+      await go(view, 'Documents');
+      const unpacked = join(tmpdir(), `harvest-unpacked-${process.pid}`);
+      powershell(`Expand-Archive -LiteralPath '${join(folder, one.packet)}' -DestinationPath '${unpacked}'`);
+      copyFileSync(join(folder, one.workbook), join(inbox, one.workbook));
+      copyFileSync(join(folder, one.packet), join(inbox, one.packet));
+      cpSync(unpacked, join(inbox, 'unpacked packet'), { recursive: true });
+      // Two sweeps, ten seconds apart, take a file; the reading of the rest follows.
+      await sleep(25_000);
+      await until('the reading to end', async () => (await table.getByText('Waiting', { exact: true }).count()) === 0, 120);
+      const words = ['This is a workbook HARVEST made for 2025. It is kept. Nothing in it is counted or learned.', 'This is a packet HARVEST made. Its papers are here already. Nothing was taken in.', 'already here'];
+      const missing = [];
+      for (const text of words) if ((await view.getByText(text).count()) === 0) missing.push(text);
+      assert.deepEqual(missing, [], 'the words of 6.3 are not on the Documents screen');
+      assert.equal(await table.getByText('Read', { exact: true }).count(), read, 'a new paper was read');
+      assert.equal(await figures(view), was, 'a figure moved');
+      return `${rows} files before; no figure moved and no new statement was read; the three kinds of words are there`;
+    });
+  }
+
+  if (app) await close();
+  const took = Math.round((Date.now() - began) / 1000);
+  await soft('E11-E15', `the steps took no more than ${EXPORT_SECONDS} s`, async () => {
+    assert.ok(took <= EXPORT_SECONDS, `they took ${took} s, over the ${EXPORT_SECONDS} s that the plan allows the job to grow by`);
+    return `${took} s from the start of the app to its end`;
+  });
+}
+
 try {
   const run = await firstRun();
   await secondStart();
   await intake();
   await sorting();
+  await exporting();
   await lostKey(run);
   if (faults.length) {
     console.error(`${faults.length} fault(s) of the screens, found by E10:\n${faults.map((f) => `  ${f}`).join('\n')}`);
