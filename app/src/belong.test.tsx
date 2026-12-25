@@ -1,10 +1,11 @@
 // W3 task 9: payments that belong together: which account an app paid from, the same payment on two
 // papers, and money between his accounts.
-import { within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppName, Change, Shown, TodoView } from './ipc';
 import { unsavedScreen } from './ipc';
+import { quiet } from './testing';
 import { books, flush, item, pane, paneHeading, pay, review, sent, todo, year, type Books } from './reviewing';
 
 afterEach(() => vi.useRealTimers());
@@ -104,6 +105,36 @@ describe('which account an app paid from', () => {
   it('does not fall over a question with no payment', async () => {
     await review(data([item('which_source', undefined, { account: APP, ending: '5678' })]));
     expect(pane()).toHaveTextContent('Which account paid?');
+  });
+
+  // F17: new papers put another payment first; the choice was kept under the first one's id.
+  it('keeps his choice when new papers put another payment first', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const d = source();
+    await review(d);
+    await userEvent.click(inPane().getByRole('radio', { name: 'Savings 1002' }));
+    const newer = pay('w9', '5.00', 'PAYAPP *INVENTED', '2031-02-09', APP);
+    d.todo = todo({ first: [item('which_source', [newer, ...seven], { account: APP, ending: '5678' })] });
+    d.status = quiet({ read: 90, found: 90, stored: 90 });
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    await userEvent.click(screen.getByRole('button', { name: 'Show them' }));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect((inPane().getByRole('radio', { name: 'Savings 1002' }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('keeps his choice when the payment it was kept under is not asked about any more', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const d = source();
+    await review(d);
+    await userEvent.click(inPane().getByRole('radio', { name: 'Savings 1002' }));
+    d.todo = todo({ first: [item('which_source', seven.slice(1), { account: APP, ending: '5678' })] });
+    d.status = quiet({ read: 90, found: 90, stored: 90 });
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    await userEvent.click(screen.getByRole('button', { name: 'Show them' }));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect((inPane().getByRole('radio', { name: 'Savings 1002' }) as HTMLInputElement).checked).toBe(true);
   });
 
   it('can be put off', async () => {
@@ -238,6 +269,22 @@ describe('money between his accounts', () => {
     const ticks = inPane().getAllByRole('checkbox');
     expect(ticks.map((t) => [t.closest('label')!.textContent, (t as HTMLInputElement).checked])).toEqual([['Savings 1002', true], ['Card 8820', true]]);
     expect(inPane().getByRole('combobox', { name: 'Another account' })).toBeTruthy();
+  });
+
+  it('keeps the accounts he ticked off when new papers put another payment first', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const d = route([A3, A2], 3);
+    await review(d);
+    await userEvent.click(inPane().getByRole('checkbox', { name: 'Card 8820' }));
+    const [only] = d.todo.first;
+    const newer = pay('r9', '9.00', only.charges![0].text, '2031-02-20', A1);
+    d.todo = todo({ first: [{ ...only, charges: [newer, ...only.charges!] }] });
+    d.status = quiet({ read: 90, found: 90, stored: 90 });
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    await userEvent.click(screen.getByRole('button', { name: 'Show them' }));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect((inPane().getByRole('checkbox', { name: 'Card 8820' }) as HTMLInputElement).checked).toBe(false);
   });
 
   it('says from when the rule holds, and that earlier years stay', async () => {
