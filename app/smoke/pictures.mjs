@@ -187,7 +187,8 @@ async function widthForTable(page, from) {
   await ruler(page);
   let last = [];
   for (let width = from; width <= 1240; width += 20) {
-    await size(page, width, 1000);
+    // As low as the picture will be: a window that shows the whole table has no scroll bar, and so 17 px more room.
+    await size(page, width, 560);
     await toTop(page);
     last = await page.evaluate(() => [...document.querySelectorAll('table.files thead th, table.files tbody tr:nth-child(-n+5) th, table.files tbody tr:nth-child(-n+5) td, table.files tbody tr:nth-child(-n+5) button')].filter((el) => window.isCut(el) && (getComputedStyle(el).textOverflow === 'ellipsis' || getComputedStyle(el).overflowX !== 'visible')).map((el) => `${el.tagName} ${el.textContent.trim().slice(0, 20)} ${el.scrollWidth}>${el.clientWidth}`));
     if (!last.length) return width;
