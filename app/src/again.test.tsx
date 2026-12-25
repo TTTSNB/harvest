@@ -8,7 +8,7 @@ import type { AgainLook } from './ipc';
 import { CODES } from './messages';
 import { backend, opened, start, state, type Call } from './testing';
 
-const [FULL, BARE] = contract.look as unknown as AgainLook[];
+const [FULL, BARE, ONLY_OTHER] = contract.look as unknown as AgainLook[];
 const sent = (calls: Call[], command: string) => calls.filter(([c]) => c === command).map(([, args]) => args);
 const block = () => screen.getByRole('region', { name: 'Start over' });
 const dialog = () => screen.getByRole('dialog');
@@ -86,7 +86,7 @@ describe('the dialog "Start over?"', () => {
   it('says what goes and what stays in his numbers, and Cancel has the focus', async () => {
     await ask();
     const text = dialog().textContent ?? '';
-    expect(text).toContain('This clears all your answers: 412 sorted payments, 14 rules, 9 categories, and what you said about 5 accounts. HARVEST will ask you again.');
+    expect(text).toContain('This clears all your answers: 412 payments you sorted yourself, 14 rules, 9 categories, what you said about 5 accounts, and your other answers. HARVEST will ask you again.');
     expect(text).toContain('This stays: your 57 stored files, your folders and backups, your recovery sheet, and how sure HARVEST must be before it files by itself. Files in Google Drive are not touched.');
     expect(text).toContain('HARVEST makes a backup first. You can go back later in Settings. A copy of your records stays on this PC, so this does not delete them.');
     expect(text).toContain('3 files you had taken out will be read and counted again.');
@@ -97,9 +97,9 @@ describe('the dialog "Start over?"', () => {
   });
 
   it('leaves out what does not apply, and speaks of one in the singular', async () => {
-    await ask({ ...FULL, sorted: 1, rules: 0, categories: 1, accounts: 1, files: 1, taken_out: 1, missing: 1, exported: [2024, 2025] });
+    await ask({ ...FULL, sorted: 1, rules: 0, categories: 1, accounts: 1, other: 0, files: 1, taken_out: 1, missing: 1, exported: [2024, 2025] });
     const text = dialog().textContent ?? '';
-    expect(text).toContain('all your answers: 1 sorted payment, 1 category, and what you said about 1 account.');
+    expect(text).toContain('all your answers: 1 payment you sorted yourself, 1 category, and what you said about 1 account.');
     expect(text).toContain('your 1 stored file,');
     expect(text).toContain('1 file you had taken out will be read and counted again.');
     expect(text).toContain('1 stored file is missing. Its payments will be gone until you add that file again.');
@@ -107,6 +107,24 @@ describe('the dialog "Start over?"', () => {
     cleanup();
     await ask({ ...FULL, taken_out: 0, missing: 0, exported: [] });
     for (const absent of ['taken out', 'accountant', 'missing']) expect(dialog().textContent).not.toContain(absent);
+  });
+
+  it('ends the list with his other answers, and reads well when the four numbers are 0', async () => {
+    await ask(ONLY_OTHER);
+    const text = dialog().textContent ?? '';
+    expect(text).toContain('This clears all your answers: the ones that are not counted here, such as how you answered about your company, a changed amount, shops you joined, or a file you took out. HARVEST will ask you again.');
+    expect(text).not.toContain('payments you sorted yourself');
+    expect(text).not.toContain('rules');
+    expect(text).not.toContain('all your answers: your other answers');
+    expect(screen.getByRole('button', { name: 'Make a backup and start over' })).toBeDisabled();
+  });
+
+  it('offers Start over when only other answers stand, and says nothing is to clear only when there are none', async () => {
+    cleanup();
+    await show({ ...ONLY_OTHER, earlier: [] });
+    expect(block()).toHaveTextContent('Clear all your answers and begin again.');
+    expect(block()).not.toHaveTextContent('You have not answered anything yet');
+    expect(within(block()).getByRole('button', { name: 'Start over' })).toBeEnabled();
   });
 
   it('turns the button on for " Clear " and not for "clea"', async () => {

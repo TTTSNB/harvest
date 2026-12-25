@@ -113,12 +113,14 @@ mod tests {
     #[test]
     fn the_contract_is_what_the_real_types_serialise() {
         let look = AgainLook {
-            sorted: 412, rules: 14, categories: 9, accounts: 5, files: 57, taken_out: 3, missing: 2, exported: vec![2025], backup: None,
+            sorted: 412, rules: 14, categories: 9, accounts: 5, other: 8, files: 57, taken_out: 3, missing: 2, exported: vec![2025], backup: None,
             earlier: vec![Earlier { at: 1_900_000_000, head: "ab".repeat(32) }],
         };
-        let bare = AgainLook { sorted: 0, rules: 0, categories: 0, accounts: 0, files: 4, taken_out: 0, missing: 0, exported: vec![], backup: Some(IntakeCode::BackupNone), earlier: vec![] };
+        let bare = AgainLook { sorted: 0, rules: 0, categories: 0, accounts: 0, other: 0, files: 4, taken_out: 0, missing: 0, exported: vec![], backup: Some(IntakeCode::BackupNone), earlier: vec![] };
+        // Only what no number counts: the company question and a changed amount.
+        let only = AgainLook { sorted: 0, rules: 0, categories: 0, accounts: 0, other: 2, files: 4, taken_out: 0, missing: 0, exported: vec![], backup: None, earlier: vec![] };
         let made = json!({
-            "look": [look, bare],
+            "look": [look, bare, only],
             "answers": ["started", said(IntakeCode::BackupFull), said(IntakeCode::BackupPlaceMissing), said(UpdateCode::StillBusy), said(IntakeCode::DiskFull), said(Code::AgainFailed), said(Code::AgainNotNow), said(Code::EarlierGone), said(Code::WrongState)],
             "waiting": [true, false],
         });

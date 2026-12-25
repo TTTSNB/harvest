@@ -43,7 +43,11 @@ jobs:
       - if: ${{ !cancelled() }}
         run: cargo test --locked -p harvest-app -- --include-ignored --skip within_budget
         env: { HARVEST_I3_SEEDS: "20" }
+      # An invented help address, built in for this job only (docs/specs/W3-help.md section 2: the real one is a secret of
+      # `release.yml`). Without one the report dialog has nothing to open, and E16 could only look at that half. It is
+      # `example.org`, which the proof and the privacy guard let pass, and no mail leaves the runner: the stand-in of E16 takes the link.
       - run: npm --prefix app run tauri -- build --bundles nsis
+        env: { HARVEST_HELP_ADDRESS: "help@example.org" }
       # E12 reads the totals of the workbook in the smoke test itself. The command line the plan names takes about
       # four minutes to build here (harvest-core is built once more with the feature `check`), too long for every
       # pull request: it is built on main and on a run by hand, and then the smoke test compares it with its own reading.
@@ -54,9 +58,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "harvest-cli was built in $([int]$took.TotalSeconds) s"
       - name: Smoke test the installed app
-        timeout-minutes: 18
-        # A failed step of E6 to E10 leaves a picture here; all that is on the screens is invented.
-        env: { SMOKE_PICTURES: "${{ runner.temp }}\\smoke-pictures" }
+        # E16 to E18 (the report, start over and go back, How it works) add three minutes to the 18.
+        timeout-minutes: 21
+        # A failed step of E6 to E10 and E16 to E18 leaves a picture here; all that is on the screens is invented.
+        # HARVEST_HELP_ADDRESS is the one the build above has: E16 looks for it in the dialog.
+        env: { SMOKE_PICTURES: "${{ runner.temp }}\\smoke-pictures", HARVEST_HELP_ADDRESS: "help@example.org" }
         run: |
           $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
           if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
@@ -93,6 +99,8 @@ jobs:
           $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
           if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
           ./app/smoke/proof.ps1 -Installer $built[0].FullName -AllowNoKeys
+        # The proof then looks for this address in the program, and for no other.
+        env: { HARVEST_HELP_ADDRESS: "help@example.org" }
   # Whether the update itself can have changed.
   changes:
     runs-on: ubuntu-latest
@@ -170,9 +178,18 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw 'the proof accepted a test build' }
           if (-not $said.Contains('proof: this is a test build')) { throw 'the proof failed for another reason' }
           exit 0
-      - name: Update the installed test build
-        timeout-minutes: 25
+      - name: Update the installed test build, then restart it ten times
+        # The ten restarts of task H3 (app/smoke/again.mjs) add three minutes to the 25.
+        timeout-minutes: 28
+        env: { SMOKE_PICTURES: "${{ runner.temp }}\\smoke-pictures" }
         run: ./app/smoke/update.ps1 -Installers "$env:RUNNER_TEMP\builds" -Key "$env:RUNNER_TEMP\test.key"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: update-failure-pictures
+          path: ${{ runner.temp }}\smoke-pictures
+          if-no-files-found: ignore
+          retention-days: 14
   macos:
     runs-on: macos-latest
     timeout-minutes: 45

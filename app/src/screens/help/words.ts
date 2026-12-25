@@ -25,7 +25,7 @@ export const HW = {
     close: 'Close',
     making: 'HARVEST is making the text.',
     failed: 'HARVEST could not make the text of this report. Close this and try again. If it comes again, tell the person who looks after HARVEST.',
-    opened: 'Your email program should be open now. Look at the email there and press Send.',
+    opened: 'Your email program should be open now. Look at the email there and press Send. If nothing opened, press Copy the text and paste it into an email.',
     noProgram: (address: string) => `Windows found no email program. Press Copy the text, and paste it into an email to ${address}.`,
     tooLong: (address: string) => `This is too long to open that way. Press Copy the text, and paste it into an email to ${address}.`,
     copied: 'Copied.',

@@ -12,6 +12,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { closeDialog, dayNames, inThePacket, look as exportLook, namesOf, openExport, openFolder, runExport, stopIt, stoppedWords, until as waitFor, workbookTotals, YEAR as EXPORT_YEAR, zipEntries } from './export.mjs';
 import { backupSteps } from './backup.mjs';
+import { helpSteps, mailtoBack } from './report.mjs';
+import { startOverSteps } from './startover.mjs';
 import { overflowing, sizes } from './fit.mjs';
 import { inboxFolder } from './places.mjs';
 import { houseScript, HOUSE, measureRegister, within } from './register.mjs';
@@ -100,8 +102,30 @@ async function launch() {
   const page = await until('the page', () => browser.contexts()[0].pages().find((p) => p.url().startsWith(OWN[0])));
   page.setDefaultTimeout(60_000);
   forgetPort();
-  app = { child, exited, browser, page };
+  app = { child, exited, browser, page, port };
   return app;
+}
+
+// "Start over" closes the program and it comes back by itself, with the web view's debugging port asked for again
+// (the policy key was taken away after the first start): armed before the click, then the new window is taken up here.
+const armPort = () => execFileSync('reg', ['add', ...POLICY, '/d', `--remote-debugging-port=${app.port}`, '/f']);
+const harvestIds = () => execFileSync('tasklist', ['/FI', 'IMAGENAME eq harvest.exe', '/NH', '/FO', 'CSV'], { encoding: 'utf8' })
+  .split('\n').filter((line) => line.startsWith('"harvest.exe"')).map((line) => Number(line.split('","')[1]));
+async function adopt(seconds = 180) {
+  const { port, browser: old, child } = app;
+  await until('the program to end', () => !harvestIds().includes(child.pid), seconds);
+  await old.close().catch(() => {});
+  // Nothing here starts it: one harvest.exe that is not the old one is the program that came back.
+  const pid = await until('the program to come back by itself', () => harvestIds().find((id) => id !== child.pid), seconds);
+  const browser = await until('the debugging port', () => chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null), seconds);
+  const page = await until('the page', () => browser.contexts()[0].pages().find((p) => p.url().startsWith(OWN[0])), seconds);
+  page.setDefaultTimeout(60_000);
+  forgetPort();
+  const gone = new Promise((resolve) => {
+    const poll = setInterval(() => { if (!harvestIds().includes(pid)) { clearInterval(poll); resolve(0); } }, 250);
+  });
+  app = { child: { pid, kill: () => spawnSync('taskkill', ['/F', '/PID', String(pid)]) }, exited: gone, browser, page, port };
+  return page;
 }
 
 async function close() {
@@ -973,6 +997,26 @@ async function backingUp(run) {
   });
 }
 
+// E16 to E18 (report.mjs, startover.mjs, help.mjs): the report, "Start over" and "Go back", and "How it works". They run
+// after the backup steps, which leave the records as they were and the app closed, and before E3. What the plan
+// allows the job to grow by for them is three minutes.
+const HELP_SECONDS = 180;
+
+async function helping(run) {
+  const began = Date.now();
+  const env = {
+    launch, close, killApp, soft, powershell, script, credentials, startSorting, figures, target: run.target,
+    app: () => app, armPort, adopt, count: appProcesses,
+  };
+  await helpSteps(env);
+  const missed = await startOverSteps(env);
+  await soft('E16-E18', `the steps took no more than ${HELP_SECONDS} s`, async () => {
+    const took = Math.round((Date.now() - began) / 1000);
+    assert.ok(took <= HELP_SECONDS, `they took ${took} s, over the ${HELP_SECONDS} s that the plan allows the job to grow by`);
+    return `${took} s from the start of the app to its end${missed.length ? `; MISSED, so not proved: ${missed.join(', ')}` : ''}`;
+  });
+}
+
 try {
   const run = await firstRun();
   await secondStart();
@@ -980,6 +1024,7 @@ try {
   await sorting();
   await exporting();
   await backingUp(run);
+  await helping(run);
   await lostKey(run);
   if (faults.length) {
     console.error(`${faults.length} fault(s) of the screens, found by E10:\n${faults.map((f) => `  ${f}`).join('\n')}`);
@@ -991,6 +1036,8 @@ try {
   console.error(text);
   app?.child.kill();
   forgetPort();
+  // The stand-in for mailto: must not stay, whatever failed.
+  try { mailtoBack(script); } catch { /* nothing was registered, or it is put back by the step */ }
   process.exit(1);
 }
 process.exit(0);

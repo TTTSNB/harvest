@@ -411,6 +411,27 @@ fn how_often_is_told_by_the_whole_numbers() {
     assert_eq!((sheet.shape, sheet.rows.len()), (Shape::NoTotals, 0));
 }
 
+/// He typed a result over its formula, or a number without its factors: the total counts it, so it is a
+/// line, and the lines come to the total.
+#[test]
+fn what_the_total_counts_is_a_line_also_without_a_formula() {
+    let mut cells = lines(&[("10", "2", "20"), ("4.5", "3", "13.5"), ("7.25", "4", "29")], "205.5");
+    // 15.00 five times, typed; 20.00 twice, typed as 42.00; 26.00 without factors; and 0, which is nothing.
+    for (row, factors, typed) in [(5, Some(("15", "5")), "75"), (6, Some(("20", "2")), "42"), (7, None, "26"), (8, None, "0")] {
+        cells.push(words(&format!("A{row}"), "Hazel"));
+        if let Some((price, times)) = factors {
+            cells.push(number(&format!("B{row}"), price));
+            cells.push(number(&format!("C{row}"), times));
+        }
+        cells.push(number(&format!("D{row}"), typed));
+    }
+    let (_, sheet) = only(cells);
+    let found: Vec<(i32, i64, u32, Sort)> = sheet.rows.iter().map(|r| (r.at.top, r.amount.cents(), r.times, r.sort)).collect();
+    assert_eq!(found[3..], [(5, 1_500, 5, Sort::Payment), (6, 4_200, 1, Sort::Estimate), (7, 2_600, 1, Sort::Estimate)]);
+    let all: i64 = sheet.rows.iter().map(|r| r.amount.cents() * i64::from(r.times)).sum();
+    assert_eq!(said(&sheet), [(all, all)]);
+}
+
 #[test]
 fn hostile_sheets_stay_small_and_do_not_overflow() {
     let long = "h".repeat(32_000);

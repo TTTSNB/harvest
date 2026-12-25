@@ -47,7 +47,7 @@ describe('the dialog', () => {
     expect(field().value).toContain('HARVEST 0.1.4 on Windows');
     await userEvent.click(within(dialog()).getByRole('button', { name: 'Open my email program' }));
     expect(sent(calls, 'report_open')).toEqual([{ text: field().value }]);
-    expect(await within(dialog()).findByText('Your email program should be open now. Look at the email there and press Send.')).toBeInTheDocument();
+    expect(await within(dialog()).findByText('Your email program should be open now. Look at the email there and press Send. If nothing opened, press Copy the text and paste it into an email.')).toBeInTheDocument();
   });
 
   it.each([

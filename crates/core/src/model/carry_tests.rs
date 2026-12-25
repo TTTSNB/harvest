@@ -586,3 +586,27 @@ fn cleared_counts_his_answers_in_his_words() {
     assert_eq!((counted.categories, counted.accounts, counted.sorted, counted.rules), (1, 1, 0, 0));
     assert!(!counted.is_none());
 }
+
+#[test]
+fn every_kind_of_answer_is_counted_by_a_number_of_the_start_over_or_stays_by_name() {
+    let decided: BTreeSet<String> = carry::KINDS.iter().map(|(c, _)| format!("{}{c}", vocab::H)).collect();
+    let all: BTreeSet<String> = vocab::class::ALL.iter().map(|c| (*c).to_owned()).collect();
+    assert_eq!(decided.len(), carry::KINDS.len(), "a class is in the list twice");
+    assert_eq!(decided, all, "a class was added or taken away: decide which number of \"Start over\" counts it, or that it stays");
+}
+
+#[test]
+fn an_export_in_force_and_a_heading_he_said_are_something_to_clear() {
+    let (mut dir, mut ledger) = world();
+    let (mut a, _) = dir.fresh();
+    give_file(&mut a, &mut dir.mint, 1);
+    assert!(Cleared::of(&a).expect("counts").is_none());
+    export(&mut a, &mut dir.mint, &mut ledger, 2025, 1, "named");
+    let counted = Cleared::of(&a).expect("counts");
+    assert!(counted.other > 0 && !counted.is_none(), "an export in force");
+    let (mut b, _) = dir.fresh();
+    let built = answer_change(&b, &[Answer { decision: Decision::Heading("fuel".into(), None), reason: None }], &mut cx(&mut dir.mint)).expect("builds");
+    b.commit(built).expect("commits");
+    let counted = Cleared::of(&b).expect("counts");
+    assert!(counted.other > 0 && !counted.is_none(), "a heading he said is no cost of the business");
+}

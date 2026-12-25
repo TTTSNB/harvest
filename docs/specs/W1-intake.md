@@ -190,7 +190,7 @@ Sealed files never change, so only new ones are copied; one large archive would 
 4. Only now ask the worker for the list of documents. It may hold a few more than the copy, never fewer. For each one not at the destination: open it (this proves it), write `<name>.new`, flush, rename, read back, compare. Check that all are there with the right size.
 5. **Rolling check:** open 20 documents of the backup, going on by name from where the last backup stopped. A bad one is copied again.
 6. Copy that file, a piece at a time and compared, to the destination in the same way, last. Then old `.new` files there are removed: only those more than 24 hours older than the records file just written, because another computer may be writing to the folder now. The time is the folder's own; core has no clock.
-7. Save time, length, head and place in the settings. Keep the newest 10 records files and the newest of each of the last 12 months; delete others of exactly this name form, never the newest one. Documents in the backup are never deleted.
+7. Save time, length, head and place in the settings. Keep the newest 10 records files and the newest of each of the last 12 months; delete others of exactly this name form, never the newest one, and never one marked `.keep` (the backup made just before "Start over" or "Go back", `W3-help` 4.4), which is not counted among the ten. Documents in the backup are never deleted.
 
 - **A lost document blocks nothing.** If one is missing or damaged both here and in the backup, the rest goes on, the records file is written, and the backup is good for everything it holds. `Good::missing` counts such documents; they show on their own rows and as `documents_missing`, not as a failed backup.
 - **"Backed up" means** that the live head at the remembered length equals the remembered head. The length alone could belong to another history. A restore clears the memory and starts a backup.
@@ -436,7 +436,7 @@ The approved screens, smallest useful version. No sorting, filters, page view, c
 Done when `npm --prefix app run check`, `build` and `test`, the commands of section 10 and all jobs of `app.yml` pass, the maintainer accepts the screens beside the review page, and trials a to g are written down.
 
 ## 13. Out of scope, facts and risks
-**Out of scope:** the reader process (W4); OCR, photos and HEIC decoding, workbooks, CSV, forms, receipts; unpacking archives; splitting one scan; page view and saving a stored file out again; "Start over" (its needs are met: name and date in each sealed file); a new recovery sheet; a backup while closing; several watched folders; deleting a stored document.
+**Out of scope:** the reader process (W4); OCR, photos and HEIC decoding, workbooks, CSV, forms, receipts; unpacking archives; splitting one scan; page view and saving a stored file out again; a new recovery sheet; a backup while closing; several watched folders; deleting a stored document.
 
 **Verified 2026-12-22** on the Mac: the known answer in two languages, and again by the reviewer; sealing speed; online backup of the real `Journal` during writes (five copies of 40 MB, each whole and one file; the slowest commit took 49 ms); Part 0 as described in section 4; versions, licences and trees of the crates; `trash`'s use of `RecycleItem`, and std's folder listing, link test, sharing modes and rename on Windows (read in the source). **Not verified:** anything on Windows or Google's drive; the interfaces have not been compiled; the time for 400 files.
 
