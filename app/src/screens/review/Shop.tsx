@@ -10,7 +10,10 @@ import { TEXT } from '../../messages';
 import { useDraft, useUnsaved, type Ticks } from './draft';
 import { asked, figures, gained } from './filed';
 import { filingName, moneyOf, nameOf, read } from './order';
+import { OtherParty } from './OtherParty';
 import { DecideLater, PaneHead, Payments, type Tools } from './Pane';
+import { ruleWord } from './Papers';
+import { PAIRS } from './pairsWords';
 import { Split } from './Split';
 import { Suggested } from './Suggested';
 import { NewCategory, Use, usedOf } from './Use';
@@ -228,6 +231,7 @@ export function Shop({ row, tools, ticks, gone }: Props) {
         />
         {group.card && <p className="note">{T.card(group.card)}</p>}
         {year && !year.categories.length && <p className="note">{T.noCategories}</p>}
+        <OtherParty charges={charges} year={year} />
         <Use year={year} received={moneyOf(charges).total < 0} use={use} to={chose.to ?? ''} pick={pick} />
         {use && <p className="note">{chose.use ? SHOP.yourChoice : SHOP.ourChoice}</p>}
         {use === 'add' && (
@@ -257,6 +261,7 @@ export function Shop({ row, tools, ticks, gone }: Props) {
                 ...would!.years.filter((y) => y.year !== books.year).map((y) => T.moreFiled(y.count, y.year, yearAmount(y.amount))),
               )}
             </p>
+            {would!.replaces && <p>{would!.replaces.used === 'review' ? PAIRS.replacesAsk : T.replacesRule(ruleWord(year, would!.replaces))}</p>}
             {!thisYear?.count && unanswered && <p>{T.rulesWait}</p>}
             <p>{T.lockedForRule}</p>
           </div>
