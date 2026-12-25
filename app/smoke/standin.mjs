@@ -10,6 +10,8 @@ import { sizes } from './fit.mjs';
 import { closeDialog, dayName, look, namesOf, openExport, openFolder, runExport, standIn, status, stopInThePacket, stoppedWords, until, YEAR as EXPORT_YEAR } from './export.mjs';
 import { backupStandIn, standInSteps } from './backup.mjs';
 import { houseScript, measureRegister, within } from './register.mjs';
+import { closeReport, dialogLook, openReport } from './report.mjs';
+import { howItWorks } from './help.mjs';
 import { serve } from './serve.mjs';
 
 const contract = (name) => JSON.parse(readFileSync(join(import.meta.dirname, '..', 'src', 'contract', name), 'utf8'));
@@ -21,6 +23,8 @@ const answers = {
   update_state: { ...contract('updates.json')[0], state: 'off' },
   app_drawn: { ...contract('updates.json')[0], state: 'off' },
   intake_status: { ...contract('intake.json')[0], backup: { ...contract('intake.json')[0].backup, label: 'Backups › Stick' } },
+  report_text: contract('report.json').text,
+  again_look: contract('again.json').look[0],
   documents: [],
   questions: [],
   only_here: null,
@@ -50,6 +54,10 @@ const script = `(() => {
       if (command === 'transactions') return fetch('http://ipc.localhost/transactions', { method: 'POST', body: JSON.stringify(args) }).then((r) => r.json());
       // Settings: the place, the backup, the tick and the certainty (backup.mjs).
       if (['settings', 'intake_status', 'backup_now', 'check_backup', 'set_empty_inbox', 'certainty', 'set_certainty'].includes(command) || (command === 'choose_place' && args?.which === 'backup')) return Promise.resolve(window.__backup(command, args));
+      // The report: the texts are those of the contract, the address is what window.__address says, and what the page
+      // asks to be opened is kept, so that it can be compared with what the dialog showed.
+      if (command === 'report_text') return Promise.resolve({ ...structuredClone(answers.report_text), address: window.__address ?? null });
+      if (command === 'report_open') { window.__opened = args.text; return Promise.resolve({}); }
       if (command.startsWith('export_') || command === 'choose_place') return Promise.resolve(window.__export(command, args));
       if (command in answers) return Promise.resolve(structuredClone(answers[command]));
       if (command.startsWith('plugin:')) return Promise.resolve(0);
@@ -120,6 +128,35 @@ async function exportSteps(page) {
   }
 }
 
+// The page's part of E16: the dialog shows the first text, with an address "Open my email program" hands over exactly that
+// text, and without one there is only "Copy the text". Windows' own part (the stand-in program) is `report.mjs` in `walk.mjs`.
+async function reportSteps(page) {
+  const fail = (error) => {
+    console.log(`FAULT E16: ${error.message.split('\n')[0]}`);
+    process.exitCode = 1;
+  };
+  try {
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Settings/ }).click();
+    await page.getByRole('heading', { level: 1, name: 'Settings' }).waitFor();
+    await page.evaluate(() => { window.__address = 'help@example.org'; });
+    const shown = await openReport(page);
+    assert.equal(shown.to, 'help@example.org');
+    assert.ok(shown.buttons.includes('Open my email program'));
+    await page.getByRole('dialog').getByRole('button', { name: 'Open my email program', exact: true }).click();
+    await page.getByRole('dialog').getByText('Your email program should be open now.').waitFor();
+    assert.equal(await page.evaluate(() => window.__opened), shown.text, 'the page asked to open another text than the dialog shows');
+    await closeReport(page);
+    await page.evaluate(() => { window.__address = null; });
+    const bare = await openReport(page);
+    assert.equal(bare.to, null);
+    assert.ok(!bare.buttons.includes('Open my email program') && bare.buttons.includes('Copy the text'));
+    await closeReport(page);
+    console.log('ok  E16 the dialog hands over exactly the text it shows; without an address there is only Copy the text');
+  } catch (error) {
+    fail(error);
+  }
+}
+
 const server = await serve(join(import.meta.dirname, '..', 'dist'));
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
@@ -141,6 +178,11 @@ try {
     await sizes(page, screen).then((line) => console.log(`ok  ${line}`), (error) => console.log(`FAULT ${screen}: ${error.message.split('\n')[0]}`));
   }
   await exportSteps(page);
+  await reportSteps(page);
+  await howItWorks(page).then((line) => console.log(`ok  E18 ${line}`), (error) => {
+    console.log(`FAULT E18: ${error.message.split('\n')[0]}`);
+    process.exitCode = 1;
+  });
   // The page's part of B0 to B3 and B5; the folder window, the files, the Recycle Bin and the restore are the installed app's.
   await standInSteps(page, (line) => console.log(`ok  ${line}`)).catch((error) => {
     console.log(`FAULT B: ${error.message.split('\n')[0]}`);

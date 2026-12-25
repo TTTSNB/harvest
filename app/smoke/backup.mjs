@@ -32,7 +32,7 @@ export async function openSettings(page) {
 }
 
 export const backupLine = async (page) => squeeze(await panel(page).locator('p.state').innerText());
-const placeText = async (page) => squeeze(await panel(page).locator('dl dd').first().innerText());
+export const placeText = async (page) => squeeze(await panel(page).locator('dl dd').first().innerText());
 
 /** Clicks "Choose a place" (or "Change"); `window` then drives the system's own window. Waits for the page to name the folder. */
 export async function choosePlace(page, folder, window) {
