@@ -19,6 +19,8 @@ mod filing_calls_tests;
 #[cfg(test)]
 mod detail_tests;
 #[cfg(test)]
+pub(crate) mod pack_tests;
+#[cfg(test)]
 mod pictures_tests;
 #[cfg(test)]
 mod kept_tests;
@@ -42,6 +44,7 @@ mod keeper;
 pub mod listing;
 mod places;
 mod filing_calls;
+pub mod pack;
 pub mod pictures;
 pub mod questions;
 pub mod read;

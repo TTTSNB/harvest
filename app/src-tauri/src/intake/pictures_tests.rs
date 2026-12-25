@@ -9,7 +9,7 @@ use super::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use harvest_core::pdf::{Page, PdfError};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{fs, path::Path, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex}, thread::ThreadId, time::Duration};
 use tauri::ipc::{InvokeResponseBody, IpcResponse};
 
@@ -262,8 +262,12 @@ fn a_picture_is_not_made_on_the_records_thread() {
 #[test]
 fn the_answers_are_bytes_or_a_code_and_the_contract_holds() {
     let body = |response: tauri::ipc::Response| response.body().expect("a body");
-    let InvokeResponseBody::Raw(bytes) = body(picture_answer(Ok(vec![1, 2, 3]))) else { panic!("bytes") };
-    assert_eq!(bytes, [1, 2, 3]);
+    // Bytes that are no picture are a fault, never sent as they are; a picture is one JSON string, packed.
+    let InvokeResponseBody::Json(fault) = body(picture_answer(Ok(vec![1, 2, 3]))) else { panic!("a code") };
+    assert_eq!(fault, r#"{"code":"fault"}"#);
+    let one = [1_u32, 1, 100, 100].iter().flat_map(|n| n.to_le_bytes()).chain([9, 8, 7, 255]).collect::<Vec<u8>>();
+    let InvokeResponseBody::Json(packed) = body(picture_answer(Ok(one.clone()))) else { panic!("a string") };
+    assert_eq!(serde_json::from_str::<String>(&packed).map(|t| STANDARD.decode(t).expect("base64")).expect("one string"), super::pack::pack(&one).expect("packs"));
     let InvokeResponseBody::Json(text) = body(picture_answer(Err(No::DocumentMissing))) else { panic!("a code") };
     assert_eq!(text, r#"{"code":"document_missing"}"#);
     assert_eq!(rows_answer(Err(No::WrongState)), json!({ "code": "wrong_state" }));
@@ -287,7 +291,9 @@ fn the_answers_are_bytes_or_a_code_and_the_contract_holds() {
     let start = pdf.len();
     pdf += &format!("xref\n0 5\n0000000000 65535 f \n{offsets}trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n");
     let picture = engine().picture(pdf.as_bytes(), 1, 4).expect("draws").expect("a page");
-    let made = serde_json::to_string_pretty(&json!({ "base64": STANDARD.encode(picture) })).expect("serialises") + "\n";
+    let packed_of = |raw: &[u8]| STANDARD.encode(super::pack::pack(raw).expect("packs"));
+    let cases: Vec<Value> = super::pack_tests::cases().iter().map(|(name, raw)| json!({ "name": name, "raw": STANDARD.encode(raw), "packed": packed_of(raw) })).collect();
+    let made = serde_json::to_string_pretty(&json!({ "base64": STANDARD.encode(&picture), "packed": packed_of(&picture), "cases": cases })).expect("serialises") + "\n";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/contract/picture.json");
     if std::env::var_os("HARVEST_WRITE_CONTRACT").is_some_and(|v| v == "1") {
         fs::write(&path, &made).expect("writes the contract");
@@ -313,20 +319,33 @@ fn a_picture_within_budget() {
     put(&home.inbox(), "card.pdf", &statement(1, 3, 40).pdf);
     work(&home, &intake);
     let pdf = id(&intake, "card.pdf");
+    let sizes = std::cell::Cell::new(0);
     let p95 = |what: &str, width: u32| {
         let mut times: Vec<Duration> = (0..20)
             .map(|_| {
                 let start = std::time::Instant::now();
-                assert!(intake.page_image(&pdf, 1, width).is_ok());
+                // The drawing and the packing, as `page_image` answers: one JSON string for the page, not a code.
+                let answer = picture_answer(intake.page_image(&pdf, 1, width));
+                let Some(InvokeResponseBody::Json(packed)) = answer.body().ok() else { panic!("a string") };
+                assert!(packed.starts_with('"'), "an answer that is a code: {packed}");
+                sizes.set(packed.len());
                 start.elapsed()
             })
             .collect();
         times.sort_unstable();
-        println!("speed: picture of a page, {what}, width {width}: median {:?}, p95 {:?}, slowest {:?}", times[10], times[18], times[19]);
+        println!("speed: picture of a page, {what}, width {width}, {} characters packed: median {:?}, p95 {:?}, slowest {:?}", sizes.get(), times[10], times[18], times[19]);
         times[18]
     };
     let alone = p95("nothing else going on", 1_500);
     p95("nothing else going on", 2_000);
+    // The packing alone, at the widest, and what it makes (the page's reading of the same text is timed by `HARVEST_DUMP_PICTURE`).
+    let raw = intake.page_image(&pdf, 1, 2_000).expect("a picture");
+    let start = std::time::Instant::now();
+    let packed = super::pack::answer(&raw).expect("packs");
+    println!("speed: packing a picture of {} bytes at width 2000 took {:?}, {} characters", raw.len(), start.elapsed(), packed.len());
+    if let Some(path) = std::env::var_os("HARVEST_DUMP_PICTURE") {
+        fs::write(path, &packed).expect("dumps");
+    }
     // Another file is read the whole time: the longest statement of the committed set.
     let long = statement(2, 4, 80).pdf;
     let stop = Arc::new(AtomicBool::new(false));
