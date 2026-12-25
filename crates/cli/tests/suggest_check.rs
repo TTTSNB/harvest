@@ -453,7 +453,7 @@ fn arguments_that_make_no_sense_print_the_usage() {
     for args in args {
         let got = command(args);
         assert_eq!((got.status.code(), got.stdout.len()), (Some(2), 0));
-        assert_eq!(String::from_utf8(got.stderr).unwrap().trim_end(), "usage: harvest-cli suggest-check <file.tsv> --log <file.jsonl>");
+        assert_eq!(String::from_utf8(got.stderr).unwrap().trim_end(), "usage: harvest-cli suggest-check <file.tsv of one account> --log <file.jsonl>");
     }
     assert!(!log.exists());
 }

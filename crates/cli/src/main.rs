@@ -34,7 +34,7 @@ use std::{
 
 const USAGE: &str = "usage: harvest-cli read <path> [--pdfium <library>]
        harvest-cli effort --year <year> --answers <file> --papers <folder> [--pdfium <library>]
-       harvest-cli suggest-check <file.tsv> --log <file.jsonl>";
+       harvest-cli suggest-check <file.tsv of one account> --log <file.jsonl>";
 /// A larger PDF is not taken into memory.
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
 /// A larger table is refused by the reader, so it is not taken into memory either.

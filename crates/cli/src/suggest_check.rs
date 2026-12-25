@@ -6,11 +6,16 @@
 //! `personal`, description, and the tax category of a business charge. The last may be blank or left out;
 //! further columns are ignored.
 //!
+//! One file is one account. The command cannot tell accounts apart: with two in a file, their shops would share
+//! answers.
+//!
 //! The file must leave out what the app will leave out too: checks, transfers, refunds, money coming in and
 //! split charges. The command cannot tell them from other charges, and would count them.
 //!
 //! Each year is replayed with every label of the earlier years learned, also of charges that were filed without
 //! asking him or filed wrongly. So the figures are those of a business whose books are completed every year.
+//! The app does not learn from a charge it filed itself, unless he corrects it, so its own figures can be better or
+//! worse than these.
 use harvest_core::{
     money::Money,
     suggest::{merchant_key, Categories, FilingRule, Given, Past, PastCategory, Side, Source, Suggester, LEAST_CATEGORY_HISTORY, LEAST_HISTORY},
@@ -25,7 +30,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const USAGE: &str = "usage: harvest-cli suggest-check <file.tsv> --log <file.jsonl>";
+const USAGE: &str = "usage: harvest-cli suggest-check <file.tsv of one account> --log <file.jsonl>";
 
 /// Why a run fails. It names nothing from the file.
 #[derive(Debug, PartialEq)]
