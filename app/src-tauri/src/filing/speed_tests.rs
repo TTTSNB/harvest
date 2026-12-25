@@ -32,6 +32,8 @@ fn over(found: &[(&str, Duration, u64)]) -> Vec<String> {
     over.map(|f| format!("{}: {:?}, budget {} ms", f.0, f.1, f.2)).collect()
 }
 
+/// The payments of one of his own years, about.
+const HIS_YEAR: usize = 1_000;
 const CARDS: usize = 8;
 const MONTHS: usize = 36;
 /// 8 cards, 36 months, 42 lines: 12,096 payments.
@@ -260,8 +262,9 @@ fn changing_the_year_within_budget() {
 /// reader's step for one year (it asks, builds and commits), for `past()` (read after every click:
 /// no figures, 100 ms) and for `past_year` (the figures of one year, read when he opens that question.
 /// It is a preview of moving all its payments at once, so 2 s, as for `accept`). The reader's step is
-/// one turn for each year, after his workbooks were read or a paper
-/// came in, never on a click, and gives way to a click that is waiting: 1 s.
+/// one turn for each year, after his workbooks were read or a paper came in, never on a click, and gives
+/// way to a click that is waiting: 2 s for a year of 4,000 payments (it was 1 s until 2026-12-25, when the
+/// maintainer raised it: one year is one change, which one Undo takes back), and 1 s for a year of his size.
 #[test]
 #[ignore = "a timing: run in release"]
 fn his_workbooks_within_budget() {
@@ -321,15 +324,20 @@ fn his_workbooks_within_budget() {
         let year_took = p95("past_year", 5, |_| assert!(past_year(books, 0, &asked, 2025).expect("reads").is_some()));
         // The reader's whole step for one year: it asks, builds and commits. A year can be moved once.
         let others: Vec<_> = due.into_iter().filter(|d| d.year != 2025).collect();
-        let step_took = p95("the reader's step for one year", others.len().min(2), |i| {
+        let mut step = |year: i32, most: usize| {
             let due = books.past_due(&BTreeSet::new()).expect("reads");
-            let year = others[i].year;
             let found = due.iter().find(|d| d.year == year).expect("still due");
+            let charges = &found.charges[..found.charges.len().min(most)];
             let mut mint = Random;
             let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
-            let built = model::past_due_change(books, &found.charges, &mut cx).expect("builds");
+            let built = model::past_due_change(books, charges, &mut cx).expect("builds");
             commit(books, built);
-        });
-        assert_eq!(over(&[("past_due", due_took, 300), ("past", past_took, 100), ("past_year", year_took, 2_000), ("the reader's step", step_took, 1_000)]), Vec::<String>::new());
+            charges.len()
+        };
+        // A whole year of this house, four times his own; and then a year of his own size, among the same 12,000.
+        assert!(others[0].charges.len() >= 3_900 && others[1].charges.len() >= 3 * HIS_YEAR, "{} and {} payments", others[0].charges.len(), others[1].charges.len());
+        let step_took = p95("the reader's step for one year", 1, |_| assert!(step(others[0].year, usize::MAX) >= 3_900));
+        let his_took = p95("the reader's step for a year of his size", 3, |_| assert_eq!(step(others[1].year, HIS_YEAR), HIS_YEAR));
+        assert_eq!(over(&[("past_due", due_took, 300), ("past", past_took, 100), ("past_year", year_took, 2_000), ("the reader's step", step_took, 2_000), ("the reader's step, his size", his_took, 1_000)]), Vec::<String>::new());
     });
 }
