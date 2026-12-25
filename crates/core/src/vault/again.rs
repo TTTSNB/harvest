@@ -21,6 +21,8 @@ use std::io::Read;
 /// Where the other set waits, complete and proved, until the old records are set aside.
 const NEXT: &str = "records.harvest.next";
 const NOTE: &str = "start-over.txt";
+/// The name of the note in the records folder: the program looks whether it is there when it starts.
+pub const NOTE_NAME: &str = NOTE;
 /// What the next start finds in the note first.
 const MAGIC: &str = "HARVEST start over";
 /// An unfinished exchange is tried this many times; then the old records open as if nothing had been.
@@ -151,7 +153,7 @@ pub(super) fn make(new: &Path, m: &Make, cx: &mut Context) -> Result<(), VaultEr
         records.mend_slot(slot).map_err(journal_error)?;
     }
     let mut model = Model::open(records).map_err(|_| VaultError::Io)?;
-    bring(&mut model, m.carried, m.sure, cx).map_err(|_| VaultError::Io)?;
+    bring(&mut model, m.carried, m.sure, cx).map_err(|e| if e.0 == crate::model::NO_ROOM { VaultError::Full } else { VaultError::Io })?;
     Ok(())
 }
 
@@ -186,8 +188,23 @@ impl Vault {
             },
         }
     }
+    fn try_note(&self, note: &Note) -> io::Result<()> {
+        docs::place(&self.files(), &self.dir.join(NOTE), &[note.text().as_bytes()])
+    }
     fn put_note(&self, note: &Note) -> Result<(), VaultError> {
-        docs::place(&self.files(), &self.dir.join(NOTE), &[note.text().as_bytes()]).map_err(|_| VaultError::Held)
+        self.try_note(note).map_err(|_| VaultError::Held)
+    }
+    /// What a note that cannot be written is: no room, or something else; never a held file.
+    fn why_not_written(e: &io::Error) -> Gave {
+        if e.kind() == io::ErrorKind::StorageFull { Gave::Full } else { Gave::Failed }
+    }
+
+    /// A restore that has named records ends a waiting exchange: the note and the second name hold
+    /// nothing that is not in a file set aside. Best effort; a start does it again.
+    pub(super) fn end_note(&self) {
+        let _ = self.remove(NEXT);
+        let _ = self.remove(NOTE);
+        let _ = (self.steps.flush_dir)(&self.dir);
     }
 
     /// Step 3 of the running app: the note, and nothing else. The caller has the records closed
@@ -198,7 +215,9 @@ impl Vault {
     /// written, and nothing has changed.
     pub fn want(&self, wanted: &Wanted) -> Result<(), VaultError> {
         if !self.has(DB)? || self.has(NOTE)? { return Err(VaultError::WrongState); }
-        self.put_note(&Note { wanted: *wanted, tries: 0, left: None, next: None, exchanged: false })
+        // No room for the note is told as no room.
+        self.try_note(&Note { wanted: *wanted, tries: 0, left: None, next: None, exchanged: false })
+            .map_err(|e| if e.kind() == io::ErrorKind::StorageFull { VaultError::Full } else { VaultError::Held })
     }
 
     /// Step 6: the exchange is over for good. The note goes last.
@@ -223,30 +242,38 @@ impl Vault {
         let note = match self.note() {
             Ok(Some(note)) => note,
             Ok(None) => return Ok(Exchanged::NoNote),
-            // Not a note of ours: while the records are where they were, there is nothing to carry out.
-            Err(VaultError::Damaged) if self.has(DB)? && !self.has(NEXT)? => return self.give_up(Gave::Failed),
+            // Not a note of ours: where there are records, they are the records, whichever set they
+            // are, and nothing is left to carry out.
+            Err(VaultError::Damaged) if self.has(DB)? => return self.give_up(Gave::Failed),
             Err(e) => return Err(e),
         };
         if note.exchanged {
             return Ok(Exchanged::Done { wanted: note.wanted, left: note.left });
         }
-        match note.next {
-            Some(hash) => match self.past_step_2(&hash)? {
-                true => self.carry_on(note, hash),
-                false => self.before(note, s, cx),
-            },
-            None => self.before(note, s, cx),
+        let Some(hash) = note.next else { return self.before(note, s, cx) };
+        match self.stage(&hash) {
+            Ok(Stage::Ready) => self.carry_on(note, true),
+            Ok(Stage::Done) => self.carry_on(note, false),
+            // The "exchanged" of the note was lost with the rest of a power cut, and the new records
+            // have written since: the old set is a file set aside already, so this is past step 3.
+            Ok(Stage::Before) if self.left_is_aside(&note, s) => self.carry_on(note, false),
+            Ok(Stage::Before) => self.before(note, s, cx),
+            // No records and no proved other set: the set that was left gets its place back, as a copy.
+            Err(e @ (VaultError::Damaged | VaultError::RecordsGone)) if note.left.is_some() && !self.has(DB)? => {
+                if self.put_back(&note, s) { self.give_up(Gave::Failed) } else { Err(e) }
+            }
+            Err(e) => Err(e),
         }
     }
 
     /// Whether the other set is built, proved and still the one the note names: `.next` is there
     /// and holds its bytes, or it already is the records.
-    fn past_step_2(&self, hash: &[u8; 32]) -> Result<bool, VaultError> {
+    fn stage(&self, hash: &[u8; 32]) -> Result<Stage, VaultError> {
         let (db, next) = (self.dir.join(DB), self.dir.join(NEXT));
         let same = |path: &Path| self.retry(|| sha_of(path)).map(|found| found == *hash).map_err(|_| VaultError::Held);
-        if self.has(DB)? && same(&db)? { return Ok(true); }
+        if self.has(DB)? && same(&db)? { return Ok(Stage::Done); }
         if self.has(NEXT)? {
-            if same(&next)? { return Ok(true); }
+            if same(&next)? { return Ok(Stage::Ready); }
             // Not what was proved. Before step 3 it is ours to remove; after, there is nothing to remove it for.
             if !self.has(DB)? { return Err(VaultError::Damaged); }
             self.remove(NEXT).map_err(|_| VaultError::Held)?;
@@ -254,7 +281,46 @@ impl Vault {
             // Neither the records nor the other set: only a disk that lies can come to this.
             return Err(VaultError::RecordsGone);
         }
-        Ok(false)
+        Ok(Stage::Before)
+    }
+
+    /// The files set aside, newest first.
+    fn asides(&self) -> Vec<PathBuf> {
+        let number = |n: &String| n.to_ascii_lowercase().strip_prefix(ASIDE).and_then(|rest| rest.parse::<u32>().ok());
+        let mut found: Vec<(u32, String)> = self.names(&self.dir).unwrap_or_default().into_iter().filter_map(|n| number(&n).map(|k| (k, n))).collect();
+        found.sort_by(|a, b| b.cmp(a));
+        found.into_iter().map(|(_, n)| self.dir.join(n)).collect()
+    }
+
+    /// Whether the set the note says was left is a file set aside: the records here are the other set.
+    fn left_is_aside(&self, note: &Note, s: &dyn SecretStore) -> bool {
+        let Some(left) = note.left else { return false };
+        let Ok(rows) = (if hot(&self.dir.join(DB)) { read_rows(&self.dir.join(DB)) } else { look_at(&self.dir.join(DB)) }) else { return false };
+        let Ok(Some(key)) = s.load(&rows.id) else { return false };
+        let new = docs::new_name(&self.dir.join("again"));
+        let found = self.copy_earlier(left.length, &left.head, &rows.id, &key, &new).is_ok();
+        self.discard(&new);
+        found
+    }
+
+    /// Names a copy of the set that was left as the records. `false`: none could be.
+    fn put_back(&self, note: &Note, s: &dyn SecretStore) -> bool {
+        let Some(left) = note.left else { return false };
+        let new = docs::new_name(&self.dir.join("again"));
+        let files = self.files();
+        let mut done = false;
+        for from in self.asides() {
+            if fs::metadata(beside(&from, "-wal")).is_ok_and(|m| m.len() > 0) { continue; }
+            if backup::clear(&files, &new).is_err() || docs::copy(&files, &from, &new).is_err() { continue; }
+            let Ok(rows) = look_at(&new) else { continue };
+            let Ok(Some(key)) = s.load(&rows.id) else { continue };
+            if fits(&new, &rows.id, &key, left.length, &left.head) {
+                done = self.name_as(&new, &self.dir.join(DB)).is_ok();
+                break;
+            }
+        }
+        self.discard(&new);
+        done
     }
 
     fn give_up(&self, why: Gave) -> Result<Exchanged, VaultError> {
@@ -269,11 +335,12 @@ impl Vault {
     fn before(&self, mut note: Note, s: &dyn SecretStore, cx: &mut Context) -> Result<Exchanged, VaultError> {
         if note.tries >= TRIES { return self.give_up(Gave::Tries); }
         note.tries += 1;
-        self.put_note(&note)?;
+        // No room for sixty bytes, while the records are where they were: nothing is changed.
+        if let Err(e) = self.try_note(&note) { return self.give_up(Self::why_not_written(&e)); }
         // What an earlier try left is not wanted.
         self.sweep();
         match self.build(&mut note, s, cx) {
-            Ok(()) => self.carry_on(note.clone(), note.next.unwrap_or_default()),
+            Ok(()) => self.carry_on(note, true),
             Err(why) => self.give_up(why),
         }
     }
@@ -310,7 +377,7 @@ impl Vault {
         // The note first: a stop between the two leaves a hash and no `.next`, and that is step 1 again.
         note.left = Some(left);
         note.next = Some(hash);
-        if let Err(why) = self.put_note(note).and_then(|()| self.name_as(&new, &self.dir.join(NEXT))).map_err(|_| Gave::Failed) {
+        if let Err(why) = self.try_note(note).map_err(|e| Self::why_not_written(&e)).and_then(|()| self.name_as(&new, &self.dir.join(NEXT)).map_err(|_| Gave::Failed)) {
             self.discard(&new);
             return Err(why);
         }
@@ -377,11 +444,11 @@ impl Vault {
         if fine { Ok(()) } else { Err(Gave::Failed) }
     }
 
-    /// Steps 3 to 5.
-    fn carry_on(&self, mut note: Note, hash: [u8; 32]) -> Result<Exchanged, VaultError> {
+    /// Steps 3 to 5. `move_records`: the records are the old ones still, or something of them is.
+    fn carry_on(&self, mut note: Note, move_records: bool) -> Result<Exchanged, VaultError> {
         let (db, next) = (self.dir.join(DB), self.dir.join(NEXT));
-        // Step 3. Anything left of the old names is set aside; none may be left after.
-        if !(self.has(DB)? && sha_of(&db).is_ok_and(|found| found == hash)) {
+        if move_records {
+            // Step 3. Anything left of the old names is set aside; none may be left after.
             self.set_aside().map_err(|_| VaultError::Held)?;
             for name in LIVE {
                 if self.has(name)? { return Err(VaultError::Held); }
@@ -398,6 +465,8 @@ impl Vault {
         Ok(Exchanged::Done { wanted: note.wanted, left: note.left })
     }
 }
+
+enum Stage { Before, Ready, Done }
 
 /// Whether the file is the set of this store with this length and head.
 fn fits(path: &Path, id: &StoreId, key: &DataKey, length: i64, head: &[u8; 32]) -> bool {

@@ -30,9 +30,10 @@ impl Session {
                 let said = if matches!(wanted, Wanted::Begin) { Code::StartedOver } else { Code::GoneBack };
                 (Some((wanted, left)), vec![said])
             }
-            // The records are as they were. Without a key the screen asks for the words, not for this.
-            Exchanged::GaveUp(Gave::NoKey(_)) => (None, Vec::new()),
+            // The records are as they were. Without a key the screen asks for the words first; the notice comes after them.
+            Exchanged::GaveUp(Gave::NoKey(_)) => (None, vec![Code::AgainFailed]),
             Exchanged::GaveUp(Gave::NotFound) => (None, vec![Code::EarlierGone]),
+            Exchanged::GaveUp(Gave::Full) => (None, vec![Code::AgainFull]),
             Exchanged::GaveUp(_) => (None, vec![Code::AgainFailed]),
         })
     }
@@ -47,21 +48,35 @@ impl Session {
     /// What the running app hands over to the next start: the note, then the records and the lock
     /// are let go, as for an update. The caller has made the backup, has rested intake, and closes the
     /// program next. `false`: nothing was changed.
-    #[allow(dead_code)] // H4's commands call it
-    pub fn leave_for_again(&mut self, wanted: &Wanted) -> bool {
-        if self.books.is_none() { return false; }
-        let Some(vault) = &self.vault else { return false };
-        if vault.want(wanted).is_err() { return false; }
+    ///
+    /// # Errors
+    /// `Full`: no room for the note. Anything else: nothing was changed, and the records are open still.
+    pub fn leave_for_again(&mut self, wanted: &Wanted) -> Result<(), VaultError> {
+        if self.books.is_none() { return Err(VaultError::WrongState); }
+        let Some(vault) = &self.vault else { return Err(VaultError::WrongState) };
+        vault.want(wanted)?;
         self.let_go_for_update();
-        true
+        Ok(())
     }
 }
 
 impl Worker {
     /// The first job of a start: everything else waits behind it, so every command is answered from
     /// the records that are open when it runs, the exchanged ones if a note asked for them.
-    pub fn first(&self) {
-        let _ = self.jobs.send(Box::new(|session| { session.app_state(); }));
+    ///
+    /// `note_waits`: a note is in the records folder, so the page can say that records are being put in order.
+    pub fn first(&self, note_waits: bool) {
+        self.putting_in_order.store(note_waits, std::sync::atomic::Ordering::SeqCst);
+        let flag = Arc::clone(&self.putting_in_order);
+        let _ = self.jobs.send(Box::new(move |session| {
+            session.app_state();
+            flag.store(false, std::sync::atomic::Ordering::SeqCst);
+        }));
+    }
+
+    /// Whether the records are being put in order at the start. Does not wait for the worker.
+    pub fn putting_in_order(&self) -> bool {
+        self.putting_in_order.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 

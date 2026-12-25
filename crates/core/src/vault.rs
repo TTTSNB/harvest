@@ -15,7 +15,7 @@ use rusqlite::{config::DbConfig, ffi::ErrorCode, params, Connection, OpenFlags, 
 use std::{ffi::OsString, fs::{self, File, TryLockError}, io, path::{Path, PathBuf}, sync::Arc, time::Duration};
 
 mod again;
-pub use again::{Exchanged, Gave, Left, Wanted};
+pub use again::{Exchanged, Gave, Left, Wanted, NOTE_NAME};
 
 const DB: &str = "records.harvest";
 const WAL: &str = "records.harvest-wal";
@@ -858,6 +858,8 @@ impl Vault {
             if self.has(name)? { return Err(VaultError::Io); }
         }
         self.name_it(copy)?;
+        // He has named records: an exchange that was waiting has nothing left to do with them.
+        self.end_note();
         self.discard(copy);
         (self.steps.flush_dir)(&self.dir).map_err(|_| VaultError::Io)?;
         let mut records = open_records(&path, &key)?;
@@ -1314,7 +1316,7 @@ mod tests {
     }
 
     /// A backup of three documents, the words, and the graph it holds.
-    fn backed_up() -> (tempfile::TempDir, String, String) {
+    pub(super) fn backed_up() -> (tempfile::TempDir, String, String) {
         let (dir, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let vault = Vault::acquire(dir.path()).unwrap();
         let pending = vault.begin().unwrap();

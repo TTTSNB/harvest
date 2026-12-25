@@ -115,6 +115,18 @@ impl Intake {
 
     /// The backup before an update, made now, while intake rests.
     pub fn backup_before_update(&self) -> Result<(), Code> {
+        self.backup_good().map(drop)
+    }
+
+    /// The backup before the records are exchanged (start over, go back): the same, and marked as one that
+    /// is never thinned (W3-help 4.4).
+    pub fn backup_before_again(&self) -> Result<(), Code> {
+        let good = self.backup_good()?;
+        let place = locked(&self.settings).backup.clone().ok_or(Code::BackupNone)?;
+        Backup::at(&place, &self.backups.id).keep(&good).map_err(|_| Code::BackupFailed)
+    }
+
+    fn backup_good(&self) -> Result<harvest_core::backup::Good, Code> {
         let settings = locked(&self.settings).clone();
         let Some(place) = settings.backup.clone() else { return Err(Code::BackupNone) };
         if !place.is_dir() { return Err(Code::BackupPlaceMissing); }
@@ -127,10 +139,10 @@ impl Intake {
         // With files unread it is not complete.
         if good.unread > 0 { return Err(Code::BackupFailed); }
         let last = LastGood { at: good.at, length: good.length, head: good.head };
-        let _ = self.change(|s| (s.good, s.next) = (Some(last), good.next));
+        let _ = self.change(|s| (s.good, s.next) = (Some(last), good.next.clone()));
         let mut state = locked(&self.backups.state);
         (state.made, state.current, state.failed) = (now, true, None);
-        Ok(())
+        Ok(good)
     }
 
     /// Makes or checks a backup if one is due. `false`: nothing was done.

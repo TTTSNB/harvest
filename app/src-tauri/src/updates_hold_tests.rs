@@ -157,6 +157,14 @@ impl Real {
         Updater::new(parts, Box::new(self.app()), Box::new(Blocked), Box::new(move || now.load(Ordering::SeqCst)), Arc::default())
     }
 
+    /// `updated()`, with the gate it shares with the commands.
+    fn updated_with_gate(&self) -> (Updater, Arc<AtomicBool>) {
+        let version = |text: &str| text.parse::<Version>().expect("a version");
+        let back = Kept { version: version("0.1.1"), size: 1, sha256: [1; 32] };
+        let pending = Pending { from: version("0.1.1"), to: version("0.1.2"), back, screen: "open".to_owned(), starts: 0, going_back: false };
+        self.updater_of(State { pending: Some(pending), ..State::default() }, Box::new(Blocked), true)
+    }
+
     /// The real updater of 0.1.2 with the state given, the machine given, and the gate it shares with the commands.
     fn updater_of(&self, state: State, machine: Box<dyn Machine>, on: bool) -> (Updater, Arc<AtomicBool>) {
         let folder = self.dir.path().join("updates");
@@ -452,7 +460,70 @@ fn never_beside_an_installer() {
 #[test]
 fn the_exchange_comes_after_the_start_check() {
     let main = include_str!("main.rs");
-    let (check, first) = (main.find("updater.at_start()").expect("the check"), main.find("worker.first()").expect("the first job"));
+    let (check, first) = (main.find("updater.at_start()").expect("the check"), main.find("worker.first(").expect("the first job"));
     assert!(check < first);
     assert!(main[check..first].contains("process::exit(0)"), "an installer at work ends the program before the records are asked for");
+}
+
+/// W3-help H4, steps 1 to 4 of 4.2, against the real worker, intake, backup and updater.
+#[test]
+fn start_over_makes_the_backup_writes_the_note_and_lets_go_and_every_failure_changes_nothing() {
+    use crate::again::hand_over;
+    use harvest_core::vault::Wanted;
+    let real = Real::new();
+    real.worker.release();
+    let (up, gate) = real.updater_of(State::default(), Box::new(Blocked), true);
+    let records = real.dir.path().join("records");
+    let note = records.join("start-over.txt");
+
+    // No place for the backup: he is told, nothing has changed, everything goes on.
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin), "backup_none");
+    assert!(!note.exists() && !gate.load(Ordering::SeqCst) && !real.intake().is_resting() && !real.worker.shut_for_tests());
+    assert!(up.claim_for_again(), "the claim was let go");
+    up.release_again();
+
+    // An update that waits to be proved: not now, and nothing was claimed or rested.
+    let stick = tempfile::tempdir().expect("a folder");
+    real.intake().choose(Which::Backup, stick.path()).expect("a place");
+    let (unproved, unproved_gate) = real.updated_with_gate();
+    assert_eq!(hand_over(&real.open, &real.worker, &unproved, &Wanted::Begin), "again_not_now");
+    assert!(!note.exists() && !unproved_gate.load(Ordering::SeqCst) && !real.intake().is_resting());
+
+    // A place that is gone.
+    let gone = tempfile::tempdir().expect("a folder");
+    real.intake().choose(Which::Backup, gone.path()).expect("a place");
+    drop(gone);
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin), "backup_place_missing");
+    assert!(!note.exists() && !gate.load(Ordering::SeqCst));
+    real.intake().choose(Which::Backup, stick.path()).expect("a place");
+
+    // The way it goes: a backup that is kept, the note, the records and the lock let go; nothing opens them again here.
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin), "started");
+    assert!(note.exists());
+    assert!(gate.load(Ordering::SeqCst), "commands that change something stay refused until the program has gone");
+    fn kept(folder: &Path) -> bool {
+        fs::read_dir(folder).expect("lists").filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().ends_with(".keep") || (e.path().is_dir() && kept(&e.path())))
+    }
+    assert!(kept(stick.path()), "the backup is kept for good");
+    harvest_core::vault::Vault::acquire(&records).expect("the lock is free");
+    assert!(!up.claim_for_again(), "no update begins beside it");
+}
+
+/// What the dialog is told: counts of what a start over clears, what stays, and the records he left.
+#[test]
+fn the_look_before_start_over_counts_what_goes_and_what_stays() {
+    let real = Real::new();
+    real.worker.release();
+    real.statements(3);
+    let intake = real.intake();
+    let look = intake.again_look().expect("reads");
+    assert_eq!((look.files, look.sorted, look.rules, look.taken_out, look.missing), (3, 0, 0, 0, 0));
+    assert!(look.accounts >= 3 && look.exported.is_empty() && look.earlier.is_empty());
+    assert_eq!(look.backup, Some(crate::intake::Code::BackupNone), "no place yet");
+    let stick = tempfile::tempdir().expect("a folder");
+    intake.choose(Which::Backup, stick.path()).expect("a place");
+    assert_eq!(intake.again_look().expect("reads").backup, None);
+    drop(stick);
+    assert_eq!(intake.again_look().expect("reads").backup, Some(crate::intake::Code::BackupPlaceMissing));
+    assert_eq!(intake.earlier_by("00"), None);
 }

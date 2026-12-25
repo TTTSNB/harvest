@@ -32,7 +32,7 @@ pub enum Code {
     /// Why a restore was not done.
     BackupNotFound, BackupPlaceMissing, NothingChosen, Parted, LiveUnread, FileUnread, RecordsUnread,
     /// What the exchange of records (start over, go back) did at the start, or why it did not.
-    StartedOver, GoneBack, AgainFailed, EarlierGone,
+    StartedOver, GoneBack, AgainFailed, AgainFull, AgainNotNow, EarlierGone,
     /// A file is held by another program and the exchange waits: the problem screen, with Try again.
     AgainWaits,
 }
@@ -104,6 +104,11 @@ pub struct Session {
     closed: update::Closed,
     /// Seconds since 1970; a test hands in its own.
     now: fn() -> i64,
+    /// An exchange of records made at the start whose small files are not yet in order: whichever way the
+    /// records open, they are put in order once (W3-help 4.3 step 5).
+    owed: Option<again::Made>,
+    /// What the exchange says on the screen that opens.
+    told: Vec<Code>,
 }
 
 /// The problem screen an error leads to.
@@ -124,7 +129,7 @@ fn refused(code: Code) -> Answer { Answer::Refused(Refusal { code, at: None }) }
 
 impl Session {
     pub fn new(dir: PathBuf, store: Box<dyn SecretStore>, build: Build) -> Self {
-        Session { books: None, day: crate::clock::today(), today: crate::clock::today, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default(), closed: update::Closed::default(), now: again::seconds }
+        Session { books: None, day: crate::clock::today(), today: crate::clock::today, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default(), closed: update::Closed::default(), now: again::seconds, owed: None, told: Vec::new() }
     }
 
     pub fn on_open(&mut self, told: OnOpen) { self.on_open = Some(told); }
@@ -150,6 +155,7 @@ impl Session {
         if !opened.sheet_ok { notices.push(Code::SheetDamaged); }
         if !opened.key_saved { notices.push(Code::KeyNotSaved); }
         self.pending = None;
+        notices.append(&mut self.told);
         // Both are so of records that the vault has opened.
         let Some(id) = opened.records.store_id() else { return self.problem(&VaultError::Damaged) };
         let model = match Model::open(opened.records) {
@@ -164,6 +170,10 @@ impl Session {
             return self.keep(Screen::Problem, Some(Code::Damaged), None, Vec::new());
         };
         self.books = Some(books);
+        // The small files first: intake reads them as soon as the records are told of.
+        if let Some((wanted, left)) = self.owed.take() {
+            if again::settle(&opened.docs, wanted, left) { self.finish_exchange(); }
+        }
         if let Some(told) = &mut self.on_open { told(opened.docs, id); }
         self.keep(Screen::Open, None, None, notices)
     }
@@ -194,8 +204,8 @@ impl Session {
             },
         };
         // Before anything looks at the records: a note says they are to be exchanged.
-        let (done, told) = match self.exchange(&vault) {
-            Ok(found) => found,
+        match self.exchange(&vault) {
+            Ok((done, told)) => (self.owed, self.told) = (done, told),
             Err(e) => {
                 self.vault = Some(vault);
                 return self.problem(&e);
@@ -214,14 +224,7 @@ impl Session {
                 };
                 self.keep(Screen::NeedsCode, Some(code), Some(sheet), Vec::new())
             }
-            Ok(Start::Open(opened)) => {
-                let notices = told;
-                if let Some((wanted, left)) = done {
-                    // The small files first: intake reads them as soon as the records are told of.
-                    if again::settle(&opened.docs, wanted, left) { self.finish_exchange(); }
-                }
-                self.opened(opened, notices)
-            }
+            Ok(Start::Open(opened)) => self.opened(opened, Vec::new()),
             Err(e) => self.problem(&e),
         }
     }
@@ -280,7 +283,7 @@ pub struct Held;
 
 /// The handle the commands hold. The session lives on its thread and nowhere else.
 #[derive(Clone)]
-pub struct Worker { jobs: mpsc::Sender<Job>, released: Arc<AtomicBool>, shut: Arc<AtomicBool> }
+pub struct Worker { jobs: mpsc::Sender<Job>, released: Arc<AtomicBool>, shut: Arc<AtomicBool>, putting_in_order: Arc<AtomicBool> }
 impl Worker {
     pub fn spawn(make: impl FnOnce() -> Session + Send + 'static) -> Worker {
         let (jobs, queue) = mpsc::channel::<Job>();
@@ -288,7 +291,7 @@ impl Worker {
             let mut session = make();
             for job in queue { job(&mut session); }
         });
-        Worker { jobs, released: Arc::default(), shut: Arc::default() }
+        Worker { jobs, released: Arc::default(), shut: Arc::default(), putting_in_order: Arc::default() }
     }
     /// Runs `job` on the worker thread. `None` if that thread has stopped.
     pub async fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Session) -> T + Send + 'static) -> Option<T> {
@@ -309,6 +312,8 @@ impl Worker {
     pub fn released(&self) -> bool { self.released.load(Ordering::SeqCst) }
     /// Set before an update closes the records, lifted once they are open again.
     pub fn set_shut(&self, shut: bool) { self.shut.store(shut, Ordering::SeqCst); }
+    #[cfg(test)]
+    pub fn shut_for_tests(&self) -> bool { self.shut.load(Ordering::SeqCst) }
     /// Whom to tell of records that open. Sent before any command can be.
     pub fn on_open(&self, told: impl FnMut(Arc<Docs>, StoreId) + Send + 'static) {
         let _ = self.jobs.send(Box::new(|session| session.on_open(Box::new(told))));

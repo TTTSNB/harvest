@@ -28,6 +28,9 @@ export function backend(handlers: Record<string, (args: Args) => unknown>): Call
     const answer = handlers[command];
     // Every page asks these two; a test that says nothing of them does not see them.
     if (!answer && (command === 'update_state' || command === 'app_drawn')) return UPDATES_OFF;
+    // Settings asks what a start over would clear; most tests have records with nothing answered, and a place chosen.
+    if (!answer && command === 'again_look') return { sorted: 0, rules: 0, categories: 0, accounts: 0, files: 0, taken_out: 0, missing: 0, exported: [], earlier: [] };
+    if (!answer && command === 'again_waiting') return false;
     // The app is asked at every start whether an export is going on; most tests have none.
     if (!answer && command === 'export_status') return { done: 0, of: 0, step: 'idle' };
     calls.push([command, (args ?? {}) as Args]);

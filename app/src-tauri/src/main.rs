@@ -1,6 +1,7 @@
 // No console window behind the app on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod again;
 mod clock;
 mod commands;
 mod export_commands;
@@ -79,6 +80,7 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     commands::set_version(app.package_info().version.to_string());
     let dir = records_folder(app.path().local_data_dir()?);
     let records = dir.clone();
+    let records_note = dir.join(harvest_core::vault::NOTE_NAME);
     #[cfg(feature = "test-updates")]
     let probe_folder = dir.clone();
     let worker = worker::Worker::spawn(move || worker::Session::new(dir, Box::new(os_store::OsStore), commands::build()));
@@ -95,7 +97,7 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     updates_app::spawn(&updater);
     // The first job of the worker, so that a note that asks for the records to be exchanged is done
     // before any command is answered: every other job waits behind it.
-    worker.first();
+    worker.first(records_note.exists());
     // The smoke test of the installed test build asks the app to restart itself, ten times.
     #[cfg(feature = "test-updates")]
     {
@@ -143,6 +145,10 @@ fn main() {
         commands::restore_step,
         commands::report_text,
         commands::report_open,
+        again::again_look,
+        again::again_start,
+        again::again_back,
+        again::again_waiting,
         intake_commands::intake_status,
         intake_commands::documents,
         intake_commands::add_files,

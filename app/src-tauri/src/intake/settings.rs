@@ -230,6 +230,11 @@ fn keep<T: Serialize>(docs: &Docs, what: Small, value: &T) -> Result<(), DocErro
 /// he left is brought up to date. Each part can be done again, so a stop at any point is mended by
 /// the next start. `false`: something could not be done now; the note stays, and the next start tries again.
 pub fn after_exchange(docs: &Docs, wanted: Wanted, left: Option<Left>) -> bool {
+    // Once only: when the list already holds the records he left, this was done, and what he has typed
+    // since is his.
+    if let (Some(left), Ok(settings)) = (left, load(docs)) {
+        if settings.earlier.iter().any(|e| e.length == left.length && e.head == left.head) { return true; }
+    }
     if docs.forget(Small::Page).is_err() { return false; }
     match load_seen(docs) {
         Ok(mut seen) if !seen.said.is_empty() => {

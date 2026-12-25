@@ -6,7 +6,8 @@ use super::tests::{contents, plain, One, LEFT, STOPPING};
 use super::*;
 use super::again::Note;
 use crate::slot::StoreId;
-use crate::model::{answer_change, category_change, lit, store_change, Answer, CategoryKind, Context, Decision, File as Doc, Mint};
+use crate::backup::Backup;
+use crate::model::{answer_change, category_change, ids::DocumentId, lit, numbers_change, store_change, Answer, Carried, CarriedFile, CategoryKind, Context, Decision, ExportKept, File as Doc, Mint};
 use sha2::{Digest, Sha256};
 
 #[derive(Default)]
@@ -51,6 +52,16 @@ impl Pc {
             let built = store_change(&model, &file, &mut Context { now: NOW, mint: &mut mint }).unwrap().unwrap();
             model.commit(built).unwrap();
         }
+        // Two numbered papers and an export: what the other set must still hold.
+        let ids: Vec<DocumentId> = (0..2u8).map(|n| DocumentId::of(&Sha256::digest(format!("an invented picture {n}").into_bytes()).into())).collect();
+        let built = numbers_change(&model, &ids, &mut Context { now: NOW, mint: &mut mint }).unwrap().unwrap();
+        model.commit(built).unwrap();
+        let export = ExportKept {
+            year: 2025, number: 1, workbook: [0x22; 32], packet: [0x33; 32], workbook_name: "Rental 2025.xlsx".into(),
+            packet_name: "Rental 2025.zip".into(), only_sums: false, figures: vec![],
+        };
+        let built = answer_change(&model, &[Answer { decision: Decision::Export(export), reason: None }], &mut Context { now: NOW, mint: &mut mint }).unwrap();
+        model.commit(built).unwrap();
         answer(&mut model, &mut mint, "Fuel");
         for decision in [Decision::OwnTaxReturn(true), Decision::Certainty(99)] {
             let built = answer_change(&model, &[Answer { decision, reason: None }], &mut Context { now: NOW, mint: &mut mint }).unwrap();
@@ -469,17 +480,21 @@ fn a_note_that_cannot_be_read_is_given_up_while_the_records_are_where_they_were(
     let made = pc.next().unwrap();
     assert_eq!((made.gave, made.plain.as_str()), (Some(Gave::Failed), old.as_str()));
     assert!(!pc.has("start-over.txt"));
-    // Where the other set has been named already, a note that cannot be read is not guessed at.
+    // Where the records are not there, a note that cannot be read is not guessed at.
     let pc = Pc::new();
     ask(&pc, &Wanted::Begin);
-    let mut vault = pc.vault();
-    vault.steps.rename = |a, b| if a.ends_with(DB) { Err(io::Error::from_raw_os_error(32)) } else { fs::rename(a, b) };
-    let mut mint = Counted::default();
-    assert_eq!(vault.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint }).err(), Some(VaultError::Held));
+    held(&pc, true);
     fs::write(pc.dir.path().join("start-over.txt"), b"not a note").unwrap();
-    drop(vault);
     assert_eq!(pc.next().err(), Some(VaultError::Damaged));
     assert!(pc.has("records.harvest.next") && pc.has("start-over.txt"), "nothing was removed");
+    // Where they are, whichever set they are, there is nothing left to carry out.
+    let pc = Pc::new();
+    ask(&pc, &Wanted::Begin);
+    held(&pc, false);
+    fs::write(pc.dir.path().join("start-over.txt"), b"not a note").unwrap();
+    let made = pc.next().unwrap();
+    assert_eq!(made.gave, Some(Gave::Failed));
+    assert!(!pc.has("start-over.txt") && !pc.has("records.harvest.next"));
 }
 
 #[test]
@@ -541,17 +556,24 @@ fn an_other_set_that_is_not_what_was_proved_is_built_again_while_the_old_records
 }
 
 #[test]
-fn an_other_set_that_is_not_what_was_proved_is_never_taken_once_the_old_records_are_set_aside() {
+fn an_other_set_that_is_not_what_was_proved_is_never_taken_and_the_set_that_was_left_gets_its_place_back() {
     let pc = Pc::new();
+    let (old, ..) = pc.live();
     ask(&pc, &Wanted::Begin);
     held(&pc, true);
     let next = pc.dir.path().join("records.harvest.next");
     fs::write(&next, b"not what was proved").unwrap();
-    assert_eq!(pc.next().err(), Some(VaultError::Damaged));
-    assert_eq!(fs::read(&next).unwrap(), b"not what was proved", "nothing is removed that could be wanted");
-    assert!(pc.has("start-over.txt") && !pc.has(DB) && pc.asides().len() == 1);
-    // Neither the records nor the other set: no guess is made.
-    fs::remove_file(&next).unwrap();
+    // No records, no proved other set, and the note knows which set was left: a copy of it is named.
+    let made = pc.next().unwrap();
+    assert_eq!((made.gave, made.done, made.plain.as_str()), (Some(Gave::Failed), None, old.as_str()));
+    assert!(!pc.has("start-over.txt") && !pc.has("records.harvest.next"));
+    assert_eq!(pc.asides(), vec![old.clone()], "the file set aside stays, whole");
+    // Neither the records nor the other set, and no note that says what was left: no guess is made.
+    let pc = Pc::new();
+    ask(&pc, &Wanted::Begin);
+    held(&pc, true);
+    fs::remove_file(pc.dir.path().join("records.harvest.next")).unwrap();
+    fs::write(pc.dir.path().join("start-over.txt"), "HARVEST start over\nwant begin\ntries 1\nnext 0000000000000000000000000000000000000000000000000000000000000000\n").unwrap();
     assert_eq!(pc.next().err(), Some(VaultError::RecordsGone));
     assert!(pc.has("start-over.txt") && pc.asides().len() == 1);
 }
@@ -624,4 +646,197 @@ fn an_other_set_that_does_not_hold_what_the_old_one_does_is_not_taken() {
     drop(vault);
     assert_eq!(said, Exchanged::GaveUp(Gave::Failed));
     assert_eq!((pc.live().0, pc.has("records.harvest.next"), pc.has("start-over.txt")), (old, false, false));
+}
+
+/// R1: a restore that names records ends a waiting exchange.
+#[test]
+fn a_restore_ends_a_waiting_note_and_the_records_he_restored_are_not_exchanged() {
+    let (target, words, export) = super::tests::backed_up();
+    let found = Backup::find(target.path()).unwrap();
+    for garbled in [false, true] {
+        let pc = Pc::new();
+        ask(&pc, &Wanted::Begin);
+        held(&pc, true);
+        let note = pc.dir.path().join("start-over.txt");
+        if garbled { fs::write(&note, b"not a note").unwrap(); } else { fs::write(pc.dir.path().join("records.harvest.next"), b"gone wrong").unwrap(); }
+        // Nothing of the set that was left can be put back, so the problem screen offers Restore.
+        for name in pc.names().into_iter().filter(|n| n.starts_with(ASIDE)) { fs::remove_file(pc.dir.path().join(name)).unwrap(); }
+        assert!(pc.next().is_err(), "the problem screen offers Restore");
+        let restored = pc.vault().restore(&found, &words, &pc.store, &|_, _| true).unwrap();
+        drop(restored);
+        let made = pc.next().unwrap();
+        assert_eq!((made.done, made.gave, made.plain.as_str()), (None, None, export.as_str()), "garbled {garbled}: the records he restored");
+        assert!(!pc.has("start-over.txt") && !pc.has("records.harvest.next"));
+    }
+}
+
+/// Note 6: the "exchanged" of the note was lost with a power cut, and the new records have written since.
+#[test]
+fn a_lost_exchanged_note_is_past_step_3() {
+    let pc = Pc::new();
+    let (old, ..) = pc.live();
+    ask(&pc, &Wanted::Begin);
+    let before_5 = {
+        let mut kept = None;
+        // The note as it was before step 5: the text without its last line.
+        let vault = pc.vault();
+        let mut mint = Counted::default();
+        assert!(matches!(vault.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint }).unwrap(), Exchanged::Done { .. }));
+        let text = fs::read_to_string(pc.dir.path().join("start-over.txt")).unwrap();
+        kept.get_or_insert(text.replace("exchanged\n", ""));
+        kept.unwrap()
+    };
+    pc.answer_more("Lodging");
+    fs::write(pc.dir.path().join("start-over.txt"), before_5).unwrap();
+    let (nearly_empty, ..) = pc.live();
+    let made = pc.next().unwrap();
+    assert_eq!((made.done, made.plain.as_str()), (Some(Wanted::Begin), nearly_empty.as_str()), "the new records, with what he did since");
+    assert_eq!(pc.asides(), vec![old], "no second exchange: one set aside, and it is the one he left");
+}
+
+/// R2: a read error is a held file, never "not the new records".
+#[cfg(unix)]
+#[test]
+fn a_read_error_after_step_4_is_held_and_nothing_is_set_aside() {
+    use std::os::unix::fs::PermissionsExt;
+    let pc = Pc::new();
+    ask(&pc, &Wanted::Begin);
+    let vault = pc.vault();
+    let mut mint = Counted::default();
+    vault.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint }).unwrap();
+    let note = pc.dir.path().join("start-over.txt");
+    let text = fs::read_to_string(&note).unwrap();
+    fs::write(&note, text.replace("exchanged\n", "")).unwrap();
+    drop(vault);
+    let db = pc.dir.path().join(DB);
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o000)).unwrap();
+    // A program that holds it without sharing: it cannot be read now.
+    let held = pc.vault();
+    let mut mint = Counted::default();
+    let said = held.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint });
+    drop(held);
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(said.err(), Some(VaultError::Held));
+    assert_eq!(pc.asides().len(), 1, "the new records were not set aside");
+    let made = pc.next().unwrap();
+    assert!(made.done.is_some());
+    assert_eq!(pc.asides().len(), 1);
+}
+
+/// R3: no room for the note, while the records are there.
+#[test]
+fn no_room_for_the_note_is_no_room_and_the_old_records_open() {
+    let pc = Pc::new();
+    let (old, ..) = pc.live();
+    ask(&pc, &Wanted::Begin);
+    let mut vault = pc.vault();
+    vault.steps.files.write = |p, parts| if p.to_string_lossy().contains("start-over") { Err(io::ErrorKind::StorageFull.into()) } else { (FILES.write)(p, parts) };
+    let mut mint = Counted::default();
+    let said = vault.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint }).unwrap();
+    drop(vault);
+    assert_eq!(said, Exchanged::GaveUp(Gave::Full));
+    assert_eq!((pc.live().0, pc.has("start-over.txt")), (old.clone(), false));
+    // The same when only the second writing of the note has no room.
+    ask(&pc, &Wanted::Begin);
+    let mut vault = pc.vault();
+    thread_local! { static WRITES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+    WRITES.with(|w| w.set(0));
+    vault.steps.files.write = |p, parts| {
+        let second = p.to_string_lossy().contains("start-over") && WRITES.with(|w| { w.set(w.get() + 1); w.get() > 1 });
+        if second { Err(io::ErrorKind::StorageFull.into()) } else { (FILES.write)(p, parts) }
+    };
+    let mut mint = Counted::default();
+    let said = vault.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint }).unwrap();
+    drop(vault);
+    assert_eq!(said, Exchanged::GaveUp(Gave::Full));
+    assert_eq!(pc.live().0, old);
+}
+
+// R5: the order of the file steps, written down.
+thread_local! { static CALLS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
+fn note_call(what: &str, path: &Path) {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // The working names carry a writer's mark.
+    let name = if name.starts_with("again.") { "again".to_owned() } else if name.starts_with("start-over.") && name.ends_with(".new") { "note-new".to_owned() } else { name };
+    CALLS.with(|c| c.borrow_mut().push(format!("{what} {name}")));
+}
+fn recording(s: &mut Steps) {
+    s.flush = |p| { note_call("flush", p); (REAL.flush)(p) };
+    s.link = |a, b| { note_call("link-from", a); note_call("link-to", b); (REAL.link)(a, b) };
+    s.rename = |a, b| { note_call("rename-from", a); note_call("rename-to", b); (REAL.rename)(a, b) };
+    s.files.rename = |a, b| { note_call("files-rename-to", b); (FILES.rename)(a, b) };
+    s.files.flush = |p| { note_call("files-flush", p); (FILES.flush)(p) };
+}
+fn position(calls: &[String], what: &str) -> usize {
+    calls.iter().position(|c| c == what).unwrap_or_else(|| panic!("{what} is not in {calls:?}"))
+}
+
+#[test]
+fn the_steps_are_taken_in_their_order() {
+    let pc = Pc::new();
+    ask(&pc, &Wanted::Begin);
+    CALLS.with(|c| c.borrow_mut().clear());
+    let mut vault = pc.vault();
+    recording(&mut vault.steps);
+    // A log beside the records, so that the order of the names set aside is seen.
+    vault.steps.other = |new, make, cx| {
+        (REAL.other)(new, make, cx)?;
+        let folder = new.parent().unwrap();
+        fs::write(folder.join(WAL), b"").unwrap();
+        fs::write(folder.join("records.harvest-shm"), b"index").unwrap();
+        Ok(())
+    };
+    let mut mint = Counted::default();
+    let said = vault.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint }).unwrap();
+    // "Exchanged" is on the disk before anything opens the records.
+    assert!(matches!(said, Exchanged::Done { .. }));
+    assert!(fs::read_to_string(pc.dir.path().join("start-over.txt")).unwrap().contains("exchanged\n"));
+    drop(vault);
+    let calls = CALLS.with(|c| c.borrow().clone());
+    // The other set is on the disk before it is linked, and the note that names its hash before it has its second name.
+    let link = position(&calls, "link-to records.harvest.next");
+    let flush = calls.iter().position(|c| c == "flush again").expect("the other set is flushed");
+    assert!(flush < link, "{calls:?}");
+    let notes = calls.iter().enumerate().filter(|(_, c)| *c == "files-rename-to start-over.txt").map(|(i, _)| i).collect::<Vec<_>>();
+    assert!(notes.len() >= 3 && notes[1] < link && notes[2] > link, "the note of the try, the note of the hash, then .next, then the note of the end: {calls:?}");
+    // The records are set aside before their log, and then the other set is named.
+    let db = position(&calls, "rename-from records.harvest");
+    let wal = position(&calls, "rename-from records.harvest-wal");
+    assert!(db < wal, "{calls:?}");
+    assert!(wal < position(&calls, "link-to records.harvest"), "the other set is named only when the old names are gone: {calls:?}");
+    // The log goes with the file: one number.
+    let names = pc.names();
+    assert!(names.contains(&format!("{ASIDE}1")) && names.contains(&format!("{ASIDE}1-wal")), "{names:?}");
+}
+
+fn spoiled(change: fn(&Carried) -> Carried) -> Exchanged {
+    // An other set that is built from less than the old records carry.
+    thread_local! { static CHANGE: std::cell::Cell<Option<fn(&Carried) -> Carried>> = const { std::cell::Cell::new(None) }; }
+    CHANGE.with(|c| c.set(Some(change)));
+    let pc = Pc::new();
+    ask(&pc, &Wanted::Begin);
+    let mut vault = pc.vault();
+    vault.steps.other = |new, make, cx| {
+        let less = CHANGE.with(|c| c.get()).unwrap()(make.carried);
+        (REAL.other)(new, &super::again::Make { key: make.key, rows: make.rows, carried: &less, sure: make.sure, exists: make.exists }, cx)
+    };
+    let mut mint = Counted::default();
+    let said = vault.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint }).unwrap();
+    drop(vault);
+    assert!(!pc.has("start-over.txt") && !pc.has("records.harvest.next"));
+    said
+}
+
+#[test]
+fn an_other_set_that_lacks_what_the_old_one_carries_is_not_taken() {
+    let lacking: [(&str, fn(&Carried) -> Carried); 5] = [
+        ("a file", |c| Carried { files: c.files[1..].to_vec(), ..c.clone() }),
+        ("the numbers", |c| Carried { files: c.files.iter().map(|f| CarriedFile { number: None, ..f.clone() }).collect(), papers_above: 0, ..c.clone() }),
+        ("an export", |c| Carried { exports: vec![], exports_above: 0, ..c.clone() }),
+        ("how sure he must be", |c| Carried { certainty: if c.certainty == 95 { 90 } else { 95 }, ..c.clone() }),
+        ("the floor of the numbers", |c| Carried { papers_above: 0, exports_above: 0, files: c.files.iter().map(|f| CarriedFile { number: None, ..f.clone() }).collect(), exports: vec![], ..c.clone() }),
+    ];
+    for (what, change) in lacking {
+        assert_eq!(spoiled(change), Exchanged::GaveUp(Gave::Failed), "an other set without {what}");
+    }
 }

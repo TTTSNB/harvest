@@ -31,18 +31,19 @@ impl SecretStore for Keys {
 type Told = Option<(Arc<Docs>, StoreId)>;
 
 /// A computer: the records folder, with the inbox and the folder of the other program beside it.
-struct Pc { dir: tempfile::TempDir, keys: Keys }
+struct Pc { dir: tempfile::TempDir, keys: Keys, words: String }
 
 /// A start of the app, as a new program: its worker state, and what the records told of themselves.
 struct Run { session: Session, docs: Arc<Docs>, id: StoreId, state: AppState }
 
 impl Pc {
     fn new() -> Pc {
-        let pc = Pc { dir: tempfile::tempdir().unwrap(), keys: Keys::default() };
+        let mut pc = Pc { dir: tempfile::tempdir().unwrap(), keys: Keys::default(), words: String::new() };
         for folder in ["inbox", "drive", "stick"] { fs::create_dir(pc.dir.path().join(folder)).unwrap(); }
         let mut s = pc.session();
         let Answer::Setup(setup) = s.setup_begin() else { panic!("set-up starts") };
-        s.setup_finish(&setup.words.join(" "), false);
+        pc.words = setup.words.join(" ");
+        s.setup_finish(&pc.words, false);
         pc
     }
     fn folder(&self) -> PathBuf { self.dir.path().join("records") }
@@ -65,7 +66,7 @@ impl Pc {
 impl Run {
     fn books(&mut self) -> &mut harvest_core::file::ledger::Books { self.session.model().expect("open") }
     /// Hands over to the next start, as the running app does.
-    fn leave(mut self, wanted: &Wanted) -> bool { self.session.leave_for_again(wanted) }
+    fn leave(mut self, wanted: &Wanted) -> bool { self.session.leave_for_again(wanted).is_ok() }
     fn settings(&self) -> Settings { settings::load(&self.docs).unwrap() }
     fn seen(&self) -> Seen { settings::load_seen(&self.docs).unwrap() }
     /// The statements of the records, without the lines of the numbers' floor.
@@ -150,7 +151,7 @@ fn paper_numbers(run: &mut Run) -> BTreeMap<[u8; 32], u32> {
 fn leaving_needs_open_records_and_writes_nothing_else() {
     let pc = Pc::new();
     let mut s = pc.session();
-    assert!(!s.leave_for_again(&Wanted::Begin), "the records are not open");
+    assert!(s.leave_for_again(&Wanted::Begin).is_err(), "the records are not open");
     assert!(!pc.folder().join("start-over.txt").exists());
     let run = pc.start();
     assert!(run.leave(&Wanted::Begin));
@@ -334,7 +335,7 @@ fn every_command_waits() {
         s
     });
     // The first job of a start; commands sent before it has run are queued behind it.
-    worker.first();
+    worker.first(true);
     let answered = tauri::async_runtime::block_on(worker.ask(|s| {
         let notices = s.app_state().notices;
         let m = s.model().expect("the records are open when the first command is answered");
@@ -411,4 +412,62 @@ fn without_the_key_nothing_changes_and_the_words_are_asked_for() {
     assert_eq!((state.screen, state.code), (Screen::NeedsCode, Some(Code::Missing)));
     assert!(!pc.folder().join("start-over.txt").exists(), "the note goes, and no set was set aside");
     assert!(fs::read_dir(pc.folder()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().contains("set aside")));
+}
+
+/// R4, sequence a: the exchange is carried on at a start without the key; the words open the records;
+/// the small files are put in order then, and he reads what was done.
+#[test]
+fn the_small_files_are_put_in_order_when_the_words_open_the_records() {
+    let pc = Pc::new();
+    let run = pc.start();
+    fill_small(&run, &pc);
+    assert!(run.leave(&Wanted::Begin));
+    // The exchange was made, and the program stopped before it could do anything of the app's.
+    {
+        let vault = Vault::acquire(&pc.folder()).unwrap();
+        let mut mint = Random;
+        vault.exchange(&pc.keys, &mut Context { now: NOW, mint: &mut mint }).unwrap();
+    }
+    *pc.keys.0.lock().unwrap() = None;
+    let mut s = pc.session();
+    let told: Rc<RefCell<Told>> = Rc::default();
+    let into = Rc::clone(&told);
+    s.on_open(Box::new(move |docs, id| *into.borrow_mut() = Some((docs, id))));
+    assert_eq!(s.app_state().screen, Screen::NeedsCode);
+    let Answer::State(state) = s.recover(&pc.words) else { panic!("the words open the records") };
+    assert_eq!((state.screen, state.notices), (Screen::Open, vec![Code::StartedOver]));
+    let docs = Arc::clone(&told.borrow().as_ref().expect("told").0);
+    assert!(settings::load_seen(&docs).unwrap().said.is_empty() && docs.kept(Small::Page).unwrap().is_none());
+    assert_eq!(settings::load(&docs).unwrap().earlier.len(), 1);
+    assert!(!pc.folder().join("start-over.txt").exists());
+}
+
+/// Note 7: no key at the start; the words come; the old records open, and he is told it did not happen.
+#[test]
+fn without_the_key_he_is_told_after_the_words() {
+    let pc = Pc::new();
+    let run = pc.start();
+    assert!(run.leave(&Wanted::Begin));
+    *pc.keys.0.lock().unwrap() = None;
+    let mut s = pc.session();
+    assert_eq!(s.app_state().screen, Screen::NeedsCode);
+    let Answer::State(state) = s.recover(&pc.words) else { panic!("the words open the records") };
+    assert_eq!(state.notices, vec![Code::AgainFailed]);
+}
+
+/// R4, sequence b: the small files are put in order once; what he typed since is his.
+#[test]
+fn the_small_files_are_put_in_order_once() {
+    let pc = Pc::new();
+    let run = pc.start();
+    let left = harvest_core::vault::Left { at: 1, length: 4, head: [9; 32] };
+    assert!(intake::after_exchange(&run.docs, Wanted::Begin, Some(left)));
+    run.docs.keep(Small::Page, b"a day of drafts").unwrap();
+    let mut seen = run.seen();
+    seen.said.insert("some file".into(), Said { account: Some("new".into()), word: None });
+    settings::save_seen(&run.docs, &seen).unwrap();
+    // The note stayed, and the next start does it again.
+    assert!(intake::after_exchange(&run.docs, Wanted::Begin, Some(left)));
+    assert!(run.docs.kept(Small::Page).unwrap().is_some() && !run.seen().said.is_empty());
+    assert_eq!(run.settings().earlier.len(), 1);
 }

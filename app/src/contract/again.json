@@ -1,0 +1,49 @@
+{
+  "answers": [
+    "started",
+    "backup_full",
+    "backup_place_missing",
+    "still_busy",
+    "disk_full",
+    "again_failed",
+    "again_not_now",
+    "earlier_gone",
+    "wrong_state"
+  ],
+  "look": [
+    {
+      "accounts": 5,
+      "categories": 9,
+      "earlier": [
+        {
+          "at": 1900000000,
+          "head": "abababababababababababababababababababababababababababababababab"
+        }
+      ],
+      "exported": [
+        2025
+      ],
+      "files": 57,
+      "missing": 2,
+      "rules": 14,
+      "sorted": 412,
+      "taken_out": 3
+    },
+    {
+      "accounts": 0,
+      "backup": "backup_none",
+      "categories": 0,
+      "earlier": [],
+      "exported": [],
+      "files": 4,
+      "missing": 0,
+      "rules": 0,
+      "sorted": 0,
+      "taken_out": 0
+    }
+  ],
+  "waiting": [
+    true,
+    false
+  ]
+}

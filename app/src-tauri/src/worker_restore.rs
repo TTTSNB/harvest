@@ -188,6 +188,8 @@ impl Session {
             passed_over: restored.passed_over.iter().map(|(file, passed)| PassedOver { made: file.made, why: why(*passed) }).collect(),
             leapt: restored.leapt,
         };
+        // He has named records: an exchange that was waiting is not carried out on them.
+        (self.owed, self.told) = (None, Vec::new());
         let mut state = self.opened(restored.opened, Vec::new());
         if state.screen == Screen::Open {
             for (is_so, code) in [
