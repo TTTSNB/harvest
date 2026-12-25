@@ -1,0 +1,18 @@
+/* The page "Your past workbooks": the look of the pages beside it; only how its lines stand. */
+.workbooks { max-width: 920px; }
+.workbooks .wb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.workbooks .wb-line { display: flex; flex-direction: column; gap: 3px; padding: 9px 0; border-bottom: 1px solid var(--rule); min-width: 0; }
+.workbooks .wb-line:last-child { border-bottom: 0; }
+.workbooks .wb-name { font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
+.workbooks .wb-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 18px; }
+.workbooks .wb-line .field { flex-direction: column; max-width: 100%; }
+.workbooks .wb-line .field select { max-width: 100%; min-width: 0; }
+.workbooks .wb-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.workbooks .wb-pick select { flex: 0 1 440px; }
+.workbooks .wb-badge { margin: 0; }
+.workbooks .note { overflow-wrap: anywhere; }
+.workbooks .wb-sheets { margin: 3px 0 0 18px; padding: 0; }
+.workbooks .wb-last { border: 1px solid var(--rule); border-radius: 4px; padding: 8px 12px; margin: 8px 0 0; min-width: 0; }
+.workbooks .wb-last legend { font-weight: 700; padding: 0 4px; }
+.workbooks .wb-last .choice span { overflow-wrap: anywhere; min-width: 0; }
+.workbooks .panel-head { min-width: 0; }

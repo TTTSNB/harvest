@@ -10,7 +10,7 @@ export type FilingCode =
   | 'rule_there' | 'empty_year' | 'not_stored' | 'name_blank' | 'name_long' | 'payee_long' | 'reason_long' | 'not_one_payment'
   | 'suggestion_changed' | 'not_possible' | 'fault' | 'app_name' | 'no_name' | 'other_party_perhaps'
   | 'file_question' | 'waiting_answer' | 'updating'
-  | 'two_of_a_year' | 'year_out_of_range';
+  | 'two_of_a_year' | 'year_out_of_range' | 'reading_books';
 export type Code =
   | FilingCode
   // Tables that were not read, and what is asked about exports.
@@ -321,8 +321,8 @@ export type Would = { years: YearSum[]; offered: boolean; same_shop: Item[]; rep
 export type Filed =
   | { click: string | null; changed: Change[]; id?: string }
   | { code: 'also_changes'; changes: Change[]; seen: string }
-  /** Two workbooks of one year and no word which is the last: `only_in` is how many rows each alone has. */
-  | { code: 'two_of_a_year'; only_in: { document: string; rows: number }[] }
+  /** Two workbooks of one year and no word which is the last: `only_in` names each workbook of each such year, with the rows it alone has. */
+  | { code: 'two_of_a_year'; only_in: { document: string; year: number; rows: number }[] }
   | { code: Code; charge?: string };
 export type Read<T> = T | { code: Code };
 /** A workbook of a past year. `year` is his word; `proposed` is what HARVEST suggests where he has given none, and

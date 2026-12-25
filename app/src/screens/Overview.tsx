@@ -2,7 +2,7 @@
 // missing, said plainly. Every figure is the core's. Every read goes through `books`, every click
 // through `Click`, every draft and dismissal through the keeper.
 import { useEffect, useRef, type ReactNode } from 'react';
-import { leftOf, useBook, useBooks } from '../books';
+import { leftOf, useBook, useBooks, usePastAsks } from '../books';
 import { AlsoChanged, Outcome, StoreButton, useClick, useStored } from '../Click';
 import { isoDate, money, periodText } from '../format';
 import * as ipc from '../ipc';
@@ -51,6 +51,7 @@ export function Overview({ go, update }: { go: Go; update?: string }) {
   const todo = useBook('todo');
   const coverage = useBook('coverage');
   const answers = useBook('answers');
+  const asks = usePastAsks();
   const keeper = useKeeper();
   const later = useKept((k) => k.later);
   // What Documents says needs him, and whether files are being read: asked once the figures are
@@ -153,7 +154,7 @@ export function Overview({ go, update }: { go: Go; update?: string }) {
 
   const todoIs = known(todo);
   const covIs = known(coverage);
-  const { left, off } = todo.data ? leftOf(todo.data, later) : { left: 0, off: 0 };
+  const { left, off } = todo.data ? leftOf(todo.data, later, asks) : { left: 0, off: 0 };
   const names = (account: string) => accountName(data, account);
   const cov = coverage.data;
   const said = Array.isArray(answers.data) ? answers.data : [];

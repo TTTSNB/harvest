@@ -162,7 +162,8 @@ export const CODES: Record<Code, string> = {
   file_question: 'A question about this file is open under Documents. HARVEST counts the payment once you have answered it.',
   waiting_answer: 'This waits for a question of {year}. HARVEST asks it there.',
   updating: 'HARVEST is being updated. Nothing was changed. It opens again by itself in a moment.',
-  two_of_a_year: 'You have two workbooks for {year}. Which is the last one? Nothing was changed.',
+  two_of_a_year: 'You have more than one workbook for {year}. Which is the last one? Nothing was changed.',
+  reading_books: 'HARVEST is still reading your workbooks. Nothing was changed. Please try again in a moment.',
   year_out_of_range: 'That year is not possible. Please use a year from 1990 to 2999.',
 };
 
@@ -595,6 +596,9 @@ export const TEXT = {
       `${many(n, 'payment')} of ${year} ${n === 1 ? 'is' : 'are'} now under “To sort”: your workbooks list ${n === 1 ? 'it as a cost' : 'them as costs'}, and the card is only personal.`,
     /** What he is asked in a year he has begun. */
     asked: (n: number, year: number) => `Your workbooks list ${many(n, 'payment')} of ${year} as ${n === 1 ? 'a cost' : 'costs'}, on a card you said is only personal.`,
+    /** What Undo of that does, and what it says once it has. */
+    undoWhat: (n: number, year: number) => `Put ${many(n, 'payment')} of ${year} back as personal`,
+    stays: (n: number) => (n === 1 ? 'It stays personal, and HARVEST will not put it under “To sort” again.' : 'They stay personal, and HARVEST will not put them under “To sort” again.'),
     put: 'Put them under “To sort”',
     personal: 'They are personal',
   },
