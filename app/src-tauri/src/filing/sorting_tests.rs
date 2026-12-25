@@ -350,7 +350,7 @@ fn a_begun_year_is_asked_about() {
                 "filed" => file(&gas, used("personal", None)),
                 "split" => {
                     let split = Split::Percent { percent: 5_000, category: supplies.clone() };
-                    Ask::Split { charges: vec![gas.clone()], split, reason: "half".to_owned() }
+                    Ask::Split { charges: vec![gas.clone()], split, reason: "half".to_owned(), payee: None }
                 }
                 _ => accept(&[(&gas, used("personal", None))]),
             };
@@ -389,5 +389,27 @@ fn removing_a_file_asks_about_the_begun_year_only() {
         let remove = Ask::Remove { document: common::doc(4).as_str().to_owned() };
         let Done::Also { changes, .. } = run(books, 2024, &remove) else { panic!("asked") };
         assert_eq!(years_of(&changes), [2025].into());
+    });
+}
+
+/// Would fail if an account he has answered no longer said how many payments the answer decides
+/// about in each year, or said another number than the question did.
+#[test]
+fn an_answered_account_says_what_it_decides_about_as_its_question_did() {
+    let home = three_years();
+    home.look(|books| {
+        let per_year = |books: &Books| -> Vec<(i32, u32)> {
+            let rows = |y: i32| u32::try_from(books.ledger().rows(y).len()).expect("a count");
+            books.ledger().years().into_iter().map(|y| (y, rows(y))).filter(|c| c.1 > 0).collect()
+        };
+        let asked = todo(books, 2025).expect("a list");
+        let item = asked.first.iter().find(|i| i.code == Code::WhoseAccount).expect("asked");
+        let wanted = per_year(books);
+        assert!(wanted.len() >= 3, "{wanted:?}");
+        assert_eq!(item.per_year.iter().map(|c| (c.year, c.count)).collect::<Vec<_>>(), wanted);
+        let account = books.ledger().rows(2025)[0].account.as_str().to_owned();
+        stored(books, 2025, Ask::Own { accounts: vec![Owns { account, card: None, choice: "both".to_owned(), name: None }] });
+        let said = answers(books).expect("reads").into_iter().find(|s| s.kind == "owner").expect("the answer");
+        assert_eq!(said.per_year.iter().map(|c| (c.year, c.count)).collect::<Vec<_>>(), wanted);
     });
 }

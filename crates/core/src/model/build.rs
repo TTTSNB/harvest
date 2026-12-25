@@ -230,6 +230,8 @@ pub enum Decision {
     Moved(TransactionId, AccountId),
     /// A split whose moved parts say where they went.
     SplitTo(TransactionId, Vec<(Use, Money, Option<AccountId>)>),
+    /// The same, of a check, with who it was written to.
+    SplitCheck(TransactionId, Vec<(Use, Money, Option<AccountId>)>, String),
     /// "This is my workbook of that year"; without a year, "it is not one".
     PastBook(DocumentId, Option<i32>),
     /// What a heading of his workbooks means in all of them, by its compared text; without a
@@ -238,6 +240,8 @@ pub enum Decision {
     /// "Ask me about this charge again": his workbooks say it is that category; without one, he
     /// said it is personal.
     AskAgain(TransactionId, Option<CategoryId>),
+    /// An export that was written and read back: what he may have sent (W3-export 7.3).
+    Export(super::ExportKept),
 }
 
 #[derive(Clone)]
@@ -323,6 +327,12 @@ pub enum BuildError {
     NotOffered,
     #[error("a workbook is of a year from 1990 to 2999")]
     YearOutOfRange,
+    #[error("an export of that year has that number")]
+    NumberTaken,
+    #[error("a file name is a name and no path, with the ending of its kind")]
+    BadFileName,
+    #[error("a figure is of a category or of a place, once")]
+    BadFigure,
     #[error("there is nothing to undo")]
     NothingToUndo,
     #[error("the system could not supply random numbers")]
@@ -612,7 +622,8 @@ pub fn remove_change(m: &Model, d: &DocumentId, reason: Option<&str>, cx: &mut C
 }
 
 impl Refused {
-    fn name(&self) -> String {
+    /// The name a refusal is stored under.
+    pub fn name(&self) -> String {
         match self {
             Refused::Reader(r) => r.name().to_owned(),
             Refused::Pdf(e) => match e {

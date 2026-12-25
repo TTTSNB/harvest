@@ -223,6 +223,14 @@ mod tests {
         assert_eq!(folder.file_name().and_then(|n| n.to_str()), Some(name.as_str()));
     }
 
+    /// K30, the part that can be checked now: rows of past workbooks, with their amounts, leave
+    /// the core only for the check on the maintainer's Mac, and only `harvest-cli` asks for it.
+    /// (A build of the whole workspace at once would turn it on for the app too: build each alone.)
+    #[test]
+    fn the_app_has_no_rows_with_amounts() {
+        assert!(!std::hint::black_box(harvest_core::HAS_CHECK));
+    }
+
     #[test]
     fn navigation_stays_inside_the_app() {
         let url = |s: &str| Url::parse(s).unwrap();

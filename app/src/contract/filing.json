@@ -8,10 +8,50 @@
       "click": "urn:harvest:click/1",
       "from": "2025-01-01",
       "kind": "owner",
-      "name": "Invented Holdings"
+      "name": "Invented Holdings",
+      "per_year": [
+        {
+          "count": 31,
+          "year": 2025
+        }
+      ]
     },
     {
+      "account": "urn:harvest:account/1",
       "answer": "urn:harvest:answer/2",
+      "choice": "business",
+      "click": "urn:harvest:click/2",
+      "kind": "owner",
+      "per_year": [
+        {
+          "count": 212,
+          "year": 2025
+        }
+      ]
+    },
+    {
+      "answer": "urn:harvest:answer/3",
+      "choice": "yes",
+      "click": "urn:harvest:click/3",
+      "kind": "own_return"
+    },
+    {
+      "answer": "urn:harvest:answer/4",
+      "choice": "no",
+      "click": "urn:harvest:click/4",
+      "kind": "own_return"
+    },
+    {
+      "account": "urn:harvest:account/2",
+      "answer": "urn:harvest:answer/5",
+      "click": "urn:harvest:click/5",
+      "kind": "paid_from",
+      "to": [
+        "urn:harvest:account/1"
+      ]
+    },
+    {
+      "answer": "urn:harvest:answer/6",
       "charges": [
         {
           "account": "urn:harvest:account/1",
@@ -21,14 +61,124 @@
           "text": "INVENTED SHOP"
         }
       ],
+      "click": "urn:harvest:click/6",
       "kind": "paid_from",
-      "not_from": [
-        "urn:harvest:account/2"
-      ],
       "to": [
         "urn:harvest:account/1"
+      ]
+    },
+    {
+      "answer": "urn:harvest:answer/7",
+      "charges": [
+        {
+          "account": "urn:harvest:account/1",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/1",
+          "text": "INVENTED SHOP"
+        },
+        {
+          "account": "urn:harvest:account/2",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/2",
+          "text": "INVENTED SHOP"
+        }
       ],
-      "until": "2025-03-31"
+      "click": "urn:harvest:click/7",
+      "kind": "same_money"
+    },
+    {
+      "answer": "urn:harvest:answer/8",
+      "charges": [
+        {
+          "account": "urn:harvest:account/1",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/1",
+          "text": "INVENTED SHOP"
+        },
+        {
+          "account": "urn:harvest:account/2",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/2",
+          "text": "INVENTED SHOP"
+        }
+      ],
+      "click": "urn:harvest:click/8",
+      "kind": "not_same"
+    },
+    {
+      "answer": "urn:harvest:answer/9",
+      "charges": [
+        {
+          "account": "urn:harvest:account/1",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/1",
+          "text": "INVENTED SHOP"
+        },
+        {
+          "account": "urn:harvest:account/2",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/2",
+          "text": "INVENTED SHOP"
+        }
+      ],
+      "click": "urn:harvest:click/9",
+      "kind": "join"
+    },
+    {
+      "answer": "urn:harvest:answer/10",
+      "charges": [
+        {
+          "account": "urn:harvest:account/1",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/1",
+          "text": "INVENTED SHOP"
+        },
+        {
+          "account": "urn:harvest:account/2",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/2",
+          "text": "INVENTED SHOP"
+        }
+      ],
+      "click": "urn:harvest:click/10",
+      "kind": "not_joined"
+    },
+    {
+      "account": "urn:harvest:account/1",
+      "answer": "urn:harvest:answer/11",
+      "click": "urn:harvest:click/11",
+      "from": "2025-07-01",
+      "kind": "no_statement",
+      "until": "2025-07-31"
+    },
+    {
+      "account": "urn:harvest:account/1",
+      "answer": "urn:harvest:answer/12",
+      "click": "urn:harvest:click/12",
+      "from": "2025-09-21",
+      "kind": "no_statement"
+    },
+    {
+      "answer": "urn:harvest:answer/13",
+      "charges": [
+        {
+          "account": "urn:harvest:account/1",
+          "amount": "12.50",
+          "date": "2025-03-04",
+          "id": "urn:harvest:txn/1",
+          "text": "INVENTED SHOP"
+        }
+      ],
+      "click": "urn:harvest:click/13",
+      "kind": "rule"
     }
   ],
   "certainty": {
@@ -369,6 +519,24 @@
       "otherwise": 1,
       "since": "2025-01-01",
       "text": "INVENTED SHOP",
+      "then": {
+        "category": "urn:harvest:category/2",
+        "since": "2024-01-01",
+        "up_to": "40.00",
+        "used": "business"
+      },
+      "to": [],
+      "up_to": "25.00",
+      "used": "business"
+    },
+    {
+      "answer": "urn:harvest:answer/2",
+      "category": "urn:harvest:category/2",
+      "charge": "urn:harvest:txn/1",
+      "filed": [],
+      "otherwise": 0,
+      "since": "2024-01-01",
+      "text": "INVENTED SHOP",
       "to": [],
       "up_to": "25.00",
       "used": "business"
@@ -484,7 +652,17 @@
             "text": "INVENTED SHOP"
           }
         ],
-        "code": "whose_account"
+        "code": "whose_account",
+        "per_year": [
+          {
+            "count": 1188,
+            "year": 2024
+          },
+          {
+            "count": 1204,
+            "year": 2025
+          }
+        ]
       },
       {
         "account": "urn:harvest:account/1",
@@ -498,7 +676,13 @@
           }
         ],
         "code": "whose_card",
-        "ending": "8820"
+        "ending": "8820",
+        "per_year": [
+          {
+            "count": 31,
+            "year": 2025
+          }
+        ]
       },
       {
         "code": "own_return"

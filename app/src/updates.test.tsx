@@ -225,7 +225,7 @@ describe('the words of the review', () => {
   it.each(['by_hand', 'gave_up'] as const)('says %s on Overview and in the status bar', async (code) => {
     app(() => with_({ ...READY, state: 'idle', code }));
     expect(await screen.findByRole('button', { name: 'Update: ask your helper' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'An update needs the person who looks after HARVEST. See what it says.' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'An update needs the person who looks after HARVEST. See what it says.' }));
     expect(await block()).toBeInTheDocument();
   });
 

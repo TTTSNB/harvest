@@ -1,12 +1,16 @@
-// E1 to E4 against the installed app, through the web view's debugging port.
-// The recovery words are read from the page, typed back and never printed; no picture is taken.
+// E1 to E10 against the installed app, through the web view's debugging port.
+// The recovery words are read from the page, typed back and never printed. E1 to E5 take no picture; a
+// failed step of E6 to E10 saves one (all that is on those screens is invented) to $SMOKE_PICTURES.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import { overflowing, sizes } from './fit.mjs';
+import { houseScript, HOUSE, measureRegister, within } from './register.mjs';
 
 const exe = process.argv[2];
 const data = join(process.env.LOCALAPPDATA, 'io.github.tttsnb.harvest');
@@ -17,6 +21,8 @@ const POLICY = ['HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\Additional
 const SCREENS = ['Documents', 'Needs review', 'Transactions', 'Tax forms', 'Reports', 'Export for accountant', 'Settings', 'Overview'];
 // A valid code from the specification, so never this run's.
 const OTHER = 'abandon amount liar amount expire adjust cage coach';
+
+const PICTURES = process.env.SMOKE_PICTURES ?? join(tmpdir(), 'harvest-smoke');
 
 const secrets = [];
 let app = null;
@@ -113,18 +119,7 @@ async function refused(page, words, send, message) {
 
 async function narrow(page, screen) {
   await page.setViewportSize({ width: 1024, height: 700 });
-  const wide = await page.evaluate(() => {
-    const all = [document.documentElement, ...document.querySelectorAll('body, body *')];
-    return all
-      .filter((el) => {
-        const { overflowX } = getComputedStyle(el);
-        const scrolls = el === document.documentElement || overflowX === 'auto' || overflowX === 'scroll';
-        const outside = el.getClientRects().length > 0 && el.getBoundingClientRect().right > window.innerWidth + 0.5;
-        return (scrolls && el.scrollWidth > el.clientWidth) || outside;
-      })
-      .map((el) => `${el.tagName}.${el.getAttribute('class')}`);
-  });
-  assert.deepEqual(wide, [], `E4: ${screen} is too wide at 1024 by 700`);
+  assert.deepEqual(await overflowing(page), [], `E4: ${screen} is too wide at 1024 by 700`);
 }
 
 function credentials() {
@@ -288,11 +283,320 @@ async function lostKey({ words, target }) {
   await close();
 }
 
+// E6 to E10: the sorting screens, driven by the names and roles a person finds them by, never by a
+// class name. The records here hold the invented statements that E5 took in. Each step says in one
+// line what it saw; a failed one says which step, what it looked for, and keeps a picture.
+const YEAR = '2025';
+const SECTION = 'Other shops, the most money first';
+const CATEGORY = 'Smoke supplies';
+// Where the page's requests go, over all the starts of E6 to E10.
+const asked = [];
+
+const settle = () => sleep(800); // a button that stores does nothing in the first 600 ms of its pane
+
+async function shoot(id) {
+  try {
+    mkdirSync(PICTURES, { recursive: true });
+    const file = join(PICTURES, `${id}-${Date.now()}.png`);
+    await app.page.screenshot({ path: file });
+    console.error(`picture: ${file}`);
+  } catch (error) {
+    console.error(`no picture could be taken: ${error.message}`);
+  }
+}
+
+async function look(id, wanted, run) {
+  try {
+    console.log(`ok  ${id} ${await run()}`);
+  } catch (error) {
+    console.error(`FAILED ${id}: looked for ${wanted}`);
+    await shoot(id);
+    throw error;
+  }
+}
+
+// A fault of a screen's size or keyboard (E10) is kept and told at the end, so that the other steps still run.
+const faults = [];
+async function soft(id, wanted, run) {
+  try {
+    console.log(`ok  ${id} ${await run()}`);
+  } catch (error) {
+    console.error(`FAULT ${id}: looked for ${wanted}\n${error.message}`);
+    faults.push(`${id}: ${wanted}: ${error.message.split('\n')[0]}`);
+    await shoot(id);
+  }
+}
+
+const rail = (page, name) => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: new RegExp(`^${name}`) });
+const queue = (page) => page.getByRole('grid', { name: 'Questions' });
+const pane = (page) => page.getByRole('complementary', { name: 'Question' });
+const note = (page, text) => page.getByRole('status').filter({ hasText: text }).first();
+const shops = (page) => queue(page).locator('tbody', { hasText: SECTION });
+
+async function go(page, screen) {
+  await rail(page, screen).click();
+  await heading(page, screen === 'Overview' ? /^Overview/ : screen);
+}
+
+async function startSorting(page) {
+  page.on('request', (request) => asked.push(request.url()));
+  // The window of a hosted runner is about 1030 wide; there a question takes the place of the list.
+  // The steps go through both side by side; `sizes` looks at the narrow ones.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await heading(page, /^Overview, tax year \d{4}$/);
+  const box = page.getByRole('combobox', { name: 'Tax year' });
+  if ((await box.inputValue()) !== YEAR) await box.selectOption(YEAR);
+  return page;
+}
+
+const shareOf = async (page) => {
+  const bar = page.getByRole('progressbar');
+  return (await bar.count()) ? bar.first().evaluate((el) => el.value) : 0;
+};
+
+async function killApp() {
+  app.child.kill();
+  await app.exited;
+  await app.browser.close().catch(() => {});
+  await until('the web view to end', () => webViews() === 0);
+  app = null;
+}
+
+const name = async (row) => (await row.getByRole('rowheader').innerText()).trim();
+
+// What is on Overview that must be as before after an undo.
+async function figures(page) {
+  await go(page, 'Overview');
+  const totals = page.getByRole('region', { name: 'Totals to date' });
+  await totals.waitFor();
+  const sorted = await page.getByText(/^Money sorted: \d+%$/).first().innerText().catch(() => 'no share');
+  return `${(await totals.innerText()).replace(/\s+/g, ' ')} | ${sorted}`;
+}
+
+async function sorting() {
+  // E6
+  const { page } = await launch();
+  await startSorting(page);
+  await go(page, 'Needs review');
+  let filed;
+  await look('E6', 'Needs review opens with "Your accounts" first', async () => {
+    const first = queue(page).locator('tbody').first();
+    await first.waitFor();
+    assert.match((await first.innerText()).trim(), /^Your accounts/, 'the first section is not Your accounts');
+    await first.getByRole('row').nth(1).click();
+    await pane(page).getByRole('heading', { level: 2, name: 'Your accounts and cards' }).waitFor();
+    return `the first section is "Your accounts"; its question "Your accounts and cards" is open`;
+  });
+  await soft('E10', 'the question about accounts fits and Tab reaches its buttons', () => sizes(page, 'Your accounts and cards'));
+  await look('E6', 'every account answered as Both, then Save', async () => {
+    const groups = pane(page).getByRole('radiogroup');
+    const n = await groups.count();
+    assert.ok(n > 0, 'no account is asked about');
+    for (let i = 0; i < n; i += 1) await groups.nth(i).getByRole('radio', { name: 'Both' }).check();
+    await settle();
+    await pane(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await until('the question about accounts to go', async () => (await queue(page).getByRole('rowheader', { name: 'Your accounts and cards' }).count()) === 0);
+    return `${n} accounts and cards answered as Both; the question is gone`;
+  });
+  const before = await shareOf(page);
+  await look('E6', 'a shop filed under a new category, the share above what it was, no block of 5.1', async () => {
+    await shops(page).waitFor();
+    const row = shops(page).getByRole('row').nth(1);
+    filed = await name(row);
+    await row.click();
+    await pane(page).getByRole('heading', { level: 2 }).waitFor();
+    await settle();
+    const under = pane(page).getByRole('combobox', { name: 'File under' });
+    await under.selectOption({ label: 'Add a category' });
+    await pane(page).getByRole('textbox', { name: 'Name', exact: true }).fill(CATEGORY);
+    await pane(page).getByRole('radio', { name: 'A cost' }).check();
+    await settle();
+    await pane(page).getByRole('button', { name: 'Add', exact: true }).click();
+    await note(page, `New category: ${CATEGORY}`).waitFor();
+    await under.selectOption({ label: CATEGORY });
+    await settle();
+    await pane(page).getByRole('button', { name: /^File \d+ payments?$/ }).click();
+    const said = await note(page, /Filed \d+ payments?/).innerText();
+    assert.equal(await page.getByRole('heading', { name: /^This also changes/ }).count(), 0, 'a block of 5.1 came up');
+    await until('the share to rise', async () => (await shareOf(page)) > before);
+    return `"${said.replace(/\s+/g, ' ')}" The share went from ${before}% to ${await shareOf(page)}%; no block of 5.1`;
+  });
+  const sorted = await shareOf(page);
+
+  // E7
+  await killApp();
+  await look('E7', 'after a kill the filing is there and "Go on where you stopped" opens the next question', async () => {
+    const { page } = await launch();
+    await startSorting(page);
+    const said = await page.getByText(/^Money sorted: \d+%$/).first().innerText();
+    assert.equal(said, `Money sorted: ${sorted}%`, 'the share is not what it was before the kill');
+    await page.getByRole('button', { name: 'Go on where you stopped' }).click();
+    await heading(page, 'Needs review');
+    const next = await pane(page).getByRole('heading', { level: 2 }).innerText();
+    assert.ok(next && next !== 'Your accounts and cards', `the question opened is "${next}"`);
+    assert.equal(await queue(page).getByRole('rowheader', { name: filed }).count(), 0, `${filed} is asked about again`);
+    return `Overview says "${said}", ${filed} is out of the queue, and "Go on where you stopped" opened "${next}"`;
+  });
+
+  // E8
+  let other;
+  const half = { share: '30', why: 'half' };
+  await look('E8', 'half a split typed, a second waited, the app killed, and the text is there', async () => {
+    const { page } = app;
+    await go(page, 'Needs review');
+    const row = shops(page).getByRole('row').nth(1);
+    other = await name(row);
+    await row.click();
+    await pane(page).getByRole('heading', { level: 2 }).waitFor();
+    await settle();
+    await pane(page).getByRole('button', { name: 'Split', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Split between business and personal' });
+    await dialog.getByRole('textbox', { name: 'Business share, in percent' }).fill(half.share);
+    await dialog.getByRole('textbox', { name: 'Why this share? Your accountant will see it.' }).fill(half.why);
+    await soft('E10', 'the split form fits and Tab stays inside it', () => sizes(page, 'the split form'));
+    await sleep(1500);
+    await killApp();
+    const again = await startSorting((await launch()).page);
+    await go(again, 'Needs review');
+    await queue(again).getByRole('rowheader', { name: other }).click();
+    await pane(again).getByRole('heading', { level: 2 }).waitFor();
+    await settle();
+    await pane(again).getByRole('button', { name: 'Split', exact: true }).click();
+    const back = again.getByRole('dialog', { name: 'Split between business and personal' });
+    assert.equal(await back.getByRole('textbox', { name: 'Business share, in percent' }).inputValue(), half.share);
+    assert.equal(await back.getByRole('textbox', { name: 'Why this share? Your accountant will see it.' }).inputValue(), half.why);
+    return `${other}: the share ${half.share} and the reason "${half.why}" are in the form after the start`;
+  });
+  await look('E8', 'the split finished and undone, and the figures of Overview as before', async () => {
+    const { page } = app;
+    const dialog = page.getByRole('dialog', { name: 'Split between business and personal' });
+    await dialog.getByRole('combobox', { name: 'Category' }).selectOption({ label: CATEGORY });
+    // Escape keeps the draft: Overview is read with the form closed.
+    await page.keyboard.press('Escape');
+    const was = await figures(page);
+    await go(page, 'Needs review');
+    await queue(page).getByRole('rowheader', { name: other }).click();
+    await settle();
+    await pane(page).getByRole('button', { name: 'Split', exact: true }).click();
+    await settle();
+    await dialog.getByRole('button', { name: 'Save split' }).click();
+    const said = await note(page, /Split: Business|The split is saved/).innerText();
+    await page.getByRole('status').getByRole('button', { name: 'Undo' }).click();
+    let now = '';
+    await until('Overview to be as before', async () => (now = await figures(page)) === was, 20).catch(() => {
+      throw new Error(`the figures of Overview are not as before the split.\nbefore: ${was}\nafter:  ${now}`);
+    });
+    return `"${said.replace(/\s+/g, ' ')}" was undone and Overview reads as before (${was.length} characters compared)`;
+  });
+
+  // E9
+  const { page: view } = app;
+  await go(view, 'Transactions');
+  const search = view.getByRole('textbox', { name: 'Search', exact: true });
+  const rows = view.getByRole('grid').getByRole('row');
+  let amount = '';
+  await look('E9', 'Transactions finds the shop by its name and by an amount', async () => {
+    await search.fill(filed);
+    await rows.filter({ has: view.getByRole('rowheader', { name: filed }) }).first().waitFor();
+    const found = await view.getByRole('status').filter({ hasText: / shown( for |$)/ }).first().innerText();
+    amount = (await rows.filter({ has: view.getByRole('rowheader', { name: filed }) }).first().innerText()).match(/\d[\d,]*\.\d\d/)[0].replaceAll(',', '');
+    await search.fill(amount);
+    await rows.filter({ has: view.getByRole('rowheader', { name: filed }) }).first().waitFor();
+    return `searching "${filed}": ${found}; searching ${amount}: the shop is among the rows`;
+  });
+  await soft('E10', 'Transactions with a payment open fits and Tab reaches its buttons', async () => {
+    await rows.filter({ has: view.getByRole('rowheader', { name: filed }) }).first().click();
+    await view.getByRole('complementary', { name: 'Payment details' }).waitFor();
+    return sizes(view, 'Transactions with the payment open');
+  });
+  await look('E9', 'the detail draws a page that is not of one colour, with the mark inside it, and a right-click opens no menu', async () => {
+    await view.getByRole('button', { name: 'Open transaction detail' }).click();
+    const canvas = view.getByRole('img', { name: /^Page \d+ of / });
+    await canvas.waitFor();
+    const colours = () => canvas.evaluate((el) => {
+      const { data } = el.getContext('2d').getImageData(0, 0, el.width, el.height);
+      const seen = new Set();
+      for (let i = 0; i < data.length && seen.size < 3; i += 4 * 13) seen.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+      return seen.size;
+    });
+    await until('a drawn page', async () => (await colours()) > 1, 30);
+    const mark = view.getByText('This line').first().locator('xpath=..');
+    await mark.waitFor();
+    const [outer, inner] = [await canvas.boundingBox(), await mark.boundingBox()];
+    const inside = inner.x >= outer.x - 1 && inner.y >= outer.y - 1 && inner.x + inner.width <= outer.x + outer.width + 1 && inner.y + inner.height <= outer.y + outer.height + 1;
+    assert.ok(inside, `the mark ${JSON.stringify(inner)} is not inside the page ${JSON.stringify(outer)}`);
+    await view.evaluate(() => {
+      window.menu = [];
+      window.addEventListener('contextmenu', (e) => window.menu.push(e.defaultPrevented));
+    });
+    await view.mouse.click(outer.x + outer.width / 2, outer.y + outer.height / 2, { button: 'right' });
+    assert.deepEqual(await view.evaluate(() => window.menu), [true], 'the right-click was not refused');
+    assert.equal(await view.getByRole('menu').count(), 0, 'a menu is open');
+    return `the page is drawn in more than one colour, the mark lies inside it, and a right-click is refused`;
+  });
+  await soft('E10', 'the detail fits and Tab reaches its buttons', () => sizes(view, 'the detail of one payment'));
+
+  // E10 for every screen of the rail, with the year chosen.
+  for (const screen of SCREENS) {
+    await go(view, screen);
+    await soft('E10', `${screen} fits at 1024 and 512 wide and Tab reaches its buttons`, () => sizes(view, screen));
+  }
+  await look('E10', 'only the app\'s own addresses were asked', async () => {
+    const origins = [...new Set(asked.map((url) => new URL(url).origin))];
+    assert.deepEqual(origins.filter((origin) => !OWN.includes(origin)), [], 'a request left the app');
+    return `${asked.length} requests since E6, all to ${origins.join(' and ')}`;
+  });
+
+  // Speed, as far as only a page can show it.
+  await look('Speed', 'changing the year until Needs review shows (700 ms with the records\' part)', async () => {
+    await go(view, 'Needs review');
+    const box = view.getByRole('combobox', { name: 'Tax year' });
+    const years = await box.locator('option').evaluateAll((all) => all.map((o) => o.value));
+    const to = years.find((y) => y !== YEAR);
+    assert.ok(to, 'there is no other year to move to');
+    const took = await box.evaluate(async (el, to) => {
+      const start = performance.now();
+      let last = start;
+      const watch = new MutationObserver(() => (last = performance.now()));
+      watch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, to);
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      // Settled: nothing in the page has changed for 300 ms.
+      while (performance.now() - last < 300) await new Promise((resolve) => setTimeout(resolve, 50));
+      watch.disconnect();
+      return last - start;
+    }, to);
+    assert.ok(took <= 700, `the year took ${Math.round(took)} ms to show, budget 700 ms`);
+    await box.selectOption(YEAR);
+    return `to ${to} the page settled after ${Math.round(took)} ms, on the records of this house (no 12,000 payments)`;
+  });
+  // What he searched for is there again after a start: the rows to come are to be all of them.
+  await go(view, 'Transactions');
+  await search.fill('');
+  // It opens where he left: not on the screen whose opening is timed.
+  await go(view, 'Overview');
+  await settle();
+  await view.addInitScript(houseScript(HOUSE));
+  await view.reload();
+  await heading(view, /^Needs review|^Overview|^Transactions/);
+  await look('Speed', `Transactions with ${HOUSE.toLocaleString('en-US')} invented payments: rows, a key in the search, a scroll step`, async () => {
+    const found = await measureRegister(view, (line) => console.log(`ok  Speed ${line}`));
+    within(found);
+    return 'the page is inside its budgets for rows, a key and a scroll step';
+  });
+  await killApp();
+}
+
 try {
   const run = await firstRun();
   await secondStart();
   await intake();
+  await sorting();
   await lostKey(run);
+  if (faults.length) {
+    console.error(`${faults.length} fault(s) of the screens, found by E10:\n${faults.map((f) => `  ${f}`).join('\n')}`);
+    process.exit(1);
+  }
 } catch (error) {
   let text = String(error?.stack ?? error);
   for (const word of secrets) text = text.replace(new RegExp(word, 'gi'), '***');

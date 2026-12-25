@@ -23,6 +23,8 @@ mod kept_tests;
 #[cfg(test)]
 mod keeper_tests;
 #[cfg(test)]
+mod book_tests;
+#[cfg(test)]
 #[path = "../../../../crates/core/tests/common/mod.rs"]
 pub(crate) mod common;
 mod backups;
@@ -42,7 +44,7 @@ mod take;
 
 use harvest_core::{
     docs::{DocError, Docs, Small},
-    file::ledger,
+    file::ledger, journal,
     model::{self, ids::{ClickId, DocumentId}, BuildError, Built, Context, Model, Rule, WriteError},
 };
 use crate::filing;
@@ -63,6 +65,8 @@ pub enum Code {
     /// A stored file's row.
     Filed, ToRead, Later, Export, NotReadable, DoesNotAddUp, Rule, Locked, DamagedFile, ReaderStopped, DocumentMissing,
     WhichAccount, MayRepeat, ReportDisagrees, Replaces, Overlaps, Out,
+    /// What a spreadsheet turned out to be (`damaged_file` and `resaved` serve it too).
+    PastWorkbook, BlankWorkbook, OtherSpreadsheet, OldWorkbook, WorkbookTooLarge,
     /// The backup.
     BackupNone, BackupGood, BackupRunning, BackupLate, BackupPlaceMissing, BackupFull, BackupNoSheet, BackupFailed,
     RecordsFault, DocumentsMissing,
@@ -294,6 +298,8 @@ pub enum Failure {
     /// It does not pass a check.
     Rejected(&'static str),
     Full,
+    /// More than the records take in one change. Nothing was written and they have no fault.
+    TooLarge,
     /// Closed for an update: nothing was run.
     Shut,
     /// The records can no longer be written or shown: intake stops.
@@ -345,9 +351,11 @@ pub fn write(
                     Rule::UnknownTerm => "UnknownTerm",
                     Rule::OneFact => "OneFact",
                     Rule::Placement => "Placement",
+                    Rule::Unique => "Unique",
                 })));
             }
             Err(WriteError::Journal(e)) if e.is_full() => return Err(Failure::Full),
+            Err(WriteError::Journal(journal::Error::TooBig)) => return Err(Failure::TooLarge),
             Err(_) => return Err(Failure::Broken),
         }
     }

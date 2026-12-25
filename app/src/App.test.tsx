@@ -98,7 +98,7 @@ describe('U1: each state shows its screen', () => {
   });
 
   // Since W3 6c the year and the search work; with nothing recorded the list holds this year.
-  it('offers this year and the search, and says what Overview has not yet', async () => {
+  it('offers this year and the search, and says that Overview has no figure to show', async () => {
     backend(opened({ app_state: () => state('open', { version: '9.8.7' }) }));
     start();
     await heading('Overview, tax year 2031');
@@ -109,10 +109,9 @@ describe('U1: each state shows its screen', () => {
     for (const text of ['Records encrypted on this PC', 'Version 9.8.7', 'Updates: off']) {
       expect(page()).toContain(text);
     }
-    expect(screen.getAllByText('Not started')).toHaveLength(4);
-    expect(screen.getAllByText('Nothing yet')).toHaveLength(4);
-    expect(page()).toContain('No accounts yet');
-    for (const quarter of ['Jan to Mar', 'Apr to Jun', 'Jul to Sep', 'Oct to Dec']) expect(page()).toContain(quarter);
+    // With no answer from the records Overview shows no figure, and says so (W3 task 13).
+    expect(page()).toContain('HARVEST cannot show this right now.');
+    expect(screen.getAllByText('Comes with a later update')).toHaveLength(2);
   });
 });
 
@@ -296,7 +295,8 @@ describe('U3: the words stay where they belong', () => {
     backend({ app_state: () => state('open', { version: '9.8.7' }) });
     start();
     await heading('Overview, tax year 2031');
-    expect(screen.getAllByText(/^[1-4]$/).map((e) => e.textContent)).toEqual(['1', '2', '3', '4']);
+    // The heading stands before the records have answered, the steps after.
+    expect((await screen.findAllByText(/^[1-4]$/)).map((e) => e.textContent)).toEqual(['1', '2', '3', '4']);
     const clone = document.body.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('.step-number').forEach((e) => e.remove());
     // The tax year, the year the panels were painted, and the version.

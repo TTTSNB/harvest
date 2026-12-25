@@ -770,6 +770,7 @@ impl Intake {
             Ok(click) => Done::Click { click: click.map(|c| c.as_str().to_owned()), changed: Vec::new() },
             Err(failure) => Done::Refused { code: match failure {
                 Failure::Full => Code::DiskFull,
+                Failure::TooLarge => Code::TableTooLarge,
                 Failure::Shut => Code::Updating,
                 Failure::Broken => {
                     self.shared.set_trouble(Some(Code::Io));
@@ -1132,7 +1133,7 @@ impl Intake {
                 Done::NotJoined { code, file, other }
             }
             // A check of the records refused the change: a fault, and nothing he can put right.
-            Err(Failure::Rejected(_)) => {
+            Err(Failure::Rejected(_) | Failure::TooLarge) => {
                 let file = twin.moves.first().and_then(|d| names.get(d)).cloned().unwrap_or_default();
                 Done::NotJoined { code: Code::NotJoined, file, other: None }
             }

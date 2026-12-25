@@ -6,7 +6,7 @@ publish.workspace = true
 description = "Reads statements and exports and prints counts and pass or fail, nothing else"
 
 [dependencies]
-harvest-core = { path = "../core" }
+harvest-core = { path = "../core", features = ["check"] }
 sha2 = "0.10"
 
 [dev-dependencies]

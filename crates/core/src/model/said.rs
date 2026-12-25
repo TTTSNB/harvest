@@ -16,7 +16,7 @@ use super::{
     answer::in_force,
     build::{self, BuildError, Built, CategoryKind, Context, Decision},
     facts,
-    ids::*,
+    ids::{to_hex, *},
     lit, query,
     view::View,
     vocab::{self, class},
@@ -161,6 +161,63 @@ pub struct AskAgain {
     pub by_workbook: bool,
 }
 
+/// What an export keeps of itself (W3-export 7.3), in plain fields. The export module's `Mark`
+/// is `year`, `number` and a check of its own; its `PastExport` is `number`, the day it was
+/// made on, and `figures`; its `Figure` is a `KeptFigure` with `of` as `category` or `place`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExportKept {
+    pub year: i32,
+    /// 1, 2, 3 of that year, never given twice, an undone export's too.
+    pub number: u32,
+    pub workbook: [u8; 32],
+    pub packet: [u8; 32],
+    /// The names he sees: `.xlsx` and `.zip`. They may hold his business's name.
+    pub workbook_name: String,
+    pub packet_name: String,
+    /// The tick of "only sums".
+    pub only_sums: bool,
+    pub figures: Vec<KeptFigure>,
+}
+
+/// How many payments, and what sum, stood under one heading: exactly one of `category` and `place`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct KeptFigure {
+    pub category: Option<CategoryId>,
+    /// One of `EXPORT_PLACES`.
+    pub place: Option<String>,
+    pub count: u32,
+    pub amount: Money,
+}
+
+/// The places a figure can stand for that are no category of the business.
+pub const EXPORT_PLACES: [&str; 9] = ["personal", "set-aside", "moved", "twin", "other-books", "not-final", "waiting", "held", "not-filed"];
+
+/// The counts only: a name may hold his business's.
+impl std::fmt::Debug for ExportKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ExportKept({} figures)", self.figures.len())
+    }
+}
+impl std::fmt::Debug for KeptFigure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "KeptFigure({} payments)", self.count)
+    }
+}
+
+/// An export in force: the live answer with what it kept.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExportSaid {
+    pub id: AnswerId,
+    pub number: u32,
+    pub kept: ExportKept,
+}
+
+impl std::fmt::Debug for ExportSaid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ExportSaid({} figures)", self.kept.figures.len())
+    }
+}
+
 /// All his live answers but the filings and corrections, which stand on their charges.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Answers {
@@ -183,6 +240,8 @@ pub struct Answers {
     pub headings: Vec<HeadingSaid>,
     /// One for each charge that is there, by number.
     pub ask_again: Vec<AskAgain>,
+    /// Every export in force, by number.
+    pub exports: Vec<ExportSaid>,
 }
 
 impl Default for Answers {
@@ -203,6 +262,7 @@ impl Default for Answers {
             past_books: vec![],
             headings: vec![],
             ask_again: vec![],
+            exports: vec![],
         }
     }
 }
@@ -260,6 +320,11 @@ impl Answers {
             same: self.same.clone(),
             not_same: self.not_same.clone(),
         }
+    }
+
+    /// The export of a year that counts: of those in force, the one with the highest number.
+    pub fn last_export(&self, year: i32) -> Option<&ExportSaid> {
+        self.exports.iter().filter(|e| e.kept.year == year).max_by_key(|e| e.kept.number)
     }
 
     /// The workbook of each year: of those given one year, the one with the highest-numbered
@@ -442,6 +507,22 @@ impl Model {
         endings_of(View(self.records().store(), Some(&papers)))
     }
 
+    /// Every charge his workbooks ever had him asked about again, or he answered so about, whether
+    /// the answer holds or was undone: the workbooks never ask about the same charge twice.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn asked_again_ever(&self) -> Result<BTreeSet<TransactionId>, QueryError> {
+        let v = View(self.records().store(), None);
+        let mut out = BTreeSet::new();
+        for answer in v.all_of(class::ASK_AGAIN)? {
+            if let Some(charge) = v.node(&answer, vocab::ABOUT)? {
+                out.insert(id(&charge, TransactionId::parse)?);
+            }
+        }
+        Ok(out)
+    }
+
     /// What a charge shows, for one whose paper may be out: the rows of a year show only the
     /// charges that are there. `None`: nothing ever showed it. It reads every line of the charge,
     /// so ask only for those the rows do not have.
@@ -472,6 +553,22 @@ impl Model {
     /// The records are damaged.
     pub fn answers(&self) -> Result<Answers, QueryError> {
         answers_of(View(self.records().store(), None))
+    }
+
+    /// The number the next export of a year takes: one more than the highest ever stored, an
+    /// undone export's too, because its files may have been sent.
+    ///
+    /// # Errors
+    /// The records could not be read.
+    pub fn next_export(&self, year: i32) -> Result<u32, QueryError> {
+        let v = View(self.records().store(), None);
+        let mut highest = 0;
+        for node in v.all_of(class::EXPORT)? {
+            if v.int(&node, vocab::YEAR)? == Some(i64::from(year)) {
+                highest = highest.max(need(v.int(&node, vocab::EXPORT_NUMBER)?)?);
+            }
+        }
+        u32::try_from(highest + 1).map_err(|_| QueryError::Damaged("an export number is out of range"))
     }
 }
 
@@ -633,6 +730,9 @@ pub(super) fn answers_of(v: View<'_>) -> Result<Answers, QueryError> {
     }
     out.ask_again = again.into_values().collect();
     out.ask_again.sort_by_key(|a| a.number);
+    for a in live(class::EXPORT)? {
+        out.exports.push(ExportSaid { id: id(&a.node, AnswerId::parse)?, number: a.number, kept: kept_of(v, &a)? });
+    }
     for a in live(class::CERTAINTY)? {
         let at_least = need(a.says().int(&a.node, vocab::AT_LEAST)?)?;
         out.certainty = u8::try_from(at_least).map_err(|_| QueryError::Damaged("a limit is out of range"))?;
@@ -917,9 +1017,107 @@ pub(super) fn answer(work: &mut Work<'_>, cx: &mut Context, decision: &Decision,
         Decision::AskAgain(charge, category) => {
             ask_again(work, cx, charge, category.as_ref(), reason)?;
         }
+        Decision::Export(kept) => export(work, cx, kept, reason)?,
         _ => return Err(BuildError::Unknown),
     }
     Ok(None)
+}
+
+/// Whether a name is a file's: no path, no character a file cannot have, and its ending last.
+/// The shapes say the same; this is the early word of it.
+fn file_name(name: &str, ending: &str) -> bool {
+    let stem = name.strip_suffix(ending).unwrap_or_default();
+    (1..=255 - ending.len()).contains(&stem.chars().count()) && !stem.chars().any(|c| c.is_control() || "\\/:*?\"<>|".contains(c))
+}
+
+/// 64 lower-case hex digits as the 32 bytes they say.
+fn hash_of(text: &str) -> Option<[u8; 32]> {
+    (text.len() == 64 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then(|| {
+        std::array::from_fn(|i| u8::from_str_radix(text.get(2 * i..2 * i + 2).unwrap_or("00"), 16).unwrap_or_default())
+    })
+}
+
+/// An export, stored whole in the shared graph: the answer and a node for each figure, in one
+/// change that is refused as a whole. Its number is unique among all that were ever stored, an
+/// undone one's too, because its files may be with his accountant.
+fn export(work: &mut Work<'_>, cx: &mut Context, kept: &ExportKept, reason: Option<&str>) -> Result<(), BuildError> {
+    if !(1990..=2999).contains(&kept.year) {
+        return Err(BuildError::YearOutOfRange);
+    }
+    if kept.number == 0 {
+        return Err(BuildError::NotAChoice);
+    }
+    if !file_name(&kept.workbook_name, ".xlsx") || !file_name(&kept.packet_name, ".zip") {
+        return Err(BuildError::BadFileName);
+    }
+    let v = work.view();
+    for node in v.all_of(class::EXPORT)? {
+        if v.int(&node, vocab::YEAR)? == Some(i64::from(kept.year)) && v.int(&node, vocab::EXPORT_NUMBER)? == Some(i64::from(kept.number)) {
+            return Err(BuildError::NumberTaken);
+        }
+    }
+    let mut seen = HashSet::new();
+    for figure in &kept.figures {
+        let heading = match (&figure.category, &figure.place) {
+            (Some(category), None) => {
+                is_a(work, &category.node(), class::CATEGORY)?;
+                category.as_str()
+            }
+            (None, Some(place)) if EXPORT_PLACES.contains(&place.as_str()) => place,
+            (None, Some(_)) => return Err(BuildError::NotAChoice),
+            _ => return Err(BuildError::BadFigure),
+        };
+        if !seen.insert(heading) {
+            return Err(BuildError::BadFigure);
+        }
+        lit::money(figure.amount).ok_or(BuildError::TooLarge)?;
+    }
+    let answer = work.answer(cx, class::EXPORT, None, reason)?;
+    work.state(&answer, vocab::YEAR, lit::int(i64::from(kept.year)))?;
+    work.state(&answer, vocab::EXPORT_NUMBER, lit::int(i64::from(kept.number)))?;
+    work.state(&answer, vocab::WORKBOOK_HASH, lit::text(&to_hex(&kept.workbook)))?;
+    work.state(&answer, vocab::PACKET_HASH, lit::text(&to_hex(&kept.packet)))?;
+    work.state(&answer, vocab::WORKBOOK_NAME, lit::text(&kept.workbook_name))?;
+    work.state(&answer, vocab::PACKET_NAME, lit::text(&kept.packet_name))?;
+    work.state(&answer, vocab::ONLY_SUMS, lit::text(if kept.only_sums { "yes" } else { "no" }))?;
+    for figure in &kept.figures {
+        let node = work.mint(cx, "f")?;
+        work.typed(&node, class::FIGURE)?;
+        if let Some(category) = &figure.category {
+            work.state(&node, vocab::CATEGORY, category.node())?;
+        }
+        if let Some(place) = &figure.place {
+            work.state(&node, vocab::PLACE, lit::text(place))?;
+        }
+        work.state(&node, vocab::COUNT, lit::int(i64::from(figure.count)))?;
+        work.state(&node, vocab::AMOUNT, lit::money(figure.amount).ok_or(BuildError::TooLarge)?)?;
+        work.state(&answer, vocab::FIGURE, node)?;
+    }
+    Ok(())
+}
+
+/// What a stored export kept, its figures in the order of their headings.
+fn kept_of(v: View<'_>, a: &Stored) -> Result<ExportKept, QueryError> {
+    let own = a.says();
+    let whole = |p| -> Result<u32, QueryError> { u32::try_from(need(own.int(&a.node, p)?)?).map_err(|_| QueryError::Damaged("a number is out of range")) };
+    let hash = |p| need(own.text(&a.node, p)?.as_deref().and_then(hash_of));
+    let mut figures = vec![];
+    for node in own.nodes(&a.node, vocab::FIGURE)? {
+        let category = v.node(&node, vocab::CATEGORY)?.map(|n| id(&n, CategoryId::parse)).transpose()?;
+        let count = u32::try_from(need(v.int(&node, vocab::COUNT)?)?).map_err(|_| QueryError::Damaged("a count is out of range"))?;
+        figures.push(KeptFigure { category, place: v.text(&node, vocab::PLACE)?, count, amount: need(v.money(&node, vocab::AMOUNT)?)? });
+    }
+    figures.sort_by(|x, y| (&x.category, &x.place).cmp(&(&y.category, &y.place)));
+    Ok(ExportKept {
+        year: i32::try_from(need(own.int(&a.node, vocab::YEAR)?)?).map_err(|_| QueryError::Damaged("a year is out of range"))?,
+        number: whole(vocab::EXPORT_NUMBER)?,
+        workbook: hash(vocab::WORKBOOK_HASH)?,
+        packet: hash(vocab::PACKET_HASH)?,
+        workbook_name: need(own.text(&a.node, vocab::WORKBOOK_NAME)?)?,
+        packet_name: need(own.text(&a.node, vocab::PACKET_NAME)?)?,
+        only_sums: own.text(&a.node, vocab::ONLY_SUMS)?.as_deref() == Some("yes"),
+        figures,
+    })
 }
 
 /// "Ask me about this charge again". It stays in the shared graph with the other answers about

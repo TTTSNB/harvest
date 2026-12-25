@@ -60,6 +60,12 @@
 .last li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; border-top: 1px solid var(--rule); }
 .last li span { flex: 1 1 260px; }
 
+/* List and question side by side in a window under 1480 (a screen of 1920 at 150% is 1280): there is no
+   room for "Why it is here", which the question says anyway. The shop gets it. */
+@media (min-width: 1151px) and (max-width: 1480px) {
+  .queue-table .col-why, .queue-table td:nth-child(7) { display: none; }
+  .queue-table .col-shop { width: auto; }
+}
 /* The pane takes the place of the table. */
 @media (max-width: 1150px) {
   .pane { flex: 1 1 auto; width: auto; position: static; max-height: none; }
@@ -92,3 +98,39 @@
 .split fieldset { display: flex; flex-direction: column; gap: 6px; flex: none; }
 .split .sum { padding: 8px 10px; background: var(--tint); border: 1px solid var(--rule); font-weight: 600; }
 .split .buttons.end { justify-content: flex-end; }
+
+/* The questions about accounts: a group of choices for each account, small enough that three of
+   them and the button stand in one window of 1100 by 700. */
+.account { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; border-top: 1px solid var(--rule); }
+.account-name { font-weight: 700; }
+.account .note { margin: 0; }
+.account-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.card-of { margin-left: 14px; padding-left: 10px; border-left: 3px solid var(--rule); }
+.rename { min-height: 20px; }
+.rename .link { margin: 0; font-size: 13px; font-weight: 400; }
+.rename .field { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.rename .field input { flex: 1 1 140px; width: auto; }
+.papers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.paper { padding: 8px 10px; border: 1px solid var(--rule); border-radius: 4px; background: var(--tint); }
+.paper p { margin: 0; overflow-wrap: anywhere; }
+.paper-name { font-weight: 700; font-size: 12px; color: var(--ink-2); }
+.all-pairs summary { cursor: pointer; color: var(--accent); }
+.all-pairs ul { margin: 6px 0 0; padding-left: 18px; }
+.rule-choice { padding: 8px 10px; border: 1px solid var(--rule); border-radius: 4px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.rule-choice p { margin: 0; }
+.rule-choice p:first-child { font-weight: 700; }
+.saying-row { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
+.saying { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0; padding: 0; list-style: none; }
+.account-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+.account-head .rename .field { flex-basis: 100%; }
+
+/* Payments that may be one, or that disagree: each row under its account, what differs under it. */
+.papers { align-items: start; }
+.candidate { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.candidate .paper { align-self: stretch; }
+.candidate .note { margin: 0; }
+.paper .filed { font-size: 13px; color: var(--ink-2); }
+.pane h3 { margin: 4px 0 0; font-size: 13px; line-height: 18px; font-weight: 700; color: var(--ink-2); }
+.other-party { margin: 0; padding: 6px 10px; list-style: none; border: 1px solid var(--rule); border-left: 3px solid var(--accent); border-radius: 4px; background: var(--tint); font-weight: 600; }
+.payments-box li { list-style: none; }
+ul.payments-box { margin: 0; padding: 0; }

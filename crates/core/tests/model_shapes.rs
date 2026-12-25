@@ -124,9 +124,11 @@ fn unknown_or_malformed_shapes_stop() {
     }
 }
 
-/// A small graph every shape passes. `#` is replaced by the number of the copy.
+/// A small graph every shape passes. `#` is replaced by the number of the copy; written behind a digit
+/// (`5#`: 50, 51, ..) it gives each copy a paper number and an export number of its own.
 const WORLD: &str = r#"
-id:d# a h:Document ; h:fileName "a.pdf" ; h:addedAt "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:byteCount 10 ; h:mediaType "application/pdf" ; h:pageCount 1 .
+id:d# a h:Document ; h:fileName "a.pdf" ; h:addedAt "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:byteCount 10 ; h:mediaType "application/pdf" ; h:pageCount 1 ; h:paperNumber 5# .
+id:dn# a h:Document ; h:fileName "b.pdf" ; h:addedAt "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:byteCount 10 ; h:mediaType "application/pdf" ; h:paperNumber 6# .
 id:r# a h:Reading ; prov:used id:d# ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:number 1 ; h:readerVersion 1 ; h:method "text" ; h:confidence "1"^^xsd:decimal ; h:layout "two-date-card" ; h:proof "balanced" .
 id:no# a h:Reading ; prov:used id:d# ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:number 1 ; h:readerVersion 1 ; h:method "text" ; h:confidence "0"^^xsd:decimal ; h:refusal "total" .
 id:s# a h:Statement ; prov:wasGeneratedBy id:r# ; h:account id:a# ; h:from "2025-05-21"^^xsd:date ; h:to "2025-06-20"^^xsd:date .
@@ -171,6 +173,10 @@ id:lu# a h:Answer, h:Undo ; h:undoes id:le# ; h:number 6 ; prov:endedAtTime "202
 id:pb# a h:Answer, h:PastBook ; h:about id:d# ; h:year 2021 ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
 id:hd# a h:Answer, h:Heading ; h:text "pottery" ; h:category id:c# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
 id:ag# a h:Answer, h:AskAgain ; h:about id:t# ; h:category id:c# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "workbook" ; h:click id:k# .
+id:ex# a h:Answer, h:Export ; h:year 2025 ; h:exportNumber 7# ; h:workbookHash "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ; h:packetHash "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ; h:workbookName "Rental 2025 workbook.xlsx" ; h:packetName "Rental 2025 ALL papers.zip" ; h:onlySums "no" ; h:figure id:fg#, id:fp# ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:ey# a h:Answer, h:Export ; h:year 2024 ; h:exportNumber 7# ; h:workbookHash "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ; h:packetHash "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ; h:workbookName "w.xlsx" ; h:packetName "p.zip" ; h:onlySums "yes" ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
+id:fg# a h:Figure ; h:category id:c# ; h:count 14 ; h:amount 1210.0 .
+id:fp# a h:Figure ; h:place "personal" ; h:count 2 ; h:amount -300.5 .
 id:mv# a h:Answer, h:Filing ; h:about id:t2# ; h:use "transfer" ; h:to id:a# ; h:payee "A. Plumber" ; h:offered "usual" ; h:number 5 ; prov:endedAtTime "2026-01-05T10:00:00Z"^^xsd:dateTime ; h:by "owner" ; h:click id:k# .
 "#;
 
@@ -274,7 +280,44 @@ const MORE: [Case; 58] = [
 
 /// The smallest wrong change each shape of his answers about accounts, shops, payments and
 /// missing papers must stop.
-const SAID: [Case; 62] = [
+const SAID: [Case; 99] = [
+    ("d", "DocumentNumber", r#"id:d# h:paperNumber 5# ."#, r#"id:d# h:paperNumber 0 ."#),
+    ("d", "DocumentNumber", r#"id:d# h:paperNumber 5# ."#, r#"id:d# h:paperNumber "five" ."#),
+    ("d", "DocumentNumber", "", r#"id:d# h:paperNumber 9 ."#),
+    ("ex", "ExportAbout", "", r#"id:ex# h:about id:t# ."#),
+    ("ex", "ExportYear", r#"id:ex# h:year 2025 ."#, r#"id:ex# h:year 1989 ."#),
+    ("ex", "ExportYear", r#"id:ex# h:year 2025 ."#, r#"id:ex# h:year 3000 ."#),
+    ("ex", "ExportYear", r#"id:ex# h:year 2025 ."#, r#"id:ex# h:year "2025" ."#),
+    ("ex", "ExportYear", r#"id:ex# h:year 2025 ."#, ""),
+    ("ex", "ExportNumber", r#"id:ex# h:exportNumber 7# ."#, r#"id:ex# h:exportNumber 0 ."#),
+    ("ex", "ExportNumber", r#"id:ex# h:exportNumber 7# ."#, r#"id:ex# h:exportNumber 4294967296 ."#),
+    ("ex", "ExportNumber", r#"id:ex# h:exportNumber 7# ."#, r#"id:ex# h:exportNumber "7" ."#),
+    ("ex", "ExportWorkbookHash", r#"id:ex# h:workbookHash "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ."#, r#"id:ex# h:workbookHash "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" ."#),
+    ("ex", "ExportWorkbookHash", r#"id:ex# h:workbookHash "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ."#, r#"id:ex# h:workbookHash "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ."#),
+    ("ex", "ExportWorkbookHash", r#"id:ex# h:workbookHash "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ."#, ""),
+    ("ex", "ExportPacketHash", r#"id:ex# h:packetHash "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ."#, r#"id:ex# h:packetHash "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ."#),
+    ("ex", "ExportPacketHash", r#"id:ex# h:packetHash "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ."#, r#"id:ex# h:packetHash "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg" ."#),
+    ("ex", "ExportWorkbookName", r#"id:ex# h:workbookName "Rental 2025 workbook.xlsx" ."#, r#"id:ex# h:workbookName "a/b.xlsx" ."#),
+    ("ex", "ExportWorkbookName", r#"id:ex# h:workbookName "Rental 2025 workbook.xlsx" ."#, r#"id:ex# h:workbookName "report.zip" ."#),
+    ("ex", "ExportWorkbookName", r#"id:ex# h:workbookName "Rental 2025 workbook.xlsx" ."#, r#"id:ex# h:workbookName "tab\there.xlsx" ."#),
+    ("ex", "ExportWorkbookName", r#"id:ex# h:workbookName "Rental 2025 workbook.xlsx" ."#, r#"id:ex# h:workbookName ".xlsx" ."#),
+    ("ex", "ExportPacketName", r#"id:ex# h:packetName "Rental 2025 ALL papers.zip" ."#, r#"id:ex# h:packetName "papers.xlsx" ."#),
+    ("ex", "ExportPacketName", r#"id:ex# h:packetName "Rental 2025 ALL papers.zip" ."#, r#"id:ex# h:packetName "what?.zip" ."#),
+    ("ex", "ExportOnlySums", r#"id:ex# h:onlySums "no" ."#, r#"id:ex# h:onlySums "maybe" ."#),
+    ("ex", "ExportFigure", r#"id:ex# h:figure id:fp# ."#, r#"id:ex# h:figure id:c# ."#),
+    ("ex", "ByAPerson", r#"id:ex# h:by "owner" ."#, r#"id:ex# h:by "history" ."#),
+    ("fg", "FigureCategory", r#"id:fg# h:category id:c# ."#, r#"id:fg# h:category id:a# ."#),
+    ("fp", "FigurePlace", r#"id:fp# h:place "personal" ."#, r#"id:fp# h:place "business" ."#),
+    ("fg", "FigureCount", r#"id:fg# h:count 14 ."#, r#"id:fg# h:count -1 ."#),
+    ("fg", "FigureCount", r#"id:fg# h:count 14 ."#, r#"id:fg# h:count 4294967296 ."#),
+    ("fg", "FigureCount", r#"id:fg# h:count 14 ."#, r#"id:fg# h:count "many" ."#),
+    ("fg", "FigureCount", r#"id:fg# h:count 14 ."#, ""),
+    ("fg", "FigureAmount", r#"id:fg# h:amount 1210.0 ."#, r#"id:fg# h:amount 1210.005 ."#),
+    ("fg", "FigureAmount", r#"id:fg# h:amount 1210.0 ."#, r#"id:fg# h:amount 99999999999.0 ."#),
+    ("fg", "FigureAmount", r#"id:fg# h:amount 1210.0 ."#, r#"id:fg# h:amount "1210" ."#),
+    ("fg", "FigureAmount", r#"id:fg# h:amount 1210.0 ."#, ""),
+    ("fg", "FigureOf", r#"id:fg# h:category id:c# ."#, ""),
+    ("fp", "FigureOf", "", r#"id:fp# h:category id:c# ."#),
     ("pb", "PastBookAbout", r#"id:pb# h:about id:d# ."#, r#"id:pb# h:about id:a# ."#),
     ("pb", "PastBookYear", r#"id:pb# h:year 2021 ."#, r#"id:pb# h:year 1989 ."#),
     ("pb", "PastBookYear", r#"id:pb# h:year 2021 ."#, r#"id:pb# h:year "2021" ."#),
@@ -340,7 +383,19 @@ const SAID: [Case; 62] = [
 ];
 
 /// Changes to those answers that stay within the rules.
-const SAID_PASSES: [(&str, &str); 14] = [
+const SAID_PASSES: [(&str, &str); 26] = [
+    (r#"id:ex# h:onlySums "no" ."#, r#"id:ex# h:onlySums "yes" ."#),
+    (r#"id:ex# h:year 2025 ."#, r#"id:ex# h:year 2999 ."#),
+    (r#"id:ex# h:year 2025 ."#, r#"id:ex# h:year 1990 ."#),
+    (r#"id:ey# h:year 2024 ."#, r#"id:ey# h:year 2023 ."#),
+    (r#"id:ex# h:exportNumber 7# ."#, r#"id:ex# h:exportNumber 4294967295 ."#),
+    (r#"id:fg# h:count 14 ."#, r#"id:fg# h:count 0 ."#),
+    (r#"id:fg# h:count 14 ."#, r#"id:fg# h:count 4294967295 ."#),
+    (r#"id:fg# h:amount 1210.0 ."#, r#"id:fg# h:amount -9999999999.99 ."#),
+    (r#"id:fp# h:place "personal" ."#, r#"id:fp# h:place "not-filed" ."#),
+    (r#"id:d# h:paperNumber 5# ."#, r#"id:d# h:paperNumber 99 ."#),
+    (r#"id:d# h:paperNumber 5# ."#, ""),
+    (r#"id:ex# h:workbookName "Rental 2025 workbook.xlsx" ."#, r#"id:ex# h:workbookName "Smith & Sons, Feb 20 2026 (2).xlsx" ."#),
     // Not a workbook of his; no cost of the business; he asked again himself; he said personal.
     (r#"id:pb# h:year 2021 ."#, r#""#),
     (r#"id:hd# h:category id:c# ."#, r#""#),

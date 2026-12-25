@@ -128,6 +128,25 @@
     }
   },
   {
+    "cmd": "split",
+    "args": {
+      "charges": [
+        "urn:harvest:txn/1"
+      ],
+      "split": {
+        "percent": {
+          "percent": 5000,
+          "category": "urn:harvest:category/1"
+        }
+      },
+      "reason": "half",
+      "payee": "Invented Person",
+      "on": {
+        "year": 2025
+      }
+    }
+  },
+  {
     "cmd": "own",
     "args": {
       "accounts": [

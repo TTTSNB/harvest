@@ -1,5 +1,5 @@
 //! Steps 1 to 4 of a commit: the checks on what a change set touches.
-use super::{check, place, shapes::{self, Nodes, Rules}, view::{Read, View}, vocab::{self, class}, Breach, Rule, WriteError};
+use super::{check, lit, place, shapes::{self, Nodes, Rules}, view::{Read, View}, vocab::{self, class}, Breach, Rule, WriteError};
 use crate::graph::{Change, Check};
 use oxigraph::{
     model::{NamedNode, NamedOrBlankNode, Quad, Term},
@@ -32,6 +32,29 @@ fn known(q: &Quad) -> bool {
         return matches!(&q.object, Term::NamedNode(c) if class::ALL.contains(&c.as_str()));
     }
     [vocab::PROV_USED, vocab::PROV_GENERATED_BY, vocab::PROV_ENDED_AT].contains(&p) || vocab::TERMS.iter().any(|t| t.0 == p)
+}
+
+/// A paper number is one paper's, and an export number one export's in its year, whoever stored
+/// it: a shape sees one node and its neighbours, never every other.
+fn number_shared(v: View<'_>, node: &NamedNode) -> Read<bool> {
+    let held = |p: &str, number: i64, same: &dyn Fn(&NamedNode) -> Read<bool>| -> Read<bool> {
+        let number = Term::from(lit::int(number));
+        for other in v.subjects(p, number.as_ref())? {
+            if other != *node && same(&other)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    if let Some(number) = v.int(node, vocab::PAPER_NUMBER)? {
+        if held(vocab::PAPER_NUMBER, number, &|_| Ok(true))? {
+            return Ok(true);
+        }
+    }
+    if let (Some(number), Some(year)) = (v.int(node, vocab::EXPORT_NUMBER)?, v.int(node, vocab::YEAR)?) {
+        return held(vocab::EXPORT_NUMBER, number, &|other| Ok(v.int(other, vocab::YEAR)? == Some(year)));
+    }
+    Ok(false)
 }
 
 impl<'a> Guard<'a> {
@@ -84,6 +107,9 @@ impl<'a> Guard<'a> {
         for node in touched {
             let node = NamedNode::new_unchecked(node);
             self.one_fact(v, &node)?;
+            if number_shared(v, &node)? {
+                self.breaches.push(breach(Rule::Unique, node.clone(), "Two papers, or two exports of one year, have one number."));
+            }
             if place::misplaced(v, &node)? {
                 self.breaches.push(breach(Rule::Placement, node, "A record is filed in the wrong place."));
             }
@@ -204,6 +230,49 @@ mod tests {
         assert!(refused(&mut model, vec![], vec![adrift]).contains(&Rule::Placement));
         let loose = quad(&node("v/2"), vocab::RDF_TYPE, NamedNode::new_unchecked(class::VALUE));
         assert!(refused(&mut model, vec![], vec![loose]).contains(&Rule::Placement), "a value of nothing");
+        // A number is one's alone: a paper's, and an export's in its year.
+        let file = |n: &str, number: i64| {
+            let d = node(n);
+            vec![
+                quad(&d, vocab::RDF_TYPE, NamedNode::new_unchecked(class::DOCUMENT)),
+                quad(&d, vocab::FILE_NAME, lit::text("a.pdf")),
+                quad(&d, vocab::ADDED_AT, lit::time(lit::Time(1_767_607_200))),
+                quad(&d, vocab::BYTE_COUNT, lit::int(1)),
+                quad(&d, vocab::MEDIA_TYPE, lit::text("application/pdf")),
+                quad(&d, vocab::PAPER_NUMBER, lit::int(number)),
+            ]
+        };
+        let first = Built { change: Change { remove: vec![], add: file("d/1", 1) }, built_on: model.records.len(), click: None, answers: vec![], lone: vec![] };
+        model.commit(first).expect("a paper with a number");
+        assert_eq!(refused(&mut model, vec![], file("d/2", 1)), [Rule::Unique]);
+        let second = Built { change: Change { remove: vec![], add: file("d/2", 2) }, built_on: model.records.len(), click: None, answers: vec![], lone: vec![] };
+        model.commit(second).expect("another number");
+        let renumbered = vec![quad(&node("d/2"), vocab::PAPER_NUMBER, lit::int(2))];
+        assert_eq!(refused(&mut model, renumbered, vec![quad(&node("d/2"), vocab::PAPER_NUMBER, lit::int(1))]), [Rule::Unique]);
+        let export = |n: &str, year: i64, number: i64| {
+            let x = node(n);
+            let text = |p, t: &str| quad(&x, p, lit::text(t));
+            vec![
+                quad(&x, vocab::RDF_TYPE, NamedNode::new_unchecked(class::ANSWER)),
+                quad(&x, vocab::RDF_TYPE, NamedNode::new_unchecked(class::EXPORT)),
+                quad(&x, vocab::NUMBER, lit::int(1)),
+                quad(&x, vocab::PROV_ENDED_AT, lit::time(lit::Time(1_767_607_200))),
+                text(vocab::BY, "owner"),
+                quad(&x, vocab::CLICK, node("k/1")),
+                quad(&x, vocab::YEAR, lit::int(year)),
+                quad(&x, vocab::EXPORT_NUMBER, lit::int(number)),
+                text(vocab::WORKBOOK_HASH, &"a".repeat(64)),
+                text(vocab::PACKET_HASH, &"b".repeat(64)),
+                text(vocab::WORKBOOK_NAME, "w.xlsx"),
+                text(vocab::PACKET_NAME, "p.zip"),
+                text(vocab::ONLY_SUMS, "no"),
+            ]
+        };
+        let one = Built { change: Change { remove: vec![], add: export("x/1", 2025, 1) }, built_on: model.records.len(), click: None, answers: vec![], lone: vec![] };
+        model.commit(one).expect("an export");
+        assert_eq!(refused(&mut model, vec![], export("x/2", 2025, 1)), [Rule::Unique]);
+        let other_year = Built { change: Change { remove: vec![], add: export("x/2", 2024, 1) }, built_on: model.records.len(), click: None, answers: vec![], lone: vec![] };
+        model.commit(other_year).expect("the same number in another year");
         let message = Breach { rule: Rule::Placement, node: "secret".into(), message: "A record is filed in the wrong place." };
         assert!(!format!("{message:?}").contains("secret"));
     }

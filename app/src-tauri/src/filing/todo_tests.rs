@@ -701,3 +701,52 @@ fn the_note_has_one_shape_everywhere_it_is_sent() {
     let text = serde_json::to_string(&tx).expect("json");
     assert_eq!(text.matches(r#""notes""#).count(), 1, "{text}");
 }
+
+// ---- how far an answer about an account reaches ----
+
+const THIRD: usize = 3;
+
+fn counts(item: &Item) -> Vec<(i32, u32)> {
+    item.per_year.iter().map(|c| (c.year, c.count)).collect()
+}
+
+/// Would fail if the count were of this year only, left out the older years, counted a card's
+/// payments again under its account, or kept a year with none.
+#[test]
+fn a_question_about_an_account_says_how_many_payments_it_decides_about_in_each_year() {
+    let mut c = Case::new();
+    // 2023: 2, 2024: 1, 2025: 3 on the account itself; 2024: 1 and 2025: 2 on its card 8820; none in 2022.
+    for (year, n) in [(2023, 2), (2024, 1), (2025, 3)] {
+        for i in 0..n {
+            c.row(THIRD, (year, 3, 1 + i as u8), 500 + i64::from(i), Kind::Paid, "SHOP ALDER");
+        }
+    }
+    for (year, n) in [(2024, 1), (2025, 2)] {
+        for i in 0..n {
+            let t = c.row(THIRD, (year, 5, 2 + i as u8), 700 + i64::from(i), Kind::Paid, "SHOP BIRCH");
+            c.edit(&t, |r| r.card = Some("8820".to_owned()));
+        }
+    }
+    let view = c.todo();
+    let of = |code| view.first.iter().find(|i| i.code == code).expect("asked");
+    assert_eq!(counts(of(Code::WhoseAccount)), [(2023, 2), (2024, 1), (2025, 3)]);
+    assert_eq!(counts(of(Code::WhoseCard)), [(2024, 1), (2025, 2)]);
+    // The words on the wire.
+    let wire = serde_json::to_value(of(Code::WhoseCard)).expect("json");
+    assert_eq!(wire["per_year"], serde_json::json!([{ "year": 2024, "count": 1 }, { "year": 2025, "count": 2 }]));
+}
+
+/// Would fail if the answer to the card stopped the account's count at the card's answer, or the
+/// account's answer were counted for the card's payments.
+#[test]
+fn a_card_with_its_own_answer_is_not_counted_under_its_account() {
+    let mut c = Case::new();
+    c.row(THIRD, (2024, 3, 1), 500, Kind::Paid, "SHOP ALDER");
+    let t = c.row(THIRD, (2025, 3, 1), 600, Kind::Paid, "SHOP BIRCH");
+    c.edit(&t, |r| r.card = Some("8820".to_owned()));
+    c.input.answers.owned.push(owned(500, THIRD, Whose::Own(UsedFor::Both), Some("8820"), None));
+    let view = c.todo();
+    let item = view.first.iter().find(|i| i.code == Code::WhoseAccount).expect("asked");
+    assert_eq!(counts(item), [(2024, 1)]);
+    assert!(view.first.iter().all(|i| i.code != Code::WhoseCard), "the card has its answer");
+}

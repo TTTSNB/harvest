@@ -33,6 +33,7 @@ describe('the filing commands', () => {
     void ipc.file([a], { used: 'transfer', to: [account] }, { year: 2025, seen: '0123456789abcdef' }, 'Invented Person', true);
     void ipc.split([a], { percent: { percent: 5000, category } }, 'half', on);
     void ipc.split([a], { parts: [{ used: 'business', category, amount: '6.25' }, { used: 'transfer', to: [account], amount: '6.25' }] }, 'two', on);
+    void ipc.split([a], { percent: { percent: 5000, category } }, 'half', on, 'Invented Person');
     void ipc.own([{ account, choice: 'both' }, { account, card: '8820', choice: 'other', name: 'Invented Holdings' }], on);
     void ipc.ownReturn(true, on);
     void ipc.paidFrom({ charge: a, only_this: true, to: [account], not_from: [] }, on);

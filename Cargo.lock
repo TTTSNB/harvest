@@ -1761,6 +1761,7 @@ dependencies = [
  "pdfium-render",
  "regex",
  "rusqlite",
+ "rust_xlsxwriter",
  "sha2 0.10.9",
  "shacl-rust",
  "tempfile",
@@ -3517,6 +3518,15 @@ dependencies = [
  "hashlink",
  "libsqlite3-sys",
  "smallvec",
+]
+
+[[package]]
+name = "rust_xlsxwriter"
+version = "0.107.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa9eb129d2e27b0ae98885cabe9e6389acfd98c31181294552828b0c6907a248"
+dependencies = [
+ "zip",
 ]
 
 [[package]]

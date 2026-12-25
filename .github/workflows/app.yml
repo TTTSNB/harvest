@@ -46,10 +46,19 @@ jobs:
       - run: npm --prefix app run tauri -- build --bundles nsis
       - name: Smoke test the installed app
         timeout-minutes: 15
+        # A failed step of E6 to E10 leaves a picture here; all that is on the screens is invented.
+        env: { SMOKE_PICTURES: "${{ runner.temp }}\\smoke-pictures" }
         run: |
           $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
           if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
           ./app/smoke/windows.ps1 -Installer $built[0].FullName
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: smoke-failure-pictures
+          path: ${{ runner.temp }}\smoke-pictures
+          if-no-files-found: ignore
+          retention-days: 14
       # Only for code from this repository: no installer of a stranger's code is offered here.
       - name: Gather the installer and its checksum
         if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository

@@ -286,6 +286,13 @@ impl Cover {
     pub(crate) fn of(&self, a: &AccountId) -> AccountDays<'_> {
         AccountDays(self.accounts.get(a))
     }
+    /// The days of a year that the papers of an account cover, as runs from a first to a last day:
+    /// in order and apart. Days he said need no paper are not among them.
+    pub fn covered(&self, a: &AccountId, year: i32) -> Vec<(Date, Date)> {
+        let (Some(days), Some(first), Some(last)) = (self.accounts.get(a), Date::new(year, 1, 1), Date::new(year, 12, 31)) else { return Vec::new() };
+        let clipped = days.covered.0.iter().map(|&(from, to)| (from.max(first.number()), to.min(last.number())));
+        clipped.filter(|(from, to)| from <= to).map(|(from, to)| (Date::from_number(from), Date::from_number(to))).collect()
+    }
     /// Last rows of lists that are followed by up to 10 days counted as covered.
     pub fn list_ends(&self, year: i32) -> Vec<(AccountId, Date)> {
         let of = |(a, days): (&AccountId, &Days)| {

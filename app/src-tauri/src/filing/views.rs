@@ -283,6 +283,13 @@ pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
 
 // ---- what he is asked ----
 
+/// How many payments of a year, for the questions about whose an account or card is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct YearCount {
+    pub year: i32,
+    pub count: u32,
+}
+
 /// One question of the list of work. What it has not is empty.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Item {
@@ -321,11 +328,16 @@ pub struct Item {
     /// The word for why a charge is held, as `PlaceRef.why`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<&'static str>,
+    /// Of `whose_account` and `whose_card`: how many payments the answer decides about in each year,
+    /// the oldest first, years without any left out. A card's payments are not counted again under
+    /// its account.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub per_year: Vec<YearCount>,
 }
 
 impl Item {
     pub fn new(code: Code) -> Item {
-        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new(), document: None, year: None, pairs: Vec::new(), by_rule: false, why: None }
+        Item { code, account: None, ending: None, accounts: Vec::new(), charges: Vec::new(), others: Vec::new(), rules: Vec::new(), parts: Vec::new(), document: None, year: None, pairs: Vec::new(), by_rule: false, why: None, per_year: Vec::new() }
     }
 }
 
@@ -471,6 +483,19 @@ pub struct TodoView {
     pub also_changed: Vec<Told>,
 }
 
+fn year_counts(found: &[(i32, u32)]) -> Vec<YearCount> {
+    found.iter().map(|&(year, count)| YearCount { year, count }).collect()
+}
+
+/// To each question about whose an account or card is: what the answer decides about, in each year.
+fn reach_of(ledger: &Ledger, items: &mut [Item]) {
+    let mut at: Vec<&mut Item> = items.iter_mut().filter(|i| matches!(i.code, Code::WhoseAccount | Code::WhoseCard)).collect();
+    let asked: Vec<_> = at.iter().filter_map(|i| Some((AccountId::parse(i.account.as_deref()?)?, i.ending.clone(), None))).collect();
+    for (item, found) in at.iter_mut().zip(ledger.reach(&asked)) {
+        item.per_year = year_counts(&found);
+    }
+}
+
 fn whose(account: &AccountId, card: Option<String>) -> Item {
     let code = if card.is_some() { Code::WhoseCard } else { Code::WhoseAccount };
     Item { account: Some(account.as_str().to_owned()), ending: card, ..Item::new(code) }
@@ -548,10 +573,28 @@ impl<'a> Look<'a> {
         near.into_iter().find(|y| of(&self.paid, *y))
     }
 
+    /// The row on the other side of money between the business and his own account, while held.
+    fn pay_partner(&self, row: &Row) -> Option<&'a Row> {
+        let stands = self.ledger.why(&row.id);
+        stands.iter().any(|p| p.0 == Place::Held(Why::PayOrMoved)).then_some(())?;
+        stands.into_iter().find_map(|p| match p.2 {
+            Step::Pair(with) => self.ledger.row(&with),
+            _ => None,
+        })
+    }
+
+    fn business(&self, row: &Row) -> bool {
+        self.ledger.answers().owner(&row.account, None, row.date).is_some_and(|o| matches!(o.owner.whose, Whose::Business(_)))
+    }
+
     /// The year in whose list a charge is asked: it stands under the question whose answer settles
     /// it, which may be of the year before or after.
     fn asked_in(&self, row: &Row) -> i32 {
         let year = row.date.year;
+        // His own account's side of money from the business waits for the business row's question.
+        if let Some(partner) = self.pay_partner(row).filter(|p| self.business(p) && !self.business(row)) {
+            return self.held_by(partner).unwrap_or(partner.date.year);
+        }
         if let Some(at) = self.held_by(row) {
             return at;
         }
@@ -699,6 +742,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     let asked_in_year: BTreeMap<&str, i32> = rows.iter().flatten().map(|r| (r.id.as_str(), look.asked_in(r))).collect();
     let here = |id: &str| asked_in_year.get(id).is_none_or(|y| *y == year);
     let mut first: Vec<Item> = list.whose.into_iter().map(|(a, card)| whose(&a, card)).collect();
+    reach_of(ledger, &mut first);
     if list.own_return {
         first.push(Item::new(Code::OwnReturn));
     }
@@ -720,17 +764,27 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
         }
     }));
     let mut then: Vec<Item> = Vec::new();
-    // Pay or moved is one question for each shop.
-    let mut pay: BTreeSet<(AccountId, Option<String>)> = BTreeSet::new();
+    // Pay or moved is one question for each shop and each account its money went to, asked at the
+    // business account's rows: the row of his own account that is the other side of each stands in
+    // it too, and is not asked again from its own side.
+    let mut pay: BTreeSet<(AccountId, Option<String>, Option<String>)> = BTreeSet::new();
     for t in list.held.iter().filter(|t| here(t.as_str())) {
-        let Some(item) = held_item(&look, t) else { continue };
+        let Some(mut item) = held_item(&look, t) else { continue };
         if item.code == Code::PayOrMoved {
             let Some(row) = ledger.row(t) else { continue };
-            let shop = (row.account.clone(), row.texts.first().cloned());
+            if let Some(partner) = look.pay_partner(row) {
+                match (look.business(row), look.business(partner)) {
+                    (false, true) => continue,
+                    (true, false) => item.charges.push(shown_in(ledger, partner)),
+                    _ => {}
+                }
+            }
+            let to = item.others.first().map(|o| o.account.clone());
+            let shop = (row.account.clone(), row.texts.first().cloned(), to.clone());
             if !pay.insert(shop) {
                 let same = |i: &&mut Item| i.code == Code::PayOrMoved && i.charges.first().is_some_and(|c| {
                     c.account == row.account.as_str() && c.text.as_ref() == row.texts.first()
-                });
+                }) && i.others.first().map(|o| &o.account) == to.as_ref();
                 if let Some(at) = then.iter_mut().find(same) {
                     at.charges.extend(item.charges);
                     at.others.extend(item.others);
@@ -787,7 +841,7 @@ pub fn todo_of(ledger: &Ledger, year: i32) -> TodoView {
     let (suggested, groups) = (unasked(&list.suggested), unasked(&list.groups));
     // Another year sends a row here to be asked: nothing it names as waiting may be missing.
     let pairs = app_names.iter().flat_map(|a| &a.pairs).flatten();
-    let others = first.iter().chain(&then).filter(|i| matches!(i.code, Code::Route | Code::WhichPayment));
+    let others = first.iter().chain(&then).filter(|i| matches!(i.code, Code::Route | Code::WhichPayment | Code::PayOrMoved));
     let in_sight: BTreeSet<String> = pairs.chain(others.flat_map(|i| &i.others)).map(|s| s.id.clone()).collect();
     for row in rows[0].iter().chain(&rows[2]) {
         let id = row.id.as_str();
@@ -1075,8 +1129,35 @@ pub struct RuleView {
     pub since: String,
     pub to: Vec<String>,
     pub filed: Vec<YearSum>,
-    /// Charges of the shop that he filed himself from the rule's first day.
+    /// Charges of the shop that he filed himself from the rule's first day, however he filed them.
     pub otherwise: u32,
+    /// The earlier rule of the shop that files its charges again once this one is removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub then: Option<Then>,
+}
+
+/// What the rule that takes over files.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Then {
+    pub used: &'static str,
+    pub category: Option<String>,
+    pub since: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<String>,
+    /// Above this it asks too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub up_to: Option<String>,
+}
+
+/// What a rule does, as the page reads it: its use, category, upper amount and accounts.
+fn rule_use(used: &AlwaysUse) -> (&'static str, Option<String>, Option<harvest_core::money::Money>, Vec<String>) {
+    match used {
+        AlwaysUse::Business(c, up_to) => ("business", Some(c.as_str().to_owned()), *up_to, Vec::new()),
+        AlwaysUse::Personal(up_to) => ("personal", None, *up_to, Vec::new()),
+        AlwaysUse::SetAside(up_to) => ("set_aside", None, *up_to, Vec::new()),
+        AlwaysUse::Transfer(to) => ("transfer", None, None, ids(to)),
+        AlwaysUse::Review => ("review", None, None, Vec::new()),
+    }
 }
 
 /// # Errors
@@ -1085,13 +1166,7 @@ pub fn rules(books: &Books) -> Result<Vec<RuleView>, Code> {
     let ledger = books.ledger();
     let mut out = Vec::new();
     for rule in &ledger.answers().rules {
-        let (used, category, up_to, to) = match &rule.always.used {
-            AlwaysUse::Business(c, up_to) => ("business", Some(c.as_str().to_owned()), *up_to, Vec::new()),
-            AlwaysUse::Personal(up_to) => ("personal", None, *up_to, Vec::new()),
-            AlwaysUse::SetAside(up_to) => ("set_aside", None, *up_to, Vec::new()),
-            AlwaysUse::Transfer(to) => ("transfer", None, None, ids(to)),
-            AlwaysUse::Review => ("review", None, None, Vec::new()),
-        };
+        let (used, category, up_to, to) = rule_use(&rule.always.used);
         // The paper of its charge may be out; the rule stays.
         let text = match ledger.row(&rule.on) {
             Some(row) => row.texts.first().cloned(),
@@ -1109,6 +1184,10 @@ pub fn rules(books: &Books) -> Result<Vec<RuleView>, Code> {
             to,
             filed: year_sums(by_year),
             otherwise,
+            then: ledger.takes_over(rule).map(|n| {
+                let (used, category, up_to, to) = rule_use(&n.always.used);
+                Then { used, category, since: day_text(n.always.since), to, up_to: up_to.map(|m| m.to_string()) }
+            }),
         });
     }
     Ok(out)
@@ -1243,6 +1322,9 @@ pub struct SaidView {
     /// The click that stored it: what one click stored is taken back together.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub click: Option<String>,
+    /// Of an owner: the payments it decides about in each year, as for the question it answered.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub per_year: Vec<YearCount>,
 }
 
 fn owned_words(whose: &Whose) -> &'static str {
@@ -1291,7 +1373,19 @@ pub fn answers(books: &Books) -> Result<Vec<SaidView>, Code> {
         out
     };
     let found = books.standing_answers().map_err(|_| Code::Io)?;
-    Ok(found.into_iter().map(view).collect())
+    let mut out: Vec<SaidView> = found.into_iter().map(view).collect();
+    // What an owner's answer decides about, as for the question it answered.
+    let owners: Vec<usize> = (0..out.len()).filter(|n| out[*n].kind == "owner").collect();
+    let asked: Vec<_> = owners
+        .iter()
+        .filter_map(|n| Some((AccountId::parse(out[*n].account.as_deref()?)?, out[*n].card.clone(), Some(harvest_core::model::ids::AnswerId::parse(&out[*n].answer)?))))
+        .collect();
+    if asked.len() == owners.len() {
+        for (n, found) in owners.into_iter().zip(ledger.reach(&asked)) {
+            out[n].per_year = year_counts(&found);
+        }
+    }
+    Ok(out)
 }
 
 /// The years that have anything in them.

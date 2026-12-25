@@ -15,6 +15,8 @@ pub mod lit;
 mod oracle;
 pub mod probe;
 mod query;
+mod rows;
+pub(crate) use rows::Facts;
 mod said;
 mod same;
 mod shapes;
@@ -26,7 +28,7 @@ mod work;
 pub use build::*;
 pub use files::*;
 pub use said::{
-    account_change, always_change, categories_change, party_change, history_change, history_stop, kind_change, past_due_change, rename_change, Always, AlwaysUse, Answers, AskAgain, HeadingSaid, PastBook, Party, FilesFromHistory, OnCharge, Owned, Owner, PaidFrom, Role, Rule as AlwaysRule, Standing, UsedFor, Whose,
+    account_change, always_change, categories_change, party_change, history_change, history_stop, kind_change, past_due_change, rename_change, Always, AlwaysUse, Answers, AskAgain, ExportKept, ExportSaid, HeadingSaid, KeptFigure, EXPORT_PLACES, PastBook, Party, FilesFromHistory, OnCharge, Owned, Owner, PaidFrom, Role, Rule as AlwaysRule, Standing, UsedFor, Whose,
 };
 pub use query::{Current, Did, Fact, Held, OnPaper, Other, Past, QueryError, Row, Slot, Source, Spot, State};
 pub use same::{LookAlike, Scan, Twin};
@@ -101,6 +103,8 @@ pub enum Rule {
     UnknownTerm,
     OneFact,
     Placement,
+    /// A paper number, or the number of an export in its year, that another has.
+    Unique,
 }
 
 impl Model {
