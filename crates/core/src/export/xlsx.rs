@@ -10,8 +10,8 @@ use rust_xlsxwriter::{DocProperties, ExcelDateTime, Format, Formula, Workbook, W
 use std::collections::{BTreeMap, HashSet};
 
 /// What `read::book::open` takes for the whole file.
-const MAX_SHEETS: usize = 60;
-const MAX_CONTENT: usize = 300_000;
+pub(super) const MAX_SHEETS: usize = 60;
+pub(super) const MAX_CONTENT: usize = 300_000;
 const MAX_ROW: u32 = 1_048_576;
 const MAX_COLUMN: u32 = 16_384;
 /// A cell holds at most this many characters; more is cut, with a mark.

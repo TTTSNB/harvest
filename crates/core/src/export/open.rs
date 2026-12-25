@@ -111,7 +111,7 @@ pub fn day_in_name(name: &str) -> Option<Date> {
 // ---- words ----
 
 /// "$8,210.00", whatever the sign of the amount.
-fn dollars(m: Money) -> String {
+pub(super) fn dollars(m: Money) -> String {
     let c = m.cents().unsigned_abs();
     let whole = (c / 100).to_string();
     let mut out = String::new();
@@ -129,7 +129,7 @@ fn day(d: Date) -> String {
     format!("{} {}", MONTHS[usize::from(d.month.clamp(1, 12)) - 1], d.day)
 }
 
-fn day_year(d: Date) -> String {
+pub(super) fn day_year(d: Date) -> String {
     format!("{}, {}", day(d), d.year)
 }
 
@@ -139,7 +139,7 @@ fn run(from: Date, to: Date) -> String {
 }
 
 /// "A", "A and B", "A, B and C".
-fn list(items: &[String]) -> String {
+pub(super) fn list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),

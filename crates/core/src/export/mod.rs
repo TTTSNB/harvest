@@ -17,6 +17,7 @@ pub mod start;
 pub mod xlsx;
 
 pub use open::seen;
+pub use plan::plan;
 
 use crate::{
     docs::DocError,
