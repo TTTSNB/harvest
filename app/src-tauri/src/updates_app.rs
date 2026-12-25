@@ -293,6 +293,8 @@ mod tests {
     const HARMLESS: &[&str] = &[
         "app_state",
         "restore_step",
+        "report_text",
+        "report_open",
         "intake_status",
         "documents",
         "settings",

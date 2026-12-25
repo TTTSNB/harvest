@@ -1,5 +1,6 @@
 //! The commands the page calls: thin wrappers over the worker functions. Nothing typed or shown
 //! is logged.
+use crate::{intake_commands::{with, Open}, report};
 use crate::worker::{restoring::{RestoreAnswer, Step, Steps}, Answer, AppState, Build, Code, Refusal, Screen, Session, System, Worker};
 use harvest_core::vault::Side;
 use std::sync::{Arc, OnceLock};
@@ -126,6 +127,30 @@ pub async fn restore_again(window: WebviewWindow, worker: State<'_, Worker>, ste
 /// Without waiting for the worker, which is restoring.
 #[tauri::command]
 pub async fn restore_step(steps: State<'_, Arc<Steps>>) -> Result<Step, ()> { Ok(steps.read()) }
+
+/// The words of "Report a problem" and the one address; works with the records closed.
+#[tauri::command]
+pub async fn report_text(open: State<'_, Open>, about: report::About) -> Result<report::Text, ()> {
+    let records = with(&open, |intake| { let status = intake.status(); report::Records::new(&status.backup.code, status.to_read) }).await.ok();
+    let build = build();
+    let pc = report::Machine { version: build.version.to_owned(), system: build.system, number: system_build(), records };
+    Ok(report::text(&about, report::address(), &pc))
+}
+
+/// Opens his mail program with `text`. What the system is handed is only what `report::mail` made.
+#[tauri::command]
+pub async fn report_open(text: String) -> Result<report::Opened, ()> {
+    tauri::async_runtime::spawn_blocking(move || report::open(report::address(), &text, hand_over)).await.map_err(|_| ())
+}
+
+#[cfg(windows)]
+fn hand_over(url: &str) -> bool { crate::webview::open_mail(url) }
+#[cfg(not(windows))]
+fn hand_over(_: &str) -> bool { false }
+#[cfg(windows)]
+fn system_build() -> Option<u32> { crate::webview::build_number() }
+#[cfg(not(windows))]
+fn system_build() -> Option<u32> { None }
 
 #[cfg(test)]
 mod tests {

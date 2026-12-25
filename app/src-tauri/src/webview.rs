@@ -20,7 +20,7 @@ pub fn remove_dumps(data: &Path) {
 }
 
 #[cfg(windows)]
-pub use windows_only::{ask_yes_no, environment, exclude_from_crash_reports, free_space, process_started, show_could_not_start, tell};
+pub use windows_only::{ask_yes_no, build_number, environment, exclude_from_crash_reports, free_space, open_mail, process_started, show_could_not_start, tell};
 
 #[cfg(windows)]
 mod windows_only {
@@ -29,17 +29,19 @@ mod windows_only {
     use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
     use windows::{
         core::{w, HSTRING, PCWSTR},
+        Wdk::System::SystemServices::RtlGetVersion,
         Win32::{
             Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, E_POINTER, E_UNEXPECTED, FILETIME},
             Storage::FileSystem::GetDiskFreeSpaceExW,
             Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES, MAX_LOCALE_NAME},
             System::{
-                Com::{CoInitializeEx, COINIT_APARTMENTTHREADED},
+                Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE},
                 Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX},
                 ErrorReporting::WerAddExcludedApplication,
+                SystemInformation::OSVERSIONINFOW,
                 Threading::{GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
             },
-            UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_YESNO},
+            UI::{Shell::ShellExecuteW, WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_YESNO, SW_SHOWNORMAL}},
         },
     };
 
@@ -70,6 +72,33 @@ mod windows_only {
         unsafe {
             MessageBoxW(None, &HSTRING::from(text), w!("HARVEST"), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
         }
+    }
+
+    /// Hands one `mailto:` to the system, which starts his mail program for it. `true`: Windows took it
+    /// (a number above 32 is how `ShellExecuteW` says so; it also says so when it asks him which program).
+    /// Anything that is not a `mailto:` is refused here as well, so that no other link or file can be started.
+    pub fn open_mail(url: &str) -> bool {
+        if !url.starts_with("mailto:") || url.contains('\0') {
+            return false;
+        }
+        // SAFETY: the strings live until the call returns, and there is no owner window. COM is set up
+        // for this thread because shell extensions may need it, and let go again if it was this call that did.
+        unsafe {
+            let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+            let done = ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+            if started {
+                CoUninitialize();
+            }
+            done.0 as usize > 32
+        }
+    }
+
+    /// The build number of Windows (such as 26100), from the call that does not lie about it.
+    pub fn build_number() -> Option<u32> {
+        let mut info = OSVERSIONINFOW { dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
+        // SAFETY: `info` is a valid place to write, with its size in it.
+        let said = unsafe { RtlGetVersion(&mut info) };
+        said.is_ok().then_some(info.dwBuildNumber)
     }
 
     /// The bytes this user may still write where `folder` is.
@@ -147,6 +176,29 @@ mod tests {
     fn the_start_message_names_no_error_and_no_path() {
         assert_eq!(COULD_NOT_START, "HARVEST could not start. Restart the computer and try again. Nothing has been deleted.");
         assert!(!COULD_NOT_START.contains(['/', '\\', '{', ':']));
+    }
+
+    /// What can be proved of the hand-over without a mail program: no program is started by any of this.
+    #[cfg(windows)]
+    #[test]
+    fn nothing_but_a_mailto_is_handed_to_windows_and_its_longest_fits() {
+        for other in ["", "https://example.org/", "file:///C:/Windows/notepad.exe", "C:\\Windows\\notepad.exe", "MAILTO:help@example.org", " mailto:help@example.org", "mailto:help@example.org\0&x"] {
+            assert!(!open_mail(other), "{other:?}");
+        }
+        // The longest link this program makes is well inside what the call takes (2,048 UTF-16 units).
+        let head = crate::report::mail("help@example.org", "").expect("an empty text").len();
+        let longest = crate::report::mail("help@example.org", &"a".repeat(1800 - head)).expect("the longest text of one letter fits");
+        let wide: Vec<u16> = longest.encode_utf16().collect();
+        assert!(wide.len() == 1800 && !wide.contains(&0));
+        let worst = crate::report::mail("help@example.org", &"é\n".repeat(120)).expect("a long text of six-character letters fits");
+        assert!(worst.encode_utf16().count() <= 1800);
+    }
+
+    /// Would fail if the build number were not the one `winver` shows (Windows 10 began at 10240).
+    #[cfg(windows)]
+    #[test]
+    fn windows_says_its_build() {
+        assert!(build_number().is_some_and(|n| (10240..1_000_000).contains(&n)));
     }
 
     #[test]
