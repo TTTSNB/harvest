@@ -19,7 +19,7 @@ const exe = process.argv[2];
 const data = join(process.env.LOCALAPPDATA, 'io.github.tttsnb.harvest');
 const OWN = ['https://tauri.localhost', 'https://ipc.localhost'];
 // The page's policy leaves no address for a request for a command (tauri.windows.conf.json: connect-src 'none'): its commands
-// go by postMessage alone, and no request to this address is ever made. Tauri says so once per page load, in the console.
+// go by postMessage alone, and no request to this address is ever made. Tauri says so in the console, for the commands of the start only.
 const IPC = 'https://ipc.localhost';
 // The browser may still tell of the fetch it refused (as "blocked by the policy"); a request that is not that was sent.
 const BLOCKED = 'net::ERR_BLOCKED_BY_CSP';
@@ -206,8 +206,11 @@ async function firstRun() {
   assert.deepEqual(origins.filter((origin) => !OWN.includes(origin)), [], 'E1: a request left the app');
   await sleep(500);
   assert.deepEqual(sent(ipcSeen), [], 'E1: a request for a command was sent, and the page may not send one');
-  assert.ok(warned.length <= 1, `E1: Tauri said ${warned.length} times that its address of commands failed; once per page load is all`);
-  step(`E1 ${requests.length} requests, all to ${origins.join(' and ')}, none sent for a command (${ipcSeen.length} refused by the policy); the console said so ${warned.length} time(s)`);
+  // Tauri tries its address first and says each time that it was refused. The commands of the page's start go out together,
+  // so it may say so for each of them; after that it does not try again (held below, once every screen was opened).
+  const atStart = warned.length;
+  assert.ok(atStart <= 4, `E1: Tauri said ${atStart} times that its address of commands failed; the commands of the start are fewer`);
+  step(`E1 ${requests.length} requests, all to ${origins.join(' and ')}, none sent for a command (${ipcSeen.length} refused by the policy); the console said so ${atStart} time(s)`);
 
   for (const screen of SCREENS) {
     // The rail adds what waits for him: "Documents, 1 needs you".
@@ -215,6 +218,7 @@ async function firstRun() {
     await heading(page, screen === 'Overview' ? /^Overview/ : screen);
     await narrow(page, screen);
   }
+  assert.equal(warned.length, atStart, 'E1: after its start the page tried the address of commands again');
   step('E4 no screen of the open app scrolls sideways at 1024 by 700, nor the set-up screens');
 
   const wer = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\Windows Error Reporting\\ExcludedApplications', '/v', 'harvest.exe'], { encoding: 'utf8' });
