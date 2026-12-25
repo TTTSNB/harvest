@@ -660,6 +660,8 @@ fn wanted_by<'a>(crowded: &[bool], claims: impl Iterator<Item = &'a Vec<usize>>)
 struct Paired {
     /// For each unit: the charges it paid, and whether a charge could have been it.
     units: Vec<(Vec<usize>, bool)>,
+    /// For each unit: the rule that joined it.
+    how: Vec<How>,
     steps: usize,
 }
 
@@ -752,6 +754,7 @@ fn pair<'r>(
         .collect();
 
     let mut joined: Vec<Vec<usize>> = vec![Vec::new(); units.len()];
+    let mut how = vec![How::NameAlone; units.len()];
     let mut taken = vec![false; charges.len()];
     let dated = |u: usize| once[u] && days[u].is_some();
     // By day, then by year. In the second turn the dated rows that are still open claim too.
@@ -770,6 +773,7 @@ fn pair<'r>(
             if let [c] = open[u][..] {
                 if claims[c] == 1 {
                     joined[u] = vec![c];
+                    how[u] = if by_day { How::DayAndName } else { How::NameAlone };
                     taken[c] = true;
                 }
             }
@@ -787,10 +791,11 @@ fn pair<'r>(
         let one_shop = open[u].windows(2).all(|w| charges[w[0]].merchant == charges[w[1]].merchant);
         if !once[u] && !units[u].two_headings && !crowded[u] && all_free && one_shop && open[u].iter().all(|&c| claims[c] == 1) {
             joined[u] = open[u].clone();
+            how[u] = How::Times;
         }
     }
     let units = joined.into_iter().zip(own).zip(crowded).map(|((j, o), crowd)| (j, crowd || !o.is_empty())).collect();
-    Paired { units, steps }
+    Paired { units, how, steps }
 }
 
 /// Marks the rows that the workbook of the year before has too: the same heading, name, amount,
@@ -811,6 +816,8 @@ struct Run<'r> {
     joined: Vec<Joined>,
     /// For each unit, the merchant of each charge it paid, in the order of the ids in its answer.
     paid: Vec<Vec<u32>>,
+    /// For each unit: the rule that joined it (meaningless for one that is not joined).
+    how: Vec<How>,
     keyed: HashMap<&'r str, Option<u32>>,
     steps: usize,
     /// Too much was given: nothing was joined, and no label is made.
@@ -824,7 +831,8 @@ fn run<'r>(rows: &[Row<'r>], charges: &[Payment], known: &Known) -> Run<'r> {
     let mut keyed = HashMap::new();
     let mut paid = vec![Vec::new(); units.len()];
     if rows.len() > MOST_ROWS || charges.len() > MOST_CHARGES {
-        return Run { units, joined: out, paid, keyed, steps: 0, refused: true };
+        let how = vec![How::NameAlone; units.len()];
+        return Run { units, joined: out, paid, how, keyed, steps: 0, refused: true };
     }
     let paired = pair(rows, &forms, &units, charges, known, &mut keyed);
     for (n, (u, (found, had_one))) in units.iter().zip(paired.units).enumerate() {
@@ -849,7 +857,7 @@ fn run<'r>(rows: &[Row<'r>], charges: &[Payment], known: &Known) -> Run<'r> {
         }
     }
     carried(rows, &forms, &mut out);
-    Run { units, joined: out, paid, keyed, steps: paired.steps, refused: false }
+    Run { units, joined: out, paid, how: paired.how, keyed, steps: paired.steps, refused: false }
 }
 
 /// One answer for each row, in the order given. `charges` are those a row may be, of all years: not
@@ -880,6 +888,20 @@ pub fn learn(
     (run.joined, labels)
 }
 
+/// By which rule a label was made, so that each kind can be counted and a suggestion can later
+/// be held to the stronger ones. Nothing here decides anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum How {
+    /// A row with a day, joined to a payment by day and name.
+    DayAndName,
+    /// A row without a day, or with one outside the year, joined by name alone.
+    NameAlone,
+    /// A row that says n times, joined to its n payments.
+    Times,
+    /// Not joined: its text has the merchant key of a shop on his papers.
+    Key,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LabelId {
     /// A joined payment.
@@ -896,11 +918,12 @@ pub struct Label {
     pub year: i32,
     pub text: String,
     pub category: CategoryId,
+    pub how: How,
 }
 
 impl fmt::Debug for Label {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Label({:?}, merchant {}, {})", self.id, self.merchant, self.year)
+        write!(f, "Label({:?}, merchant {}, {}, {:?})", self.id, self.merchant, self.year, self.how)
     }
 }
 
@@ -951,15 +974,15 @@ impl Labels {
             let answered = of_heading.entry(heading).or_insert_with(|| headings.get(&compared(heading)));
             let Some(category) = *answered else { continue };
             let text = r.row.name.clone().unwrap_or_default();
-            let label = |id, merchant| Label { id, merchant, year: r.year, text: text.clone(), category: category.clone() };
+            let label = |id, merchant, how| Label { id, merchant, year: r.year, text: text.clone(), category: category.clone(), how };
             match &run.joined[u.rows[0]] {
                 Joined::To(ids) => {
-                    all.extend(ids.iter().zip(&run.paid[n]).map(|(t, &m)| label(LabelId::Charge(t.clone()), m)));
+                    all.extend(ids.iter().zip(&run.paid[n]).map(|(t, &m)| label(LabelId::Charge(t.clone()), m, run.how[n])));
                 }
                 Joined::Open { two_headings: false } | Joined::Unmatched => {
                     let name = r.row.name.as_deref().unwrap_or_default();
                     let merchant = run.keyed.get(name).copied().flatten();
-                    all.extend(merchant.map(|m| label(LabelId::Row(r.id.clone()), m)));
+                    all.extend(merchant.map(|m| label(LabelId::Row(r.id.clone()), m, How::Key)));
                 }
                 Joined::Open { two_headings: true } | Joined::Carried => {}
             }

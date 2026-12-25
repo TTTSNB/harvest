@@ -181,7 +181,8 @@ pub fn join(rows: &[Row<'_>], charges: &[Payment], known: &Known) -> Vec<Joined>
 pub fn join_counted(rows: &[Row<'_>], charges: &[Payment], known: &Known) -> (Vec<Joined>, usize);   // and how many things it looked at
 pub fn learn(rows: &[Row<'_>], charges: &[Payment], known: &Known, headings: &BTreeMap<String, CategoryId>) -> (Vec<Joined>, Labels);   // the answers and the labels of one run: the one way to make `Labels`, so that they are of the same rows
 pub enum LabelId { Charge(TransactionId), Row(RowId) }
-pub struct Label { pub id: LabelId, pub merchant: u32, pub year: i32, pub text: String, pub category: CategoryId }
+pub struct Label { pub id: LabelId, pub merchant: u32, pub year: i32, pub text: String, pub category: CategoryId, pub how: How }
+pub enum How { DayAndName, NameAlone, Times, Key }                                            // by which rule the row was joined; `Key`: not joined, its text has a shop's key. Counted by the check, decides nothing
 pub struct Shop { pub merchant: u32, pub name: String, pub business: Vec<(CategoryId, u32)>, pub years: Vec<i32> }   // name: the text most rows have
 impl Labels {                                                                                // made by `learn` only; a heading he said is no cost of the business must be absent from `headings`
     pub fn all(&self) -> &[Label];
@@ -190,13 +191,14 @@ impl Labels {                                                                   
 }
 // file/ledger.rs
 pub struct PastDue { pub year: i32, pub charges: Vec<(TransactionId, CategoryId)> }
-impl Ledger { pub fn labels(&self) -> &Labels; }
+impl Ledger { pub fn labels(&self) -> &Labels; }                                             // `Input.books: BTreeMap<DocumentId, Arc<Book>>` holds what the reader thread has read
 impl Books {
     pub fn set_book(&mut self, document: DocumentId, book: Option<Arc<Book>>) -> Result<(), QueryError>;
     pub fn past_due(&self, exported: &BTreeSet<i32>) -> Result<Vec<PastDue>, QueryError>;
+    #[cfg(feature = "check")] pub fn past_rows(&self) -> Vec<(RowId, i32, PastRow, Joined)>;     // the rows in use with their year and join
 }
 ```
-`Label` has no amount, so none can reach a figure. The books stand in the ledger's `Input`, as `asked` does, and `Labels` is made at the end of `Ledger::new`: so it can never lag, and no place can depend on it. **Rows with amounts** leave `harvest-core` through `Books::past_rows()` only, behind its cargo feature `check`, which `harvest-cli` alone turns on. `harvest_core::HAS_CHECK` is `cfg!(feature = "check")`, and a test of `harvest-app` asserts it is false.
+`Label` has no amount, so none can reach a figure. The books stand in the ledger's `Input`, as `asked` does, and `Labels` is made at the end of `Ledger::new`: so it can never lag, and no place can depend on it. **Which charges a row may be** (built in `ledger.rs` from the settled places, so a label may read a place and no place a label): not a `Hold` or `Pending`, money out, a merchant, and every piece of it `Business`, `Personal`, `SetAside` or `NotFiled`: so not held by the model, another company's, a side of a settled pair, nor a twin. **Texts** take their keys from `Input.keys` or from the keys the merchants of the ledger read, and are never read again. **`past_due`** also leaves out a shop he has a rule for, which is his own word like a filing; "never had an `AskAgain`" is read from every answer of that class, undone or not (`Model::asked_again_ever`). Step 8 reads `AskAgain` after his own filings and never a label. **Rows with amounts** leave `harvest-core` through `Books::past_rows()` only, behind its cargo feature `check`, which `harvest-cli` alone turns on. `harvest_core::HAS_CHECK` is `cfg!(feature = "check")`, and a test of `harvest-app` asserts it is false.
 
 `W2-suggest` can take each label as a `PastCategory`, with `id` the text of the charge's IRI or of the `RowId`; that is a task of that spec.
 
