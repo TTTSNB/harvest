@@ -457,7 +457,7 @@ describe('an account he answered before', () => {
     await flush();
     expect(sent(calls, 'take_back')).toHaveLength(1);
     const text = screen.getByRole('alert').textContent;
-    expect(text).toBe('It was not saved. Please try again. Your old answer is taken back. This account has no answer now.');
+    expect(text).toBe('Your old answer is taken back. This account has no answer now. The second step: It was not saved. Please try again.');
     // The pane stays open with his choice.
     expect(screen.getByRole('radiogroup', { name: 'Checking 4417' })).toBeTruthy();
   });
