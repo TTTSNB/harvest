@@ -74,6 +74,8 @@ export async function tickBin(page) {
 export async function setCertainty(page, at) {
   const block = page.getByRole('region', { name: 'Filing by itself', exact: true });
   await block.getByRole('radio', { name: `${at}%`, exact: true }).check();
+  // The button takes no click for a moment after what it stores has changed (`StoreButton`).
+  await sleep(500);
   await block.getByRole('button', { name: 'Save', exact: true }).click();
   await block.getByText(new RegExp(`^Saved: HARVEST must be at least ${at}% sure\\.`)).waitFor();
   return (await invoke(page, 'certainty')).at_least;
@@ -268,7 +270,10 @@ export async function backupSteps(env) {
       await fresh.getByRole('button', { name: 'Choose the backup folder', exact: true }).click();
       console.log(script('choose.ps1', place).trim());
       await fresh.getByText(/^Look for sheet number /).waitFor();
-      await fresh.getByText(/^Latest backup: /).waitFor();
+      // Several backups are a list with the latest chosen, one alone is a sentence.
+      const several = fresh.getByLabel('Which backup', { exact: true });
+      await several.or(fresh.getByText(/^Latest backup: /)).waitFor();
+      if (await several.count()) assert.match(await several.locator('option:checked').innerText(), / \(latest\)$/, 'the latest backup is not the one chosen');
       await type(fresh, words.join(' '));
       await fresh.getByRole('button', { name: 'Restore', exact: true }).click();
       await fresh.getByRole('heading', { level: 1, name: /^Overview, tax year \d{4}$/ }).waitFor({ timeout: 300_000 });
