@@ -1508,6 +1508,20 @@ impl Ledger {
         rules.filter(|r| self.merchants.get(&r.on) == Some(m) && r.always.since >= since).collect()
     }
 
+    /// The rule that files the charges of this rule's shop once this one is gone: of the rules of the
+    /// shop that begin no later, those of the latest day, if they agree on what they do. A rule
+    /// holds from the day it begins until a later one does, so this is what takes over.
+    pub fn takes_over(&self, rule: &AlwaysRule) -> Option<&AlwaysRule> {
+        let m = self.merchants.get(&rule.on)?;
+        let earlier: Vec<&AlwaysRule> = self.input.answers.rules.iter()
+            .filter(|r| r.id != rule.id && self.merchants.get(&r.on) == Some(m) && r.always.since <= rule.always.since)
+            .collect();
+        let since = earlier.iter().map(|r| r.always.since).max()?;
+        let holding: Vec<&AlwaysRule> = earlier.into_iter().filter(|r| r.always.since == since).collect();
+        let first = *holding.iter().max_by_key(|r| r.number)?;
+        holding.iter().all(|r| r.always.used == first.always.used).then_some(first)
+    }
+
     /// What a rule filed, by year, and how many charges of its shop he filed himself from its day.
     pub fn ruled(&self, rule: &AlwaysRule) -> (BTreeMap<i32, (u32, Money)>, u32) {
         let mut by_year = BTreeMap::new();
