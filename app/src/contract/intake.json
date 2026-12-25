@@ -52,34 +52,38 @@
       },
       {
         "name": "invented 4.bin",
-        "code": "shortcut"
+        "code": "own_packet"
       },
       {
         "name": "invented 5.bin",
-        "code": "google_link"
+        "code": "shortcut"
       },
       {
         "name": "invented 6.bin",
-        "code": "in_use"
+        "code": "google_link"
       },
       {
         "name": "invented 7.bin",
-        "code": "disk_full"
+        "code": "in_use"
       },
       {
         "name": "invented 8.bin",
-        "code": "io"
+        "code": "disk_full"
       },
       {
         "name": "invented 9.bin",
-        "code": "bad_name"
+        "code": "io"
       },
       {
         "name": "invented 10.bin",
-        "code": "bin_refused"
+        "code": "bad_name"
       },
       {
         "name": "invented 11.bin",
+        "code": "bin_refused"
+      },
+      {
+        "name": "invented 12.bin",
         "code": "unreadable"
       },
       {

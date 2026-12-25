@@ -92,9 +92,10 @@ fn prints_only_the_fixed_lines() {
     assert_eq!(got.status.code(), Some(0), "{text}");
     assert!(text.ends_with("result pass\n") && got.stderr.is_empty(), "{text}");
     let number = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).unwrap().trim().parse::<usize>().unwrap();
-    // Five PDFs, six exports, and no PDF: two workbooks and `readings.txt`, which is text of no layout.
-    assert_eq!((number("files "), number("statements-passed "), number("reports-passed ")), (14, 4, 1));
-    assert_eq!((number("exports-passed "), number("exports-listed "), number("not-pdf ")), (2, 4, 3));
+    // Five PDFs, six exports, and no PDF: three workbooks (two past ones, and an export of HARVEST that
+    // LibreOffice saved again), and two texts of no layout: `readings.txt` and the note of how that export was made.
+    assert_eq!((number("files "), number("statements-passed "), number("reports-passed ")), (16, 4, 1));
+    assert_eq!((number("exports-passed "), number("exports-listed "), number("not-pdf ")), (2, 4, 5));
     assert!(number("lines ") > 100, "{text}");
 }
 

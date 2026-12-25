@@ -24,7 +24,7 @@ export type Code =
   | 'records_gone' | 'restored_live' | 'restored_missing' | 'records_fault' | 'restored_unread'
   | 'backup_not_found' | 'backup_place_missing' | 'nothing_chosen' | 'parted' | 'live_unread' | 'file_unread' | 'records_unread'
   // Files and folders.
-  | 'empty' | 'too_big' | 'program' | 'archive' | 'shortcut' | 'google_link' | 'in_use' | 'disk_full' | 'folder_missing'
+  | 'empty' | 'too_big' | 'program' | 'archive' | 'own_packet' | 'shortcut' | 'google_link' | 'in_use' | 'disk_full' | 'folder_missing'
   | 'too_many_files' | 'place_overlap' | 'place_unusable' | 'settings_lost' | 'reader_stuck' | 'bad_name'
   | 'watching' | 'paused' | 'drive_waiting' | 'drive_slow' | 'bin_refused' | 'started'
   | 'not_found' | 'unreadable' | 'list_unread' | 'list_lost' | 'part_stopped'
@@ -32,7 +32,7 @@ export type Code =
   | 'filed' | 'to_read' | 'later' | 'export' | 'not_readable' | 'does_not_add_up' | 'rule' | 'locked' | 'damaged_file'
   | 'reader_stopped' | 'document_missing' | 'which_account' | 'may_repeat' | 'report_disagrees' | 'replaces' | 'overlaps' | 'out'
   // What a spreadsheet turned out to be.
-  | 'past_workbook' | 'blank_workbook' | 'other_spreadsheet' | 'old_workbook' | 'workbook_too_large'
+  | 'past_workbook' | 'blank_workbook' | 'other_spreadsheet' | 'old_workbook' | 'workbook_too_large' | 'own_export'
   // The backup.
   | 'backup_none' | 'backup_good' | 'backup_running' | 'backup_late' | 'backup_full' | 'backup_no_sheet' | 'backup_failed'
   | 'documents_missing';

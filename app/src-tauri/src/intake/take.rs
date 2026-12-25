@@ -81,17 +81,24 @@ fn halt(shared: &Shared, code: Code) -> Taken {
 }
 
 /// The whole file. `agree`: only if it stood still while it was read, and is what was listed.
-fn contents(folder: &dyn Look, path: &str, listed: Option<Stamp>, agree: bool) -> Result<Vec<u8>, Taken> {
+/// A packet HARVEST made is told by the first bytes of the file alone (`read::book::mark`), before its size is
+/// asked and before any more of it is read: one of several gigabytes is no "too large", it is HARVEST's own.
+pub(super) fn contents(folder: &dyn Look, path: &str, listed: Option<Stamp>, agree: bool) -> Result<Vec<u8>, Taken> {
     let unread = |_| Taken::Unread;
     let mut file = folder.open(path).map_err(unread)?;
+    let mut bytes = Vec::new();
+    let head = read::book::mark::HEAD as u64;
+    (&mut file).take(head).read_to_end(&mut bytes).map_err(unread)?;
+    if read::book::mark::made_by_harvest(&bytes).is_some() {
+        return Err(Taken::Not(Code::OwnPacket));
+    }
     // The listed values may not be current; these are asked of the open file.
     let before = file.stamp().map_err(unread)?;
     if before.size > LIMIT as u64 {
         return Err(Taken::Not(Code::TooBig));
     }
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(before.size as usize + 1).map_err(|_| Taken::Unread)?;
-    (&mut file).take(LIMIT as u64 + 1).read_to_end(&mut bytes).map_err(unread)?;
+    bytes.try_reserve_exact((before.size as usize + 1).saturating_sub(bytes.len())).map_err(|_| Taken::Unread)?;
+    (&mut file).take(LIMIT as u64 + 1 - bytes.len() as u64).read_to_end(&mut bytes).map_err(unread)?;
     if bytes.len() > LIMIT {
         return Err(Taken::Not(Code::TooBig));
     }
@@ -109,6 +116,7 @@ fn refused(why: NotTaken) -> Code {
         NotTaken::Program => Code::Program,
         NotTaken::Shortcut => Code::Shortcut,
         NotTaken::GoogleLink => Code::GoogleLink,
+        NotTaken::OwnPacket => Code::OwnPacket,
     }
 }
 
@@ -118,7 +126,8 @@ pub(super) fn media_type(name: &str, bytes: &[u8]) -> &'static str {
     let named = name.to_lowercase().ends_with(".csv");
     match kind::of(bytes).media_type {
         // A layout check that panics on a text says nothing about it: it is stored as text.
-        "text/plain" if named || catch_unwind(|| read::layout_of(bytes).is_some()).unwrap_or(false) => "text/csv",
+        // A text that has the mark of an export (the index of a packet) is read too, so that it is told for what it is.
+        "text/plain" if named || catch_unwind(|| read::layout_of(bytes).is_some() || read::book::mark::in_table(bytes).is_some()).unwrap_or(false) => "text/csv",
         other => other,
     }
 }
@@ -204,7 +213,7 @@ pub fn plan(shared: &Shared, which: Folder, folder: &dyn Look, waits: &Mutex<Wai
         let (seen, missing) = (locked(&shared.seen), locked(&shared.missing));
         let held = seen.folder(which);
         // A file whose document is missing counts as not seen, so that it is stored again.
-        let known = |path: &str| held.get(path).filter(|f| !matches!(f.outcome, Outcome::Document(d) if missing.contains(&d))).map(SeenFile::stamp);
+        let known = |path: &str| held.get(path).filter(|f| !f.recheck && !matches!(f.outcome, Outcome::Document(d) if missing.contains(&d))).map(SeenFile::stamp);
         let waits = &mut *locked(waits);
         let new = listing.files.iter().filter(|f| known(&f.0) != Some(f.1)).count();
         let due = sweep::due(&listing, known, &mut waits.settling, shared.now());
@@ -234,7 +243,11 @@ pub fn note(shared: &Shared, which: Folder, path: &str, stamp: Stamp, taken: Tak
         Taken::Not(code) if code != Code::InUse => Outcome::NotTaken(code),
         _ => return,
     };
-    locked(&shared.seen).folder_mut(which).insert(path.to_owned(), SeenFile::new(stamp, outcome));
+    let mut seen = locked(&shared.seen);
+    let mut file = SeenFile::new(stamp, outcome);
+    // A look made again only because the program knows more now: what he dismissed stays dismissed if it still ends so.
+    file.dismissed = seen.folder(which).get(path).is_some_and(|before| before.recheck && before.dismissed && before.outcome == file.outcome);
+    seen.folder_mut(which).insert(path.to_owned(), file);
 }
 
 /// One sweep, taken in full: what the threads do in turns.

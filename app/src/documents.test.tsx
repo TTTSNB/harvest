@@ -42,10 +42,10 @@ describe('the table', () => {
     const sheets = ROWS.filter((r) => r.kind.includes('spreadsheetml'));
     const tones: Record<string, string> = {
       past_workbook: 'good', blank_workbook: 'plain', other_spreadsheet: 'plain', workbook_too_large: 'plain', to_read: 'plain',
-      old_workbook: 'wants',
+      old_workbook: 'wants', own_export: 'plain',
     };
     expect(sheets.map((r) => r.code)).toEqual([
-      'past_workbook', 'blank_workbook', 'other_spreadsheet', 'old_workbook', 'workbook_too_large', 'to_read',
+      'past_workbook', 'blank_workbook', 'other_spreadsheet', 'old_workbook', 'workbook_too_large', 'own_export', 'to_read',
     ]);
     for (const row of sheets) {
       expect(within(await rowOf(row.name)).getByText(TEXT.documents.status[row.code])).toHaveClass('badge', tones[row.code]);
@@ -57,6 +57,10 @@ describe('the table', () => {
     expect(needs()).not.toHaveTextContent('invented 0.xlsx');
     expect(codeText('old_workbook', 'windows')).toContain('Save As, "Excel Workbook (.xlsx)", without a password');
     expect(codeText('past_workbook', 'windows')).toBe('A workbook of a past year. HARVEST learns from it which shops you filed. No amount in it is counted.');
+    // A file HARVEST made itself: kept, and it asks nothing of him.
+    expect(needs()).not.toHaveTextContent('invented 5.xlsx');
+    expect(codeText('own_export', 'windows')).toBe('This is a file HARVEST made. It is kept. Nothing in it is counted or learned.');
+    expect(TEXT.documents.status.own_export).toBe('Made by HARVEST');
   });
 
   it('says so when there are none', async () => {
@@ -239,6 +243,13 @@ describe('the progress line', () => {
   it('does not say so while a file was not taken', async () => {
     await show({ documents: () => [ROWS[0]], intake_status: () => quiet({ not_taken: [{ name: 'x.zip', code: 'archive' }] }) });
     await screen.findByText('x.zip');
+    expect(page()).not.toContain('Everything in your folders has been added.');
+  });
+
+  it('says of a packet HARVEST made that its papers are here already, and that nothing was taken in', async () => {
+    await show({ documents: () => [ROWS[0]], intake_status: () => quiet({ not_taken: [{ name: 'packet 2025.zip', code: 'own_packet' }] }) });
+    await screen.findByText('packet 2025.zip');
+    expect(page()).toContain('This is a packet HARVEST made. Its papers are here already. Nothing was taken in.');
     expect(page()).not.toContain('Everything in your folders has been added.');
   });
 
