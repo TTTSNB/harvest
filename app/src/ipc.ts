@@ -34,6 +34,8 @@ export type Code =
   // What a spreadsheet turned out to be.
   | 'past_workbook' | 'blank_workbook' | 'other_spreadsheet' | 'old_workbook' | 'workbook_too_large' | 'own_export'
   // The backup.
+  // Start over and go back.
+  | 'started_over' | 'gone_back' | 'again_failed' | 'again_full' | 'again_room' | 'again_not_now' | 'again_waits' | 'earlier_gone'
   | 'backup_none' | 'backup_good' | 'backup_running' | 'backup_late' | 'backup_full' | 'backup_no_sheet' | 'backup_failed'
   | 'documents_missing';
 export type System = 'windows' | 'macos';
@@ -437,3 +439,25 @@ export function unsaved(screen: string): () => void {
   return () => void unfinished.delete(at);
 }
 export const unsavedScreen = (): string | undefined => unfinished.values().next().value;
+
+// Start over and go back (W3-help sections 4 and 6). The counts are what the dialog says; no name or path.
+export type Earlier = { at: number; head: string };
+export type AgainLook = {
+  sorted: number;
+  rules: number;
+  categories: number;
+  accounts: number;
+  files: number;
+  taken_out: number;
+  missing: number;
+  exported: number[];
+  /** Why there is no backup to make first. */
+  backup?: Code;
+  earlier: Earlier[];
+};
+/** `started`: HARVEST closes now. Anything else says why nothing has changed. */
+export type AgainSaid = { code: string };
+export const againLook = () => invoke<AgainLook | { code: Code }>('again_look');
+export const againStart = (word: string) => invoke<AgainSaid>('again_start', { word });
+export const againBack = (head: string) => invoke<AgainSaid>('again_back', { head });
+export const againWaiting = () => invoke<boolean>('again_waiting');

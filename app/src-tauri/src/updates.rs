@@ -143,11 +143,13 @@ struct Inner {
     going: bool,
     /// The installer handed over: nobody may change it until the app has gone.
     held: Option<Held>,
+    /// The records are being handed over to the next start (start over, go back): nothing else starts.
+    again: bool,
 }
 
 impl Inner {
     fn busy(&self) -> bool {
-        matches!(self.up, UpState::Checking | UpState::Downloading | UpState::BackingUp | UpState::Installing)
+        self.again || matches!(self.up, UpState::Checking | UpState::Downloading | UpState::BackingUp | UpState::Installing)
     }
     fn settle(&mut self) {
         self.up = if self.offer.is_some() && !self.blocked { UpState::Ready } else { UpState::Idle };
@@ -221,12 +223,37 @@ impl Updater {
         let (asks, asked) = mpsc::channel();
         let inner = Inner {
             state, up: UpState::Idle, offer: None, blocked: false, percent: None, code: None, reason: None,
-            drawn: None, looked: None, going: false, held: None,
+            drawn: None, looked: None, going: false, held: None, again: false,
         };
         Updater { parts, around, machine, clock, inner: Mutex::new(inner), installing, asks, asked: Mutex::new(asked) }
     }
 
     pub fn on(&self) -> bool { self.parts.on }
+
+    /// "Start over" and "Go back" close the program and exchange the records at the next start, so
+    /// they are never beside an installer, nor while an update waits to be proved, nor in a step of an
+    /// update. `false`: not now, and nothing was changed. On `true` no update or way back can begin, and
+    /// commands that change something are refused, until `release_again` or until the program has gone.
+    #[allow(dead_code)] // H4's commands call it
+    pub fn claim_for_again(&self) -> bool {
+        if self.parts.on && self.being_updated() { return false; }
+        let mut inner = locked(&self.inner);
+        if inner.busy() || inner.held.is_some() || inner.state.pending.is_some() || self.installing.load(Ordering::SeqCst) {
+            return false;
+        }
+        inner.again = true;
+        self.installing.store(true, Ordering::SeqCst);
+        true
+    }
+    /// After a failure: updates may begin again.
+    #[allow(dead_code)] // H4's commands call it
+    pub fn release_again(&self) {
+        let mut inner = locked(&self.inner);
+        if inner.again {
+            inner.again = false;
+            self.installing.store(false, Ordering::SeqCst);
+        }
+    }
 
     fn save(&self, state: &State) -> io::Result<()> { self.parts.shelf.save(state) }
 
@@ -450,7 +477,7 @@ impl Updater {
         {
             let mut inner = locked(&self.inner);
             let offered = inner.offer.as_ref().map(|r| r.version.to_string());
-            if !self.parts.on || busy_elsewhere || offered.is_none() {
+            if !self.parts.on || busy_elsewhere || offered.is_none() || inner.again {
                 return None;
             }
             if offered.as_deref() == Some(version) {

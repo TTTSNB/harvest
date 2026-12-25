@@ -237,7 +237,7 @@ pub(crate) fn settle(files: &Files, path: &Path) -> io::Result<()> {
 
 pub(crate) fn hex32(bytes: &[u8; 32]) -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() }
 /// Exactly 64 lower-case hexadecimal digits.
-fn unhex32(text: &str) -> Option<[u8; 32]> {
+pub(crate) fn unhex32(text: &str) -> Option<[u8; 32]> {
     let digit = |b: u8| match b { b'0'..=b'9' => Some(b - b'0'), b'a'..=b'f' => Some(b - b'a' + 10), _ => None };
     if text.len() != 64 { return None; }
     let mut out = [0u8; 32];
@@ -392,6 +392,15 @@ impl Docs {
         if plain.len() > LIMIT { return Err(DocError::TooBig); }
         let (head, body) = seal(&self.key, what.aad(), nonce()?, plain.to_vec())?;
         place(&self.files, &self.dir.join(what.file()), &[&head, &body]).map_err(doc_error)
+    }
+    /// Removes a small file, and the folder is flushed. None kept is as good as removed.
+    pub fn forget(&self, what: Small) -> Result<(), DocError> {
+        let path = self.dir.join(what.file());
+        match retry(self.files.wait, WAITS, || (self.files.remove)(&path)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(doc_error(e)),
+            Ok(()) => (self.files.flush_dir)(&self.dir).map_err(doc_error),
+        }
     }
     /// `None` if none was kept.
     pub fn kept(&self, what: Small) -> Result<Option<Vec<u8>>, DocError> {

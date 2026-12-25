@@ -157,6 +157,26 @@ impl Real {
         Updater::new(parts, Box::new(self.app()), Box::new(Blocked), Box::new(move || now.load(Ordering::SeqCst)), Arc::default())
     }
 
+    /// `updated()`, with the gate it shares with the commands.
+    fn updated_with_gate(&self) -> (Updater, Arc<AtomicBool>) {
+        let version = |text: &str| text.parse::<Version>().expect("a version");
+        let back = Kept { version: version("0.1.1"), size: 1, sha256: [1; 32] };
+        let pending = Pending { from: version("0.1.1"), to: version("0.1.2"), back, screen: "open".to_owned(), starts: 0, going_back: false };
+        self.updater_of(State { pending: Some(pending), ..State::default() }, Box::new(Blocked), true)
+    }
+
+    /// The real updater of 0.1.2 with the state given, the machine given, and the gate it shares with the commands.
+    fn updater_of(&self, state: State, machine: Box<dyn Machine>, on: bool) -> (Updater, Arc<AtomicBool>) {
+        let folder = self.dir.path().join("updates");
+        fs::create_dir_all(&folder).expect("makes");
+        let shelf = Shelf::new(&folder);
+        shelf.save(&state).expect("saves");
+        let version = |text: &str| text.parse::<Version>().expect("a version");
+        let parts = Parts { on, running: version("0.1.2"), keys: Vec::new(), base: String::new(), folder, shelf, source: Box::new(NoNet) };
+        let (now, gate) = (Arc::clone(&self.now), Arc::new(AtomicBool::new(false)));
+        (Updater::new(parts, Box::new(self.app()), machine, Box::new(move || now.load(Ordering::SeqCst)), Arc::clone(&gate)), gate)
+    }
+
     /// One hour of the given clock in which nothing may be written and no backup made.
     fn an_hour_in_which_nothing_is_written(&self, before: (i64, Option<[u8; 32]>), stick: &Path) {
         for _ in 0..360 {
@@ -376,4 +396,192 @@ fn what_the_page_keeps_is_taken_in_every_step_of_an_update() {
     let vault = Vault::acquire(&to).expect("locks");
     let Ok(Start::Open(opened)) = vault.start(&real.store) else { panic!("the copy opens") };
     assert_eq!(Model::open(opened.records).expect("a model").records().len(), journal.0);
+}
+
+/// An installer that is at work, as far as Windows can tell.
+struct AtWork;
+impl Machine for AtWork {
+    fn free(&self, _: &Path) -> Option<u64> { None }
+    fn start(&self, _: &Path) -> Option<Proc> { None }
+    fn at_work(&self, _: Proc) -> Option<bool> { Some(true) }
+    fn ask(&self, _: &str) -> bool { false }
+    fn tell(&self, _: &str) {}
+}
+
+/// W3-help H3, `never_beside_an_installer`: with the real updater, start over and go back are never
+/// beside an installer, nor while an update waits to be proved, nor in a step of an update; and once
+/// they are claimed, no update or way back can begin and commands that change something are refused.
+#[test]
+fn never_beside_an_installer() {
+    let real = Real::new();
+    let version = |text: &str| text.parse::<Version>().expect("a version");
+
+    // Nothing at work: claimed once, and then nothing else begins.
+    let (up, gate) = real.updater_of(State::default(), Box::new(Blocked), true);
+    assert!(up.claim_for_again());
+    assert!(gate.load(Ordering::SeqCst), "commands that change something are refused now");
+    assert_eq!(crate::updates_app::refuse(gate.load(Ordering::SeqCst), "answer"), Some(true));
+    assert!(!up.claim_for_again(), "not twice");
+    assert!(up.install("0.1.3", false).is_none() && up.go_back().is_none() && up.check_now().is_none());
+    up.release_again();
+    assert!(!gate.load(Ordering::SeqCst), "after a failure everything goes on");
+    assert!(up.claim_for_again(), "and can be claimed again");
+
+    // An update that waits to be proved.
+    let (up, gate) = {
+        let back = Kept { version: version("0.1.1"), size: 1, sha256: [1; 32] };
+        let pending = Pending { from: version("0.1.1"), to: version("0.1.2"), back, screen: "open".to_owned(), starts: 0, going_back: false };
+        real.updater_of(State { pending: Some(pending), ..State::default() }, Box::new(Blocked), true)
+    };
+    assert!(!up.claim_for_again() && !gate.load(Ordering::SeqCst), "unproved: nothing was changed");
+
+    // An installer of the next version is at work.
+    let (up, gate) = {
+        let back = Kept { version: version("0.1.2"), size: 1, sha256: [1; 32] };
+        let pending = Pending { from: version("0.1.2"), to: version("0.1.3"), back, screen: "open".to_owned(), starts: 0, going_back: false };
+        let mut state = State { pending: Some(pending), ..State::default() };
+        state.other.insert(INSTALLER.to_owned(), serde_json::json!({ "at": 1_900_000_000, "pid": 7, "started": 5 }));
+        real.updater_of(state, Box::new(AtWork), true)
+    };
+    assert!(!up.claim_for_again() && !gate.load(Ordering::SeqCst), "an installer is at work");
+
+    // A step of an update is under way.
+    let (up, _) = real.updater_of(State::default(), Box::new(Blocked), true);
+    up.check_now().expect("a check starts");
+    assert!(!up.claim_for_again(), "a check is under way");
+
+    // Without updates there is nothing to be beside.
+    let (up, _) = real.updater_of(State::default(), Box::new(Blocked), false);
+    assert!(up.claim_for_again());
+}
+
+/// The worker is asked for its records first, after the updater's own start check: that check may
+/// end the program, and the note then waits for the next start.
+#[test]
+fn the_exchange_comes_after_the_start_check() {
+    let main = include_str!("main.rs");
+    let (check, first) = (main.find("updater.at_start()").expect("the check"), main.find("worker.first(").expect("the first job"));
+    assert!(check < first);
+    assert!(main[check..first].contains("process::exit(0)"), "an installer at work ends the program before the records are asked for");
+}
+
+/// W3-help H4, steps 1 to 4 of 4.2, against the real worker, intake, backup and updater.
+#[test]
+fn start_over_makes_the_backup_writes_the_note_and_lets_go_and_every_failure_changes_nothing() {
+    use crate::again::hand_over;
+    use harvest_core::vault::Wanted;
+    let real = Real::new();
+    real.worker.release();
+    let (up, gate) = real.updater_of(State::default(), Box::new(Blocked), true);
+    let records = real.dir.path().join("records");
+    let note = records.join("start-over.txt");
+
+    // No place for the backup: he is told, nothing has changed, everything goes on.
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin, Duration::from_secs(60)), "backup_none");
+    assert!(!note.exists() && !gate.load(Ordering::SeqCst) && !real.intake().is_resting() && !real.worker.shut_for_tests());
+    assert!(up.claim_for_again(), "the claim was let go");
+    up.release_again();
+
+    // An update that waits to be proved: not now, and nothing was claimed or rested.
+    let stick = tempfile::tempdir().expect("a folder");
+    real.intake().choose(Which::Backup, stick.path()).expect("a place");
+    let (unproved, unproved_gate) = real.updated_with_gate();
+    assert_eq!(hand_over(&real.open, &real.worker, &unproved, &Wanted::Begin, Duration::from_secs(60)), "again_not_now");
+    assert!(!note.exists() && !unproved_gate.load(Ordering::SeqCst) && !real.intake().is_resting());
+
+    // A place that is gone.
+    let gone = tempfile::tempdir().expect("a folder");
+    real.intake().choose(Which::Backup, gone.path()).expect("a place");
+    drop(gone);
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin, Duration::from_secs(60)), "backup_place_missing");
+    assert!(!note.exists() && !gate.load(Ordering::SeqCst));
+    real.intake().choose(Which::Backup, stick.path()).expect("a place");
+
+    // The way it goes: a backup that is kept, the note, the records and the lock let go; nothing opens them again here.
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin, Duration::from_secs(60)), "started");
+    assert!(note.exists());
+    assert!(gate.load(Ordering::SeqCst), "commands that change something stay refused until the program has gone");
+    fn kept(folder: &Path) -> bool {
+        fs::read_dir(folder).expect("lists").filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().ends_with(".keep") || (e.path().is_dir() && kept(&e.path())))
+    }
+    assert!(kept(stick.path()), "the backup is kept for good");
+    harvest_core::vault::Vault::acquire(&records).expect("the lock is free");
+    assert!(!up.claim_for_again(), "no update begins beside it");
+}
+
+/// What the dialog is told: counts of what a start over clears, what stays, and the records he left.
+#[test]
+fn the_look_before_start_over_counts_what_goes_and_what_stays() {
+    let real = Real::new();
+    real.worker.release();
+    // Statements are in the records and no paper is stored for them: their files are missing. Two papers are stored, and one
+    // of those has been taken away.
+    real.statements(3);
+    let docs = Arc::clone(&real.intake().shared.docs);
+    real.model(move |m| {
+        for n in 0..2u8 {
+            let bytes = format!("an invented stored paper {n}").into_bytes();
+            let sha256: [u8; 32] = Sha256::digest(&bytes).into();
+            docs.put(&sha256, bytes, "p.pdf", 0).expect("stores");
+            let name = format!("stored {n}.pdf");
+            let file = model::File { sha256, name: &name, bytes: 20, media_type: "application/pdf", pages: Some(1) };
+            let mut mint = model::Random;
+            let built = model::store_change(m, &file, &mut Context { now: Time(1_900_000_000), mint: &mut mint }).expect("builds").expect("new");
+            m.commit(built).expect("commits");
+        }
+    });
+    let sealed: Vec<_> = fs::read_dir(real.dir.path().join("records").join("documents")).expect("lists").filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "sealed")).collect();
+    assert_eq!(sealed.len(), 2);
+    fs::remove_file(&sealed[0]).expect("takes one away");
+    let intake = real.intake();
+    let look = intake.again_look().expect("reads");
+    assert_eq!((look.files, look.sorted, look.rules, look.taken_out, look.missing), (5, 0, 0, 0, 4), "3 statements without papers, 1 taken away, 1 stored");
+    assert!(look.accounts >= 3 && look.exported.is_empty() && look.earlier.is_empty());
+    assert_eq!(look.backup, Some(crate::intake::Code::BackupNone), "no place yet");
+    let stick = tempfile::tempdir().expect("a folder");
+    intake.choose(Which::Backup, stick.path()).expect("a place");
+    assert_eq!(intake.again_look().expect("reads").backup, None);
+    drop(stick);
+    assert_eq!(intake.again_look().expect("reads").backup, Some(crate::intake::Code::BackupPlaceMissing));
+    assert_eq!(intake.earlier_by("00"), None);
+    // The records he left: shown by day and head, and found again by that head.
+    intake.list_earlier_for_tests(crate::intake::settings::LastGood { at: 7, length: 3, head: [0xab; 32] });
+    let look = intake.again_look().expect("reads");
+    assert_eq!(look.earlier, vec![crate::intake::Earlier { at: 7, head: "ab".repeat(32) }]);
+    assert_eq!(intake.earlier_by(&"ab".repeat(32)), Some((3, [0xab; 32])));
+}
+
+/// M: a note that was left over is "not now", asked before any backup is made.
+#[test]
+fn a_note_that_was_left_over_is_not_now_and_no_backup_is_made() {
+    use crate::again::hand_over;
+    use harvest_core::vault::Wanted;
+    let real = Real::new();
+    real.worker.release();
+    let (up, gate) = real.updater_of(State::default(), Box::new(Blocked), true);
+    let stick = tempfile::tempdir().expect("a folder");
+    real.intake().choose(Which::Backup, stick.path()).expect("a place");
+    fs::write(real.dir.path().join("records").join("start-over.txt"), "left over").expect("writes");
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin, Duration::from_secs(60)), "again_not_now");
+    assert_eq!(fs::read_dir(stick.path()).expect("lists").count(), 0, "no backup was made");
+    assert!(!gate.load(Ordering::SeqCst) && up.claim_for_again(), "the claim was let go");
+}
+
+/// The refusals of the hand-over that come after the claim: each lets the claim go and leaves the note unwritten.
+#[test]
+fn a_hand_over_that_cannot_go_on_says_why_and_changes_nothing() {
+    use crate::again::hand_over;
+    use harvest_core::vault::Wanted;
+    let real = Real::new();
+    real.worker.release();
+    let (up, gate) = real.updater_of(State::default(), Box::new(Blocked), true);
+    let stick = tempfile::tempdir().expect("a folder");
+    real.intake().choose(Which::Backup, stick.path()).expect("a place");
+    let note = real.dir.path().join("records").join("start-over.txt");
+    // Intake cannot rest: a turn is in hand for longer than it may take.
+    real.intake().hold_a_turn_for_tests();
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin, Duration::from_millis(50)), "still_busy");
+    real.intake().let_the_turn_go_for_tests();
+    assert!(!note.exists() && !gate.load(Ordering::SeqCst) && !real.intake().is_resting());
+    assert!(up.claim_for_again(), "the claim was let go");
 }

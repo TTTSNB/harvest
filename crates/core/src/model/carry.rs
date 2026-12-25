@@ -82,8 +82,14 @@ fn built(_: BuildError) -> BringError {
 fn whole<T>(found: Option<T>) -> Result<T, QueryError> {
     found.ok_or(QueryError::Damaged("a file is not whole"))
 }
-fn wrote<E>(_: E) -> BringError {
-    BringError("a change could not be written")
+/// What `BringError` says when the disk has no room: the exchange tells him so.
+pub const NO_ROOM: &str = "there is no room to write";
+fn wrote(e: super::WriteError) -> BringError {
+    use crate::journal::Error::Storage;
+    match e {
+        super::WriteError::Journal(Storage(ref s)) if s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => BringError(NO_ROOM),
+        _ => BringError("a change could not be written"),
+    }
 }
 fn read(_: impl std::fmt::Debug) -> BringError {
     BringError("the records could not be read")
@@ -123,6 +129,36 @@ impl Carried {
         files.sort_by_key(|f| f.sha256);
         let exports = said::exports_ever(v)?.into_iter().map(|k| ExportKept { figures: vec![], ..k }).collect();
         Ok(Carried { files, exports, certainty: m.answers()?.certainty, papers_above: m.papers_above()?, exports_above: m.exports_above()? })
+    }
+}
+
+/// What starting over clears, counted in his words: the payments he sorted, his rules, his categories, and the
+/// accounts he said something about. Counted before he is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Cleared {
+    pub sorted: u32,
+    pub rules: u32,
+    pub categories: u32,
+    pub accounts: u32,
+}
+
+impl Cleared {
+    /// Nothing he answered: there is nothing to clear.
+    pub fn is_none(&self) -> bool {
+        *self == Cleared::default()
+    }
+
+    /// # Errors
+    /// The records could not be read.
+    pub fn of(m: &Model) -> Result<Cleared, QueryError> {
+        let v = View(m.records().store(), None);
+        let count = |class: &str| -> Result<u32, QueryError> { Ok(u32::try_from(v.all_of(class)?.len()).unwrap_or(u32::MAX)) };
+        Ok(Cleared {
+            sorted: count(class::FILING)?,
+            rules: u32::try_from(m.answers()?.rules.len()).unwrap_or(u32::MAX),
+            categories: count(class::CATEGORY)?,
+            accounts: count(class::ACCOUNT)?,
+        })
     }
 }
 

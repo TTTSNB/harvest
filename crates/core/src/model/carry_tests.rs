@@ -570,3 +570,19 @@ fn records_without_a_floor_open_and_give_numbers_as_before() {
     assert_eq!(next_paper(&mut a, &mut dir.mint, 2), 1);
     assert_eq!(a.next_export(2025), Ok(1));
 }
+
+#[test]
+fn cleared_counts_his_answers_in_his_words() {
+    let (mut dir, _) = world();
+    let (mut a, _) = dir.fresh();
+    assert!(Cleared::of(&a).expect("counts").is_none());
+    give_file(&mut a, &mut dir.mint, 1);
+    assert!(Cleared::of(&a).expect("counts").is_none(), "a file is not an answer");
+    let (_, built) = category_change(&a, "Fuel", CategoryKind::Expense, &mut cx(&mut dir.mint)).expect("builds");
+    a.commit(built).expect("commits");
+    let (_, built) = account_change(&a, "Card ending 1234", &mut cx(&mut dir.mint)).expect("builds");
+    a.commit(built).expect("commits");
+    let counted = Cleared::of(&a).expect("counts");
+    assert_eq!((counted.categories, counted.accounts, counted.sorted, counted.rules), (1, 1, 0, 0));
+    assert!(!counted.is_none());
+}
