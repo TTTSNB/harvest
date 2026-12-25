@@ -132,6 +132,35 @@ impl Journal {
         set_up(&db)?;
         Journal::verified(db, key)
     }
+    /// For the tests of long walks only: the same without the flushes, which cost most of their
+    /// time and prove nothing there. Not in the app: it is there for the tests of this crate alone.
+    #[cfg(test)]
+    pub(crate) fn open_unflushed(path: &Path, key: &DataKey) -> Result<Self, Error> {
+        let db = Connection::open(path)?;
+        set_up(&db)?;
+        db.execute_batch("PRAGMA synchronous=OFF; PRAGMA fullfsync=OFF;")?;
+        Journal::verified(db, key)
+    }
+    /// How many of the last rows `only` is true of, counting back from the end. Each row is read on
+    /// its own, since the head before it is known: a row that cannot be read ends the count.
+    pub(crate) fn trailing(&self, only: impl Fn(&[u8]) -> bool) -> i64 {
+        let mut count = 0;
+        while count < self.seq {
+            let seq = self.seq - count;
+            let previous = match usize::try_from(seq - 2).ok().and_then(|at| self.heads.get(at)) {
+                Some(head) => *head,
+                None if seq == 1 => [0; 32],
+                None => break,
+            };
+            let row = self.db.query_row("SELECT nonce,sealed FROM journal WHERE seq=?", [seq], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)));
+            let Ok((nonce, sealed)) = row else { break };
+            let Ok(payload) = self.unseal(seq, &bound(seq, &previous), &nonce, &sealed) else { break };
+            let Ok(change) = unpack(seq, &payload) else { break };
+            if !only(&change) { break; }
+            count += 1;
+        }
+        count
+    }
     /// Opens an existing file and checks every row, writing nothing to it.
     pub(crate) fn read_only(path: &Path, key: &DataKey) -> Result<Self, Error> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;

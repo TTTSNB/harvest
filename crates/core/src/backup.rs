@@ -73,6 +73,8 @@ pub struct Found {
     /// Seconds since 1970, UTC, from the file's name.
     pub made: i64,
     pub(crate) path: PathBuf,
+    /// Marked to stay: made before he started over or went back, and never thinned (`Backup::keep`).
+    pub kept: bool,
 }
 impl Found {
     pub fn path(&self) -> &Path { &self.path }
@@ -103,6 +105,12 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
     let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
     era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + of_year - 719_468
 }
+
+/// What the note beside a kept backup says to anyone who tidies the folder.
+const KEPT_NOTE: &str = "HARVEST keeps this backup. Please do not delete it.\n";
+/// The note that marks a records file as one to keep: its name and `.keep`. It is not a records
+/// file itself, so every reader of the folder that goes by exact names passes it by.
+fn keep_name(records: &str) -> String { format!("{records}.keep") }
 
 /// `records 2026-12-22 140233 00001234 9f3a21c7.harvest`
 fn records_name(time: i64, length: i64, head: &str) -> String {
@@ -266,7 +274,8 @@ impl Backup {
         if !chosen.is_dir() { return Err(BackupError::PlaceMissing); }
         let entries = names(&FILES, chosen).map_err(failed)?;
         let of = |folder: &Path, sheet: &str, names: &[String]| -> Vec<Found> {
-            names.iter().filter_map(|n| records_time(n).map(|made| Found { sheet: sheet.to_owned(), made, path: folder.join(n) })).collect()
+            let kept = |n: &String| names.binary_search(&keep_name(n)).is_ok();
+            names.iter().filter_map(|n| records_time(n).map(|made| Found { sheet: sheet.to_owned(), made, path: folder.join(n), kept: kept(n) })).collect()
         };
         let own = chosen.file_name().and_then(|n| n.to_str()).and_then(sheet_of).unwrap_or_default();
         let mut found = of(chosen, own, &entries);
@@ -580,11 +589,27 @@ impl Backup {
         Ok(Good { at, length, head, copied: tally.copied, missing: count(&tally.missing), unread: count(&tally.unread), next })
     }
 
+    /// Marks the records file of a backup that was just made so that `thin` never removes it and
+    /// never counts it among its ten: for the backup made before he starts over or goes back.
+    ///
+    /// # Errors
+    /// The file is not there, or the note could not be written.
+    pub fn keep(&self, good: &Good) -> Result<(), BackupError> {
+        let short: String = good.head[..4].iter().map(|b| format!("{b:02x}")).collect();
+        let name = records_name(good.at, good.length, &short);
+        if !matches!(size(&self.folder.join(&name)), Ok(Some(_))) { return Err(BackupError::Records); }
+        let note = self.folder.join(keep_name(&name));
+        std::fs::write(&note, KEPT_NOTE).map_err(|e| self.failed(&e))?;
+        docs::settle(&self.steps.files, &note).map_err(|e| self.failed(&e))
+    }
+
     /// Keeps the newest ten records files and the newest of each of the last twelve months.
     fn thin(&self, just_written: &str) -> Result<(), BackupError> {
         let mut found = Backup::find(&self.folder)?;
         // Only files of this folder itself count: a copy of a backup folder inside it is not ours.
-        found.retain(|f| f.path.parent() == Some(self.folder.as_path()));
+        // A kept one is neither counted nor removed, or one busy evening would push out the
+        // backup he was promised.
+        found.retain(|f| f.path.parent() == Some(self.folder.as_path()) && !f.kept);
         let mut months: Vec<(i64, i64)> = Vec::new();
         for (i, file) in found.iter().enumerate() {
             let (year, month, _) = civil(file.made.div_euclid(86_400));
@@ -835,7 +860,8 @@ mod tests {
                 // Nothing keeps the key in this store, so only the save can fail.
                 assert_eq!(restored.err(), Some(crate::vault::VaultError::Store(StoreError::Unavailable)), "stop {stop}");
                 let restored = vault.restore(&[found], &home.words, &One::default(), &|_, _| true).unwrap();
-                let (_, held) = lengths.iter().find(|l| l.0 == restored.opened.records.len()).expect("a length it had");
+                // A computer with no records leaps the numbers: one row more than the file it came from.
+                let (_, held) = lengths.iter().find(|l| l.0 + 1 == restored.opened.records.len()).expect("a length it had");
                 assert_eq!(restored.missing, 0, "stop {stop}");
                 assert!(held.iter().all(|sha| restored.opened.docs.get(sha).is_ok()), "stop {stop}");
             }

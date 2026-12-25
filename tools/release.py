@@ -22,6 +22,12 @@ SETUP, LIST, SUMS = "HARVEST-setup.exe", "update.json", "SHA256SUMS.txt"
 ARTIFACT = "harvest-windows-release"
 KEYS = ("crates/update/keys/main.pub", "crates/update/keys/spare.pub")
 THROWAWAY = "crates/update/keys/throwaway.txt"
+# The one address of the help mailbox (docs/specs/W3-help.md section 2). It is in the maintainer's own
+# environment, never in the repository, and the installer may hold this one and no other address. The
+# same rule is `plain` in app/src-tauri/src/report.rs and a step of .github/workflows/release.yml.
+HELP_ENV = "HARVEST_HELP_ADDRESS"
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+PLAIN_ADDRESS = re.compile(rf"[A-Za-z0-9._+-]{{1,64}}@(?:{_LABEL}\.)+[A-Za-z]{{2,24}}")
 LIST_LIMIT, INSTALLER_LIMIT = 64 * 1024, 300_000_000
 VERSION = re.compile(r"(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})")
 
@@ -81,10 +87,24 @@ def denied_words():
     return guard().words()
 
 
-def private(installer, deny):
+def help_address():
+    """The one address the installer may hold. Without it nothing is checked, so nothing is fetched."""
+    value = os.environ.get(HELP_ENV, "")
+    if not PLAIN_ADDRESS.fullmatch(value):
+        raise Refused(f"{HELP_ENV} must be set, in this environment, to the one plain address of the help mailbox")
+    return value
+
+
+def private(installer, deny, allowed=None):
     """What the privacy guard finds in the installer. Its bytes are compressed, so a word of three
-    letters turns up by chance; a match under five letters counts only inside readable text."""
+    letters turns up by chance; a match under five letters counts only inside readable text.
+    `allowed`: the one address that may be there. Exactly its bytes are taken out first, and only where
+    it stands alone: inside a longer address (`xhelp@...`, `help@....au`) it is not it, and that is found."""
     text = b"\n".join(re.findall(rb"[ -~]{16,}", installer.replace(b"\0", b"")) + re.findall(rb"[ -~]{16,}", installer))
+    if allowed:
+        # What the guard's pattern reads as part of one address, before and after.
+        alone = re.compile(rb"(?<![A-Za-z0-9._+@/-])" + re.escape(allowed.encode()) + rb"(?![A-Za-z0-9-]|\.[A-Za-z0-9])")
+        installer, text = alone.sub(b"\0", installer), alone.sub(b"\0", text)
     found = [why for _, why in guard().check(SETUP, installer, [])] + [why for _, why in guard().check(SETUP, text, deny)]
     for n, word in enumerate(deny, 1):
         if any(len(m.group()) >= 5 for m in word.finditer(installer)):
@@ -341,6 +361,7 @@ class Release:
         return int(newest["databaseId"])
 
     def fetch(self, version):
+        allowed = help_address()
         commit = self.at_the_tag(version)
         number = self.build_of(version, commit)
         artifacts = gh_json(["api", f"repos/{self.repo}/actions/runs/{number}/artifacts"])["artifacts"]
@@ -364,7 +385,7 @@ class Release:
         deny = denied_words()
         if not deny:
             raise Refused("the privacy guard's word list is missing")
-        problems = private(installer, deny)
+        problems = private(installer, deny, allowed)
         if problems:
             raise Refused("the privacy scan found: " + "; ".join(problems))
         folder = self.folder(version)

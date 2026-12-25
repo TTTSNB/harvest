@@ -16,7 +16,7 @@ Plan: `docs/plan/PLAN.md` D2, D15, D18, D19, D21 to D24, section 3 (Network), ga
 | **Records are never exchanged in a running app.** A note says what is to be done; HARVEST closes and opens again; the next start does it before anything else | No thread, command or update can be in the middle of something. A kill at any step is one case: a start with the note there |
 | The new records have the same key, store id and recovery sheet | The stored files are sealed with that key, and his paper stays good |
 | The old records are set aside whole and never written to. Going back is the same exchange the other way | One piece of code, and nothing to repair |
-| Numbers that may be with his accountant go along in every direction, a restore included (section 5) | "P12" must be one paper for good |
+| Numbers that may be with his accountant go along when he starts over or goes back; a restore gives back the backup and only raises the floors over them (section 5) | "P12" must be one paper for good |
 | "How it works" is fixed text. A test ties each sentence to its place in the code | A change there fails the test, and somebody has to read the sentence again |
 | The film becomes one still picture | It is true, and needs no clock, slider or rule for less movement |
 
@@ -79,7 +79,7 @@ The dialog keeps focus, Escape is Close, focus returns to the link. What he type
 | Accounts, their names and use; the company question; categories; what a past workbook's year and headings are | gone; asked again. The workbooks stay stored | those of then |
 | "Stop counting" and "left out" of a file | gone: the file **is read and counted again**, or asked about | as then |
 | Stored files | stay, and are read again | all stay, also those added since; these are read |
-| The number of each paper; the numbers of past exports | stay, and are never given again | all, also those given since |
+| The number of each paper; the numbers of past exports | stay, and are never given again | all, also those given since. (A restore of a backup is not this: it gives back the backup, and the floors keep the numbers out of reach) |
 | Years begun (D24) | none | those of then |
 | Years exported | none: nothing asks first because of an old export, and no new figure is compared with it. The files in his folder are not touched and no longer listed | those of then. An export made since only keeps its number |
 | How sure HARVEST must be (D22) | **as it is now** | **as it is now,** not as then: it must never fall from "Never" to 90% in silence |
@@ -123,17 +123,21 @@ An update is opened again by its installer (`/R`). Here Tauri's `request_restart
 - If he restores a kept one over other records, he gets the known question `parted`. That is right: they have gone different ways.
 
 ## 5. Numbers are given once
-`model/carry.rs` has two functions. `of(model)` takes from one set of records: each document (name, day added, size, type, paper number, `reader-stopped`), each export (year, number, hashes, names), the certainty. `bring(model, carried)` adds to another set, which has no name yet, what is not there: documents, numbers, and each missing export **followed by its undo**. `next_export` and the guard count undone exports, `Ledger::exported` does not. If a number is held already, the one that is there stands, and the other paper gets a new one at its next export.
+`model/carry.rs` has two ways. `Carried::of(model)` takes from one set of records: each document (name, day added, size, type, paper number, `reader-stopped`), each export (year, number, hashes, names), the certainty and the two floors. `bring(model, carried)` adds to another set, which has no name yet, what is not there: documents, numbers, each missing export **followed by its undo in one change**, and the floors. `next_export` and the guard count undone exports, `Ledger::exported` does not. If a number is held already, the one that is there stands, and the other paper gets a new one at its next export.
+
+There are two floors on the records node, both model version 1: `h:papersAbove` (no paper is given a number at or below it) and `h:exportsAbove` (the same for the exports of every year). `numbers_change` starts above the first and `next_export` above the second.
 
 | Way | What is brought |
 |---|---|
 | Starting over | `bring` into the new journal, and the certainty, always written, so that the journal is never empty: one of no rows counts as the beginning of every other (`head_at(0)`) |
 | Going back | `bring` from the records he leaves, and their certainty if it differs |
 | Starting over again | the same; each set has all numbers of the ones before |
-| **Restoring an older backup** | `Vault::restoring` does `bring` into the copy before `name_it`: from the records here, if they open with the key, and from every file in the backup folder newer than the one taken. `restore_look` hands these over too; today it drops them. The same when he keeps the records here (`Side::Here`) |
-| A restore where the records here do not open, or a newer file cannot be read | as above, and a **leap**: the numbers go on 1,000 above the highest known. A new term `h:numbersAbove` on the records node says so; `numbers_change` and `next_export` start above it. Gaps mean nothing (`W3-export` 5.1) |
+| **Restoring a backup** | **no paper and no export is brought.** The restored records are what the backup held. Only the floors are raised, to the highest number known from the records here (if they open with the key) and from every file of the backup folder newer than the one taken, and only if the restored records would otherwise give out a number at or under it. So a paper that is added again gets a new number. The same when he keeps the records here (`Side::Here`) |
+| A restore where the records here do not open, or a newer file cannot be read, is gone, or is slow | what was given there is not known: the floors **leap**. The papers go on 1,000 above the highest known, the exports 20 above. `Restored.leapt` says so, and the screen after the restore has one quiet line, "New papers are numbered from P1013 on, so that no number is used twice." A mere raise says nothing. Gaps mean nothing (`W3-export` 5.1) |
 
-This is a little more than the review proposed. Its way (bring from the records here and from the other backups) holds with the exchange, but leaves open the PC that is lost after the last backup. The leap closes that too. The new term costs nothing before the first release (model version 1), and a version after it. **If a release has gone out before H2 merges: stop and report.**
+Rows that only set a floor do not part two histories: the comparison of the records here with the backup leaves them out, in both directions. Newer files are read one at a time, only for their highest numbers, with a `step` between them that can stop the restore. If the floors cannot be written, the restore fails the ordinary way before anything here is replaced.
+
+The new terms cost nothing before the first release (model version 1), and a version after it. **If a release has gone out before H2 merges: stop and report.**
 
 ## 6. The screen
 The last block of Settings, "Start over". Counts come from `again_look`.
@@ -230,7 +234,7 @@ Each test names what makes it fail. Step tests are unit tests beside the code, s
 
 **H1.** `a_report_holds_only_its_lists`, a property: shops, names, paths and amounts put into both fields of `About` never come out. `the_address_opens_what_is_shown`: read back out of the `mailto:`, with `&`, `%`, `#`, quotes, new lines and emoji. `too_long_is_said`. `a_release_has_one_address`: `test_release.py` with the allowed one, another one, both, and none set.
 
-**H2.** `no_number_is_given_twice`, a property over 300 histories of new files, export, start over, go back, start over again, restore of any backup file with the records here good, behind, damaged or gone: no two papers with one number, no two exports of a year. `a_restore_leaps_when_it_cannot_know`. `nothing_of_his_answers_is_brought`: a new class in `vocab::class::ALL` fails until somebody decides about it. `a_kept_backup_is_never_thinned`: 40 backups later it is there, restores, and ten others are there too.
+**H2.** `no_number_is_given_twice`, a property over 300 histories of new files, export, start over, go back, start over again, restore of any backup file with the records here good, behind, damaged or gone: no two papers with one number, no two exports of a year. `a_restore_leaps_when_it_cannot_know`, `a_restore_gives_back_the_backup_and_raises_the_floors_over_what_was_given_since`, and `a_newer_backup_after_a_restore_on_a_new_computer_is_not_a_way_of_its_own`. `nothing_of_his_answers_is_brought`: a new class in `vocab::class::ALL` fails until somebody decides about it. `a_kept_backup_is_never_thinned`: 40 backups later it is there, restores, and ten others are there too.
 
 **H3.** `a_kill_at_every_step`: stopped after each file step, in both directions, with and without hard links and with a `-wal` left behind: the next start opens exactly the old or exactly the other set, never `RecordsGone` or `FirstRun`, and exactly one set more is on the list. `the_set_aside_file_keeps_its_bytes`. `three_tries_then_the_old_records`. `no_key_changes_nothing`. `a_held_file_waits_and_goes_on`. `old_drafts_and_said_are_gone`, killed before step 5 too. `every_command_waits`: a command sent at the start is answered from the new set. `never_beside_an_installer`: with the real `Updater`.
 
@@ -264,4 +268,4 @@ Each test names what makes it fail. Step tests are unit tests beside the code, s
 - *He starts over to repair one wrong answer.* The dialog says how many answers go, before the word.
 - *A newer reader refuses a statement that an older one had counted.* After starting over its payments are missing. Documents says why, and going back brings them again.
 - *The PC is lost twice, with no backup in between:* both restores leap to the same number. Two minutes after a restore a backup is made, so this needs two losses in two minutes, or no backup place.
-- *More than 1,000 papers numbered after the last backup* would pass the leap. The app warns after 7 days without a backup.
+- *More than 1,000 papers (or 20 exports) numbered after the last backup* would pass the leap. The app warns after 7 days without a backup.
