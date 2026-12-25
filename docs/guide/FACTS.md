@@ -26,13 +26,13 @@ written (2026-12-25, d14acd1); the name of the button or the first words find th
 | 3 | Windows shows it for programs that few people have downloaded. HARVEST is new and has no paid certificate yet. | `site/index.html:58` |
 | 3 | Type the two words it asks for, from your paper. Press Finish and open Overview. | `app/src/messages.ts:991`, `app/src/messages.ts:993` |
 | 3 | The warning does not mean that Windows found something wrong, or that it has checked the file. | `site/index.html:58` |
-| 3 | Your browser may warn you as well. | `docs/specs/W4-release.md:42` |
+| 3 | If the browser holds the file back, stop and ask. | `docs/specs/W4-release.md:42` (that a warning comes; its words are not known) |
 | 3 | Then HARVEST cannot be installed on this PC for now. | `site/index.html:63` |
 | 3 | HARVEST shows eight words when you first open it. Press Print recovery sheet, and print it twice. | `app/src/screens/Setup.tsx:1`, `app/src/messages.ts:988`, `app/src/screens/Setup.tsx:97` |
 | 3 | Press Continue. Type the two words it asks for, from your paper. Press Finish and open Overview. | `app/src/messages.ts:989`, `app/src/messages.ts:991`, `app/src/messages.ts:993` |
 | 3 | Keep both sheets away from the PC and the stick, one of them in another building. | `app/src/messages.ts:982`, `docs/specs/W4-release.md:185` |
 | 3 | Nobody can replace this sheet, and HARVEST cannot print it again. | `app/src/messages.ts:982`, `app/src/screens/Setup.tsx:1`, `docs/specs/W1-intake.md:201` |
-| 3 | Without a sheet, your records end with this PC. If it breaks or is stolen, or if Windows is reset, they are gone. | `app/src/messages.ts:37`, `docs/specs/W1-intake.md:182` |
+| 3 | Without a sheet, your records end with this PC. If it breaks or is stolen, if Windows is reset or your Windows account is removed, they are gone. | `app/src/messages.ts:37`, `docs/specs/W1-intake.md:182` |
 | 3 | Do not keep the words in a file or a photo. | `app/src/messages.ts:986` |
 | 3 | HARVEST then asks for all eight. | `app/src/screens/Setup.tsx:115`, `app/src/messages.ts:990` |
 | 3 | If you close HARVEST before you finish, it shows new words next time. | `app/src-tauri/src/worker.rs:95`, `app/src-tauri/src/worker.rs:256` |
@@ -54,10 +54,11 @@ written (2026-12-25, d14acd1); the name of the button or the first words find th
 | 5 | Needs you is about files. | `app/src/screens/Documents.tsx:71` |
 | 5 | Needs review is about payments. | `app/src/screens/review/words.ts:3` |
 | 5 | Drop files or a whole folder on Documents. | `app/src/messages.ts:704` |
-| 5 | That changes numbers and dates. Then HARVEST does not count it. | `app/src/messages.ts:82`, `app/src/messages.ts:859` |
+| 5 | Add it as you got it. If you open a list in Excel and save it, HARVEST does not count it. | `app/src/messages.ts:82`, `app/src/messages.ts:859` |
 | 5 | Nothing in it counts | `app/src/screens/help/how.json:26` |
 | 5 | You download a fresh copy | `app/src/messages.ts:883` |
-| 5 | A list that prints no total waits until you say that it is complete. | `app/src/screens/help/how.json:26` |
+| 5 | HARVEST asks you to compare the first and the last payment with the website. Press Yes, it is complete only if none is missing. | `app/src/messages.ts:820`, `app/src/messages.ts:821` |
+| 5 | Until then the list does not count. | `app/src/screens/help/how.json:26`, `crates/core/src/read/bank_list.rs:9` |
 | 5 | Reports and Tax forms are not ready yet. | `app/src/messages.ts:632`, `app/src/messages.ts:642`, `app/src/screens/NotReady.tsx:8` |
 | 5 | Kept, locked | `docs/specs/W1-intake.md:36` |
 | 5 | “Stored” means kept, but not counted: a photo, a tax form, or a paper HARVEST cannot read. | `app/src/messages.ts:855`, `app/src/messages.ts:80` |
@@ -74,6 +75,8 @@ written (2026-12-25, d14acd1); the name of the button or the first words find th
 | 6 | Until you answer, it is in no total. | `app/src/screens/review/words.ts:3` |
 | 6 | Tick Always file this shop this way and press Make this rule. | `app/src/messages.ts:397`, `app/src/messages.ts:406` |
 | 6 | HARVEST then files this shop by itself, also later payments. It still asks about one that is more than twice the largest. | `app/src/messages.ts:402` |
+| 6 | HARVEST asks if payments with one name went to another account or card of yours. If so, press Yes, always. | `app/src/messages.ts:130`, `app/src/messages.ts:583`, `app/src/screens/review/words.ts:29` |
+| 6 | HARVEST then sets them apart, also later ones. | `app/src/screens/review/belongWords.ts:34` |
 | 6 | Press Undo right after a click. | `app/src/messages.ts:253` |
 | 6 | Open Needs review and go down the list. Every answer is saved at once. | `app/src/messages.ts:308` |
 | 6 | A click on a date opens the statement. | `app/src/screens/review/words.ts:88` |
@@ -81,7 +84,8 @@ written (2026-12-25, d14acd1); the name of the button or the first words find th
 | 6 | open the payment under Transactions and press Send to Needs review. | `app/src/messages.ts:504`, `app/src/messages.ts:537` |
 | 6 | Other answers are in Settings, under What you told HARVEST. | `app/src/screens/settings/words.ts:105`, `app/src/screens/settings/words.ts:106` |
 | 7 | At 90 percent HARVEST tells you that you can stop. What is left stays in the list. Your accountant sees it as not sorted. | `app/src/messages.ts:312` |
-| 7 | HARVEST learns where you filed each shop. It counts no amount in them. | `app/src/screens/help/how.json:16` |
+| 7 | HARVEST asks which year each workbook is. | `app/src/screens/workbooks/words.ts:37` |
+| 7 | It learns where you filed each shop. It counts no amount in them. | `app/src/screens/help/how.json:16` |
 | 7 | Open an old .xls file in Excel and save it as .xlsx first. | `app/src/screens/help/how.json:16` |
 | 7 | Read the list Still open. Your accountant will see it too. | `app/src/screens/export/words.ts:67` |
 | 7 | Press Export 2025 for accountant. | `app/src/screens/export/words.ts:15` |
@@ -115,6 +119,7 @@ written (2026-12-25, d14acd1); the name of the button or the first words find th
 | 9 | Until you have sorted again, a new workbook shows other figures than the one your accountant has. | `app/src/screens/settings/againWords.ts:43` |
 | 9 | It shows eight new words. Do not print them, and do not press Continue. | `app/src/screens/Setup.tsx:103`, `app/src-tauri/src/worker_restore.rs:99` |
 | 9 | If you did, Show the words again takes you back. | `app/src/messages.ts:992`, `app/src/screens/Setup.tsx:122` |
+| 9 | If you already pressed Finish and open Overview, stop and call the person who looks after HARVEST. | `app/src-tauri/src/worker_restore.rs:101` (a restore is no longer offered then) |
 | 9 | Put in the stick. Press I have a backup, then Choose the backup folder, and pick the stick. | `app/src/messages.ts:925`, `app/src/messages.ts:928` |
 | 9 | Type the eight words from your old sheet and press Restore. That sheet stays good. | `app/src/messages.ts:937`, `docs/specs/W3-help.md:89`, `docs/specs/W1-intake.md:206` |
 | 10 | Download a fresh copy and add it. If that fails, report it. | `app/src/messages.ts:882` |
@@ -141,6 +146,8 @@ written (2026-12-25, d14acd1); the name of the button or the first words find th
 | 9 | Once a year, in the month he writes down, press **Check backup** and look for both sheets | the program has the button, not the date |
 | 3 | Print the sheet twice, one of them in another building | decided for this guide; the set-up screen will say the same (branch w4/words) |
 | 10 | Until a lost sheet is dealt with, export each year and keep both files | an export is two ordinary files that need no sheet |
+| 2 | On the bank's website, look for Download or Export, choose CSV and the whole year | to help you look; the program does not know what a bank calls it |
+| 7 | Past workbooks first, before you sort | the program takes them at any time; the first visit goes in this order (`docs/specs/W4-release.md` 4, step 6), so that suggestions are there when you sort |
 | 9 | Each month, download the statements and lists | the program has no reminder |
 
 ## The example
@@ -150,5 +157,5 @@ Split: Prairie Gas, 120.00 = 48.00 business + 72.00 personal at 40 percent.
 
 ## True only once something is done
 - Page 3: the address of the download page shows it only after step 23 of `docs/specs/W4-release.md`.
-- Page 3: the words of the browser's warning are not known yet (trial 3 of the same file), so none are given.
+- Page 3: the words of the browser's warning are not known yet (trial 3 of the same file), so none are given: it says only "if the browser holds the file back".
 - Cover: "HARVEST 0.1".

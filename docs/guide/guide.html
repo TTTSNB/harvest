@@ -41,6 +41,8 @@ ul.plain li::before { content: ''; position: absolute; left: 0; top: 6pt; width:
 .box { background: var(--card); border: 1px solid var(--rule); border-radius: 4pt; padding: 9pt 13pt; }
 
 .short { max-width: 400pt; }
+/* Ends below the names of the two files, not in the middle of the note under them. */
+figure img.cut { aspect-ratio: 764 / 426; object-fit: cover; object-position: 50% 0; }
 .cut { border-bottom: 1.2pt dashed var(--gold); border-radius: 4pt 4pt 0 0; }
 .key { border: 1.3pt solid var(--rust); }
 figure svg { display: block; width: 100%; height: auto; }
@@ -143,7 +145,7 @@ svg .e { text-anchor: end; }
   </svg><figcaption>What goes in, what HARVEST does with it, and the two files that come out.</figcaption></figure>
 
   <div class="three">
-    <div><h2>What goes in</h2><p>Card statements as PDF.</p><p>Lists of payments. You download a list from the website of your bank, card or payment app. It is called a CSV file.</p><p>Workbooks of past years.</p></div>
+    <div><h2>What goes in</h2><p>Card statements as PDF.</p><p>Lists of payments. You download a list from the website of your bank, card or payment app. It is called a CSV file. Look for Download or Export beside your payments. Choose CSV and the whole year.</p><p>Workbooks of past years.</p></div>
     <div><h2>What comes out</h2><p>A workbook with the income and costs of one year. It opens in Excel.</p><p>A packet: one zip file with your papers inside.</p></div>
     <div><h2>What you decide</h2><p>What each account is used for, and where each shop belongs.</p><p>HARVEST can suggest. A suggestion counts only when you accept it.</p></div>
   </div>
@@ -172,24 +174,24 @@ svg .e { text-anchor: end; }
   <div><h2>Install it with the person who looks after HARVEST</h2>
   <ol class="steps">
     <li>Sit down together. That person can check that the file is the right one.</li>
-    <li>Open the page <b class="nb">tttsnb.github.io/harvest</b> and press <b>Download HARVEST</b>.</li>
+    <li>Open the page <b class="nb">tttsnb.github.io/harvest</b> and press <b>Download HARVEST</b>. If the browser holds the file back, stop and ask.</li>
     <li>Open the downloaded file. You need no administrator password.</li>
     <li>If Windows says <b>Windows protected your PC</b>, stop and ask. If that person says yes, choose <b>More info</b>, then <b>Run anyway</b>.</li>
   </ol></div>
 
   <div class="box two" style="grid-template-columns:1.55fr 1fr">
-    <div><h3>Why the warning comes</h3><p>Windows shows it for programs that few people have downloaded. HARVEST is new and has no paid certificate yet. The warning does not mean that Windows found something wrong, or that it has checked the file. Your browser may warn you as well.</p></div>
+    <div><h3>Why the warning comes</h3><p>Windows shows it for programs that few people have downloaded. HARVEST is new and has no paid certificate yet. The warning does not mean that Windows found something wrong, or that it has checked the file.</p></div>
     <div><h3>If Smart App Control blocks it</h3><p>Then HARVEST cannot be installed on this PC for now. Leave that setting as it is, and tell the person who looks after HARVEST.</p></div>
   </div>
 
   <div class="two" style="grid-template-columns:1fr 214pt">
-    <div><h2>Print your sheet, twice</h2>
+    <div><h2>Print your recovery sheet, twice</h2>
     <ol class="steps">
       <li>HARVEST shows eight words when you first open it. Press <b>Print recovery sheet</b>, and print it twice.</li>
       <li>Press <b>Continue</b>. Type the two words it asks for, from your paper. Press <b>Finish and open Overview</b>.</li>
       <li>Keep both sheets away from the PC and the stick, one of them in another building.</li>
     </ol></div>
-    <div class="box key"><p><b>Nobody can replace this sheet, and HARVEST cannot print it again.</b></p><p>Without a sheet, your records end with this PC. If it breaks or is stolen, or if Windows is reset, they are gone.</p><p>Do not keep the words in a file or a photo.</p></div>
+    <div class="box key"><p><b>Nobody can replace this sheet, and HARVEST cannot print it again.</b></p><p>Without a sheet, your records end with this PC. If it breaks or is stolen, if Windows is reset or your Windows account is removed, they are gone.</p><p>Do not keep the words in a file or a photo.</p></div>
   </div>
 
   <p class="short"><b>No printer today?</b> Write the eight words and the sheet number on paper. HARVEST then asks for all eight. If you close HARVEST before you finish, it shows new words next time. Then throw the first paper away.</p>
@@ -248,9 +250,11 @@ svg .e { text-anchor: end; }
 
   <div class="two">
     <div><h2>Three ways to add a paper</h2>
-    <ul class="plain"><li>Press <b>Add documents</b> and choose the files.</li><li>Drop files or a whole folder on <b>Documents</b>.</li><li>Save them in your inbox or Drive folder.</li></ul></div>
-    <div><h2>Add it as you got it</h2>
-    <p>Do not open a list (CSV) in Excel and save it before you add it. That changes numbers and dates. Then HARVEST does not count it.</p></div>
+    <ul class="plain"><li>Press <b>Add documents</b> and choose the files.</li><li>Drop files or a whole folder on <b>Documents</b>.</li><li>Save them in your inbox or Drive folder.</li></ul>
+    <p style="margin-top:7pt"><b>“Stored” means kept, but not counted:</b> a photo, a tax form, or a paper HARVEST cannot read. <b>Needs you</b> does not mention these.</p></div>
+    <div><h2>The list from your bank (CSV)</h2>
+    <p>Add it as you got it. If you open a list in Excel and save it, HARVEST does not count it.</p>
+    <p>HARVEST asks you to compare the first and the last payment with the website. Press <b>Yes, it is complete</b> only if none is missing. Until then the list does not count.</p></div>
   </div>
 
   <figure><svg viewBox="0 0 490 138" role="img" aria-label="The path of one statement. You add it, HARVEST keeps it, reads each line and compares the sum with the printed total. If they agree, it counts and its payments can be sorted. If not, nothing of it counts, Needs you tells you, and you add a fresh copy.">
@@ -266,9 +270,8 @@ svg .e { text-anchor: end; }
     <path class="l" d="M328 68v14" marker-end="url(#to)"/><text class="b" x="336" y="79">no</text>
     <path class="f" d="M262 89h132v44H262z"/><text class="b m" x="328" y="107">Nothing in it counts</text><text class="m" x="328" y="122"><tspan class="b">Needs you</tspan> says so</text>
     <path class="l d" d="M256 111H38V80" marker-end="url(#to)"/><rect class="bg" x="78" y="102" width="140" height="18"/><text class="m" x="148" y="114.500">You download a fresh copy</text>
-  </svg><figcaption>The path of one statement. A list that prints no total waits until you say that it is complete.</figcaption></figure>
+  </svg></figure>
 
-  <p><b>“Stored” means kept, but not counted:</b> a photo, a tax form, or a paper HARVEST cannot read. <b>Needs you</b> does not mention these.</p>
 </div><div class="foot"><span>Using it</span><span>5</span></div></section>
 
 <section class="page" id="p6"><div class="body">
@@ -299,6 +302,8 @@ svg .e { text-anchor: end; }
     <tr><th>Decide later</th><td>It stays in the list. Until you answer, it is in no total.</td></tr>
   </tbody></table></div>
 
+  <p><b>“Money between your accounts?”</b> HARVEST asks if payments with one name went to another account or card of yours. If so, press <b>Yes, always</b>. HARVEST then sets them apart, also later ones.</p>
+
   <div class="two">
     <div><h2>Make a rule for a shop</h2><p>Tick <b>Always file this shop this way</b> and press <b>Make this rule</b>. HARVEST then files this shop by itself, also later payments. It still asks about one that is more than twice the largest.</p></div>
     <div><h2>Take an answer back</h2><p>Press <b>Undo</b> right after a click. Later, open the payment under <b>Transactions</b> and press <b>Send to Needs review</b>. Other answers are in <b>Settings</b>, under <b>What you told HARVEST</b>.</p></div>
@@ -324,7 +329,7 @@ svg .e { text-anchor: end; }
 
   <div class="two">
     <div><h2>Know when to stop</h2><p>In <b>Needs review</b>, <b>Money sorted</b> shows how far you are. At 90 percent HARVEST tells you that you can stop. What is left stays in the list. Your accountant sees it as not sorted.</p></div>
-    <div><h2>Let past workbooks help</h2><p>Add the workbooks of past years, as .xlsx files. HARVEST learns where you filed each shop. It counts no amount in them. Open an old .xls file in Excel and save it as .xlsx first.</p></div>
+    <div><h2>Let past workbooks help</h2><p>Add the workbooks of past years first, before you sort, as .xlsx files. HARVEST asks which year each is. It learns where you filed each shop. It counts no amount in them. Open an old .xls file in Excel and save it as .xlsx first.</p></div>
   </div>
 
   <div class="two" style="grid-template-columns:1fr 240pt">
@@ -397,7 +402,7 @@ svg .e { text-anchor: end; }
 
   <div><h2>A new PC: the stick and the sheet bring it all back</h2>
   <ol class="steps short">
-    <li>Install HARVEST on the new PC. It shows eight new words. Do not print them, and do not press <b>Continue</b>. If you did, <b>Show the words again</b> takes you back.</li>
+    <li>Install HARVEST on the new PC. It shows eight new words. Do not print them, and do not press <b>Continue</b>. If you did, <b>Show the words again</b> takes you back. If you already pressed <b>Finish and open Overview</b>, stop and call the person who looks after HARVEST.</li>
     <li>Put in the stick. Press <b>I have a backup</b>, then <b>Choose the backup folder</b>, and pick the stick.</li>
     <li>Type the eight words from your old sheet and press <b>Restore</b>. That sheet stays good.</li>
     <li>In <b>Settings</b>, choose the place for the backup and your Drive folder again.</li>
