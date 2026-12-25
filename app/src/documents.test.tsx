@@ -37,6 +37,28 @@ describe('the table', () => {
     expect(within(await rowOf('invented 3.pdf')).getAllByRole('cell')[0]).toHaveTextContent('Table');
   });
 
+  it('says what each spreadsheet turned out to be, and what it asks of him', async () => {
+    await show();
+    const sheets = ROWS.filter((r) => r.kind.includes('spreadsheetml'));
+    const tones: Record<string, string> = {
+      past_workbook: 'good', blank_workbook: 'plain', other_spreadsheet: 'plain', workbook_too_large: 'plain', to_read: 'plain',
+      old_workbook: 'wants',
+    };
+    expect(sheets.map((r) => r.code)).toEqual([
+      'past_workbook', 'blank_workbook', 'other_spreadsheet', 'old_workbook', 'workbook_too_large', 'to_read',
+    ]);
+    for (const row of sheets) {
+      expect(within(await rowOf(row.name)).getByText(TEXT.documents.status[row.code])).toHaveClass('badge', tones[row.code]);
+      expect(codeText(row.code, 'windows')).not.toMatch(/could not be read|does not know this kind of file/);
+    }
+    // Only the old form asks him to do something: save it again.
+    await userEvent.click(within(needs()).getByRole('button', { name: /^Show all/ }));
+    expect(needs()).toHaveTextContent('invented 3.xlsx');
+    expect(needs()).not.toHaveTextContent('invented 0.xlsx');
+    expect(codeText('old_workbook', 'windows')).toContain('Save As, "Excel Workbook (.xlsx)", without a password');
+    expect(codeText('past_workbook', 'windows')).toBe('A workbook of a past year. HARVEST learns from it which shops you filed. No amount in it is counted.');
+  });
+
   it('says so when there are none', async () => {
     await show({ documents: () => [] });
     expect(page()).not.toContain('has been added.');

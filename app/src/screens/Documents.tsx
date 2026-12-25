@@ -11,10 +11,13 @@ import { QuestionForm } from './Questions';
 
 const T = TEXT.documents;
 /** Files that wait for a step from him. */
-const STEP: Code[] = ['resaved', 'cut_short', 'bad_row', 'unknown_word', 'table_sum', 'does_not_add_up', 'rule', 'locked', 'damaged_file', 'reader_stopped', 'document_missing'];
+const STEP: Code[] = ['resaved', 'cut_short', 'bad_row', 'unknown_word', 'table_sum', 'does_not_add_up', 'rule', 'locked', 'damaged_file', 'reader_stopped', 'document_missing', 'old_workbook'];
 const ASKED: Code[] = ['not_proven', 'which_account', 'may_repeat', 'report_disagrees', 'replaces', 'overlaps'];
 /** Statuses that are in order, waiting, or want him. */
-const TONE: Partial<Record<Code, string>> = { filed: 'good', to_read: 'plain', later: 'plain', export: 'plain', no_rows: 'plain', table_too_large: 'plain', not_readable: 'plain', out: 'plain' };
+const TONE: Partial<Record<Code, string>> = {
+  filed: 'good', to_read: 'plain', later: 'plain', export: 'plain', no_rows: 'plain', table_too_large: 'plain', not_readable: 'plain', out: 'plain',
+  past_workbook: 'good', blank_workbook: 'plain', other_spreadsheet: 'plain', workbook_too_large: 'plain',
+};
 
 function kind(media: string): string {
   if (media === 'application/pdf') return T.kinds.pdf;
@@ -67,8 +70,7 @@ export function needs(system: System, status: Status | null, rows: DocumentRow[]
 /** What is to be done about a file; for a kind not read yet, what comes later. */
 function todo(row: DocumentRow): string {
   if (row.code !== 'later') return T.todo[row.code];
-  const what = kind(row.kind);
-  return what === T.kinds.photo ? T.comes.photo : what === T.kinds.sheet ? T.comes.sheet : T.comes.other;
+  return kind(row.kind) === T.kinds.photo ? T.comes.photo : T.comes.other;
 }
 
 function Badge({ code }: { code: Code }) {
