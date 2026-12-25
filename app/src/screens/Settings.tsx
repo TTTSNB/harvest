@@ -7,7 +7,13 @@ import type { BackupState, Code, Status, System, Which } from '../ipc';
 import { TEXT, codeText, say } from '../messages';
 import { useAsk } from '../poll';
 import { Heading } from '../shell/Frame';
+import { Categories } from './settings/Categories';
+import { Certainty } from './settings/Certainty';
+import { Rules } from './settings/Rules';
+import { Told } from './settings/Told';
+import { Used } from './settings/Used';
 import { UpdateBlock } from './Updates';
+import './settings/settings.css';
 
 const T = TEXT.settings;
 const TROUBLE: Code[] = ['backup_none', 'backup_late', 'backup_place_missing', 'backup_full', 'backup_failed', 'backup_no_sheet', 'records_fault'];
@@ -138,6 +144,18 @@ export function Settings({ system, status, refresh }: Props) {
         </div>
       )}
       <UpdateBlock />
+      {/* What he told HARVEST: it reads its own looks, and does not wait for the places above. */}
+      <Rules />
+      <div className="columns settings-answers">
+        <div className="column">
+          <Used />
+          <Categories />
+          <Certainty />
+        </div>
+        <div className="column">
+          <Told />
+        </div>
+      </div>
     </div>
   );
 }

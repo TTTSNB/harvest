@@ -328,6 +328,52 @@ describe('Your accounts', () => {
     });
   });
 
+  // F11: a card he answered on an earlier evening has its own answer; its payments are not the account's.
+  it('does not count, for an account, the payments of a card that has its own answer already', async () => {
+    const d = data({ todo: todo({ first: [item('whose_account', undefined, { account: A1 })] }) });
+    await answering(d, { answers: () => [{ answer: 'urn:harvest:answer/9', kind: 'owner', account: A1, card: '8820', choice: 'personal' }] });
+    expect(inPane().getByText(/payment on Checking 4417 in every year: 2 in 2031,/)).toBeTruthy();
+  });
+
+  it('does not say a count of the account before it knows which cards have an answer', async () => {
+    const d = data({ todo: todo({ first: [item('whose_account', undefined, { account: A1 })] }) });
+    await answering(d, { answers: () => ({ code: 'fault' }) });
+    expect(inPane().getByText('This decides about every payment on Checking 4417, in every year.')).toBeTruthy();
+    expect(pane().textContent).not.toContain('in 2031');
+  });
+
+  // F5b: the core keeps the name of someone else's account before it knows the whole Save will go through.
+  it('says the name for someone else may be kept when the records refused the Save', async () => {
+    await answering(data(), { own: () => ({ code: 'not_stored' }) });
+    await choose('Checking 4417', 'Only for the business');
+    await choose('Savings 1002', 'Belongs to someone else or another company');
+    await userEvent.type(inPane().getByRole('textbox', { name: 'Whose is it?' }), 'Invented Holdings');
+    await userEvent.click(save());
+    await flush();
+    expect(inPane().getByRole('alert')).toHaveTextContent('It was not saved. Please try again. Nothing was changed, except that HARVEST may keep the name Invented Holdings. It changes no figure.');
+    expect(inPane().getByRole('textbox', { name: 'Whose is it?' })).toHaveValue('Invented Holdings');
+  });
+
+  it('says it too when he answers No to the question about another year', async () => {
+    const changes = [{ year: 2030, place: { kind: 'business' as const, id: 'c', name: 'Supplies' }, before: { count: 3, amount: '10.00' }, after: { count: 4, amount: '20.00' } }];
+    await answering(data(), { own: () => ({ code: 'also_changes', changes, seen: 'abc' }) });
+    await choose('Savings 1002', 'Belongs to someone else or another company');
+    await userEvent.type(inPane().getByRole('textbox', { name: 'Whose is it?' }), 'Invented Holdings');
+    await userEvent.click(save());
+    await flush();
+    await userEvent.click(inPane().getByRole('button', { name: 'No, change nothing' }));
+    await flush();
+    expect(pane()).toHaveTextContent('Nothing was changed, except that HARVEST may keep the name Invented Holdings. It changes no figure.');
+  });
+
+  it('says nothing of a name when none was typed', async () => {
+    await answering(data(), { own: () => ({ code: 'not_stored' }) });
+    await choose('Checking 4417', 'Both');
+    await userEvent.click(save());
+    await flush();
+    expect(pane().textContent).not.toContain('may keep the name');
+  });
+
   it('does nothing in the first moments after the pane opens, and works once they are over', async () => {
     // The clock is a stand-in from the start, and moves with the real one while the app opens.
     vi.useFakeTimers({ shouldAdvanceTime: true });

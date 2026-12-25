@@ -30,10 +30,10 @@ const subjectOf = (item: Item): Subject => ({
 });
 const nameOfSubject = (year: YearView | null, s: Subject) => (s.card ? T.card(s.card) : accountName(year, s.account));
 
-/** The payments of this year that an answer about it reaches. A card has its own answer where it is
-    asked about; the account's covers the rest. */
+/** The payments of this year that an answer about it reaches. A card has its own answer, given or
+    asked about now; the account's covers the rest. `cards`: `keyOf` of those cards. */
 function reachOf(all: TxView[], s: Subject, cards: Set<string>): number {
-  return all.filter((t) => t.account === s.account && (s.card ? t.card === s.card : !t.card || !cards.has(t.card))).length;
+  return all.filter((t) => t.account === s.account && (s.card ? t.card === s.card : !t.card || !cards.has(keyOf({ account: t.account, card: t.card })))).length;
 }
 
 /** What he answers, in words he reads back. */
@@ -170,16 +170,22 @@ function Rename({ account, year, name, type }: { account: string; year: YearView
   );
 }
 
-/** What each answer reaches, from the payments of this year and the years there are papers for. */
+/** What each answer reaches, from the payments of this year and the years there are papers for. A
+    card he answered on an earlier evening has its own answer, so the account's count needs his
+    answers: without them it would count the card's payments too, and says no number. */
 function useReach(year: YearView | null, subjects: Subject[]) {
   const { data } = useBook('transactions');
+  const answered = useBook('answers').data;
   const { year: at, papers } = useBooks();
-  const cards = new Set(subjects.filter((s) => s.card).map((s) => s.card!));
+  const cards = new Set([
+    ...subjects.filter((s) => s.card).map(keyOf),
+    ...(answered ?? []).filter((a) => a.kind === 'owner' && a.account && a.card).map((a) => keyOf({ account: a.account!, card: a.card })),
+  ]);
   const others = papers.filter((y) => y !== at).sort((a, b) => a - b);
   return (s: Subject) => {
     const name = nameOfSubject(year, s);
     if (s.perYear) return ACCOUNT.reachCounted(name, s.perYear);
-    return data ? ACCOUNT.reach(name, reachOf(data, s, cards), at, others) : ACCOUNT.reachUnknown(name);
+    return data && (s.card || answered) ? ACCOUNT.reach(name, reachOf(data, s, cards), at, others) : ACCOUNT.reachUnknown(name);
   };
 }
 
@@ -210,12 +216,16 @@ export function Accounts({ row, tools, gone }: Props) {
     });
     const each = saying;
     const all = answered.length === subjects.length;
+    // The core keeps the name of someone else's account before it knows that the whole Save goes
+    // through, and no Undo takes it back. It changes no figure; he is told.
+    const names = answered.filter((s) => chose[`own ${keyOf(s)}`] === 'other').map((s) => typed[`whose ${keyOf(s)}`].trim());
     const move = tools.advance();
     void send({
       form,
       what: ACCOUNT.what(each.join('; ')),
       keys: all ? [{ code: row.code, first: row.first }] : [],
       refused: settledBy(gone, form),
+      partly: names.length ? ACCOUNT.nameMayStay(names) : undefined,
       holds: (said: Said[]) =>
         owns.every((o) => said.some((s) => s.kind === 'owner' && s.account === o.account && s.card === o.card && s.choice === o.choice && (o.choice !== 'other' || s.name === o.name))),
       line: T.savedAccounts(...each),
@@ -330,6 +340,8 @@ type AgainProps = {
   card?: string;
   /** Once the new answer is stored. */
   done?: () => void;
+  /** The screen it stands on, for "Update now". */
+  screen?: string;
 };
 
 /** An account he answered before (from "Filed, on an account that is not yours", or Settings): first
@@ -337,7 +349,7 @@ type AgainProps = {
     its own Undo; a change in a year is one. Nothing is stored while his old answers are not read: the
     take-back must never be skipped by mistake. With no old answer the account is asked like a new
     one, for all years. */
-export function ChangeAccount({ account, card, done }: AgainProps) {
+export function ChangeAccount({ account, card, done, screen }: AgainProps) {
   const { year } = useBooks();
   const view = useBook('year').data;
   const book = useBook('answers');
@@ -354,7 +366,7 @@ export function ChangeAccount({ account, card, done }: AgainProps) {
   const reach = useReach(view, [subject]);
   const [why, group, years, steps] = [useId(), useId(), useId(), useId()];
   const name = nameOfSubject(view, subject);
-  useUnsaved(!!chose.why || !!chose.use || !!typed.whose);
+  useUnsaved(!!chose.why || !!chose.use || !!typed.whose, screen);
 
   const use = chose.use as Choice | undefined;
   const mine = (s: Said) => s.kind === 'owner' && s.account === account && (s.card ?? undefined) === card;
