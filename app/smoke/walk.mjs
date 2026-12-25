@@ -826,7 +826,10 @@ async function exporting() {
       const was = await figures(view);
       await go(view, 'Documents');
       const unpacked = join(tmpdir(), `harvest-unpacked-${process.pid}`);
-      powershell(`Expand-Archive -LiteralPath '${join(folder, one.packet)}' -DestinationPath '${unpacked}'`);
+      // Not Expand-Archive: under the runner's newer PowerShell it takes the wrong module, and says so without failing.
+      powershell(`$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('${join(folder, one.packet)}', '${unpacked}')`);
+      const files = readdirSync(unpacked, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).length;
+      assert.ok(files > 20, `the packet was unpacked to ${files} files only`);
       copyFileSync(join(folder, one.workbook), join(inbox, one.workbook));
       copyFileSync(join(folder, one.packet), join(inbox, one.packet));
       cpSync(unpacked, join(inbox, 'unpacked packet'), { recursive: true });
@@ -847,7 +850,9 @@ async function exporting() {
       assert.ok(after - rows <= 3, `${after - rows} documents were added (${rows} before, ${after} now)`);
       assert.equal(await table.getByText('Read', { exact: true }).count(), read, 'a new statement was read');
       assert.equal(await figures(view), was, 'a figure moved');
-      return `no figure moved and no statement was read; ${after - rows} documents were added (the workbook among them); the packet and the workbook have their words`;
+      // For E5, which counts the stored files after the uninstall.
+      writeFileSync(join(tmpdir(), 'harvest-smoke-stored.txt'), String(after));
+      return `${files} files of the unpacked packet, the packet and the workbook came back: no figure moved and no statement was read; ${after - rows} documents were added (the workbook among them); the packet and the workbook have their words`;
     });
   }
 

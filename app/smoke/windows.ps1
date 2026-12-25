@@ -102,7 +102,9 @@ function Assert-Kept($when) {
 }
 $documents = "$env:LOCALAPPDATA\HARVEST Records\documents"
 $stored = @(Get-ChildItem $documents -Filter *.sealed).Count
-Assert ($stored -eq 20) "E5: expected 20 stored documents, found $stored"
+# As many as the page listed at the end of E14.
+$listed = [int](Get-Content (Join-Path ([IO.Path]::GetTempPath()) 'harvest-smoke-stored.txt') -Raw)
+Assert ($listed -gt 20 -and $stored -eq $listed) "E5: the page listed $listed documents, and $stored are stored"
 Uninstall @('/S')
 Assert-Kept 'uninstall'
 Assert (@(Get-ChildItem $documents -Filter *.sealed).Count -eq $stored) 'E5: uninstall did not keep the documents'

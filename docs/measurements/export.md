@@ -44,21 +44,23 @@ Empty until the job `speed` has run on `windows-latest`.
 
 | Step | What it does | What it proves |
 |---|---|---|
-| E11 | Chooses `Documents\Smoke, Accountant` in the system's own window (UI Automation types the path and presses "Select Folder"), exports 2025 with open items | The default folder is in Documents; both files stand in the folder under their names, both are zip files, no part is left; the dialog names the open things |
+| E11 | Chooses `Documents\Smoke, Accountant` in the system's own window (`choose.ps1` sets the path and presses "Select Folder", with the messages of that window), exports 2025 with open items | The default folder is in Documents; both files stand in the folder under their names, both are zip files, no part is left; the dialog names the open things |
 | E11 | "Open folder" | `Shell.Application` lists the windows of Explorer with their paths: one shows exactly `…\Smoke, Accountant\2025`, with a comma and a space in the name, without `\\?\` |
-| E12 | `harvest-cli book-totals` on the workbook | Each category of Overview is the total of the sheet of that name, to the cent. The command line is built in the job (see below) |
+| E12 | Reads the totals out of the workbook | Each category of Overview is the total of the sheet of that name, to the cent. |
 | E13 | Exports again | Two more files, named "(2)"; the first two have the same SHA-256 as before; the page said "No figure has changed" before the click |
 | E13 | Files one more shop under "Smoke supplies", then exports | The page names the category with both figures before the click |
-| E15 | Six invented files of 24 MB go into the inbox, then an export is stopped once the first paper is in | The folder is exactly as before (names and sizes), no `.harvest-part`; the dialog and the stop are told by the Stop button if the page has drawn it by then, else by the command it sends |
+| E15 | Eight invented files of 40 MB go into the inbox, then an export is stopped once the first paper is in | The folder is exactly as before (names and sizes), no `.harvest-part`; the dialog and the stop are told by the Stop button if the page has drawn it by then, else by the command it sends |
 | E15 | The app is killed in the middle of the packet and started again | Parts stood in the folder while it was killed; after the start none is left and the folder is as before |
-| E14 | Written as the plan says, behind `A10_IS_IN`, which is `false` | Not run: the app does not know its own files yet (task A10, branch `w3/export-back`) |
+| E14 | Drops the workbook, the packet and the whole unpacked packet into the inbox | No figure moves, no statement is read, no paper is stored twice; the packet and the workbook have their words |
 | | The whole of E11 to E15 | It took no more than 170 s; the plan allows the job to grow by three minutes in all |
+
+On the hosted runner on 2026-12-25 a stop in the middle of papers of 40 MB each took 0.2 s and 1.7 s, and E11 to E15 took 62 s together.
 
 `app/smoke/standin.mjs` runs the page's part of E11, E13 and E15 against the built page in a browser on a Mac, with a stand-in for the commands (`export.mjs`, `standIn`): the names, the dialog, "Open folder" asking for the folder of the export, "No figure has changed", the two figures after a payment is sorted, and a Stop that leaves nothing stored.
 
 ### The cost in the job
-- `cargo build --locked --release -p harvest-cli` is a new step of the job `windows` (`app.yml`). `harvest-cli` turns on the feature `check` of `harvest-core`, so the core is built once more beside the app's own; the other crates are shared. The step prints how long it took; read it in the first log.
-- The inbox gets 144 MB of invented files for E15, which are stored sealed like any file; the step waits up to 150 s for them.
+- The totals of E12 are read by the smoke test itself. `harvest-cli`, which takes four minutes to build there, is built only on `main` and by hand, and then has to give the same totals.
+- The inbox gets 320 MB of invented files for E15, which are stored sealed like any file; the step waits up to 150 s for them.
 
 ## By hand, on the Windows 11 machine (not done by the smoke test)
 
