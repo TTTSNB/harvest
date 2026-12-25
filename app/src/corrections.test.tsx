@@ -22,8 +22,8 @@ describe('one number for what needs him', () => {
     backend(opened({ documents: () => ROWS, intake_status: () => quiet({ not_taken: [{ name: 'a.zip', code: 'archive' }] }) }));
     start();
     // Eleven files that wait for a step from him, and one not taken.
-    await go('Documents, 12 need you');
-    expect(screen.getByRole('region', { name: /^Needs you/ })).toHaveTextContent('Needs you12');
+    await go('Documents, 13 need you');
+    expect(screen.getByRole('region', { name: /^Needs you/ })).toHaveTextContent('Needs you13');
   });
 });
 
@@ -80,7 +80,6 @@ describe('what comes later for a stored file', () => {
   it.each([
     ['image/jpeg', 'later', 'A later update will read photos and receipts.'],
     ['text/csv', 'export', 'Nothing. The file is kept.'],
-    ['application/vnd.ms-excel', 'later', 'A later update will read workbooks.'],
     ['text/plain', 'later', 'HARVEST keeps it safely and cannot read this kind yet.'],
     ['application/octet-stream', 'not_readable', 'does not know this kind of file'],
   ] as const)('%s', async (kind, code, text) => {

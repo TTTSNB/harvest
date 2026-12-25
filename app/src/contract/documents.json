@@ -320,5 +320,77 @@
     "account": null,
     "put_back": false,
     "copy": false
+  },
+  {
+    "id": "urn:harvest:document/40",
+    "name": "invented 0.xlsx",
+    "added": 1900000000,
+    "kind": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "code": "past_workbook",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "put_back": false,
+    "copy": false
+  },
+  {
+    "id": "urn:harvest:document/41",
+    "name": "invented 1.xlsx",
+    "added": 1900000000,
+    "kind": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "code": "blank_workbook",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "put_back": false,
+    "copy": false
+  },
+  {
+    "id": "urn:harvest:document/42",
+    "name": "invented 2.xlsx",
+    "added": 1900000000,
+    "kind": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "code": "other_spreadsheet",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "put_back": false,
+    "copy": false
+  },
+  {
+    "id": "urn:harvest:document/43",
+    "name": "invented 3.xlsx",
+    "added": 1900000000,
+    "kind": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "code": "old_workbook",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "put_back": false,
+    "copy": false
+  },
+  {
+    "id": "urn:harvest:document/44",
+    "name": "invented 4.xlsx",
+    "added": 1900000000,
+    "kind": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "code": "workbook_too_large",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "put_back": false,
+    "copy": false
+  },
+  {
+    "id": "urn:harvest:document/45",
+    "name": "invented 5.xlsx",
+    "added": 1900000000,
+    "kind": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "code": "to_read",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "put_back": false,
+    "copy": false
   }
 ]

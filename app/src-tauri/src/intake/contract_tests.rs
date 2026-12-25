@@ -83,6 +83,12 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         name: format!("invented {n}.csv"), row: matches!(c, Code::BadRow | Code::UnknownWord | Code::TableSum).then_some(14),
         ..row(n as u8 + 20, *c, "text/csv")
     }));
+    // A spreadsheet is a workbook of the new kind or the old; what it turned out to be has its words.
+    let books = [Code::PastWorkbook, Code::BlankWorkbook, Code::OtherSpreadsheet, Code::OldWorkbook, Code::WorkbookTooLarge, Code::ToRead];
+    rows.extend(books.iter().enumerate().map(|(n, c)| DocumentRow {
+        name: format!("invented {n}.xlsx"),
+        ..row(n as u8 + 40, *c, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    }));
     contract("documents.json", rows);
 
     let settings = SettingsView { inbox: "Documents \u{203a} HARVEST Inbox".to_owned(), watched: None, paused: false, backup: None, empty_inbox: true, code: None };
