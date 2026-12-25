@@ -5,8 +5,8 @@
 use super::{
     builtin::{Block, TOTAL},
     open::{self, dollars, day_year},
-    plan::{out_in, pieces_of, sum, Ctx, Page, START},
-    Area, At, Cell, CellAt, ExportError, Figure, From as Trace, Layout, Of, Piece, PlaceKind, PlanSheet,
+    plan::{out_in, pieces_of, sum, Ctx, Page},
+    Area, At, Cell, CellAt, ExportError, Figure, From as Trace, Layout, Look, Of, Piece, PlaceKind, PlanSheet,
 };
 use crate::{model::{ids::CategoryId, CategoryKind}, money::Money};
 use std::collections::BTreeMap;
@@ -20,10 +20,11 @@ const APART: [(PlaceKind, &str); 5] = [
     (PlaceKind::Moved, "Moved between accounts"),
 ];
 
-/// Rows, one after the other.
+/// Rows, one after the other, each with the look it is given.
 struct Writer {
     page: Page,
     row: u32,
+    looks: Vec<(u32, Look)>,
 }
 
 impl Writer {
@@ -33,11 +34,18 @@ impl Writer {
         self.row - 1
     }
 
+    fn looked(&mut self, look: Look, text: impl Into<String>) -> u32 {
+        self.looks.push((self.row, look));
+        self.line(text)
+    }
+
     fn gap(&mut self) {
         self.row += 1;
     }
 
+    /// The headings of a table, the first in the first column.
     fn header(&mut self, words: &[&str]) {
+        self.looks.push((self.row, Look::Head));
         for (i, w) in words.iter().enumerate() {
             self.page.text(self.row, u32::try_from(i + 1).unwrap_or(1), *w);
         }
@@ -50,30 +58,40 @@ fn signed(m: Money) -> String {
     if m.cents() < 0 { format!("-{}", dollars(m)) } else { dollars(m) }
 }
 
-/// A table of the categories of one kind: each with its payments and its total as a link to its
-/// sheet, and the sum of them.
-fn table(w: &mut Writer, title: &str, none: &str, all: &str, blocks: &[&Block<'_>]) -> Result<(), ExportError> {
+/// "1 line", "3 lines": a payment split over two categories is one payment and two lines.
+fn lines_of(n: u32) -> String {
+    if n == 1 { "1 line".to_owned() } else { format!("{n} lines") }
+}
+
+/// A table of the categories of one kind: each with its lines and its total as a link to its sheet,
+/// and the sum of them. A sentence under it says if a total is below zero, in the words of its kind.
+fn table(w: &mut Writer, title: &str, none: &str, all: &str, below: &str, blocks: &[&Block<'_>]) -> Result<(), ExportError> {
     if blocks.is_empty() {
         w.line(none);
         return Ok(());
     }
-    w.header(&[title, "Payments", "Total"]);
+    w.header(&[title, "Lines", "Total"]);
     let first = w.row;
     for b in blocks {
         let row = w.row;
-        w.page.text(row, 1, b.title.clone());
+        // The name of its sheet: two categories of one name are two lines that can be told apart.
+        w.page.text(row, 1, b.sheet_name.clone());
         w.page.number(row, 2, Cell::Count(count(b.pieces.len())?), pieces_of(&b.pieces));
         w.page.number(row, 3, Cell::Link { sheet: b.index, at: TOTAL, is: b.total }, Trace::Cells(vec![CellAt { sheet: b.index, at: TOTAL }]));
         w.row += 1;
     }
     let row = w.row;
     let every: Vec<&Piece> = blocks.iter().flat_map(|b| b.pieces.iter().copied()).collect();
+    w.looks.push((row, Look::Total));
     w.page.text(row, 1, all);
     w.page.number(row, 2, Cell::Count(count(every.len())?), pieces_of(&every));
     let cells = (first..row).map(|r| CellAt { sheet: 0, at: At { row: r, column: 3 } }).collect();
     let area = Area { from: At { row: first, column: 3 }, to: At { row: row - 1, column: 3 } };
     w.page.number(row, 3, Cell::Sum { areas: vec![area], is: sum(blocks.iter().map(|b| b.total))? }, Trace::Cells(cells));
     w.row += 1;
+    if blocks.iter().any(|b| b.total.cents() < 0) {
+        w.line(below);
+    }
     Ok(())
 }
 
@@ -92,8 +110,8 @@ fn out_in_cells(w: &mut Writer, row: u32, pieces: &[&Piece]) -> Result<(), Expor
 
 /// What the kept figures of the last export say against today's, in words, one line each; none if
 /// no export was made before. Which single payments changed is left for later.
-fn what_changed(cx: &Ctx<'_>, now: &[Figure]) -> Result<Vec<String>, ExportError> {
-    let Some(last) = &cx.rows.last else { return Ok(Vec::new()) };
+fn what_changed(cx: &Ctx<'_>, blocks: &[Block<'_>], now: &[Figure]) -> Vec<String> {
+    let Some(last) = &cx.rows.last else { return Vec::new() };
     // Never a day the records do not know: else the number of the export says which it is.
     let lead = match last.day {
         Some(day) => format!("the export of {}", day_year(day)),
@@ -101,7 +119,6 @@ fn what_changed(cx: &Ctx<'_>, now: &[Figure]) -> Result<Vec<String>, ExportError
     };
     let figure = |of: &[Figure], target: &Of| of.iter().find(|f| f.of == *target).map(|f| (f.count, f.amount));
     let mut lines = Vec::new();
-    let phrase = |n: u32| if n == 1 { "1 payment".to_owned() } else { format!("{n} payments") };
     let mut seen: Vec<&CategoryId> = cx.rows.categories.iter().map(|c| &c.0).collect();
     // A category that was in the last export and is not in his list now, once each.
     for f in &last.figures {
@@ -113,11 +130,16 @@ fn what_changed(cx: &Ctx<'_>, now: &[Figure]) -> Result<Vec<String>, ExportError
     }
     for c in seen {
         let of = Of::Category(c.clone());
-        let name = cx.rows.categories.iter().find(|x| x.0 == *c).map_or("A category that is no longer in the list", |x| x.1.as_str());
+        // As its sheet is called where it has one, so that two of one name are told apart.
+        let name = match (blocks.iter().find(|b| b.id == c), cx.rows.categories.iter().find(|x| x.0 == *c)) {
+            (Some(b), _) => b.sheet_name.as_str(),
+            (None, Some(x)) => x.1.as_str(),
+            (None, None) => "A category that is no longer in the list",
+        };
         match (figure(&last.figures, &of), figure(now, &of)) {
-            (Some(was), Some(is)) if was != is => lines.push(format!("{name} was {} ({}), is {} ({}).", signed(was.1), phrase(was.0), signed(is.1), is.0)),
-            (Some(was), None) => lines.push(format!("{name} had {} ({}) and has none now.", signed(was.1), phrase(was.0))),
-            (None, Some(is)) => lines.push(format!("{name} is new: {} ({}).", signed(is.1), phrase(is.0))),
+            (Some(was), Some(is)) if was != is => lines.push(format!("{name} was {} ({}), is {} ({}).", signed(was.1), lines_of(was.0), signed(is.1), is.0)),
+            (Some(was), None) => lines.push(format!("{name} had {} ({}) and has none now.", signed(was.1), lines_of(was.0))),
+            (None, Some(is)) => lines.push(format!("{name} is new: {} ({}).", signed(is.1), lines_of(is.0))),
             (Some(_), Some(_)) | (None, None) => {}
         }
     }
@@ -138,16 +160,33 @@ fn what_changed(cx: &Ctx<'_>, now: &[Figure]) -> Result<Vec<String>, ExportError
         let (was, is) = (total(&last.figures, kinds), total(now, kinds));
         if was.0 != is.0 {
             let (n, word) = if is.0 > was.0 { (is.0 - was.0, "more") } else { (was.0 - is.0, "fewer") };
-            lines.push(format!("{label}: {} {word}.", phrase(n)));
+            lines.push(format!("{label}: {} {word}.", if n == 1 { "1 payment".to_owned() } else { format!("{n} payments") }));
         } else if was.1 != is.1 {
             lines.push(format!("{label}: the same number of payments, but the sum is different."));
         }
     }
-    Ok(if lines.is_empty() {
+    if lines.is_empty() {
         vec![format!("No figure has changed since {lead}.")]
     } else {
         std::iter::once(format!("Since {lead}:")).chain(lines).collect()
-    })
+    }
+}
+
+/// The one line that says whether the figures are final: how many things are open, counted as the
+/// dialog of section 9 counts them, and how many payments are in no total for want of a sorting.
+fn status(cx: &Ctx<'_>, unsorted: usize) -> String {
+    let open = open::open_count(cx.rows);
+    if open == 0 {
+        return "Nothing is open for the accounts listed below.".to_owned();
+    }
+    let things = if open == 1 { "1 thing is open. It is".to_owned() } else { format!("{open} things are open. They are") };
+    let mut out = format!("Not final: {things} listed below under \"What is open\".");
+    match unsorted {
+        0 => {}
+        1 => out.push_str(" 1 payment is not sorted and is in no total."),
+        n => out.push_str(&format!(" {n} payments are not sorted and are in no total.")),
+    }
+    out
 }
 
 /// "Start here": the first sheet of the workbook.
@@ -159,62 +198,38 @@ pub(super) fn sheet(
     name: &str,
     blocks: &[Block<'_>],
     apart: &BTreeMap<PlaceKind, Vec<&Piece>>,
-    not_sorted: bool,
+    unsorted: usize,
     papers: bool,
     figures: &[Figure],
 ) -> Result<PlanSheet, ExportError> {
     let mark = cx.asked.mark.text();
-    let mut w = Writer { page: Page::default(), row: 1 };
-    w.line(START);
+    let mut w = Writer { page: Page::default(), row: 1, looks: Vec::new() };
+    w.looked(Look::Title, format!("{} payments by category, for the accountant", cx.asked.year));
     w.page.text(1, 5, mark.clone());
-    w.gap();
-    w.line("What this is");
-    w.line(
-        "A list of the payments of one business, sorted by category, made by HARVEST, a program the owner uses to sort bank and card statements. \
-         It was made for the owner's accountant.",
-    );
-    let mut how = if blocks.is_empty() {
-        "No payment is sorted into a category yet, so there is no sheet for a category.".to_owned()
-    } else {
-        "Each sheet after this one is one category, with a line for each payment and its total at the top. \
-         A payment shared between categories stands once on each, with its whole amount beside it."
-            .to_owned()
-    };
-    if not_sorted {
-        how.push_str(" The sheet \"Not sorted\" lists what the owner has not looked at yet.");
-    }
-    if papers {
-        how.push_str(" The sheet \"Papers\" lists the files behind the figures.");
-    }
-    w.line(how);
-    w.line(format!("Year: {}.", cx.asked.year));
-    w.line(format!("Made on: {}.", day_year(cx.asked.today)));
-    w.line(match Layout::Own {
-        Layout::Own => "Layout: HARVEST's own.",
-    });
+    w.line(format!("Made on {} with HARVEST, a program the owner uses to sort bank and card statements.", day_year(cx.asked.today)));
+    w.looked(Look::Status, status(cx, unsorted));
     w.gap();
 
+    w.looked(Look::Section, "Totals");
     let of_kind = |kind: CategoryKind| blocks.iter().filter(|b| b.kind == kind).collect::<Vec<_>>();
-    table(&mut w, "Income", "No payment is sorted as income.", "All income", &of_kind(CategoryKind::Income))?;
+    table(&mut w, "Income", "No payment is sorted as income.", "All income", "A total below zero: more was paid back than came in.", &of_kind(CategoryKind::Income))?;
     w.gap();
-    table(&mut w, "Costs", "No payment is sorted as a cost.", "All costs", &of_kind(CategoryKind::Expense))?;
-    if blocks.iter().any(|b| b.total.cents() < 0) {
-        w.line("A total below zero means that more came back than was paid.");
-    }
+    table(&mut w, "Costs", "No payment is sorted as a cost.", "All costs", "A total below zero: more came back than was paid.", &of_kind(CategoryKind::Expense))?;
     w.gap();
 
     let own = of_kind(CategoryKind::NotCounted);
     if !own.is_empty() {
-        w.header(&["Kept apart: not in income or costs", "Payments", "Paid out", "Received"]);
+        w.header(&["Kept apart: not in income or costs", "Lines", "Paid out", "Received"]);
         let first = w.row;
         for b in &own {
-            w.page.text(w.row, 1, b.title.clone());
+            w.page.text(w.row, 1, b.sheet_name.clone());
             let row = w.row;
             out_in_cells(&mut w, row, &b.pieces)?;
             w.row += 1;
         }
         let row = w.row;
         let every: Vec<&Piece> = own.iter().flat_map(|b| b.pieces.iter().copied()).collect();
+        w.looks.push((row, Look::Total));
         w.page.text(row, 1, "All kept apart");
         w.page.number(row, 2, Cell::Count(count(every.len())?), pieces_of(&every));
         let (out, into) = out_in(&every)?;
@@ -228,7 +243,7 @@ pub(super) fn sheet(
     }
 
     // What is open, in the words of 7.1, then the accounts the workbook rests on.
-    w.line("What is open");
+    w.looked(Look::Section, "What is open");
     for item in open::open_items(cx.rows) {
         w.line(match item.touches {
             Some(touches) => format!("{} {touches}", item.says),
@@ -238,10 +253,11 @@ pub(super) fn sheet(
     w.gap();
 
     let listed: Vec<(PlaceKind, &str)> = APART.iter().copied().filter(|(k, _)| apart.contains_key(k)).collect();
+    w.looked(Look::Section, "Not in these totals");
     if listed.is_empty() {
         w.line("No payment was left out of the totals for these reasons.");
     } else {
-        w.header(&["Not in these totals", "Payments", "Paid out", "Received"]);
+        w.header(&["Why", "Lines", "Paid out", "Received"]);
         for (kind, label) in listed {
             w.page.text(w.row, 1, label);
             let row = w.row;
@@ -249,12 +265,16 @@ pub(super) fn sheet(
             w.row += 1;
             if kind == PlaceKind::Moved {
                 // Part of the moved payments: the rows do not say which, so each leads to all of them.
+                // A line of nothing is not said; the others stand on their own side.
                 let all = pieces_of(&apart[&kind]);
                 for (text, money) in [("of these, between the owner and the business", cx.rows.year.you_and_business), ("on the way at the end of the year", cx.rows.year.on_the_way)] {
+                    if money.cents() == 0 {
+                        continue;
+                    }
                     let row = w.row;
                     w.page.text(row, 1, text);
-                    // Said without a sign: which way the money went is not what these lines are about.
-                    w.page.number(row, 3, Cell::Money(Money::from_cents(money.cents().saturating_abs())), all.clone());
+                    let (column, size) = if money.cents() < 0 { (4, -money) } else { (3, money) };
+                    w.page.number(row, column, Cell::Money(size), all.clone());
                     w.row += 1;
                 }
             }
@@ -270,17 +290,44 @@ pub(super) fn sheet(
     }
     w.gap();
 
-    let changed = what_changed(cx, figures)?;
+    let changed = what_changed(cx, blocks, figures);
     if !changed.is_empty() {
-        w.line("What changed");
+        w.looked(Look::Section, "What changed since the last export");
         for line in changed {
             w.line(line);
         }
         w.gap();
     }
-    w.line("Finding a paper");
-    w.line("P12, page 2 means: the file whose name begins with P12 in the packet, page 2.");
+    w.looked(Look::Section, "How to read this workbook");
+    if !blocks.is_empty() {
+        w.line("Each category has a sheet: one line for each payment, its total at the top.");
+        w.line("A payment shared between categories has a line on each sheet, with the whole payment beside it.");
+    }
+    if unsorted > 0 {
+        w.line(if cx.asked.only_sums {
+            "The sheet \"Not sorted\" gives only their number and sum. The owner has the list."
+        } else {
+            "The sheet \"Not sorted\" lists the payments that are not sorted yet."
+        });
+    }
+    if papers {
+        w.line("The sheet \"Papers\" lists the files behind the figures.");
+    }
+    w.line("P12, page 2 means: the file whose name begins with P12 in the packet of papers, page 2.");
+    w.line(match Layout::Own {
+        Layout::Own => "Layout: HARVEST's own.",
+    });
     w.gap();
     w.line(mark);
-    Ok(PlanSheet { name: name.to_owned(), cells: w.page.cells, headings: 1, widths: vec![60, 14, 16, 16, 34] })
+    Ok(PlanSheet {
+        name: name.to_owned(),
+        cells: w.page.cells,
+        headings: 1,
+        widths: vec![62, 10, 14, 14, 4],
+        wrap: vec![1],
+        numbers: vec![2, 3, 4],
+        looks: w.looks,
+        print_columns: 4,
+        ..Default::default()
+    })
 }

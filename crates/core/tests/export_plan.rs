@@ -10,7 +10,7 @@ use common::Day;
 use common::*;
 use harvest_core::{
     export::{
-        open::open_items, plan, workbook, xlsx, Asked, At, Cell, Entry, ExportError, ExportRows, Figure, From as Src, Group, Layout, Mark, Of, Piece, PlaceKind, Plan, PlanCell,
+        open::open_items, plan, workbook, xlsx, Asked, At, Cell, Entry, ExportError, ExportRows, Figure, From as Src, Group, Layout, Look, Mark, Of, Piece, PlaceKind, Plan, PlanCell,
         YearAccount, YearPaper,
     },
     file::ledger::{Books, Complete, Ledger, OutIn, Place, Totals, Why, Year},
@@ -395,6 +395,8 @@ fn the_ledgers_figures_stand_in_the_plan(rows: &ExportRows, p: &Plan) {
     let apart = |column| apart.and_then(|r| g.money(0, r, column)).unwrap_or(0);
     assert_eq!((apart(3), apart(4)), (rows.totals.own_only.out.cents(), rows.totals.own_only.into.cents()), "kept apart");
     let (out, into) = match g.sheet("Not sorted") {
+        // The sheet of only their number and sum has its two sums beside their words.
+        Some(s) if g.text(s, 5, 1) == Some("Paid out") => (g.money(s, 5, 2).unwrap_or(0), g.money(s, 6, 2).unwrap_or(0)),
         Some(s) => (g.money(s, 1, 3).unwrap_or(0), g.money(s, 1, 4).unwrap_or(0)),
         None => (0, 0),
     };
@@ -572,7 +574,12 @@ fn a_paper_without_a_number_is_a_fault_never_a_p() {
     let gone = Asked { gone: BTreeSet::from([doc_id(1)]), ..asked(2025) };
     let p = the_plan(&r, &gone);
     assert_eq!(p.papers[0].entry, Entry::Out { why: harvest_core::export::LeftOut::Gone, number: Some(1) });
-    assert_eq!(Grid::new(&p).sheet("Papers").map(|s| Grid::new(&p).rows(s)), None, "it is not listed as a paper of the packet");
+    // A row cites it, so "Papers" lists it too, and says that it is not in the packet.
+    let g = Grid::new(&p);
+    let sheet = g.sheet("Papers").expect("a paper that a row cites is listed");
+    assert_eq!(g.text(sheet, 4, 1), Some("P1"));
+    assert_eq!(g.text(sheet, 4, 8), Some("Not in the packet: HARVEST's stored copy could not be opened."));
+    assert_eq!(g.text(sheet, 2, 1), Some("All of these are in the complete packet unless their line says otherwise. A packet that was sent has a list of its own."));
 }
 
 #[test]
@@ -764,14 +771,14 @@ fn a_split_shows_whole_share_and_result() {
     assert_eq!(g.text(supplies, a, share), Some("50% of the payment, on this sheet"));
     assert_eq!(g.money(supplies, a, 6), Some(3_062), "the result is the piece");
     let note = g.text(supplies, a, 7).expect("a note");
-    assert!(note.contains("half was for the house") && note.contains("also on the sheet Fuel"), "{note}");
+    assert_eq!(note, "half was for the house; Fuel 10.00; not for the business 20.62");
     let b = row_of(fuel, 6_124, 1_000);
     assert_eq!(g.text(fuel, b, heading(fuel, "Share").expect("a share")), Some("10.00 of 61.24"));
-    assert!(g.text(fuel, b, 7).expect("a note").contains("also on the sheet Supplies"));
+    assert_eq!(g.text(fuel, b, 7), Some("half was for the house; Supplies 30.62; not for the business 20.62"), "the rest of the payment is named");
     // A payment split between the business and himself: the share is for the business.
     let c = row_of(supplies, 4_000, 2_000);
     assert_eq!(g.text(supplies, c, share), Some("50% for the business"));
-    assert!(g.text(supplies, c, 7).expect("a note").starts_with("the other half is for the house"));
+    assert_eq!(g.text(supplies, c, 7), Some("the other half is for the house; not for the business 20.00"));
     // A payment that is not split has neither.
     let plain = (3..=g.rows(fuel)).find(|r| g.money(fuel, *r, 4) == Some(1_250)).expect("a plain row");
     assert_eq!(g.text(fuel, plain, share), None);
@@ -782,7 +789,9 @@ fn a_split_shows_whole_share_and_result() {
     // The papers: the first file, where on it, and the other file that shows it too.
     let first = heading(fuel, "Paper").expect("a column");
     assert!(g.text(fuel, plain, first).is_some_and(|t| t.starts_with('P')));
-    assert!(g.text(fuel, plain, 7).expect("a note").starts_with("also P"), "the report shows it again: {:?}", g.text(fuel, plain, 7));
+    let also = heading(fuel, "Also on").expect("a column for the other file");
+    assert!(g.text(fuel, plain, also).is_some_and(|t| t.starts_with('P') && t.contains(", page ") || t.contains(", line ")), "the report shows it again: {:?}", g.text(fuel, plain, also));
+    assert_eq!(g.text(fuel, plain, 7), None, "and the note does not say it");
     // Each heading row ends with the mark, in a cell of its own.
     for (n, sheet) in p.sheets.iter().enumerate() {
         let last = g.cells[n].keys().filter(|a| a.row == if n == 0 { 1 } else if sheet.name == "Papers" { 3 } else { 2 }).map(|a| a.column).max().expect("a heading");
@@ -813,9 +822,10 @@ fn only_sums_names_no_shop() {
         assert!(!file.to_lowercase().contains(&words), "{shop} is in the file");
     }
     let sheet = g.sheet("Not sorted").expect("the sheet is there");
-    assert_eq!(g.text(sheet, 3, 1), Some("3 payments are not sorted: $32.27 paid out, $0.00 received. The owner has the list."));
-    assert_eq!((g.money(sheet, 1, 3), g.money(sheet, 1, 4)), (Some(2_000 + 450 + 777), Some(0)));
-    assert_eq!(g.rows(sheet), 3, "no row of a payment");
+    assert_eq!(g.text(sheet, 2, 1), Some("3 payments are not sorted: $32.27 paid out, $0.00 received. The owner has the list."));
+    assert_eq!([g.text(sheet, 4, 1), g.text(sheet, 5, 1), g.text(sheet, 6, 1)], [Some("Payments"), Some("Paid out"), Some("Received")]);
+    assert_eq!((g.count(sheet, 4, 2), g.money(sheet, 5, 2), g.money(sheet, 6, 2)), (Some(3), Some(2_000 + 450 + 777), Some(0)));
+    assert_eq!(g.rows(sheet), 6, "no row of a payment");
     // The sums are still those of the ledger, and the payments are still counted once.
     the_ledgers_figures_stand_in_the_plan(&rows, &p);
     each_piece_stands_once(&rows, &p, false);
@@ -834,9 +844,8 @@ fn an_unread_paper_has_no_name_in_the_workbook() {
     let sheet = g.sheet("Papers").expect("the last sheet");
     assert_eq!(p.sheets.last().map(|s| s.name.as_str()), Some("Papers"));
     // Its line says so, in words, and the name is nowhere.
-    let line = (1..=g.rows(sheet)).find(|r| g.text(sheet, *r, 1).is_some_and(|t| t.starts_with(&format!("P{number},")))).expect("its line");
-    assert_eq!(g.text(sheet, line, 1), Some(format!("P{number}, not read by HARVEST. The owner has its name.").as_str()));
-    assert_eq!(g.text(sheet, line, 2), None);
+    let line = (1..=g.rows(sheet)).find(|r| g.text(sheet, *r, 1) == Some(format!("P{number}").as_str())).expect("its line");
+    assert_eq!(g.text(sheet, line, 2), Some("Not read by HARVEST. The owner has its name."));
     let bytes = workbook(&p).expect("a workbook");
     assert!(!the_file(&bytes).contains("scan-0007"), "not in the file");
     assert!(g.everything().iter().all(|t| !t.contains("scan-0007")));
@@ -844,7 +853,7 @@ fn an_unread_paper_has_no_name_in_the_workbook() {
     let named = p.papers.iter().find(|x| x.named_in_workbook).expect("a statement");
     assert!(named.folder.starts_with("Statements/"), "{}", named.folder);
     assert!(g.everything().iter().any(|t| *t == long_free(&named.name)), "{}", named.name);
-    assert_eq!(g.text(sheet, 2, 1), Some("All of these are in the complete packet, which the owner keeps. A packet that was sent has a list of its own."));
+    assert_eq!(g.text(sheet, 2, 1), Some("All of these are in the complete packet unless their line says otherwise. A packet that was sent has a list of its own."));
 }
 
 fn long_free(name: &str) -> String {
@@ -918,7 +927,7 @@ fn what_changed_is_read_from_what_was_stored() {
     let rows = books(&s.world).export_rows(2025).expect("rows");
     let first = the_plan(&rows, &asked(2025));
     let g = Grid::new(&first);
-    assert!(text_with(&g, "hanged since").is_empty() && text_with(&g, "Since the").is_empty() && text_with(&g, "What changed").is_empty(), "nothing was exported before");
+    assert!(text_with(&g, "No figure has changed").is_empty() && text_with(&g, "Since the").is_empty() && text_with(&g, "What changed").is_empty(), "nothing was exported before");
     // Its figures are what he sees: a category with its payments, and the places.
     let count = |plan: &Plan, of: Of| plan.figures.iter().find(|f| f.of == of).map(|f| (f.count, f.amount.cents()));
     assert_eq!(count(&first, Of::Category(s.rent.clone())), Some((1, 12_000)));
@@ -928,7 +937,7 @@ fn what_changed_is_read_from_what_was_stored() {
     let rows = books(&s.world).export_rows(2025).expect("rows");
     assert_eq!(rows.last.as_ref().map(|l| l.number), Some(1));
     let same = the_plan(&rows, &Asked { mark: Mark { number: 2, ..asked(2025).mark }, ..asked(2025) });
-    assert_eq!(text_with(&Grid::new(&same), "hanged since"), ["No figure has changed since the export of Feb 20, 2026."]);
+    assert_eq!(text_with(&Grid::new(&same), "No figure has changed"), ["No figure has changed since the export of Feb 20, 2026."]);
     assert_eq!(same.figures, first.figures);
     // One payment is sorted: its category is named with both figures, and what is not sorted with
     // one payment fewer.
@@ -944,7 +953,7 @@ fn what_changed_is_read_from_what_was_stored() {
     let from = (1..=g.rows(0)).find(|r| g.text(0, *r, 1) == Some("Since the export of Feb 20, 2026:")).expect("the sentence of what changed");
     assert_eq!(
         g.text(0, from + 1, 1).map(str::to_owned),
-        Some(format!("Fuel was {} ({} payments), is {} ({}).", dollars(before.1), before.0, dollars(after.1), after.0))
+        Some(format!("Fuel was {} ({} lines), is {} ({}).", dollars(before.1), before.0, dollars(after.1), after.0))
     );
     assert_eq!(g.text(0, from + 2, 1), Some("Not sorted: 1 payment fewer."));
     assert!(g.text(0, from + 3, 1).is_none_or(|t| !t.contains(" was ") && !t.contains("payments fewer")), "no other figure is named");
@@ -959,53 +968,70 @@ fn what_changed_is_read_from_what_was_stored() {
     let mut same_dayless = rows.clone();
     same_dayless.last = rows.last.clone().map(|l| harvest_core::export::PastExport { day: None, figures: now.figures.clone(), ..l });
     let g3 = the_plan(&same_dayless, &asked(2025));
-    assert_eq!(text_with(&Grid::new(&g3), "hanged since"), ["No figure has changed since the last export (number 1)."]);
+    assert_eq!(text_with(&Grid::new(&g3), "No figure has changed"), ["No figure has changed since the last export (number 1)."]);
     // A category that is new, and one that has no payment now.
     let mut gone = rows.clone();
     gone.last.as_mut().expect("an export").figures.push(Figure { of: Of::Category(category(99)), count: 2, amount: money(5_000) });
     gone.last.as_mut().expect("an export").figures.retain(|f| f.of != Of::Category(s.rent.clone()));
     let p = the_plan(&gone, &asked(2025));
     let lines = text_with(&Grid::new(&p), "");
-    assert!(lines.contains(&"Rent is new: $120.00 (1 payment)."), "{lines:?}");
-    assert!(lines.contains(&"A category that is no longer in the list had $50.00 (2 payments) and has none now."), "{lines:?}");
+    assert!(lines.contains(&"Rent is new: $120.00 (1 line)."), "{lines:?}");
+    assert!(lines.contains(&"A category that is no longer in the list had $50.00 (2 lines) and has none now."), "{lines:?}");
 }
 
 // ---- "Start here" ----
+
+/// The lines of the first sheet that stand in its first column, in order.
+fn lines_of<'a>(g: &Grid<'a>) -> Vec<&'a str> {
+    (1..=g.rows(0)).filter_map(|r| g.text(0, r, 1)).collect()
+}
+
+fn look_of(p: &Plan, sheet: usize, row: u32) -> Option<Look> {
+    p.sheets[sheet].looks.iter().find(|l| l.0 == row).map(|l| l.1)
+}
 
 #[test]
 fn start_here_says_first_what_a_stranger_needs() {
     let rows = mixed();
     let p = the_plan(&rows, &asked(2025));
     let g = Grid::new(&p);
-    let lines: Vec<&str> = (1..=g.rows(0)).filter_map(|r| g.text(0, r, 1)).collect();
-    assert_eq!(lines[0], "Start here");
-    // What this is, which year, made when, in which layout, then the figures.
-    assert_eq!(lines[1], "What this is");
-    assert!(lines[2].starts_with("A list of the payments of one business, sorted by category, made by HARVEST"), "{}", lines[2]);
-    assert!(lines[3].starts_with("Each sheet after this one is one category"), "{}", lines[3]);
-    assert_eq!(&lines[4..7], ["Year: 2025.", "Made on: Mar 1, 2026.", "Layout: HARVEST's own."]);
-    // What is open comes before the totals are left behind: each line of 7.1, as it is worded there.
-    let open: Vec<String> = open_items(&rows).into_iter().map(|i| match i.touches {
-        Some(t) => format!("{} {t}", i.says),
-        None => i.says,
-    }).collect();
-    let at = lines.iter().position(|l| *l == "What is open").expect("a section");
-    assert_eq!(lines[at + 1..at + 1 + open.len()], open[..], "each line of what is open, in the words of 7.1");
-    // Income and costs, each category with its payments and a link to its sheet, and a sum.
+    let lines = lines_of(&g);
+    // Whose year, and when it was made; whether the figures are final; then the totals.
+    assert_eq!(lines[0], "2025 payments by category, for the accountant");
+    assert_eq!(Mark::parse(g.text(0, 1, 5).expect("the mark stands beside the title")), Some(p.mark));
+    assert_eq!(lines[1], "Made on Mar 1, 2026 with HARVEST, a program the owner uses to sort bank and card statements.");
+    assert_eq!(lines[2], "Not final: 3 things are open. They are listed below under \"What is open\". 3 payments are not sorted and are in no total.");
+    assert_eq!(lines[3], "Totals");
+    assert_eq!((look_of(&p, 0, 1), look_of(&p, 0, 3)), (Some(Look::Title), Some(Look::Status)));
+    assert_eq!(look_of(&p, 0, g.find(0, "Totals", 1).expect("a row")), Some(Look::Section));
+    // Income and costs, each category with its lines and a link to its sheet, and a sum.
     let income = g.find(0, "Income", 1).expect("a table");
-    assert_eq!((g.text(0, income, 2), g.text(0, income, 3)), (Some("Payments"), Some("Total")));
+    assert_eq!(look_of(&p, 0, income), Some(Look::Head));
+    assert_eq!((g.text(0, income, 2), g.text(0, income, 3)), (Some("Lines"), Some("Total")));
     assert_eq!((g.text(0, income + 1, 1), g.count(0, income + 1, 2)), (Some("Rent"), Some(2)));
     assert!(matches!(g.cell(0, income + 1, 3), Some(Cell::Link { sheet: 1, at: a, is }) if *a == at_total() && is.cents() == 300_000));
     assert_eq!((g.text(0, income + 2, 1), g.count(0, income + 2, 2), g.money(0, income + 2, 3)), (Some("All income"), Some(2), Some(300_000)));
+    assert_eq!(look_of(&p, 0, income + 2), Some(Look::Total));
     let costs = g.find(0, "Costs", 1).expect("a table");
     assert_eq!([g.text(0, costs + 1, 1), g.text(0, costs + 2, 1), g.text(0, costs + 3, 1)], [Some("Supplies"), Some("Fuel"), Some("All costs")]);
     assert_eq!(g.money(0, costs + 3, 3), Some(10_500 + 4_000));
     // What is kept apart, paid out and received apart.
     let apart = g.find(0, "Kept apart: not in income or costs", 1).expect("a table");
+    assert_eq!((g.text(0, apart, 2), g.text(0, apart, 3), g.text(0, apart, 4)), (Some("Lines"), Some("Paid out"), Some("Received")));
     assert_eq!((g.text(0, apart + 1, 1), g.count(0, apart + 1, 2), g.money(0, apart + 1, 3), g.money(0, apart + 1, 4)), (Some("My notes"), Some(2), Some(3_300), Some(300)));
     assert_eq!((g.text(0, apart + 2, 1), g.money(0, apart + 2, 3), g.money(0, apart + 2, 4)), (Some("All kept apart"), Some(3_300), Some(300)));
-    // What is not in these totals: each place, its number and what was paid out and received.
-    let not_in = g.find(0, "Not in these totals", 1).expect("a table");
+    // What is open comes before what is not in the totals: each line of 7.1 in its words, in one cell.
+    let open: Vec<String> = open_items(&rows).into_iter().map(|i| match i.touches {
+        Some(t) => format!("{} {t}", i.says),
+        None => i.says,
+    }).collect();
+    let at = lines.iter().position(|l| *l == "What is open").expect("a section");
+    assert_eq!(look_of(&p, 0, g.find(0, "What is open", 1).expect("a row")), Some(Look::Section));
+    assert_eq!(lines[at + 1..at + 1 + open.len()], open[..], "each line of what is open, in the words of 7.1");
+    assert!(lines.iter().position(|l| *l == "Not in these totals") > Some(at), "after what is open");
+    // What is not in these totals: each place, its lines and what was paid out and received.
+    let not_in = g.find(0, "Not in these totals", 1).expect("a section");
+    assert_eq!([g.text(0, not_in + 1, 1), g.text(0, not_in + 1, 2), g.text(0, not_in + 1, 3), g.text(0, not_in + 1, 4)], [Some("Why"), Some("Lines"), Some("Paid out"), Some("Received")]);
     let row = |label: &str| g.find(0, label, not_in).map(|r| (g.count(0, r, 2).expect("a count"), g.money(0, r, 3).expect("paid out"), g.money(0, r, 4).expect("received")));
     assert_eq!(row("Personal"), Some((2, 800, 50)));
     assert_eq!(row("Not counted again"), Some((1, 700, 0)));
@@ -1016,16 +1042,47 @@ fn start_here_says_first_what_a_stranger_needs() {
     assert_eq!((g.text(0, moved + 1, 1), g.money(0, moved + 1, 3)), (Some("of these, between the owner and the business"), Some(90_000)));
     assert_eq!((g.text(0, moved + 2, 1), g.money(0, moved + 2, 3)), (Some("on the way at the end of the year"), Some(5_000)));
     assert!(lines.contains(&"1 row is the same payment as a row on another list. It is counted there."));
-    // How to find a paper, the sentence about a total below zero only when there is one, the mark.
-    assert!(lines.contains(&"P12, page 2 means: the file whose name begins with P12 in the packet, page 2."));
+    // How to read it, and the layout last, then the mark.
+    let how = lines.iter().position(|l| *l == "How to read this workbook").expect("a section");
+    assert_eq!(
+        lines[how + 1..],
+        [
+            "Each category has a sheet: one line for each payment, its total at the top.",
+            "A payment shared between categories has a line on each sheet, with the whole payment beside it.",
+            "The sheet \"Not sorted\" lists the payments that are not sorted yet.",
+            "P12, page 2 means: the file whose name begins with P12 in the packet of papers, page 2.",
+            "Layout: HARVEST's own.",
+            p.mark.text().as_str(),
+        ]
+    );
     assert!(!lines.iter().any(|l| l.contains("below zero")));
-    assert_eq!(lines.last().copied(), Some(p.mark.text().as_str()));
-    // The year, not the day it was made, is what the first sheet says of it.
     assert!(g.everything().iter().all(|t| !t.contains("2024")));
 }
 
 fn at_total() -> At {
     at(1, 6)
+}
+
+#[test]
+fn start_here_says_whether_the_figures_are_final() {
+    let status = |r: &ExportRows| {
+        let p = the_plan(r, &asked(2025));
+        Grid::new(&p).text(0, 3, 1).expect("a status").to_owned()
+    };
+    // Nothing open at all.
+    assert_eq!(status(&base()), "Nothing is open for the accounts listed below.");
+    // Open, and everything sorted: no word about payments.
+    let mut r = base();
+    r.complete.open = vec![harvest_core::file::ledger::Open::NotOver];
+    r.own_return = None;
+    assert_eq!(status(&r), "Not final: 2 things are open. They are listed below under \"What is open\".");
+    // One thing: in the singular.
+    r.complete.open.clear();
+    assert_eq!(status(&r), "Not final: 1 thing is open. It is listed below under \"What is open\".");
+    // One payment not sorted, said in the singular, with the thing it makes open.
+    let mut r = base();
+    r.pieces = vec![piece(1, Place::NotFiled, 100)];
+    assert_eq!(status(&settled(r)), "Not final: 1 thing is open. It is listed below under \"What is open\". 1 payment is not sorted and is in no total.");
 }
 
 #[test]
@@ -1035,30 +1092,135 @@ fn start_here_is_true_when_there_is_little() {
     r.pieces = vec![piece(1, Place::NotFiled, 2_500)];
     let p = the_plan(&settled(r), &asked(2025));
     let g = Grid::new(&p);
-    let lines: Vec<&str> = (1..=g.rows(0)).filter_map(|r| g.text(0, r, 1)).collect();
-    assert!(lines[3].starts_with("No payment is sorted into a category yet"), "{}", lines[3]);
+    let lines = lines_of(&g);
     assert!(lines.contains(&"No payment is sorted as income.") && lines.contains(&"No payment is sorted as a cost."));
+    assert!(!lines.contains(&"Each category has a sheet: one line for each payment, its total at the top."), "there is no sheet of a category");
     assert!(g.find(0, "All income", 1).is_none() && g.find(0, "All costs", 1).is_none());
     assert_eq!(p.sheets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Start here", "Not sorted"]);
     assert!(lines.contains(&"No payment was left out of the totals for these reasons."));
-    // With only their number and sum, one payment is told in the singular.
+    // With only their number and sum, the sheet says so and the owner has the list.
     let only = Asked { only_sums: true, ..asked(2025) };
     let mut one = base();
     one.pieces = vec![piece(1, Place::NotFiled, 2_500)];
     let p = the_plan(&settled(one), &only);
     let g = Grid::new(&p);
-    assert_eq!(g.text(g.sheet("Not sorted").expect("there"), 3, 1), Some("1 payment is not sorted: $25.00 paid out, $0.00 received. The owner has the list."));
-    // A year of one refund: a total below zero is said, once.
+    assert_eq!(g.text(g.sheet("Not sorted").expect("there"), 2, 1), Some("1 payment is not sorted: $25.00 paid out, $0.00 received. The owner has the list."));
+    assert!(lines_of(&g).contains(&"The sheet \"Not sorted\" gives only their number and sum. The owner has the list."));
+    assert!(!lines_of(&g).iter().any(|l| l.contains("lists the payments")), "it lists none");
+    // Nothing at all: no payment, no sheet but the first, and no sentence about a sheet that is not there.
+    let p = the_plan(&base(), &asked(2025));
+    assert_eq!(p.sheets.len(), 1);
+    assert!(p.figures.is_empty());
+    let lines = lines_of(&Grid::new(&p));
+    assert!(!lines.iter().any(|l| l.contains("Not sorted") || l.contains("\"Papers\"")), "{lines:?}");
+}
+
+#[test]
+fn the_words_of_an_income_sheet_are_true() {
+    // 50.00 paid back, 10.00 received: more was paid back than came in.
+    let mut r = base();
+    r.pieces = vec![piece(1, business(&rent()), 5_000), piece(2, business(&rent()), -1_000)];
+    let p = the_plan(&settled(r), &asked(2025));
+    let g = Grid::new(&p);
+    let rent_sheet = g.sheet("Rent").expect("a sheet");
+    let words: Vec<Option<&str>> = (3..=4).map(|row| g.text(rent_sheet, row, 7)).collect();
+    assert_eq!(g.money(rent_sheet, 1, 6), Some(-4_000));
+    assert_eq!(words, [Some("Paid back"), None], "money paid back is not \"Money back\", and a receipt has no word");
+    let lines = lines_of(&g);
+    let income = g.find(0, "All income", 1).expect("a row");
+    assert_eq!(g.text(0, income + 1, 1), Some("A total below zero: more was paid back than came in."), "under its own table");
+    assert!(!lines.iter().any(|l| l.contains("more came back")), "nothing is said of costs");
+    // A cost: money back, and the other sentence under the costs.
     let mut r = base();
     r.pieces = vec![piece(1, business(&supplies()), -2_500)];
     let p = the_plan(&settled(r), &asked(2025));
     let g = Grid::new(&p);
-    let said = text_with(&g, "below zero");
-    assert_eq!(said, ["A total below zero means that more came back than was paid."]);
-    // Nothing at all: no payment, no sheet but the first.
-    let p = the_plan(&base(), &asked(2025));
-    assert_eq!(p.sheets.len(), 1);
-    assert!(p.figures.is_empty());
+    assert_eq!(g.text(g.sheet("Supplies").expect("a sheet"), 3, 7), Some("Money back"));
+    let costs = g.find(0, "All costs", 1).expect("a row");
+    assert_eq!(g.text(0, costs + 1, 1), Some("A total below zero: more came back than was paid."));
+    // A sheet only for his overview, below zero: Start here shows no total of it, so says nothing.
+    let mut r = base();
+    r.pieces = vec![piece(1, business(&notes()), -2_500)];
+    let p = the_plan(&settled(r), &asked(2025));
+    assert!(!lines_of(&Grid::new(&p)).iter().any(|l| l.contains("below zero")));
+}
+
+#[test]
+fn a_figure_between_the_owner_and_the_business_is_on_its_side_and_not_said_when_nothing() {
+    let mut r = mixed();
+    r.year.you_and_business = money(-90_000);
+    r.year.on_the_way = Money::ZERO;
+    let p = the_plan(&r, &asked(2025));
+    let g = Grid::new(&p);
+    let moved = g.find(0, "Moved between accounts", 1).expect("a line");
+    assert_eq!((g.text(0, moved + 1, 1), g.money(0, moved + 1, 3), g.money(0, moved + 1, 4)), (Some("of these, between the owner and the business"), None, Some(90_000)), "received, by its sign");
+    assert_ne!(g.text(0, moved + 2, 1), Some("on the way at the end of the year"), "a line of nothing is not said");
+    let mut r = mixed();
+    r.year.you_and_business = Money::ZERO;
+    assert!(!lines_of(&Grid::new(&the_plan(&r, &asked(2025)))).iter().any(|l| l.starts_with("of these")));
+}
+
+#[test]
+fn two_categories_of_one_name_are_told_apart() {
+    let mut r = base();
+    r.categories = vec![(rent(), "Rent".into(), CategoryKind::Income), (category(9), "Rent".into(), CategoryKind::Expense)];
+    r.pieces = vec![piece(1, business(&rent()), -1_000), piece(2, business(&category(9)), 10)];
+    let p = the_plan(&settled(r.clone()), &asked(2025));
+    let g = Grid::new(&p);
+    let labels: Vec<&str> = (1..=g.rows(0)).filter_map(|row| g.text(0, row, 1)).filter(|t| t.starts_with("Rent")).collect();
+    assert_eq!(labels, ["Rent", "Rent (2)"], "the sheets' names, not the same name twice");
+    // And in what changed.
+    let mut now = settled(r);
+    let figure = |c: CategoryId, amount: i64| Figure { of: Of::Category(c), count: 1, amount: money(amount) };
+    now.last = Some(harvest_core::export::PastExport {
+        answer: house::answer_id(5),
+        year: 2025,
+        number: 1,
+        day: Some(date((2026, 2, 20))),
+        workbook: [1; 32],
+        packet: [2; 32],
+        workbook_name: "a.xlsx".into(),
+        packet_name: "a.zip".into(),
+        only_sums: false,
+        figures: vec![figure(rent(), 500), figure(category(9), 20)],
+    });
+    let p = the_plan(&now, &asked(2025));
+    let lines = lines_of(&Grid::new(&p));
+    assert!(lines.contains(&"Rent was $5.00 (1 line), is $10.00 (1)."), "{lines:?}");
+    assert!(lines.contains(&"Rent (2) was $0.20 (1 line), is $0.10 (1)."), "{lines:?}");
+}
+
+#[test]
+fn a_category_total_below_zero_keeps_its_minus_in_what_changed() {
+    let mut r = base();
+    r.pieces = vec![piece(1, business(&supplies()), -2_500)];
+    let mut r = settled(r);
+    r.last = Some(harvest_core::export::PastExport {
+        answer: house::answer_id(5),
+        year: 2025,
+        number: 1,
+        day: Some(date((2026, 2, 20))),
+        workbook: [1; 32],
+        packet: [2; 32],
+        workbook_name: "a.xlsx".into(),
+        packet_name: "a.zip".into(),
+        only_sums: false,
+        figures: vec![Figure { of: Of::Category(supplies()), count: 3, amount: money(1_000) }],
+    });
+    let first = the_plan(&r, &asked(2025));
+    let lines = lines_of(&Grid::new(&first));
+    assert!(lines.contains(&"Supplies was $10.00 (3 lines), is -$25.00 (1)."), "{lines:?}");
+    // The same number of payments with another sum is said so; one of another year is a fault.
+    r.last.as_mut().expect("an export").figures = vec![Figure { of: Of::Category(supplies()), count: 1, amount: money(-2_500) }, Figure { of: Of::Place(PlaceKind::Personal), count: 2, amount: money(5) }];
+    r.pieces.push(piece(2, Place::Personal, 9));
+    r.pieces.push(piece(3, Place::Personal, 1));
+    let r = settled(r);
+    let second = the_plan(&r, &asked(2025));
+    let lines = lines_of(&Grid::new(&second));
+    assert!(lines.contains(&"Personal: the same number of payments, but the sum is different."), "{lines:?}");
+    let mut other = r.clone();
+    other.last.as_mut().expect("an export").year = 2024;
+    assert!(fault(&other, &asked(2025)), "an export of another year says nothing of this one");
 }
 
 #[test]
@@ -1118,7 +1280,7 @@ fn the_same_rows_give_the_same_plan_and_the_writer_takes_it() {
     assert_eq!(numbers, (1..=u32::try_from(numbers.len()).expect("small")).collect::<Vec<_>>());
     // Another day, another file: the plan says what day it is.
     let later = Asked { today: date((2026, 4, 2)), ..asked(2025) };
-    assert!(Grid::new(&the_plan(&rows, &later)).everything().iter().any(|t| t == "Made on: Apr 2, 2026."));
+    assert!(Grid::new(&the_plan(&rows, &later)).everything().iter().any(|t| t.starts_with("Made on Apr 2, 2026 with HARVEST")));
     // The exported year is of the asked, not of the rows' guess.
     assert!(fault(&rows, &asked(2024)));
     let _ = (s.rent, s.supplies);
@@ -1152,4 +1314,251 @@ fn the_quiet_words_of_the_debug_hold_counts_only() {
     let p = the_plan(&mixed(), &asked(2025));
     let shown = format!("{p:?}");
     assert!(!shown.contains("SHOP") && !shown.contains("Checking"), "{shown}");
+}
+
+// ---- the rest of a payment, the papers, and what a sheet looks like ----
+
+fn year_paper(n: u8, number: Option<u32>, group: Group, name: &str, what: &str, payments: u32) -> YearPaper {
+    YearPaper {
+        document: doc_id(n),
+        number,
+        name: name.into(),
+        group,
+        what: what.into(),
+        media: "text/csv".into(),
+        left_out: None,
+        account: None,
+        first: None,
+        last: None,
+        payments,
+        personal_only: false,
+    }
+}
+
+/// The pieces of one payment, each in its place.
+fn charge_of(n: u64, whole: i64, parts: &[(Place, i64)]) -> Vec<Piece> {
+    parts.iter().map(|(place, cents)| Piece { whole: money(whole), ..piece(n, place.clone(), *cents) }).collect()
+}
+
+#[test]
+fn the_rest_of_a_split_is_named() {
+    // Each place a rest can go to has the words Start here has for it.
+    for (place, words) in [
+        (Place::Personal, "not for the business"),
+        (Place::SetAside, "Not counted again"),
+        (Place::OtherBooks, "Another company's"),
+        (Place::NotFinal, "Not final yet"),
+        (Place::Moved, "Moved between accounts"),
+        (Place::Twin, "Rows on another list"),
+        (Place::NotFiled, "Not sorted"),
+        (Place::Held(Why::WhichSource), "Not sorted"),
+        (Place::Waiting(house::account(2)), "Not sorted"),
+    ] {
+        let mut r = base();
+        r.pieces = charge_of(1, 900, &[(business(&supplies()), 700), (place.clone(), 200)]);
+        let p = the_plan(&settled(r), &asked(2025));
+        let g = Grid::new(&p);
+        let sheet = g.sheet("Supplies").expect("a sheet");
+        assert_eq!(g.text(sheet, 3, 7), Some(format!("{words} 2.00").as_str()), "{place:?}");
+        assert_eq!(g.text(sheet, 3, 9), Some("7.00 of 9.00"), "the piece, and the whole beside it, when it is not a round share");
+    }
+    // The shares that come out, in the fewest digits.
+    for (piece, whole, share) in [(125, 1_000, "12.5% for the business"), (1_234, 10_000, "12.34% for the business"), (500, 1_000, "50% for the business"), (100, 300, "1.00 of 3.00")] {
+        let mut r = base();
+        r.pieces = charge_of(1, whole, &[(business(&supplies()), piece), (Place::Personal, whole - piece)]);
+        let p = the_plan(&settled(r), &asked(2025));
+        let g = Grid::new(&p);
+        assert_eq!(g.text(g.sheet("Supplies").expect("a sheet"), 3, 9), Some(share));
+    }
+    // A payment split over two categories: each names the other and what is left.
+    let mut r = base();
+    r.pieces = charge_of(1, 1_000, &[(business(&supplies()), 500), (business(&fuel()), 300), (Place::Personal, 200)]);
+    let p = the_plan(&settled(r), &asked(2025));
+    let g = Grid::new(&p);
+    assert_eq!(g.text(g.sheet("Supplies").expect("a sheet"), 3, 7), Some("Fuel 3.00; not for the business 2.00"));
+    assert_eq!(g.text(g.sheet("Fuel").expect("a sheet"), 3, 9), Some("30% of the payment, on this sheet"));
+}
+
+/// A payment of which one piece is sorted and another is not: the piece that is sorted is a row of its
+/// category, and that row shows the shop. What is not sorted of it stays a sum. (A fee that is taken
+/// out of a transfer is the one way the ledger gives such a payment; the rows of A4 may show more.)
+#[test]
+fn a_split_with_a_piece_not_sorted_keeps_its_shop_on_the_category_row() {
+    let mut r = base();
+    let mut pieces = charge_of(1, 3_500, &[(business(&supplies()), 3_000), (Place::NotFiled, 500)]);
+    for p in &mut pieces {
+        p.shop = "TILE DEPOT NORTH".into();
+    }
+    r.pieces = pieces;
+    let r = settled(r);
+    let only = Asked { only_sums: true, ..asked(2025) };
+    let p = the_plan(&r, &only);
+    let g = Grid::new(&p);
+    let sheet = g.sheet("Supplies").expect("a sheet");
+    assert_eq!(g.text(sheet, 3, 1), Some("TILE DEPOT NORTH"), "that piece is sorted");
+    assert_eq!(g.text(sheet, 3, 7), Some("Not sorted 5.00"), "what is not sorted of it is a sum");
+    let unsorted = g.sheet("Not sorted").expect("a sheet");
+    assert!((1..=g.rows(unsorted)).all(|row| (1..=9).all(|c| g.text(unsorted, row, c).is_none_or(|t| !t.contains("TILE")))), "none of it on Not sorted");
+    assert_eq!(g.money(unsorted, 5, 2), Some(500));
+    // Without the tick the other piece is a row there, with its shop.
+    let g2 = the_plan(&r, &asked(2025));
+    let g2 = Grid::new(&g2);
+    assert_eq!(g2.text(g2.sheet("Not sorted").expect("a sheet"), 3, 2), Some("TILE DEPOT NORTH"));
+}
+
+#[test]
+fn a_shop_and_why_it_is_open_stand_on_not_sorted_cut_and_in_words() {
+    let mut r = base();
+    let mut put_back = piece(2, Place::NotFiled, 200);
+    put_back.sent_back = true;
+    let mut shop = piece(1, Place::NotFiled, 100);
+    shop.shop = "STORE 4417123456789".into();
+    r.pieces = vec![shop, put_back, piece(3, Place::Held(Why::WhichPayment), -300), piece(4, Place::Waiting(house::account(2)), 400)];
+    let p = the_plan(&settled(r), &asked(2025));
+    let g = Grid::new(&p);
+    let sheet = g.sheet("Not sorted").expect("a sheet");
+    let rows: Vec<(Option<&str>, Option<&str>)> = (3..=6).map(|row| (g.text(sheet, row, 2), g.text(sheet, row, 6))).collect();
+    // By day, then shop: the days follow the numbers.
+    assert_eq!(
+        rows,
+        [
+            (Some("STORE \u{2026}6789"), Some("Not sorted yet")),
+            (Some("SHOP 2"), Some("Put back by the owner, to look at again")),
+            (Some("SHOP 3"), Some("May be the same as another payment")),
+            (Some("SHOP 4"), Some("Waiting for a statement of Card 8820")),
+        ]
+    );
+    // Received is a positive number in its own column.
+    assert_eq!((g.money(sheet, 5, 3), g.money(sheet, 5, 4)), (None, Some(300)));
+}
+
+#[test]
+fn an_empty_list_is_named_and_a_list_nobody_read_is_not() {
+    let mut r = base();
+    let mut one = piece(1, business(&supplies()), 1_000);
+    one.on = vec![(doc_id(1), Spot::Cell { row: 2, column: 1 })];
+    r.pieces = vec![one];
+    r.papers = vec![
+        YearPaper { account: Some(house::account(1)), media: "application/pdf".into(), ..year_paper(1, Some(1), Group::Counted, "march.pdf", "Statement", 1) },
+        year_paper(2, Some(2), Group::Empty, "may.csv", "No payments in it", 0),
+        year_paper(3, Some(3), Group::NotRead, "scan-0007.jpg", "Not read by HARVEST", 0),
+    ];
+    let p = the_plan(&settled(r), &asked(2025));
+    let g = Grid::new(&p);
+    let sheet = g.sheet("Papers").expect("a sheet");
+    assert_eq!((g.text(sheet, 5, 1), g.text(sheet, 5, 2), g.text(sheet, 5, 3)), (Some("P2"), Some("may.csv"), Some("List, no payments in it")));
+    assert_eq!((g.text(sheet, 6, 1), g.text(sheet, 6, 2)), (Some("P3"), Some("Not read by HARVEST. The owner has its name.")));
+    let empty = p.papers.iter().find(|x| x.name == "may.csv").expect("the list");
+    assert_eq!(empty.folder, "Not read by HARVEST", "an empty list is filed with those nobody read, as 5.3 has it");
+    assert!(empty.named_in_workbook && !p.papers.iter().find(|x| x.name == "scan-0007.jpg").expect("the file").named_in_workbook);
+    let statement = p.papers.iter().find(|x| x.name == "march.pdf").expect("the statement");
+    assert_eq!(statement.folder, "Statements/Checking 4417");
+}
+
+#[test]
+fn a_cited_paper_that_is_not_in_the_packet_is_listed_and_says_why() {
+    use harvest_core::export::LeftOut::*;
+    for (why, words) in [
+        (PastWorkbook, "Not in the packet: a workbook of an earlier year."),
+        (OwnExport, "Not in the packet: an export of HARVEST."),
+        (TakenOut, "Not in the packet: the owner took it out."),
+        (Replaced, "Not in the packet: the owner replaced it with another file."),
+    ] {
+        let mut r = base();
+        let mut one = piece(1, business(&supplies()), 1_000);
+        one.on = vec![(doc_id(1), Spot::Cell { row: 2, column: 1 })];
+        r.pieces = vec![one];
+        // One that no row cites, and that never goes in, is not listed.
+        r.papers = vec![YearPaper { left_out: Some(why), ..year_paper(1, Some(1), Group::NotRead, "old.xlsx", "x", 1) }, YearPaper { left_out: Some(why), ..year_paper(2, Some(2), Group::NotRead, "other.xlsx", "x", 0) }];
+        let p = the_plan(&settled(r), &asked(2025));
+        let g = Grid::new(&p);
+        let sheet = g.sheet("Papers").expect("a sheet");
+        assert_eq!((g.text(sheet, 4, 1), g.text(sheet, 4, 8)), (Some("P1"), Some(words)), "{why:?}");
+        assert_eq!(g.text(sheet, 5, 1), None, "{why:?}: the one no row cites is not listed");
+    }
+}
+
+#[test]
+fn an_account_he_named_with_a_long_number_is_cut() {
+    let mut r = base();
+    r.accounts = vec![YearAccount { name: "Card 4417123456789".into(), ending: String::new(), ..account(1, "x", "") }];
+    r.pieces = vec![piece(1, business(&supplies()), 1_000)];
+    let p = the_plan(&settled(r), &asked(2025));
+    let g = Grid::new(&p);
+    assert_eq!(g.text(g.sheet("Supplies").expect("a sheet"), 3, 3), Some("Card \u{2026}6789"));
+    assert!(g.everything().iter().all(|t| !t.contains("4417123456789")));
+}
+
+#[test]
+fn an_honest_empty_year_gives_a_plan() {
+    use harvest_core::file::{days::PaperDays, ledger::Input};
+    // A year with a statement and no payment in it.
+    let mut input = Input::default();
+    input.papers.push(PaperDays { account: house::account(1), export: false, opening: None, first: date((2025, 1, 1)), last: date((2025, 12, 31)), balances: None });
+    let l = Ledger::new(input, date(TODAY)).expect("a ledger");
+    assert!(l.years().contains(&2025));
+    let rows = rows_of(&l, 2025, CategoryKind::Expense);
+    assert!(rows.pieces.is_empty());
+    let p = the_plan(&rows, &asked(2025));
+    assert_eq!(p.sheets.len(), 1);
+}
+
+/// What each sheet looks like (section 5 of the review of A5): the page, what stays in view, the
+/// widths, what wraps, what is printed, and how each row looks.
+#[test]
+fn each_sheet_has_its_layout() {
+    let s = story();
+    let rows = books(&s.world).export_rows(2025).expect("rows");
+    let p = the_plan(&rows, &asked(2025));
+    let by = |name: &str| p.sheets.iter().find(|x| x.name == name).expect(name);
+    let start = by("Start here");
+    assert_eq!((start.landscape, start.headings, start.frozen_columns, start.print_columns), (false, 1, 0, 4));
+    assert_eq!((start.widths.clone(), start.wrap.clone(), start.numbers.clone()), (vec![62, 10, 14, 14, 4], vec![1], vec![2, 3, 4]));
+    assert_eq!((by("Not sorted").numbers.clone(), by("Papers").numbers.clone()), (vec![1, 3, 4], vec![7]));
+    // A category with every optional column.
+    let fuel = by("Fuel");
+    assert_eq!((fuel.landscape, fuel.headings, fuel.frozen_columns, fuel.print_columns), (true, 2, 1, 13));
+    assert_eq!(fuel.widths, [30, 12, 16, 13, 9, 13, 36, 13, 20, 22, 7, 10, 14, 4]);
+    assert_eq!(fuel.numbers, [2, 4, 5, 6, 8], "the headings over figures stand to the right");
+    assert_eq!(fuel.wrap, [3, 7, 9, 10, 13]);
+    assert_eq!(fuel.looks, [(1, Look::Title), (2, Look::Head)]);
+    // One with only the file that shows each payment first: the page prints all but the mark.
+    let rent = by("Rent");
+    assert_eq!(rent.widths, [30, 12, 16, 13, 9, 13, 36, 7, 10, 14, 4]);
+    assert_eq!((rent.print_columns, rent.wrap.clone()), (10, vec![3, 7, 10]));
+    let small = the_plan(&mixed(), &asked(2025));
+    let plain = small.sheets.iter().find(|x| x.name == "Supplies").expect("a sheet");
+    assert_eq!((plain.widths.clone(), plain.print_columns, plain.wrap.clone()), (vec![30, 12, 16, 13, 9, 13, 36, 7, 10, 4], 9, vec![3, 7]));
+    let listed = by("Not sorted");
+    assert_eq!((listed.landscape, listed.headings, listed.frozen_columns, listed.print_columns), (true, 2, 2, 8));
+    assert_eq!((listed.widths.clone(), listed.wrap.clone()), (vec![12, 30, 13, 13, 18, 40, 7, 9, 4], vec![2, 6]));
+    let papers = by("Papers");
+    assert_eq!((papers.landscape, papers.headings, papers.frozen_columns, papers.print_columns), (true, 3, 1, 8));
+    assert_eq!((papers.widths.clone(), papers.wrap.clone()), (vec![7, 34, 22, 18, 13, 13, 10, 34, 4], vec![2, 8]));
+    assert_eq!(papers.looks, [(1, Look::Title), (3, Look::Head)]);
+    let only = the_plan(&rows, &Asked { only_sums: true, ..asked(2025) });
+    let sums = only.sheets.iter().find(|x| x.name == "Not sorted").expect("a sheet");
+    assert_eq!((sums.landscape, sums.headings, sums.print_columns), (false, 1, 2));
+    assert_eq!((sums.widths.clone(), sums.wrap.clone(), sums.looks.clone()), (vec![62, 14, 4], vec![1], vec![(1, Look::Title)]));
+    assert_eq!(Mark::parse(Grid::new(&only).text(only.sheets.iter().position(|x| x.name == "Not sorted").expect("there"), 1, 3).expect("the mark")), Some(only.mark));
+    // Every sheet is a plan the writer takes, and its names are in the footer.
+    let bytes = workbook(&p).expect("a workbook");
+    assert!(the_file(&bytes).contains(&p.mark.text()));
+}
+
+#[test]
+fn rows_are_by_day_then_shop_then_id_whatever_order_they_come_in() {
+    let mut r = base();
+    let mut late = piece(26, business(&supplies()), 100);
+    late.day = date((2025, 9, 1));
+    let mut early = piece(28, business(&supplies()), 200);
+    early.day = date((2025, 2, 1));
+    let (mut b, mut a) = (piece(30, business(&supplies()), 300), piece(29, business(&supplies()), 400));
+    (b.day, a.day, b.shop, a.shop) = (date((2025, 5, 5)), date((2025, 5, 5)), "B SHOP".into(), "A SHOP".into());
+    r.pieces = vec![late, early, b, a];
+    let p = the_plan(&settled(r), &asked(2025));
+    let g = Grid::new(&p);
+    let sheet = g.sheet("Supplies").expect("a sheet");
+    let order: Vec<Option<i64>> = (3..=6).map(|row| g.money(sheet, row, 4)).collect();
+    assert_eq!(order, [Some(200), Some(400), Some(300), Some(100)], "by day, and on one day by shop");
 }

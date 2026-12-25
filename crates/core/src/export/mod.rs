@@ -466,15 +466,44 @@ impl fmt::Debug for PlanCell {
     }
 }
 
+/// How a row looks: one dark accent on the font, thin lines,
+/// never a fill, so that it prints the same in black and white.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Look {
+    /// Bold, larger, in the accent.
+    Title,
+    /// Bold: the one line that says whether the figures are final.
+    Status,
+    /// Bold, in the accent, with a thin line below.
+    Section,
+    /// Bold, with a thin line below.
+    Head,
+    /// Bold, with a thin line above.
+    Total,
+}
+
 /// One sheet of the workbook. The name must be one `xlsx::sheet_name` gives.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Default)]
 pub struct PlanSheet {
     pub name: String,
     pub cells: Vec<PlanCell>,
-    /// Rows of headings at the top: frozen, bold, and repeated on each printed page. 0: none.
+    /// Rows of headings at the top: frozen and repeated on each printed page. 0: none.
     pub headings: u32,
     /// Widths of the columns from the first, in characters. Those not given keep the default.
     pub widths: Vec<u16>,
+    /// Printed across the page, not down it.
+    pub landscape: bool,
+    /// Columns (from 1) whose texts below the headings wrap, and the headings of the last heading row
+    /// where there are two or more. No row height is set: the program that opens the file sizes it.
+    pub wrap: Vec<u32>,
+    /// How a row looks, by row. A sheet that gives none has its heading rows bold.
+    pub looks: Vec<(u32, Look)>,
+    /// Columns that hold numbers: their headings stand to the right, over the figures.
+    pub numbers: Vec<u32>,
+    /// How many columns from the left are printed; 0: all. The mark may stand to the right of them.
+    pub print_columns: u32,
+    /// Columns from the left that stay in view when the sheet is scrolled.
+    pub frozen_columns: u32,
 }
 
 impl fmt::Debug for PlanSheet {

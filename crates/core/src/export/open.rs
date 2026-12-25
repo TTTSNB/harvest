@@ -153,11 +153,12 @@ fn runs(rs: &[(Date, Date)]) -> String {
 
 /// How his accounts are named wherever a line names one: "Card 8820".
 pub fn account_name(accounts: &[YearAccount], a: &AccountId) -> String {
-    match accounts.iter().find(|x| x.account == *a) {
+    // His own word for it, with a long number in it cut, as in every text that leaves.
+    long_numbers(&match accounts.iter().find(|x| x.account == *a) {
         Some(x) if x.ending.is_empty() => x.name.clone(),
         Some(x) => format!("{} {}", x.name, x.ending),
         None => "an account".to_owned(),
-    }
+    })
 }
 
 /// Why a payment stands on "Not sorted" (section 4); none for a place that is no reason.
@@ -289,6 +290,16 @@ fn out_and_in(o: OutIn) -> String {
 /// rows give the same lines. "Nothing is open for the accounts listed here." is said only when no
 /// line of a kind that is open is there, and nothing the ledger lists is left without a line.
 pub fn open_items(rows: &ExportRows) -> Vec<OpenItem> {
+    lines(rows).into_iter().map(|(_, item)| item).collect()
+}
+
+/// How many of the lines of `open_items` are open, by `Line::is_open`: the one count the first sheet
+/// and the dialog of section 9 give.
+pub fn open_count(rows: &ExportRows) -> usize {
+    lines(rows).iter().filter(|(line, _)| line.is_open()).count()
+}
+
+fn lines(rows: &ExportRows) -> Vec<(Line, OpenItem)> {
     let name = |a: &AccountId| account_name(&rows.accounts, a);
     let (mut unsorted, mut pending) = (Sum::default(), Sum::default());
     let mut waiting = BTreeMap::<&AccountId, Sum>::new();
@@ -433,7 +444,7 @@ pub fn open_items(rows: &ExportRows) -> Vec<OpenItem> {
     if nothing_open {
         out.push((Line::NothingOpen, item("Nothing is open for the accounts listed here.".to_owned(), None, About::Nothing)));
     }
-    out.into_iter().map(|(_, item)| item).collect()
+    out
 }
 
 /// What is open on an account that nobody asks about, in words that follow "It has".

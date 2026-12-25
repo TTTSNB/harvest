@@ -3,9 +3,9 @@
 //! number to its paper.
 use super::{
     plan::{day_source, sum, Ctx, Page},
-    Area, At, Cell, CellAt, ExportError, From as Trace, Piece, PlanSheet,
+    Area, At, Cell, CellAt, ExportError, From as Trace, Look, Piece, PlanSheet,
 };
-use crate::{cut::long_numbers, model::{ids::CategoryId, CategoryKind}, money::Money};
+use crate::{cut::long_numbers, file::ledger::Place, model::{ids::CategoryId, CategoryKind}, money::Money};
 
 /// The total of a sheet: row 1, in the column of the totals.
 pub(super) const TOTAL: At = At { row: 1, column: 6 };
@@ -50,12 +50,25 @@ fn share(piece: Money, whole: Money, alone: bool) -> String {
     format!("{piece} of {whole}")
 }
 
-/// "also on the sheet Repairs", "also on the sheets Repairs and Fuel".
-fn also_on(names: &[String]) -> String {
-    match names {
-        [one] => format!("also on the sheet {one}"),
-        _ => format!("also on the sheets {}", crate::export::open::list(names)),
-    }
+/// What became of the rest of a payment that is split: each other piece of it, in the words of "Start
+/// here" for where it went, with its amount. Without it two rows of a split do not add up to the whole.
+fn rest(cx: &Ctx<'_>, piece: &Piece, kind: CategoryKind, names: &dyn Fn(&CategoryId) -> String) -> Vec<String> {
+    cx.others(piece)
+        .map(|q| {
+            let (words, money) = match &q.place {
+                Place::Business(c) => (names(c), shown(cx.kind(c).unwrap_or(kind), q.amount)),
+                Place::Personal => ("not for the business".to_owned(), shown(kind, q.amount)),
+                Place::SetAside => ("Not counted again".to_owned(), shown(kind, q.amount)),
+                Place::OtherBooks => ("Another company's".to_owned(), shown(kind, q.amount)),
+                Place::NotFinal => ("Not final yet".to_owned(), shown(kind, q.amount)),
+                Place::Moved => ("Moved between accounts".to_owned(), shown(kind, q.amount)),
+                Place::Twin => ("Rows on another list".to_owned(), shown(kind, q.amount)),
+                // Only a sum: the shop of what is not sorted is not on this row.
+                Place::NotFiled | Place::Held(_) | Place::Waiting(_) => ("Not sorted".to_owned(), shown(kind, q.amount)),
+            };
+            format!("{words} {money}")
+        })
+        .collect()
 }
 
 /// The sheet of a category in HARVEST's own layout. Row 1: the category, and at the right "Total" with
@@ -75,7 +88,9 @@ pub(super) fn category_sheet(cx: &Ctx<'_>, block: &Block<'_>, names: &dyn Fn(&Ca
     };
     let (whole, share_at) = if pieces.iter().any(|p| p.amount != p.whole) { (Some(column()), Some(column())) } else { (None, None) };
     let changed = pieces.iter().any(|p| p.printed.is_some()).then(&mut column);
-    let (paper, where_at, mark) = (column(), column(), column());
+    let (paper, where_at) = (column(), column());
+    let also = pieces.iter().any(|p| p.on.len() > 1).then(&mut column);
+    let mark = column();
 
     let mut page = Page::default();
     page.text(1, 1, block.title.clone());
@@ -84,7 +99,7 @@ pub(super) fn category_sheet(cx: &Ctx<'_>, block: &Block<'_>, names: &dyn Fn(&Ca
     for (column, text) in headings {
         page.text(2, column, text);
     }
-    for (column, text) in [(whole, "Whole payment"), (share_at, "Share"), (changed, "Changed"), (Some(paper), "Paper"), (Some(where_at), "Where")] {
+    for (column, text) in [(whole, "Whole payment"), (share_at, "Share"), (changed, "Changed"), (Some(paper), "Paper"), (Some(where_at), "Where"), (also, "Also on")] {
         if let Some(column) = column {
             page.text(2, column, text);
         }
@@ -122,21 +137,20 @@ pub(super) fn category_sheet(cx: &Ctx<'_>, block: &Block<'_>, names: &dyn Fn(&Ca
         let mut notes: Vec<String> = Vec::new();
         notes.extend(p.reason.iter().map(|r| long_numbers(r)));
         if amount.cents() < 0 {
-            notes.push("Money back".to_owned());
+            // On a sheet of income it is money he paid back, not money that came back to him.
+            notes.push(if kind == CategoryKind::Income { "Paid back" } else { "Money back" }.to_owned());
         }
-        if !p.also.is_empty() {
-            notes.push(also_on(&p.also.iter().map(names).collect::<Vec<_>>()));
-        }
-        // Where it is printed: the first file in the columns, the others in the note.
+        notes.extend(rest(cx, p, kind, names));
+        // Where it is printed: the first file in the columns, the others in a column of their own.
         let mut on = p.on.iter();
         if let Some(first) = on.next() {
             let (number, at) = cx.paper(first)?;
             page.text(row, paper, number);
             page.text(row, where_at, at);
         }
-        for other in on {
-            let (number, at) = cx.paper(other)?;
-            notes.push(format!("also {number}, {at}"));
+        let others = on.map(|o| cx.paper(o).map(|(number, at)| format!("{number}, {at}"))).collect::<Result<Vec<_>, _>>()?;
+        if let (Some(column), false) = (also, others.is_empty()) {
+            page.text(row, column, others.join("; "));
         }
         if !notes.is_empty() {
             page.text(row, NOTE, notes.join("; "));
@@ -144,7 +158,7 @@ pub(super) fn category_sheet(cx: &Ctx<'_>, block: &Block<'_>, names: &dyn Fn(&Ca
         if let Some(column) = whole.filter(|_| p.amount != p.whole) {
             page.number(row, column, Cell::Money(shown(kind, p.whole)), source(p.whole));
             if let Some(at) = share_at {
-                page.text(row, at, share(amount, shown(kind, p.whole), p.also.is_empty()));
+                page.text(row, at, share(amount, shown(kind, p.whole), cx.others(p).all(|q| !matches!(q.place, Place::Business(_)))));
             }
         }
         if let (Some(column), Some(printed)) = (changed, p.printed) {
@@ -156,7 +170,34 @@ pub(super) fn category_sheet(cx: &Ctx<'_>, block: &Block<'_>, names: &dyn Fn(&Ca
     let area = Area { from: At { row: 3, column: 6 }, to: At { row: last, column: 6 } };
     let all = sum(pieces.iter().map(|p| shown(kind, p.amount)))?;
     page.number(TOTAL.row, TOTAL.column, Cell::Sum { areas: vec![area], is: all }, Trace::Cells(totals));
-    let mut widths = vec![34, 12, 22, 14, 10, 14, 44];
-    widths.extend(std::iter::repeat_n(16, usize::try_from(mark - NOTE).unwrap_or(0)));
-    Ok(PlanSheet { name: block.sheet_name.clone(), cells: page.cells, headings: 2, widths })
+    // The page: across, with the headings and the first column kept in view, everything but the mark
+    // printed, and the long words wrapped.
+    let mut widths = vec![30, 12, 16, 13, 9, 13, 36];
+    let mut numbers = vec![2, PRICE, TIMES, 6];
+    // "Paid with" is set in from the day beside it.
+    let mut wrap = vec![3, NOTE];
+    for (column, width, wraps) in [(whole, 13, false), (share_at, 20, true), (changed, 22, true), (Some(paper), 7, false), (Some(where_at), 10, false), (also, 14, true)] {
+        if let Some(column) = column {
+            if Some(column) == whole {
+                numbers.push(column);
+            }
+            widths.push(width);
+            if wraps {
+                wrap.push(column);
+            }
+        }
+    }
+    widths.push(4);
+    Ok(PlanSheet {
+        name: block.sheet_name.clone(),
+        cells: page.cells,
+        headings: 2,
+        widths,
+        landscape: true,
+        wrap,
+        numbers,
+        looks: vec![(1, Look::Title), (2, Look::Head)],
+        print_columns: mark - 1,
+        frozen_columns: 1,
+    })
 }

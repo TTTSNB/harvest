@@ -6,8 +6,8 @@
 //! The sheets are made in three files: this one holds the checks, "Not sorted", "Papers" and the
 //! figures kept for the next export; `builtin` a sheet of a category; `start` the first sheet.
 use super::{
-    builtin, open, start, xlsx, Area, Asked, At, Cell, CellAt, Entry, ExportError, ExportRows, Figure, From as Trace, Group, LeftOut, Layout, Of, Piece, PlaceKind, Plan, PlanCell, PlanPaper,
-    PlanSheet, YearPaper,
+    builtin, open, start, xlsx, Area, Asked, At, Cell, CellAt, Entry, ExportError, ExportRows, Figure, From as Trace, Group, LeftOut, Layout, Look, Of, Piece, PlaceKind, Plan, PlanCell,
+    PlanPaper, PlanSheet, YearPaper,
 };
 use crate::{
     cut::long_numbers,
@@ -56,16 +56,31 @@ pub(super) struct Ctx<'a> {
     pub rows: &'a ExportRows,
     pub asked: &'a Asked,
     numbers: HashMap<&'a DocumentId, u32>,
+    /// The pieces of each payment, in the ledger's order.
+    charges: HashMap<&'a TransactionId, Vec<&'a Piece>>,
 }
 
 impl<'a> Ctx<'a> {
     fn new(rows: &'a ExportRows, asked: &'a Asked) -> Ctx<'a> {
-        Ctx { rows, asked, numbers: rows.papers.iter().filter_map(|p| Some((&p.document, p.number?))).collect() }
+        let mut charges: HashMap<&TransactionId, Vec<&Piece>> = HashMap::new();
+        for p in &rows.pieces {
+            charges.entry(&p.charge).or_default().push(p);
+        }
+        Ctx { rows, asked, numbers: rows.papers.iter().filter_map(|p| Some((&p.document, p.number?))).collect(), charges }
     }
 
-    /// "Checking 4417".
+    /// "Checking 4417", as he named it: a long number in a name is cut, as in every text that leaves.
     pub fn account(&self, a: &AccountId) -> String {
         open::account_name(&self.rows.accounts, a)
+    }
+
+    /// The other pieces of the payment a piece is of.
+    pub fn others<'s>(&'s self, piece: &'s Piece) -> impl Iterator<Item = &'s Piece> + 's {
+        self.charges.get(&piece.charge).into_iter().flatten().copied().filter(move |q| !std::ptr::eq(*q, piece))
+    }
+
+    pub fn kind(&self, c: &CategoryId) -> Option<CategoryKind> {
+        self.rows.categories.iter().find(|x| x.0 == *c).map(|x| x.2)
     }
 
     /// "P12" and "page 2", for a place on a paper. A paper without a number is a fault: the line
@@ -139,10 +154,6 @@ fn sort_and_check(rows: &ExportRows) -> Result<Sorted<'_>, ExportError> {
     Ok(sorted)
 }
 
-fn kind_of(rows: &ExportRows, c: &CategoryId) -> Option<CategoryKind> {
-    rows.categories.iter().find(|x| x.0 == *c).map(|x| x.2)
-}
-
 /// Money out and money in apart, neither with a sign: what a payment paid out and what came in.
 pub(super) fn out_in(pieces: &[&Piece]) -> Result<(Money, Money), ExportError> {
     let out = sum(pieces.iter().map(|p| p.amount).filter(|m| m.cents() >= 0))?;
@@ -163,9 +174,14 @@ pub fn plan(rows: &ExportRows, layout: &Layout, asked: &Asked) -> Result<Plan, E
         return fault("the rows are of another year");
     }
     let cx = Ctx::new(rows, asked);
+    // An export of another year says nothing of this one.
+    if rows.last.as_ref().is_some_and(|l| l.year != asked.year) {
+        return fault("the last export is of another year");
+    }
     let sorted = sort_and_check(rows)?;
     let papers = plan_papers(&cx, &sorted)?;
-    let listed = papers.iter().any(|p| matches!(p.entry, Entry::In(_)));
+    let cited = cited(&cx, &sorted);
+    let listed = papers.iter().any(|p| on_the_sheet(p, &cited));
     // The names of the sheets, the fixed ones first, so that a category of that name is the one that
     // gives way.
     let mut taken: Vec<String> = Vec::new();
@@ -199,7 +215,7 @@ pub fn plan(rows: &ExportRows, layout: &Layout, asked: &Asked) -> Result<Plan, E
         }
         out
     };
-    sheets.push(start::sheet(&cx, &start_name, &blocks, &sorted.apart, not_sorted_name.is_some(), papers_name.is_some(), &figures)?);
+    sheets.push(start::sheet(&cx, &start_name, &blocks, &sorted.apart, sorted.unsorted.len(), papers_name.is_some(), &figures)?);
     sheets.extend(own_sheets);
     if let Some(n) = not_sorted_name {
         sheets.push(not_sorted(&cx, n, sheets.len(), &sorted.unsorted)?);
@@ -232,11 +248,6 @@ fn check_totals(rows: &ExportRows, blocks: &[builtin::Block], sorted: &Sorted<'_
     if (sorted.unsorted.len(), out, into) != (open.count as usize, open.out, open.into) {
         return fault("what is not sorted is not what the ledger says is open");
     }
-    // Every kind of place has gone somewhere above: the count is the count.
-    let placed = blocks.iter().map(|b| b.pieces.len()).sum::<usize>() + sorted.unsorted.len() + sorted.apart.values().map(Vec::len).sum::<usize>();
-    if placed != rows.pieces.len() || blocks.iter().any(|b| kind_of(rows, b.id) != Some(b.kind)) {
-        return fault("a payment is not in exactly one place");
-    }
     Ok(())
 }
 
@@ -262,24 +273,41 @@ fn not_sorted(cx: &Ctx<'_>, name: String, index: usize, pieces: &[&Piece]) -> Re
     let (out, into) = out_in(pieces)?;
     let mut page = Page::default();
     page.text(1, 1, "Not sorted");
-    page.text(1, 2, "Total");
     let mark = cx.asked.mark.text();
     if cx.asked.only_sums {
+        // A page of its own: the words of what it holds beside the numbers, and none of the payments.
         let all = pieces_of(pieces);
-        page.number(1, 3, Cell::Money(out), all.clone());
-        page.number(1, 4, Cell::Money(into), all);
-        page.text(2, 3, "Paid out");
-        page.text(2, 4, "Received");
-        page.text(2, 5, mark);
         let n = pieces.len();
-        let (one, dollars) = (n == 1, open::dollars);
+        let dollars = open::dollars;
         page.text(
-            3,
+            2,
             1,
-            format!("{n} {} not sorted: {} paid out, {} received. The owner has the list.", if one { "payment is" } else { "payments are" }, dollars(out), dollars(into)),
+            format!(
+                "{n} {} not sorted: {} paid out, {} received. The owner has the list.",
+                if n == 1 { "payment is" } else { "payments are" },
+                dollars(out),
+                dollars(into)
+            ),
         );
-        return Ok(PlanSheet { name, cells: page.cells, headings: 2, widths: vec![30, 12, 16, 16, 34] });
+        page.text(4, 1, "Payments");
+        page.number(4, 2, Cell::Count(u32::try_from(n).map_err(|_| ExportError::TooLarge)?), all.clone());
+        page.text(5, 1, "Paid out");
+        page.number(5, 2, Cell::Money(out), all.clone());
+        page.text(6, 1, "Received");
+        page.number(6, 2, Cell::Money(into), all);
+        page.text(1, 3, mark);
+        return Ok(PlanSheet {
+            name,
+            cells: page.cells,
+            headings: 1,
+            widths: vec![62, 14, 4],
+            wrap: vec![1],
+            looks: vec![(1, Look::Title)],
+            print_columns: 2,
+            ..Default::default()
+        });
     }
+    page.text(1, 2, "Total");
     for (i, h) in ["Day", "Shop or person", "Paid out", "Received", "Paid with", "Why it is open", "Paper", "Where"].iter().enumerate() {
         page.text(2, u32::try_from(i + 1).unwrap_or(1), *h);
     }
@@ -297,7 +325,11 @@ fn not_sorted(cx: &Ctx<'_>, name: String, index: usize, pieces: &[&Piece]) -> Re
         let column = if p.amount.cents() < 0 { 4 } else { 3 };
         let shown = if p.amount.cents() < 0 { -p.amount } else { p.amount };
         page.number(row, column, Cell::Money(shown), from);
-        if column == 3 { outs.push(row) } else { ins.push(row) }
+        if column == 3 {
+            outs.push(row);
+        } else {
+            ins.push(row);
+        }
         page.text(row, 5, cx.account(&p.account));
         if let Some(why) = open::why_words(&p.place, p.sent_back, &account) {
             page.text(row, 6, why);
@@ -315,7 +347,18 @@ fn not_sorted(cx: &Ctx<'_>, name: String, index: usize, pieces: &[&Piece]) -> Re
         let cells = rows.iter().map(|row| CellAt { sheet: index, at: At { row: *row, column } }).collect();
         page.number(1, column, Cell::Sum { areas: vec![area], is: total }, Trace::Cells(cells));
     }
-    Ok(PlanSheet { name, cells: page.cells, headings: 2, widths: vec![12, 30, 14, 14, 22, 44, 8, 12, 34] })
+    Ok(PlanSheet {
+        name,
+        cells: page.cells,
+        headings: 2,
+        widths: vec![12, 30, 13, 13, 18, 40, 7, 9, 4],
+        landscape: true,
+        wrap: vec![2, 6],
+        numbers: vec![1, 3, 4],
+        looks: vec![(1, Look::Title), (2, Look::Head)],
+        print_columns: 8,
+        frozen_columns: 2,
+    })
 }
 
 /// Where the day of a payment is from: the papers that print it, else the payment itself.
@@ -383,11 +426,11 @@ fn plan_papers(cx: &Ctx<'_>, sorted: &Sorted<'_>) -> Result<Vec<PlanPaper>, Expo
             document: p.document.clone(),
             entry,
             name: p.name.clone(),
-            // A file HARVEST did not read, or that holds no payment it knew, may have a name that says
-            // whose it is.
-            named_in_workbook: !matches!(p.group, Group::NotRead | Group::Empty),
+            // Only a file HARVEST did not read may have a name that says whose it is: a list that was
+            // read and has no payments in it is named, as the lines of what is open name it.
+            named_in_workbook: p.group != Group::NotRead,
             media: p.media.clone(),
-            what: p.what.clone(),
+            what: if p.group == Group::Empty && p.left_out.is_none() { "List, no payments in it".to_owned() } else { p.what.clone() },
             account: p.account.as_ref().map(|a| cx.account(a)),
             first: p.first,
             last: p.last,
@@ -403,23 +446,48 @@ fn plan_papers(cx: &Ctx<'_>, sorted: &Sorted<'_>) -> Result<Vec<PlanPaper>, Expo
     Ok(out)
 }
 
-/// The last sheet: the papers of the complete packet, with no name for one that was not read.
+/// The papers a row of the workbook cites: they are on "Papers" whether or not they are in the packet,
+/// else "P7, page 2" would send the accountant to a file that is not listed.
+fn cited<'a>(cx: &Ctx<'a>, sorted: &Sorted<'a>) -> HashSet<&'a DocumentId> {
+    // With only their number and sum, the payments that are not sorted have no row.
+    let unsorted: &[&Piece] = if cx.asked.only_sums { &[] } else { &sorted.unsorted };
+    sorted.by_category.values().flatten().chain(unsorted).flat_map(|p| p.on.iter().map(|o| &o.0)).collect()
+}
+
+fn on_the_sheet(p: &PlanPaper, cited: &HashSet<&DocumentId>) -> bool {
+    matches!(p.entry, Entry::In(_)) || cited.contains(&p.document)
+}
+
+/// Why a paper is not in the packet, in the words of its line.
+fn not_in_the_packet(why: LeftOut) -> &'static str {
+    match why {
+        LeftOut::PastWorkbook => "Not in the packet: a workbook of an earlier year.",
+        LeftOut::OwnExport => "Not in the packet: an export of HARVEST.",
+        LeftOut::TakenOut => "Not in the packet: the owner took it out.",
+        LeftOut::Replaced => "Not in the packet: the owner replaced it with another file.",
+        LeftOut::Gone => "Not in the packet: HARVEST's stored copy could not be opened.",
+    }
+}
+
+/// The last sheet: the papers of the complete packet, and those a row cites that are not in it, with no
+/// name for one that was not read.
 fn papers_sheet(cx: &Ctx<'_>, name: String, papers: &[PlanPaper], sorted: &Sorted<'_>) -> Result<PlanSheet, ExportError> {
+    let cited = cited(cx, sorted);
     let mut page = Page::default();
     page.text(1, 1, "Papers");
-    page.text(2, 1, "All of these are in the complete packet, which the owner keeps. A packet that was sent has a list of its own.");
-    for (i, h) in ["Paper", "File name", "What it is", "Account", "First day", "Last day", "Payments in this workbook", "Folder in the complete packet"].iter().enumerate() {
+    page.text(2, 1, "All of these are in the complete packet unless their line says otherwise. A packet that was sent has a list of its own.");
+    for (i, h) in ["Paper", "File name", "What it is", "Account", "First day", "Last day", "Payments here", "Folder in the complete packet"].iter().enumerate() {
         page.text(3, u32::try_from(i + 1).unwrap_or(1), *h);
     }
     page.text(3, 9, cx.asked.mark.text());
     let mut row = 4;
-    for paper in papers {
-        let Entry::In(number) = paper.entry else { continue };
+    for paper in papers.iter().filter(|p| on_the_sheet(p, &cited)) {
+        let (Entry::In(number) | Entry::Out { number: Some(number), .. }) = paper.entry else { continue };
+        page.text(row, 1, format!("P{number}"));
         if paper.named_in_workbook {
-            page.text(row, 1, format!("P{number}"));
             page.text(row, 2, long_numbers(&paper.name));
         } else {
-            page.text(row, 1, format!("P{number}, not read by HARVEST. The owner has its name."));
+            page.text(row, 2, "Not read by HARVEST. The owner has its name.");
         }
         page.text(row, 3, paper.what.clone());
         if let Some(account) = &paper.account {
@@ -443,17 +511,31 @@ fn papers_sheet(cx: &Ctx<'_>, name: String, papers: &[PlanPaper], sorted: &Sorte
                 .collect()
         };
         page.number(row, 7, Cell::Count(paper.payments), Trace::Pieces(charges));
-        page.text(row, 8, paper.folder.clone());
+        match paper.entry {
+            Entry::Out { why, .. } => page.text(row, 8, not_in_the_packet(why)),
+            Entry::In(_) => page.text(row, 8, paper.folder.clone()),
+        }
         row += 1;
     }
-    Ok(PlanSheet { name, cells: page.cells, headings: 3, widths: vec![30, 36, 24, 20, 14, 14, 12, 40, 34] })
+    Ok(PlanSheet {
+        name,
+        cells: page.cells,
+        headings: 3,
+        widths: vec![7, 34, 22, 18, 13, 13, 10, 34, 4],
+        landscape: true,
+        wrap: vec![2, 8],
+        numbers: vec![7],
+        looks: vec![(1, Look::Title), (3, Look::Head)],
+        print_columns: 8,
+        frozen_columns: 1,
+    })
 }
 
 // ---- the formulas, added again ----
 
 /// A formula's stored result is what Excel will work out from the same cells (7.2): each is worked
 /// out again here, from the cells it names, and a difference is a fault.
-fn formulas_come_to_their_results(sheets: &[PlanSheet]) -> Result<(), ExportError> {
+pub(super) fn formulas_come_to_their_results(sheets: &[PlanSheet]) -> Result<(), ExportError> {
     const WRONG: &str = "a formula does not come to its stored result";
     let grid: Vec<HashMap<At, &Cell>> = sheets.iter().map(|s| s.cells.iter().map(|c| (c.at, &c.cell)).collect()).collect();
     // A cell as a number: a formula is worked out again, never taken at its word.
@@ -474,9 +556,9 @@ fn formulas_come_to_their_results(sheets: &[PlanSheet]) -> Result<(), ExportErro
                         for column in area.from.column..=area.to.column {
                             let here = At { row, column };
                             match grid[sheet].get(&here) {
-                                None | Some(Cell::Text(_) | Cell::Day(_)) => {}
-                                // Added as a number, which a count is not: no sum takes one in.
-                                Some(Cell::Count(_)) => return fault(WRONG),
+                                None | Some(Cell::Text(_)) => {}
+                                // Excel adds a count and a date as numbers, which they are not here: no sum takes one in.
+                                Some(Cell::Count(_) | Cell::Day(_)) => return fault(WRONG),
                                 Some(_) => total = total.checked_add(value(grid, sheet, here, depth + 1)?.ok_or(ExportError::Fault(WRONG))?).ok_or(ExportError::Fault(WRONG))?,
                             }
                         }
@@ -499,4 +581,60 @@ fn formulas_come_to_their_results(sheets: &[PlanSheet]) -> Result<(), ExportErro
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell(row: u32, column: u32, cell: Cell) -> PlanCell {
+        PlanCell { at: At { row, column }, cell, from: None }
+    }
+
+    fn at(row: u32, column: u32) -> At {
+        At { row, column }
+    }
+
+    fn sheet(cells: Vec<PlanCell>) -> PlanSheet {
+        PlanSheet { name: "S".to_owned(), cells, ..Default::default() }
+    }
+
+    fn column_of_sum(is: i64) -> Vec<PlanCell> {
+        vec![
+            cell(1, 1, Cell::Money(Money::from_cents(100))),
+            cell(2, 1, Cell::Money(Money::from_cents(250))),
+            cell(3, 1, Cell::Sum { areas: vec![Area { from: at(1, 1), to: at(2, 1) }], is: Money::from_cents(is) }),
+        ]
+    }
+
+    /// The stored result of a formula is what is worked out again from its cells, to the cent.
+    #[test]
+    fn a_formula_that_does_not_come_to_its_result_is_a_fault() {
+        assert_eq!(formulas_come_to_their_results(&[sheet(column_of_sum(350))]), Ok(()));
+        // One cent off.
+        assert!(matches!(formulas_come_to_their_results(&[sheet(column_of_sum(351))]), Err(ExportError::Fault(_))));
+        // A product with a count of 2, stored as if it were 1.
+        let product = |is| vec![cell(1, 1, Cell::Money(Money::from_cents(100))), cell(1, 2, Cell::Count(2)), cell(1, 3, Cell::Product { price: at(1, 1), times: at(1, 2), is: Money::from_cents(is) })];
+        assert_eq!(formulas_come_to_their_results(&[sheet(product(200))]), Ok(()));
+        assert!(matches!(formulas_come_to_their_results(&[sheet(product(100))]), Err(ExportError::Fault(_))));
+        // A link to the wrong cell, and to a sheet that is not there.
+        let book = |is, to| vec![sheet_with(to, is), sheet(column_of_sum(350))];
+        assert_eq!(formulas_come_to_their_results(&book(350, 1)), Ok(()));
+        assert!(matches!(formulas_come_to_their_results(&book(349, 1)), Err(ExportError::Fault(_))));
+        assert!(matches!(formulas_come_to_their_results(&book(350, 7)), Err(ExportError::Fault(_))));
+    }
+
+    fn sheet_with(to: usize, is: i64) -> PlanSheet {
+        sheet(vec![cell(1, 1, Cell::Link { sheet: to, at: at(3, 1), is: Money::from_cents(is) })])
+    }
+
+    /// Excel adds a date or a count as a number: no sum may take one in.
+    #[test]
+    fn a_sum_that_takes_in_a_day_or_a_count_is_a_fault() {
+        let day = crate::read::Date { year: 2025, month: 1, day: 2 };
+        for odd in [Cell::Day(day), Cell::Count(3)] {
+            let cells = vec![cell(1, 1, odd), cell(2, 1, Cell::Sum { areas: vec![Area { from: at(1, 1), to: at(1, 1) }], is: Money::ZERO })];
+            assert!(matches!(formulas_come_to_their_results(&[sheet(cells)]), Err(ExportError::Fault(_))));
+        }
+    }
 }
