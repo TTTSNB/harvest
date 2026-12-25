@@ -42,6 +42,10 @@ The folder is outside every repository and is laid out like this:
                  chain<TAB>sha256 of the statement after the break<TAB>reason     a break in the balances
                  line<TAB>mark<TAB>reason      a line of his workbook that no payment is joined to
                  payment<TAB>mark<TAB>reason   a payment HARVEST counts as his cost that his workbook has no line for
+                 class<TAB>year<TAB>class<TAB>count<TAB>cents<TAB>reason   all the lines of a class of a year that are left once
+                                               those signed one by one are taken off (class: missing, unsure,
+                                               carried, open or typed): exactly that many, of exactly that sum in
+                                               cents; stale when either changes. Never for a payment or a total.
                  nothing<TAB>overlap<TAB>reason   that no month is covered by both statements and lists (only
                                                for `overlap`, once; it is stale, and a no, as soon as one is)
                Empty lines and lines that begin with # are skipped. The reason is never empty. The hashes and
@@ -70,9 +74,12 @@ other stream, in counts: `reading 25 of 400`, `filing 2 of 4`, `exporting 1 of 3
   workbooks   his workbooks, read: years, without, lines, empty, outside, unsaid, unused, refused, unplanned. Every
               year has one; every heading has a word of yours; every sheet with amounts has a total of his that
               fits, or is signed (as a line, by the mark in the table); the records took every answer made.
-  lines       each line of his is in one class (joined, missing a document, carried over, typed by hand, open) and
+  lines       each line of his is in one class (joined; missing, where no payment of its amount is on any paper of
+              the year or the month beside it that no line is joined to; unsure, where one is, and the table gives up
+              to three, the same day first, with day, name, paper and place; carried over; typed by hand; open) and
               each payment HARVEST counts as his cost that his workbook lacks is listed: lines, joined, missing,
-              carried, typed, open, payments, signed, left. Left is a no: what is not joined is signed.
+              unsure, carried, typed, open, payments, signed, left. Left is a no: what is not joined is signed,
+              by line or by class of a year, and a payment by its mark.
   totals      for each of his categories in each year, HARVEST's total is his, or the lines and payments of the
               classes above make up the difference to the cent: years, categories, equal, explained, wrong.
               The year 2025 is held to the lines entered in it: later payments are not asked for.
@@ -162,6 +169,8 @@ pub enum Sign {
     Line,
     /// A payment his workbook has no line for, by its mark.
     Payment,
+    /// A class of lines of a year, by how many and what sum: held to exactly those.
+    Class,
     /// That there is nothing for `overlap` to look at: no month that statements and lists both cover.
     Nothing,
 }
@@ -200,6 +209,16 @@ impl Signed {
                     return Err(BadLine(n + 1));
                 }
                 out.push((Sign::Nothing, [0; 32], reason.to_owned()));
+                continue;
+            }
+            if let ["class", year, kind, count, cents, reason] = fields[..] {
+                let numbers = (year.len() == 4).then(|| year.parse::<i32>().ok()).flatten().zip(count.parse::<u64>().ok()).zip(cents.parse::<i64>().ok());
+                let (Some(((year, count), cents)), true) = (numbers, books::SIGNABLE.contains(&kind) && !reason.trim().is_empty()) else { return Err(BadLine(n + 1)) };
+                // A class of a year once: a second word about it would be another sum.
+                if out.iter().any(|(s, _, r)| *s == Sign::Class && r.starts_with(&format!("{year} {kind}: "))) {
+                    return Err(BadLine(n + 1));
+                }
+                out.push((Sign::Class, books::class_mark(year, kind, count, cents), format!("{year} {kind}: {reason}")));
                 continue;
             }
             let sign = match fields[..] {
@@ -387,7 +406,7 @@ pub fn signed_with(judged: &[Judged], signed: &Signed, breaks: &BTreeSet<[u8; 32
     let fits = |sign: Sign, h: &[u8; 32]| match sign {
         Sign::Paper => papers.contains(h),
         Sign::Chain => breaks.contains(h),
-        Sign::Line | Sign::Payment | Sign::Nothing => marks.contains(&(sign, *h)),
+        Sign::Line | Sign::Payment | Sign::Class | Sign::Nothing => marks.contains(&(sign, *h)),
     };
     let stale: Vec<&(Sign, [u8; 32], String)> = signed.0.iter().filter(|(sign, h, _)| !fits(*sign, h)).collect();
     let kind = |sign: Sign| match sign {
@@ -395,6 +414,7 @@ pub fn signed_with(judged: &[Judged], signed: &Signed, breaks: &BTreeSet<[u8; 32
         Sign::Chain => "chain",
         Sign::Line => "line",
         Sign::Payment => "payment",
+        Sign::Class => "class",
         Sign::Nothing => "nothing",
     };
     Check {

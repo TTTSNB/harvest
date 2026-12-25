@@ -1085,15 +1085,22 @@ fn his_workbooks_are_read_answered_and_set_against_the_plan_and_nothing_private_
     assert_eq!(run.out.lines().filter(|l| l.starts_with("trace ")).collect::<Vec<_>>(), ["trace years 3 planned 3 numbers 442 places 207 wrong 0 yes"]);
     // Joined 68. Carried 6: each of the two later workbooks was begun as a copy and keeps 3 rows. Open 7:
     // rows of one price that two payments of the same day could be. Typed 0: the family writes none. The
-    // other 177 are missing: 28 of 2023, and those whose payments are on the 51 of 76 lists that the records
-    // do not take (`filing`, below), so that no payment of theirs is there. Nothing is signed, so 190 are left,
+    // other 177 are not joined: 113 are missing (no payment of their amount is on any paper of the year, and
+    // the 28 of 2023, which has no paper, are among them) and 64 are unsure (a payment of their amount is on
+    // the papers and joined to no line: the bank writes the shop in a way that no word of his fits).
+    // Many of the missing have their payments on the 51 of 76 lists that the records do not take (`filing`,
+    // below), so that none of theirs is there. Nothing is signed, so 190 are left,
     // and there are no payments HARVEST counts that his book lacks, for no answer files one that is not his.
     assert_eq!(
         run.out.lines().filter(|l| l.starts_with("lines ")).collect::<Vec<_>>(),
-        ["lines lines 258 joined 68 missing 177 carried 6 typed 0 open 7 payments 0 signed 0 left 190 no"]
+        ["lines lines 258 joined 68 missing 113 unsure 64 carried 6 typed 0 open 7 payments 0 signed 0 left 190 no"]
     );
     assert_eq!(got["filing"].0["left"], 51, "{}", run.out);
     assert_eq!(table(&dir, "filing").iter().filter(|r| r[2] == "asks-which-account").count(), 51);
+    // Each unsure line gives the payments it may be, each missing line none.
+    let unjoined: Vec<Vec<String>> = [2023, 2024, 2025].iter().flat_map(|y| table(&dir, &format!("lines-{y}"))).collect();
+    assert_eq!(unjoined.iter().filter(|r| r[0] == "unsure" && !r[13].is_empty()).count(), 64);
+    assert!(unjoined.iter().filter(|r| r[0] == "missing").all(|r| r[13].is_empty()));
     assert_eq!(table(&dir, "lines-2023").len(), 28);
     assert!(table(&dir, "lines-2023").iter().all(|r| r[0] == "missing"));
     // 6 headings in 3 years. Postage has no line and no payment: equal. The others differ by exactly the
@@ -1136,7 +1143,7 @@ fn a_heading_that_is_no_cost_is_filed_as_personal_and_is_in_none_of_his_totals()
     let screen = |name: &str| run.out.lines().find(|l| l.starts_with(&format!("{name} "))).unwrap().to_owned();
     // Meals is no category now: 5 headings in 3 years, Postage equal; the lines and their classes are the same.
     assert_eq!(screen("totals"), "totals years 3 categories 15 equal 3 explained 12 wrong 0 yes", "{}", run.out);
-    assert_eq!(screen("lines"), "lines lines 258 joined 68 missing 177 carried 6 typed 0 open 7 payments 0 signed 0 left 134 no", "{}", run.out);
+    assert_eq!(screen("lines"), "lines lines 258 joined 68 missing 113 unsure 64 carried 6 typed 0 open 7 payments 0 signed 0 left 134 no", "{}", run.out);
     // 134 is the 190 of the other run less the lines of Meals that no payment is joined to: 56 are listed as not needed.
     let not_needed: usize = [2023, 2024, 2025].iter().map(|y| table(&dir, &format!("lines-{y}")).iter().filter(|r| r[12] == "not needed").count()).sum();
     assert_eq!(not_needed, 56);

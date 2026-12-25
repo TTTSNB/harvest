@@ -28,7 +28,7 @@ use harvest_core::{
         Answer, CategoryKind, Context, Decision, Fact, Filing, Mint, Random, Source, State, Use,
     },
     pdf::Engine,
-    read::{book::{Shape, Sort}, Date, Method, Refusal},
+    read::{book::{PastRow, Shape, Sort}, Date, Method, Refusal},
     rows::Region,
 };
 use std::{
@@ -218,6 +218,38 @@ fn number(numbers: &mut BTreeMap<TransactionId, u64>, charge: &TransactionId) ->
     *numbers.entry(charge.clone()).or_insert(next)
 }
 
+/// The payments of the papers of a year and of the month before and after it, for what a line may be.
+struct Pool {
+    ids: Vec<TransactionId>,
+    cands: Vec<his::Cand>,
+    shops: Vec<String>,
+}
+
+fn pool(books: &Books, year: i32, taken: &BTreeSet<&TransactionId>) -> Pool {
+    let mut out = Pool { ids: vec![], cands: vec![], shops: vec![] };
+    for r in [year - 1, year, year + 1].into_iter().flat_map(|y| books.ledger().rows(y)) {
+        out.ids.push(r.id.clone());
+        out.cands.push(his::Cand { day: r.date, cents: r.amount.cents(), taken: taken.contains(&r.id), held: r.held.is_some() });
+        out.shops.push(r.texts.first().cloned().unwrap_or_default());
+    }
+    out
+}
+
+/// Up to three payments of exactly the amount of a line that no line is joined to: they are why the paper of
+/// the line may not be missing after all, only not joined, the names not fitting.
+fn near(books: &Books, row: &PastRow, year: i32, pool: &Pool, places: &BTreeMap<DocumentId, String>) -> Vec<his::Near> {
+    let whole = row.amount.cents().saturating_mul(i64::from(row.times));
+    his::nearest(year, row.day, row.amount.cents(), whole, &pool.cands)
+        .into_iter()
+        .map(|(n, same_day)| {
+            let on = books.model().on_paper(&pool.ids[n]).ok().and_then(|on| on.into_iter().next());
+            let paper = on.as_ref().and_then(|o| places.get(&o.document).cloned()).unwrap_or_default();
+            let page = where_on_paper(on.and_then(|o| o.amount_at));
+            his::Near { day: pool.cands[n].day, shop: pool.shops[n].clone(), paper, page, same_day }
+        })
+        .collect()
+}
+
 /// A place in a workbook as a whole number, from the one the reader gives it.
 fn at(n: impl TryInto<u32>) -> u32 {
     n.try_into().unwrap_or(0)
@@ -268,8 +300,11 @@ fn workbooks(run: &Run<'_>, books: &mut Books, mint: &mut dyn Mint, places: &BTr
         None => his::Category::Unsaid,
     };
     let (mut numbers, mut years, mut figures) = (BTreeMap::new(), vec![], vec![]);
+    // The payments that a line of his is joined to, in any year: the others may be what a line is.
+    let taken: BTreeSet<&TransactionId> = snapshot.iter().filter_map(|r| if let Joined::To(ids) = &r.3 { Some(ids) } else { None }).flatten().collect();
     for year in YEARS {
         let Some(in_use) = opening.in_use.iter().rev().find(|w| w.year == year) else { continue };
+        let pool = pool(books, year, &taken);
         let mine: Vec<&(_, i32, _, Joined)> = snapshot.iter().filter(|r| r.1 == year && r.0.document == in_use.document).collect();
 
         // His lines, as the join read them.
@@ -280,7 +315,8 @@ fn workbooks(run: &Run<'_>, books: &mut Books, mint: &mut dyn Mint, places: &BTr
                 empty += 1;
                 continue;
             }
-            let said = match &r.3 {
+            let joined = &r.3;
+            let said = match joined {
                 Joined::To(ids) => his::Said::To(ids.iter().map(|t| number(&mut numbers, t)).collect::<BTreeSet<_>>().into_iter().collect()),
                 Joined::Open { .. } => his::Said::Open,
                 Joined::Carried => his::Said::Carried,
@@ -297,6 +333,7 @@ fn workbooks(run: &Run<'_>, books: &mut Books, mint: &mut dyn Mint, places: &BTr
                 cents: row.amount.cents().saturating_mul(i64::from(row.times)),
                 times: row.times,
                 sort: row.sort,
+                near: if matches!(joined, Joined::Unmatched) && row.sort == Sort::Payment { near(books, row, year, &pool, places) } else { vec![] },
                 said,
             });
         }

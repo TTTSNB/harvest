@@ -5,7 +5,7 @@
 #![cfg(target_os = "macos")]
 use harvest_cli::{
     accept::{
-        books::{canonical, class_of, effort, judge, line_mark, payment_mark, resolved, BadTarget, Category, Class, His, Line, Output, Pay, Said, Targets, Year},
+        books::{canonical, class_mark, nearest, Cand, class_of, effort, judge, line_mark, payment_mark, resolved, BadTarget, Category, Class, His, Line, Near, Output, Pay, Said, Targets, Year},
         signed_with, Check, Sign, Signed,
     },
     effort::Figures,
@@ -35,6 +35,7 @@ fn line(row: u32, category: &str, cents: i64, said: Said) -> Line {
         times: 1,
         sort: Sort::Payment,
         said,
+        near: vec![],
     }
 }
 
@@ -102,7 +103,7 @@ fn rows(text: &str) -> Vec<Vec<&str>> {
 
 /// Everything that may be signed, signed.
 fn all_signed(o: &Output) -> Signed {
-    Signed(o.marks.iter().map(|(sign, mark)| (*sign, *mark, "he looked".to_owned())).collect())
+    Signed(o.marks.iter().filter(|m| m.0 != Sign::Class).map(|(sign, mark)| (*sign, *mark, "he looked".to_owned())).collect())
 }
 
 #[test]
@@ -112,7 +113,7 @@ fn a_difference_that_is_a_line_or_a_payment_to_the_cent_is_yes_once_each_is_sign
         said(&first),
         [
             "workbooks years 1 without 0 lines 5 empty 0 outside 0 unsaid 0 unused 0 refused 0 unplanned 0 yes",
-            "lines lines 5 joined 2 missing 1 carried 0 typed 2 open 0 payments 1 signed 0 left 4 no",
+            "lines lines 5 joined 2 missing 1 unsure 0 carried 0 typed 2 open 0 payments 1 signed 0 left 4 no",
             "totals years 1 categories 1 equal 0 explained 1 wrong 0 yes",
         ]
     );
@@ -128,7 +129,7 @@ fn a_difference_that_is_a_line_or_a_payment_to_the_cent_is_yes_once_each_is_sign
     let signed = all_signed(&first);
     assert_eq!(signed.0.len(), 4);
     let second = judge(&[base()], &[2024], &signed);
-    assert_eq!(find(&second, "lines").line(), "lines lines 5 joined 2 missing 1 carried 0 typed 2 open 0 payments 1 signed 4 left 0 yes");
+    assert_eq!(find(&second, "lines").line(), "lines lines 5 joined 2 missing 1 unsure 0 carried 0 typed 2 open 0 payments 1 signed 4 left 0 yes");
     assert!(rows(table(&second, "lines-2024")).iter().all(|r| r[12] == "yes"));
     assert_eq!(signed_with(&[], &signed, &BTreeSet::new(), &second.marks).line(), "signed lines 4 fit 4 stale 0 yes");
     // A signature that fits nothing now is stale.
@@ -196,7 +197,7 @@ fn a_line_in_another_category_than_its_payment_is_a_no_in_both() {
     assert_eq!(find(&o, "totals").line(), "totals years 1 categories 2 equal 0 explained 1 wrong 1 no");
     assert!(table(&o, "spots").contains("this line has a payment, which HARVEST counts elsewhere or not at all\t1\tB2\t25.00\t0.00"), "{}", table(&o, "spots"));
     // The payment HARVEST counts under Clay is one his workbook has no line for there.
-    assert_eq!(find(&o, "lines").line(), "lines lines 2 joined 2 missing 0 carried 0 typed 0 open 0 payments 1 signed 0 left 1 no");
+    assert_eq!(find(&o, "lines").line(), "lines lines 2 joined 2 missing 0 unsure 0 carried 0 typed 0 open 0 payments 1 signed 0 left 1 no");
 }
 
 #[test]
@@ -231,19 +232,19 @@ fn a_payment_split_over_two_of_his_lines_is_explained_only_by_all_three() {
     let both = year(vec![line(1, "Clay", 6_000, Said::Unmatched), line(2, "Clay", 4_000, Said::Unmatched)], vec![pay(1, "Clay", 10_000)]);
     let first = judged(both.clone());
     assert_eq!(find(&first, "totals").line(), "totals years 1 categories 1 equal 1 explained 0 wrong 0 yes");
-    assert_eq!(find(&first, "lines").line(), "lines lines 2 joined 0 missing 2 carried 0 typed 0 open 0 payments 1 signed 0 left 3 no");
+    assert_eq!(find(&first, "lines").line(), "lines lines 2 joined 0 missing 2 unsure 0 carried 0 typed 0 open 0 payments 1 signed 0 left 3 no");
     let signed = all_signed(&first);
     assert_eq!(signed.0.len(), 3);
     assert!(judge(std::slice::from_ref(&both), &[2024], &signed).checks.iter().all(|c| c.yes));
     // One of the three left out, and it is still a no.
     let part = Signed(signed.0[..2].to_vec());
-    assert_eq!(find(&judge(&[both], &[2024], &part), "lines").line(), "lines lines 2 joined 0 missing 2 carried 0 typed 0 open 0 payments 1 signed 2 left 1 no");
+    assert_eq!(find(&judge(&[both], &[2024], &part), "lines").line(), "lines lines 2 joined 0 missing 2 unsure 0 carried 0 typed 0 open 0 payments 1 signed 2 left 1 no");
 
     // HARVEST has the payment under no category of his: the two lines explain all of the difference.
     let none = year(vec![line(1, "Clay", 6_000, Said::Unmatched), line(2, "Clay", 4_000, Said::Unmatched)], vec![]);
     let o = judged(none);
     assert_eq!(find(&o, "totals").line(), "totals years 1 categories 1 equal 0 explained 1 wrong 0 yes");
-    assert_eq!(find(&o, "lines").line(), "lines lines 2 joined 0 missing 2 carried 0 typed 0 open 0 payments 0 signed 0 left 2 no");
+    assert_eq!(find(&o, "lines").line(), "lines lines 2 joined 0 missing 2 unsure 0 carried 0 typed 0 open 0 payments 0 signed 0 left 2 no");
 }
 
 #[test]
@@ -253,7 +254,7 @@ fn two_payments_on_one_line_are_its_two_payments_and_one_of_them_is_a_no() {
     let both = year(vec![twice.clone()], vec![pay(1, "Clay", 5_000), pay(2, "Clay", 5_000)]);
     let o = judged(both);
     assert_eq!(find(&o, "totals").line(), "totals years 1 categories 1 equal 1 explained 0 wrong 0 yes");
-    assert_eq!(find(&o, "lines").line(), "lines lines 1 joined 1 missing 0 carried 0 typed 0 open 0 payments 0 signed 0 left 0 yes");
+    assert_eq!(find(&o, "lines").line(), "lines lines 1 joined 1 missing 0 unsure 0 carried 0 typed 0 open 0 payments 0 signed 0 left 0 yes");
 
     // HARVEST has only one of the two.
     let o = judged(year(vec![twice], vec![pay(1, "Clay", 5_000)]));
@@ -272,7 +273,7 @@ fn a_payment_in_one_year_and_his_line_in_the_next_are_both_told() {
     next.year = 2025;
     let first = judge(&[one.clone(), next.clone()], &[2024, 2025], &Signed::default());
     assert_eq!(find(&first, "totals").line(), "totals years 2 categories 2 equal 0 explained 2 wrong 0 yes");
-    assert_eq!(find(&first, "lines").line(), "lines lines 2 joined 1 missing 1 carried 0 typed 0 open 0 payments 1 signed 0 left 2 no");
+    assert_eq!(find(&first, "lines").line(), "lines lines 2 joined 1 missing 1 unsure 0 carried 0 typed 0 open 0 payments 1 signed 0 left 2 no");
     assert_eq!(rows(table(&first, "lines-2024")).len(), 1);
     assert_eq!(rows(table(&first, "lines-2025")).len(), 1);
     let second = judge(&[one, next], &[2024, 2025], &all_signed(&first));
@@ -282,7 +283,7 @@ fn a_payment_in_one_year_and_his_line_in_the_next_are_both_told() {
 #[test]
 fn a_line_that_fits_two_payments_is_open_and_the_payments_are_listed() {
     let o = judged(year(vec![Line { said: Said::Open, ..line(1, "Clay", 5_000, Said::Open) }], vec![pay(1, "Clay", 5_000), pay(2, "Clay", 5_000)]));
-    assert_eq!(find(&o, "lines").line(), "lines lines 1 joined 0 missing 0 carried 0 typed 0 open 1 payments 2 signed 0 left 3 no");
+    assert_eq!(find(&o, "lines").line(), "lines lines 1 joined 0 missing 0 unsure 0 carried 0 typed 0 open 1 payments 2 signed 0 left 3 no");
     assert_eq!(find(&o, "totals").line(), "totals years 1 categories 1 equal 0 explained 1 wrong 0 yes");
     let classes: Vec<&str> = rows(table(&o, "lines-2024")).iter().map(|r| r[0]).collect();
     assert_eq!(classes.iter().filter(|c| **c == "payment").count(), 2);
@@ -311,7 +312,7 @@ fn a_line_under_a_heading_that_is_no_cost_is_listed_and_needs_no_signature() {
     let mut personal = line(2, "Clay", 3_000, Said::Unmatched);
     personal.category = Category::NoCost;
     let o = judged(year(vec![line(1, "Clay", 10_000, Said::To(vec![1])), personal], vec![pay(1, "Clay", 10_000)]));
-    assert_eq!(find(&o, "lines").line(), "lines lines 2 joined 1 missing 1 carried 0 typed 0 open 0 payments 0 signed 0 left 0 yes");
+    assert_eq!(find(&o, "lines").line(), "lines lines 2 joined 1 missing 1 unsure 0 carried 0 typed 0 open 0 payments 0 signed 0 left 0 yes");
     assert_eq!(find(&o, "totals").line(), "totals years 1 categories 1 equal 1 explained 0 wrong 0 yes");
     let listed = rows(table(&o, "lines-2024"));
     assert_eq!((listed.len(), listed[0][6], listed[0][12]), (1, "no cost of the business", "not needed"));
@@ -363,7 +364,7 @@ fn a_year_without_a_workbook_or_a_book_without_lines_has_nothing_to_look_at() {
     let o = judge(&[], &[2024], &Signed::default());
     assert_eq!(said(&o), [
         "workbooks years 0 without 1 lines 0 empty 0 outside 0 unsaid 0 unused 0 refused 0 unplanned 0 nothing 1 no",
-        "lines lines 0 joined 0 missing 0 carried 0 typed 0 open 0 payments 0 signed 0 left 0 nothing 1 no",
+        "lines lines 0 joined 0 missing 0 unsure 0 carried 0 typed 0 open 0 payments 0 signed 0 left 0 nothing 1 no",
         "totals years 0 categories 0 equal 0 explained 0 wrong 0 nothing 1 no",
     ]);
 }
@@ -389,15 +390,15 @@ fn the_last_year_is_held_to_the_lines_entered_in_it() {
     y.year = 2025;
     // Without a last day, every payment is asked for.
     let all = judge(&[y.clone()], &[2025], &Signed::default());
-    assert_eq!(find(&all, "lines").line(), "lines lines 1 joined 1 missing 0 carried 0 typed 0 open 0 payments 2 signed 0 left 2 no");
+    assert_eq!(find(&all, "lines").line(), "lines lines 1 joined 1 missing 0 unsure 0 carried 0 typed 0 open 0 payments 2 signed 0 left 2 no");
     assert_eq!(find(&all, "totals").line(), "totals years 1 categories 1 equal 0 explained 1 wrong 0 yes");
     // With one, what comes after it is told and not asked for, and is no part of the difference.
     y.until = Some(date(2025, 6, 30));
     let held = judge(&[y], &[2025], &Signed::default());
-    assert_eq!(find(&held, "lines").line(), "lines lines 1 joined 1 missing 0 carried 0 typed 0 open 0 payments 1 signed 0 left 1 no");
+    assert_eq!(find(&held, "lines").line(), "lines lines 1 joined 1 missing 0 unsure 0 carried 0 typed 0 open 0 payments 1 signed 0 left 1 no");
     assert_eq!(find(&held, "totals").line(), "totals years 1 categories 1 equal 0 explained 1 wrong 0 yes");
     let later = rows(table(&held, "lines-2025")).into_iter().find(|r| r[0] == "later").unwrap().len();
-    assert_eq!(later, 13);
+    assert_eq!(later, 14);
     assert_eq!(held.marks.len(), 1);
 }
 
@@ -422,7 +423,7 @@ fn a_mark_changes_when_the_line_or_the_payment_does_and_alike_payments_are_two()
     let o = judged(y.clone());
     assert_eq!(o.marks.len(), 2);
     let one = Signed(all_signed(&o).0[..1].to_vec());
-    assert_eq!(find(&judge(&[y], &[2024], &one), "lines").line(), "lines lines 0 joined 0 missing 0 carried 0 typed 0 open 0 payments 2 signed 1 left 1 nothing 1 no");
+    assert_eq!(find(&judge(&[y], &[2024], &one), "lines").line(), "lines lines 0 joined 0 missing 0 unsure 0 carried 0 typed 0 open 0 payments 2 signed 1 left 1 nothing 1 no");
 }
 
 #[test]
@@ -496,4 +497,113 @@ fn a_category_written_two_ways_is_one_and_a_path_is_below_the_folder() {
     assert_eq!(one.headings.iter().map(|h| h.1.as_deref()).collect::<Vec<_>>(), [Some("Clay Supplies"), Some("Clay Supplies"), None, Some("Glaze & more")]);
     let whole = resolved(one, Path::new("/dir"));
     assert_eq!(whole.books, vec![("/dir/a.xlsx".into(), 2023), ("/elsewhere/b.xlsx".into(), 2024)]);
+}
+
+fn near(day: Date, shop: &str, same_day: bool) -> Near {
+    Near { day, shop: shop.to_owned(), paper: "Birch/statement-9.pdf".to_owned(), page: "page 3".to_owned(), same_day }
+}
+
+#[test]
+fn a_line_is_missing_only_if_no_payment_of_its_amount_is_on_the_papers() {
+    let mut unsure = line(3, "Clay", 4_000, Said::Unmatched);
+    unsure.near = vec![near(date(2024, 3, 3), "OTHER SHOP", true), near(date(2024, 3, 9), "THIRD SHOP", false)];
+    assert_eq!(class_of(&unsure), Class::Unsure);
+    assert_eq!(class_of(&line(3, "Clay", 4_000, Said::Unmatched)), Class::Missing);
+    // Only a line of money paid is unsure: a typed one has no payment to be joined to, and a carried one no wish to be.
+    assert_eq!(class_of(&Line { sort: Sort::Estimate, ..unsure.clone() }), Class::Typed);
+    assert_eq!(class_of(&Line { said: Said::Carried, ..unsure.clone() }), Class::Carried);
+    let o = judged(year(vec![line(1, "Clay", 10_000, Said::To(vec![1])), unsure.clone(), line(4, "Clay", 500, Said::Unmatched)], vec![pay(1, "Clay", 10_000)]));
+    assert_eq!(find(&o, "lines").line(), "lines lines 3 joined 1 missing 1 unsure 1 carried 0 typed 0 open 0 payments 0 signed 0 left 2 no");
+    // The table gives the payments, the same day first, with day, name, paper and place.
+    let listed = rows(table(&o, "lines-2024"));
+    let row = listed.iter().find(|r| r[0] == "unsure").unwrap();
+    assert_eq!(row[13], "2024-03-03 OTHER SHOP Birch/statement-9.pdf page 3 (same day) | 2024-03-09 THIRD SHOP Birch/statement-9.pdf page 3");
+    assert_eq!(listed.iter().find(|r| r[0] == "missing").unwrap()[13], "");
+    // The mark of a line changes with its class.
+    assert_ne!(line_mark(2024, &unsure), line_mark(2024, &Line { near: vec![], ..unsure }));
+}
+
+#[test]
+fn a_class_of_a_year_is_signed_by_how_many_lines_and_what_sum_and_by_nothing_else() {
+    let lines = || vec![line(1, "Clay", 10_000, Said::To(vec![1])), line(2, "Clay", 4_000, Said::Unmatched), line(3, "Clay", 2_500, Said::Unmatched), typed(4, "Clay", 500, Sort::Estimate)];
+    let y = || year(lines(), vec![pay(1, "Clay", 10_000)]);
+    let judge_with = |text: &str| judge(&[y()], &[2024], &Signed::read(text).unwrap());
+    let said = |o: &Output| find(o, "lines").line();
+    assert_eq!(said(&judge_with("")), "lines lines 4 joined 1 missing 2 unsure 0 carried 0 typed 1 open 0 payments 0 signed 0 left 3 no");
+    // Exactly two lines of 65.00 cover the two missing ones, and the table says so.
+    let both = judge_with("class\t2024\tmissing\t2\t6500\tthe papers of those months are lost\n");
+    assert_eq!(said(&both), "lines lines 4 joined 1 missing 2 unsure 0 carried 0 typed 1 open 0 payments 0 signed 2 left 1 no");
+    assert_eq!(rows(table(&both, "lines-2024")).iter().filter(|r| r[12] == "class").count(), 2);
+    assert_eq!(rows(&both.checks[1].table).iter().find(|r| r[1] == "missing").map(|r| (r[4], r[5])), Some(("2", "6500")));
+    // Another count, another sum, another class, another year: stale, and nothing is signed.
+    for stale in ["class\t2024\tmissing\t3\t6500\tr", "class\t2024\tmissing\t2\t6501\tr", "class\t2024\tunsure\t2\t6500\tr", "class\t2023\tmissing\t2\t6500\tr"] {
+        let signed = Signed::read(&format!("{stale}\n")).unwrap();
+        let o = judge(&[y()], &[2024], &signed);
+        assert_eq!(said(&o), "lines lines 4 joined 1 missing 2 unsure 0 carried 0 typed 1 open 0 payments 0 signed 0 left 3 no", "{stale}");
+        assert_eq!(signed_with(&[], &signed, &BTreeSet::new(), &o.marks).line(), "signed lines 1 fit 0 stale 1 no", "{stale}");
+    }
+    let o = judge_with("class\t2024\tmissing\t2\t6500\tr\nclass\t2024\ttyped\t1\t500\tr\n");
+    assert_eq!(said(&o), "lines lines 4 joined 1 missing 2 unsure 0 carried 0 typed 1 open 0 payments 0 signed 3 left 0 yes");
+    let signed = Signed::read("class\t2024\tmissing\t2\t6500\tr\n").unwrap();
+    assert_eq!(signed_with(&[], &signed, &BTreeSet::new(), &judge(&[y()], &[2024], &signed).marks).line(), "signed lines 1 fit 1 stale 0 yes");
+    assert_eq!(class_mark(2024, "missing", 2, 6_500), class_mark(2024, "missing", 2, 6_500));
+}
+
+#[test]
+fn lines_signed_one_by_one_are_taken_off_before_the_class_is_counted() {
+    let y = year(vec![line(2, "Clay", 4_000, Said::Unmatched), line(3, "Clay", 2_500, Said::Unmatched)], vec![]);
+    let first = judge(std::slice::from_ref(&y), &[2024], &Signed::default());
+    let one = Signed(first.marks.iter().filter(|m| m.0 == Sign::Line).take(1).map(|(s, m)| (*s, *m, "looked".to_owned())).collect());
+    // Which one was signed: the other is what is left, by its count and its sum.
+    let left = rows(table(&judge(std::slice::from_ref(&y), &[2024], &one), "lines-2024")).into_iter().find(|r| r[12] == "no").unwrap()[7].to_owned();
+    let cents = if left == "40.00" { 4_000 } else { 2_500 };
+    let text = |count: u32, cents: i64| format!("class\t2024\tmissing\t{count}\t{cents}\tr\n");
+    let covered = |text: &str| {
+        let mut all = one.0.clone();
+        all.extend(Signed::read(text).unwrap().0);
+        find(&judge(std::slice::from_ref(&y), &[2024], &Signed(all)), "lines").line()
+    };
+    assert_eq!(covered(&text(1, cents)), "lines lines 2 joined 0 missing 2 unsure 0 carried 0 typed 0 open 0 payments 0 signed 2 left 0 yes");
+    // The class as it was before the one was signed is stale.
+    assert_eq!(covered(&text(2, 6_500)), "lines lines 2 joined 0 missing 2 unsure 0 carried 0 typed 0 open 0 payments 0 signed 1 left 1 no");
+}
+
+#[test]
+fn a_payment_and_a_total_are_never_signed_by_class() {
+    for text in ["class\t2024\tpayment\t1\t700\tr", "class\t2024\ttotals\t1\t700\tr", "class\t2024\tjoined\t1\t700\tr", "class\t2024\tmissing\t1\t700\t ", "class\t24\tmissing\t1\t700\tr", "class\t2024\tmissing\tmany\t700\tr", "class\t2024\tmissing\t1\tr", "class\t2024\tmissing\t1\t700\tr\nclass\t2024\tmissing\t2\t800\tr"] {
+        assert!(Signed::read(text).is_err(), "{text}");
+    }
+    // A class that covers every line leaves a payment HARVEST counts and a wrong total as they are.
+    let mut y = base();
+    y.plan.as_mut().unwrap().insert("Clay".to_owned(), 13_201);
+    let text = "class\t2024\tmissing\t1\t4000\tr\nclass\t2024\ttyped\t2\t-500\tr\n";
+    let o = judge(&[y], &[2024], &Signed::read(text).unwrap());
+    assert_eq!(find(&o, "lines").line(), "lines lines 5 joined 2 missing 1 unsure 0 carried 0 typed 2 open 0 payments 1 signed 3 left 1 no");
+    assert_eq!(find(&o, "totals").line(), "totals years 1 categories 1 equal 0 explained 0 wrong 1 no");
+}
+
+#[test]
+fn the_payments_a_line_may_be_are_of_its_amount_not_taken_not_held_and_near_its_year() {
+    let cand = |day: Date, cents: i64| Cand { day, cents, taken: false, held: false };
+    let pool = [
+        cand(date(2024, 5, 9), 4_000),
+        cand(date(2024, 5, 3), 4_000),
+        cand(date(2024, 5, 3), -4_000),
+        Cand { taken: true, ..cand(date(2024, 5, 3), 4_000) },
+        Cand { held: true, ..cand(date(2024, 5, 3), 4_000) },
+        cand(date(2024, 5, 3), 4_001),
+        cand(date(2023, 12, 1), 4_000),
+        cand(date(2023, 11, 30), 4_000),
+        cand(date(2025, 1, 31), 4_000),
+        cand(date(2025, 2, 1), 4_000),
+        cand(date(2024, 6, 1), 8_000),
+    ];
+    // His day first (the same day, then the nearest); the amount either of one payment or of all, either sign.
+    assert_eq!(nearest(2024, Some(date(2024, 5, 3)), 4_000, 4_000, &pool), vec![(1, true), (2, true), (0, false)]);
+    assert_eq!(nearest(2024, Some(date(2024, 6, 1)), 2_000, 8_000, &pool), vec![(10, true)]);
+    // Without a day: all the same, the earliest first; never more than three, and none of the second month
+    // before the year or after it.
+    assert_eq!(nearest(2024, None, 4_000, 4_000, &pool), vec![(6, false), (1, false), (2, false)]);
+    assert_eq!(nearest(2024, None, 4_000, 4_000, &pool[7..]), vec![(1, false)]);
+    assert_eq!(nearest(2024, None, 4_000, 4_000, &pool[9..10]), vec![]);
 }

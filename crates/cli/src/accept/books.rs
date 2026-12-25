@@ -48,8 +48,10 @@ pub enum Said {
 pub enum Class {
     /// A payment is joined to it.
     Joined,
-    /// A line of money paid that no payment was found for: its paper is missing.
+    /// A line of money paid that no payment of its amount stands for on any paper of the year: its paper is missing.
     Missing,
+    /// The same, but a payment of exactly its amount is on the papers and joined to no line: the names do not fit.
+    Unsure,
     /// Left over from the workbook of the year before.
     Carried,
     /// Typed by hand: an estimate, a shared bill, a sum, a refund, a line in two categories; no payment can be joined.
@@ -63,11 +65,59 @@ impl Class {
         match self {
             Class::Joined => "joined",
             Class::Missing => "missing",
+            Class::Unsure => "unsure",
             Class::Carried => "carried",
             Class::Typed => "typed",
             Class::Open => "open",
         }
     }
+}
+
+/// A payment on the papers of the year, of the amount of a line that nothing was joined to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Near {
+    pub day: Date,
+    pub shop: String,
+    pub paper: String,
+    pub page: String,
+    /// Its day is the line's own.
+    pub same_day: bool,
+}
+
+/// A payment of the papers, as far as a line of his is held against it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cand {
+    pub day: Date,
+    pub cents: i64,
+    /// Some line of his is joined to it already.
+    pub taken: bool,
+    /// The records hold it back: it is no payment yet.
+    pub held: bool,
+}
+
+/// Which of the payments (by place in `pool`, the same day first) a line of money paid, of one payment of
+/// `one` cents or `whole` for all of them, may be that no line is joined to: of exactly that amount, not held,
+/// and of the year or the month before or after it. At most three, the day he wrote first, then the nearest.
+/// The bool: the day is his own.
+pub fn nearest(year: i32, day: Option<Date>, one: i64, whole: i64, pool: &[Cand]) -> Vec<(usize, bool)> {
+    let (first, last) = (day_number(&Date { year: year - 1, month: 12, day: 1 }), day_number(&Date { year: year + 1, month: 1, day: 31 }));
+    let mut found: Vec<(i64, usize)> = pool
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !c.held && !c.taken && (first..=last).contains(&day_number(&c.day)) && [one.saturating_abs(), whole.saturating_abs()].contains(&c.cents.saturating_abs()))
+        .map(|(n, c)| (day.as_ref().map_or(i64::MAX, |d| (day_number(d) - day_number(&c.day)).abs()), n))
+        .collect();
+    found.sort_by_key(|(apart, n)| (*apart, pool[*n].day, *n));
+    found.into_iter().take(3).map(|(apart, n)| (n, apart == 0)).collect()
+}
+
+/// What a signature by class covers: a class of a year, as many lines, of exactly this sum. The words he
+/// writes are the five classes of what is not joined.
+pub const SIGNABLE: [&str; 5] = ["missing", "unsure", "carried", "open", "typed"];
+
+/// What a signature by class is held to: it changes when the count or the sum does.
+pub fn class_mark(year: i32, class: &str, count: u64, cents: i64) -> [u8; 32] {
+    mark_of(&["harvest-accept-class-1".to_owned(), year.to_string(), class.to_owned(), count.to_string(), cents.to_string()])
 }
 
 /// One line of his workbook. `cents` is the whole line, money out positive: the amount times how often.
@@ -85,6 +135,9 @@ pub struct Line {
     pub times: u32,
     pub sort: Sort,
     pub said: Said,
+    /// Up to three payments of exactly its amount that no line is joined to, the same day first; only for
+    /// a line of money paid that nothing was joined to.
+    pub near: Vec<Near>,
 }
 
 /// A total of his, with the figure it says and the figure its own cells add up to.
@@ -142,7 +195,8 @@ pub fn class_of(line: &Line) -> Class {
         Said::To(_) => Class::Joined,
         Said::Carried => Class::Carried,
         Said::Open => Class::Open,
-        Said::Unmatched if line.sort == Sort::Payment => Class::Missing,
+        Said::Unmatched if line.sort == Sort::Payment && line.near.is_empty() => Class::Missing,
+        Said::Unmatched if line.sort == Sort::Payment => Class::Unsure,
         Said::Unmatched => Class::Typed,
     }
 }
@@ -358,6 +412,24 @@ fn one_year(y: &Year, signed: &Signed, t: &mut Tally, marks: &mut BTreeSet<(Sign
     }
     let mut listed: Vec<((i64, i64), Vec<String>)> = vec![];
     let mut per_class: BTreeMap<&'static str, (u64, i64)> = BTreeMap::new();
+    // What is left of each class once the lines signed one by one are taken off: what a signature by class
+    // covers, if it says exactly this many lines of exactly this sum.
+    let mut left_of: BTreeMap<&'static str, (u64, i64)> = BTreeMap::new();
+    for l in &y.lines {
+        let class = class_of(l);
+        if class != Class::Joined && matches!(l.category, Category::Cost(_)) && !signed.has(Sign::Line, &line_mark(y.year, l)) {
+            let left = left_of.entry(class.name()).or_default();
+            *left = (left.0 + 1, left.1.saturating_add(l.cents));
+        }
+    }
+    let by_class: BTreeMap<&str, bool> = left_of
+        .iter()
+        .map(|(class, (n, cents))| {
+            let mark = class_mark(y.year, class, *n, *cents);
+            marks.insert((Sign::Class, mark));
+            (*class, signed.has(Sign::Class, &mark))
+        })
+        .collect();
     for l in &y.lines {
         let class = class_of(l);
         *t.classes.entry(class).or_default() += 1;
@@ -382,6 +454,9 @@ fn one_year(y: &Year, signed: &Signed, t: &mut Tally, marks: &mut BTreeSet<(Sign
         let state = if signed.has(Sign::Line, &mark) {
             t.signed += 1;
             "yes"
+        } else if by_class.get(class.name()).copied().unwrap_or(false) {
+            t.signed += 1;
+            "class"
         } else {
             t.left += 1;
             "no"
@@ -407,7 +482,7 @@ fn one_year(y: &Year, signed: &Signed, t: &mut Tally, marks: &mut BTreeSet<(Sign
         }
         let p = &y.pays[*first];
         let row = |class: &str, state: &str, mark: &[u8; 32]| {
-            let fields: [&str; 13] = [class, "", "", &p.shop, &day_text(&p.day), "", c, "", &money(*cents), &p.paper, &p.page, &if *mark == [0; 32] { String::new() } else { hex(mark) }, state];
+            let fields: [&str; 14] = [class, "", "", &p.shop, &day_text(&p.day), "", c, "", &money(*cents), &p.paper, &p.page, &if *mark == [0; 32] { String::new() } else { hex(mark) }, state, ""];
             fields.iter().map(|f| (*f).to_owned()).collect::<Vec<String>>()
         };
         if until.is_some_and(|u| day_number(&p.day) > u) {
@@ -438,7 +513,9 @@ fn one_year(y: &Year, signed: &Signed, t: &mut Tally, marks: &mut BTreeSet<(Sign
         }
     }
     for (class, (n, cents)) in &per_class {
-        t.summary.push(((cents.saturating_abs(), 0), vec![year.clone(), (*class).to_owned(), n.to_string(), money(*cents)]));
+        // What a signature by class has to say of this class: how many lines are left, and their sum in cents.
+        let (left, left_cents) = left_of.get(class).copied().map_or((String::new(), String::new()), |(n, c)| (n.to_string(), c.to_string()));
+        t.summary.push(((cents.saturating_abs(), 0), vec![year.clone(), (*class).to_owned(), n.to_string(), money(*cents), left, left_cents]));
     }
 
     // A line that is joined has what its payments are: nothing else is a line that is joined.
@@ -496,7 +573,7 @@ fn one_year(y: &Year, signed: &Signed, t: &mut Tally, marks: &mut BTreeSet<(Sign
         t.categories_rows.push(((left.saturating_abs(), difference.saturating_abs()), fields.to_vec()));
     }
     t.spots.extend(spots.iter().map(Spot::row));
-    table(&["class", "sheet", "cell", "text", "day", "heading", "category", "his", "harvest", "paper", "page", "mark", "signed"], listed)
+    table(&["class", "sheet", "cell", "text", "day", "heading", "category", "his", "harvest", "paper", "page", "mark", "signed", "near"], listed)
 }
 
 /// A row of `lines-<year>.tsv` for a line of his.
@@ -515,6 +592,7 @@ fn line_row(l: &Line, class: Class, category: &str, state: &str, mark: &[u8; 32]
         String::new(),
         if *mark == [0; 32] { String::new() } else { hex(mark) },
         state.to_owned(),
+        l.near.iter().map(|n| format!("{} {} {} {}{}", day_text(&n.day), n.shop, n.paper, n.page, if n.same_day { " (same day)" } else { "" })).collect::<Vec<_>>().join(" | "),
     ]
 }
 
@@ -566,6 +644,7 @@ pub fn judge(years: &[Year], wanted: &[i32], signed: &Signed) -> Output {
             ("lines", t.lines),
             ("joined", count(Class::Joined)),
             ("missing", count(Class::Missing)),
+            ("unsure", count(Class::Unsure)),
             ("carried", count(Class::Carried)),
             ("typed", count(Class::Typed)),
             ("open", count(Class::Open)),
@@ -575,7 +654,7 @@ pub fn judge(years: &[Year], wanted: &[i32], signed: &Signed) -> Output {
         ],
         looked: t.lines,
         yes: t.lines > 0 && t.left == 0,
-        table: table(&["year", "class", "lines", "cents"], std::mem::take(&mut t.summary)),
+        table: table(&["year", "class", "lines", "cents", "left", "left-cents"], std::mem::take(&mut t.summary)),
     };
     let totals = Check {
         name: "totals",
