@@ -201,7 +201,7 @@ jobs:
         run: cargo test --locked -p harvest-app
       - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
       # Intake holds the app's logic; the rest is wiring round the window.
-      - run: cargo llvm-cov --locked -p harvest-app --show-missing-lines --ignore-filename-regex 'crates.|src-tauri.src.(commands|filing_commands|export_commands|intake_commands|main|os_store|updates_app|webview|worker|[a-z_]+_tests)\.rs$' --fail-under-lines 95 --fail-under-file-lines 95
+      - run: cargo llvm-cov --locked -p harvest-app --show-missing-lines --ignore-filename-regex 'crates.|src-tauri.src.(commands|again_commands|filing_commands|export_commands|intake_commands|main|os_store|updates_app|webview|worker|[a-z_]+_tests)\.rs$' --fail-under-lines 95 --fail-under-file-lines 95
       - run: npm --prefix app run tauri -- build --bundles app
   # I3, all 200 seeds, in parts that run side by side. By hand and on main, not on pull requests.
   windows-kills:

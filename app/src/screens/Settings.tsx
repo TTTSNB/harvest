@@ -10,6 +10,7 @@ import { Heading } from '../shell/Frame';
 import { Categories } from './settings/Categories';
 import { Certainty } from './settings/Certainty';
 import { Rules } from './settings/Rules';
+import { Again } from './settings/Again';
 import { HelpBlock } from './help/Block';
 import { ReportLink } from './help/Report';
 import { Told } from './settings/Told';
@@ -162,6 +163,7 @@ export function Settings({ system, status, refresh, workbooks, how }: Props) {
         </div>
       </div>
       <HelpBlock how={how} />
+      <Again system={system} />
     </div>
   );
 }
