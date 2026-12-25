@@ -85,6 +85,11 @@ fn view(books: &Books) -> PastView {
     past(books, 0, &BTreeSet::new()).expect("reads")
 }
 
+/// The headings that are questions: those he has not answered.
+fn open_headings(view: &PastView) -> Vec<&HeadingLine> {
+    view.headings.iter().filter(|h| h.said.is_none()).collect()
+}
+
 fn line_of<'a>(view: &'a PastView, document: &str) -> &'a BookLine {
     view.books.iter().find(|b| b.document == document).expect("the workbook")
 }
@@ -105,7 +110,7 @@ fn nothing_stored(books: &mut Books, ask: Ask, why: Code) {
 // ---- K26: the year ----
 
 /// A workbook's name and rows, and the year proposed and the year its days say.
-type YearCase = (&'static str, Vec<PastRow>, Option<i32>, Option<i32>);
+type YearCase = (&'static str, Vec<PastRow>, Option<i32>, Option<i32>, Option<&'static str>);
 /// The headings of one click, and why it is refused.
 type HeadingCase = (Vec<(&'static str, Option<Meaning>)>, Code);
 
@@ -118,31 +123,31 @@ fn the_year_is_proposed() {
         let mixed = |a: (i32, usize), b: (i32, usize)| [days(a.0, a.1), days(b.0, b.1)].concat();
         let cases: [YearCase; 8] = [
             // The name and the days agree: the name, and nothing is said of the days.
-            ("costs 2021.xlsx", days(2021, 4), Some(2021), None),
+            ("costs 2021.xlsx", days(2021, 4), Some(2021), None, Some("name")),
             // They differ: the name, with the year the days say.
-            ("costs 2021.xlsx", days(2020, 4), Some(2021), Some(2020)),
+            ("costs 2021.xlsx", days(2020, 4), Some(2021), Some(2020), Some("name")),
             // No year in the name: the days; none of the next year's few change it.
-            ("costs.xlsx", mixed((2019, 3), (2020, 1)), Some(2019), None),
-            ("costs 2021.xlsx", mixed((2021, 3), (2022, 2)), Some(2021), None),
+            ("costs.xlsx", mixed((2019, 3), (2020, 1)), Some(2019), None, Some("dates")),
+            ("costs 2021.xlsx", mixed((2021, 3), (2022, 2)), Some(2021), None, Some("name")),
             // Two years in the name say nothing; one of five digits is no year.
-            ("costs 2021 2022.xlsx", days(2020, 4), Some(2020), None),
-            ("costs 20211.xlsx", days(2020, 4), Some(2020), None),
+            ("costs 2021 2022.xlsx", days(2020, 4), Some(2020), None, Some("dates")),
+            ("costs 20211.xlsx", days(2020, 4), Some(2020), None, Some("dates")),
             // Neither: no proposal. Half is not more than half.
-            ("costs.xlsx", mixed((2019, 2), (2020, 2)), None, None),
-            ("costs.xlsx", vec![], None, None),
+            ("costs.xlsx", mixed((2019, 2), (2020, 2)), None, None, None),
+            ("costs.xlsx", vec![], None, None, None),
         ];
-        for (n, (name, rows, proposed, dates_say)) in cases.into_iter().enumerate() {
+        for (n, (name, rows, proposed, dates_say, from)) in cases.into_iter().enumerate() {
             let id = workbook(books, 10 + n as u8, name, costs(rows));
             let found = view(books);
             let line = line_of(&found, &id);
-            assert_eq!((line.proposed, line.dates_say, line.year), (proposed, dates_say, None), "{name} {n}");
+            assert_eq!((line.proposed, line.dates_say, line.proposed_from, line.year), (proposed, dates_say, from, None), "{name} {n}");
         }
         // His word replaces the proposal.
         let id = doc(10);
         assert!(stored(choose(books, &[(&id, Some(2020))], &[])).is_some());
         let found = view(books);
         let line = line_of(&found, &id);
-        assert_eq!((line.year, line.proposed, line.dates_say, line.in_use, line.not_mine), (Some(2020), None, None, true, false));
+        assert_eq!((line.year, line.proposed, line.dates_say, line.proposed_from, line.in_use, line.not_mine), (Some(2020), None, None, None, true, false));
     });
 }
 
@@ -313,12 +318,12 @@ fn no_cost_of_the_business_is_never_proposed_and_an_answer_leaves_the_screen() {
         // The newest heading is no cost of the business: nothing is proposed in its place.
         stored(heading(books, &[("KILNSUPPLIES", None)]));
         let found = view(books);
-        assert_eq!(found.headings.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["Materials"]);
-        assert_eq!(found.headings[0].proposed, Some(Proposal::New { new: "Materials".to_owned() }));
+        assert_eq!(open_headings(&found).iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["Materials"]);
+        assert_eq!(open_headings(&found)[0].proposed, Some(Proposal::New { new: "Materials".to_owned() }));
         // Said to be one of his categories, it is proposed as that one.
         let kiln = category(books, "Kiln stuff");
         stored(heading(books, &[("MATERIALS", Some(Meaning::Category(kiln)))]));
-        assert!(view(books).headings.is_empty());
+        assert!(open_headings(&view(books)).is_empty());
     });
 }
 
@@ -339,7 +344,6 @@ fn one_screens_click_stores_all_its_answers_or_none() {
         let gone = format!("urn:harvest:c/{}", "0".repeat(32));
         let cases: Vec<HeadingCase> = vec![
             (vec![("RENT", Some(Meaning::New("Studio rent".into()))), ("NOWHERE", None)], Code::NotThere),
-            (vec![("RENT", Some(Meaning::New("Studio rent".into()))), ("FARES", Some(Meaning::New("pottery".into())))], Code::NameTaken),
             (vec![("RENT", Some(Meaning::New("Studio rent".into()))), ("FARES", Some(Meaning::New("  ".into())))], Code::NameBlank),
             (vec![("RENT", Some(Meaning::New("Studio rent".into()))), ("FARES", Some(Meaning::New(long)))], Code::NameLong),
             (vec![("RENT", Some(Meaning::New("Studio rent".into()))), ("FARES", Some(Meaning::Category(gone)))], Code::NotThere),
@@ -355,7 +359,7 @@ fn one_screens_click_stores_all_its_answers_or_none() {
         let done = heading(books, &[("RENT", Some(Meaning::New("Studio rent".into()))), ("FARES", Some(Meaning::New("studio rent".into()))), ("WAX", None)]);
         assert!(stored(done).is_some());
         assert_eq!((books.categories().expect("reads").len(), said(books)), (before.0 + 1, 3));
-        assert!(view(books).headings.is_empty());
+        assert!(open_headings(&view(books)).is_empty());
     });
 }
 
@@ -541,7 +545,7 @@ fn nothing_private_leaves() {
         let found = view(books);
         let sent = &found.headings[0].heading;
         assert!(stored(heading(books, &[(sent, None)])).is_some());
-        assert!(view(books).headings.is_empty());
+        assert!(open_headings(&view(books)).is_empty());
     });
 }
 
@@ -616,6 +620,35 @@ fn two_headings_with_one_cut_form_are_told_apart_and_never_send_the_number() {
         let (first, second) = (&found.headings[0], &found.headings[1]);
         stored(heading(books, &[(&first.heading, None)]));
         let left = view(books);
-        assert_eq!(left.headings.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), [second.name.as_str()], "only the one he answered");
+        assert_eq!(open_headings(&left).iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), [second.name.as_str()], "only the one he answered");
+    });
+}
+
+/// Would fail if what he answered were not on the list after the questions, newest workbook first,
+/// or could not be changed in one click that moves no figure; or if a new name he has took another category.
+#[test]
+fn answered_headings_follow_the_questions_and_can_be_changed() {
+    let home = shelf();
+    home.look(|books| {
+        let sheet = |n: u32, h: &str| Sheet { number: n, name: h.to_owned(), shape: Shape::Columns, rows: vec![row(1, h, "Shop A", 100, None)], totals: vec![], outside: vec![] };
+        let (old, new) = (workbook(books, 5, "old.xlsx", vec![sheet(1, "Rent"), sheet(2, "Fares")]), workbook(books, 6, "new.xlsx", vec![sheet(1, "Wax"), sheet(2, "Tea")]));
+        stored(choose(books, &[(&old, Some(2022)), (&new, Some(2023))], &[]));
+        let pottery = category(books, "Pottery");
+        assert_eq!(open_headings(&view(books)).len(), 4);
+        // Answered: the one of the older workbook as a category, the newer one as no cost.
+        stored(heading(books, &[("RENT", Some(Meaning::Category(pottery.clone()))), ("WAX", None)]));
+        let found = view(books);
+        let order: Vec<(&str, Option<&HeadingSays>)> = found.headings.iter().map(|h| (h.name.as_str(), h.said.as_ref())).collect();
+        let (category_says, no_cost) = (HeadingSays::Category { category: pottery.clone() }, HeadingSays::NoCost { no_cost: true });
+        assert_eq!(order, [("Tea", None), ("Fares", None), ("Wax", Some(&no_cost)), ("Rent", Some(&category_says))]);
+        assert!(found.headings.iter().filter(|h| h.said.is_some()).all(|h| h.proposed.is_none()));
+        assert_eq!(open_headings(&found).len(), 2, "only the unanswered are questions");
+        // Changed later: one click, and no figure moves.
+        let Done::Stored { changed, .. } = heading(books, &[("RENT", None), ("WAX", Some(Meaning::New("pottery".into())))]) else { panic!("stored") };
+        assert!(changed.is_empty(), "{changed:?}");
+        let found = view(books);
+        let said = |name: &str| found.headings.iter().find(|h| h.name == name).and_then(|h| h.said.clone());
+        assert_eq!((said("Rent"), said("Wax")), (Some(no_cost), Some(category_says)), "a new name he has is that category");
+        assert_eq!(books.categories().expect("reads").iter().filter(|c| c.1 == "Pottery").count(), 1);
     });
 }

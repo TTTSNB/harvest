@@ -4,7 +4,7 @@ use harvest_core::{
     export::{
         workbook,
         xlsx::{clean, sheet_name},
-        Area, At, Cell, ExportError, Mark, Plan, PlanCell, PlanSheet,
+        Area, At, Cell, ExportError, Look, Mark, Plan, PlanCell, PlanSheet,
     },
     model::lit::Time,
     money::Money,
@@ -30,7 +30,7 @@ fn text(row: u32, column: u32, t: &str) -> PlanCell {
 }
 
 fn sheet(name: &str, cells: Vec<PlanCell>) -> PlanSheet {
-    PlanSheet { name: name.to_owned(), cells, headings: 0, widths: Vec::new() }
+    PlanSheet { name: name.to_owned(), cells, headings: 0, widths: Vec::new(), ..Default::default() }
 }
 
 fn plan(sheets: Vec<PlanSheet>) -> Plan {
@@ -128,7 +128,8 @@ fn text_that_looks_like_a_formula_keeps_a_quote_prefix() {
     let first_six: BTreeSet<_> = cells[..5].iter().map(|c| style_of(c)).collect();
     assert_eq!(first_six.len(), 1, "all five share the prefixed style");
     assert!(first_six.iter().next().is_some_and(Option::is_some), "and it is not the plain one");
-    assert_eq!(style_of(cells[5]), None, "a plain text has the plain style");
+    assert_ne!(style_of(cells[5]), *first_six.iter().next().expect("one"), "a plain text has not the prefixed style");
+    assert!(!styles.contains("<b/>") || styles.matches("quotePrefix").count() == 1, "no weight where none was asked");
 }
 
 #[test]
@@ -547,7 +548,7 @@ fn nothing_the_records_hold_shows_in_a_debug_line() {
         Cell::Link { sheet: 0, at: at(1, 1), is: big },
     ];
     let plan_cells: Vec<PlanCell> = cells.iter().cloned().zip(1..).map(|(c, row)| PlanCell { at: at(row, 1), cell: c, from: froms.first().cloned() }).collect();
-    let mut one = plan(vec![PlanSheet { name: "Quuxville".to_owned(), cells: plan_cells.clone(), headings: 1, widths: vec![12_345] }]);
+    let mut one = plan(vec![PlanSheet { name: "Quuxville".to_owned(), cells: plan_cells.clone(), headings: 1, widths: vec![12_345], ..Default::default() }]);
     one.papers = vec![plan_paper.clone()];
     one.open = vec![open_item.clone()];
     one.figures = vec![figure.clone()];
@@ -709,7 +710,7 @@ fn amounts_and_formulas_carry_the_money_format() {
         assert!(code == "$#,##0.00" || code == "&quot;$&quot;#,##0.00", "{name} has the format {code:?}");
     }
     assert_eq!(code_of(&styles, style_of(&xml, "A2")).as_deref(), Some("mm/dd/yyyy"));
-    assert_eq!(code_of(&styles, style_of(&xml, "E3")), None, "a count has no money format");
+    assert_eq!(code_of(&styles, style_of(&xml, "E3")).as_deref(), Some("#,##0"), "a count has a thousands mark and no money format");
 }
 
 #[test]
@@ -864,4 +865,92 @@ fn a_line_end_is_one_line_end() {
     assert_eq!(cell_of(grid, 1, 1).text, "a\nb");
     assert_eq!(cell_of(grid, 2, 1).text, "a\nb");
     assert!(!part(&bytes, "xl/sharedStrings.xml").contains("_x000D_"));
+}
+
+/// W1 to W6 of the review of A5: how a sheet looks and prints. The file has no new part, no fill, and
+/// the same plan still gives the same bytes.
+#[test]
+fn a_sheet_has_a_look() {
+    let cells = vec![
+        text(1, 1, "Title"),
+        text(2, 1, "Head"),
+        text(3, 1, "A long sentence that wraps"),
+        put(3, 2, Cell::Count(12_000)),
+        put(4, 2, Cell::Money(cents(500))),
+        text(5, 1, "Total"),
+    ];
+    let mut looked = sheet("Fish & Chips", cells);
+    looked.headings = 2;
+    looked.landscape = true;
+    looked.wrap = vec![1];
+    looked.looks = vec![(1, Look::Title), (2, Look::Head), (5, Look::Total)];
+    looked.print_columns = 2;
+    looked.numbers = vec![2];
+    looked.cells.push(text(2, 2, "Amount"));
+    looked.frozen_columns = 1;
+    looked.widths = vec![40, 10, 4];
+    let plain = sheet("Plain", vec![text(1, 1, "x"), text(1, 3, "mark")]);
+    let one = plan(vec![looked, plain]);
+    let bytes = workbook(&one).expect("writes");
+    assert_eq!(bytes, workbook(&one).expect("writes"), "the same plan, the same bytes");
+
+    let (first, second, styles, book) = (part(&bytes, "xl/worksheets/sheet1.xml"), part(&bytes, "xl/worksheets/sheet2.xml"), part(&bytes, "xl/styles.xml"), part(&bytes, "xl/workbook.xml"));
+    // W1: Letter paper, across the page where asked.
+    assert!(first.contains("orientation=\"landscape\""), "landscape");
+    assert!(first.contains("paperSize=\"1\"") && second.contains("paperSize=\"1\""), "Letter");
+    assert!(!second.contains("landscape"), "upright is the default");
+    // W2: the long sentence wraps, the sheet that asked for none has no wrap at all.
+    assert!(styles.contains("wrapText=\"1\"") && styles.contains("vertical=\"top\""), "wrapped and top-aligned");
+    // W3: one accent on the font, thin lines, no fill.
+    assert!(styles.contains("1F5F3F"), "the accent");
+    assert!(styles.contains("<top style=\"thin\"") && styles.contains("<bottom style=\"thin\""), "thin lines above and below");
+    assert!(!styles.contains("patternType=\"solid\""), "no fill, so it prints in black and white");
+    assert!(styles.contains("sz val=\"14\""), "a larger title");
+    // W4: the print area stops before the mark, and the footer holds the mark, the page and the sheet.
+    assert!(book.contains("_xlnm.Print_Area") && book.contains("$A$1:$B$5"), "{book}");
+    assert!(first.contains("<oddFooter>") && first.contains(&MARK.text()) && first.contains("Page &amp;P of &amp;N") && first.contains("Fish &amp;&amp; Chips"), "{first}");
+    // W5: a column stays in view beside the frozen rows.
+    assert!(first.contains("xSplit=\"1\"") && first.contains("ySplit=\"2\""), "{first}");
+    // A heading over figures stands to the right.
+    assert!(styles.contains("horizontal=\"right\"") && !styles.contains("indent"), "{styles}");
+    // W6: a count has a thousands mark.
+    assert!(styles.contains("#,##0"), "counts read 12,000");
+    assert!(find(&grids(&bytes)[0], 3, 2).is_some(), "the reader still finds the count");
+}
+
+/// A text that wraps is set in from the figure to its left, and its heading with it; the heading of a
+/// column that does not wrap stands where its texts stand.
+#[test]
+fn a_heading_stands_over_its_column() {
+    let look = |wrap: Vec<u32>| {
+        let mut s = sheet("Notes", vec![text(1, 1, "Title"), text(2, 1, "Shop"), text(2, 2, "Note"), text(3, 1, "A"), text(3, 2, "b")]);
+        (s.headings, s.wrap, s.looks) = (2, wrap, vec![(2, Look::Head)]);
+        let bytes = workbook(&plan(vec![s])).expect("writes");
+        (part(&bytes, "xl/worksheets/sheet1.xml"), part(&bytes, "xl/styles.xml"))
+    };
+    // The formats that are set in, by their number, and the cells that have one of them.
+    let set_in = |(xml, styles): (String, String)| -> Vec<&'static str> {
+        let formats = styles.split("<cellXfs").nth(1).expect("formats").split("</cellXfs>").next().expect("formats");
+        let which: Vec<String> = formats.split("<xf ").skip(1).enumerate().filter(|(_, f)| f.contains("indent=\"1\"")).map(|(i, _)| format!("s=\"{i}\"")).collect();
+        ["A2", "B2", "A3", "B3"]
+            .into_iter()
+            .filter(|at| {
+                let cell = xml.split(&format!("<c r=\"{at}\"")).nth(1).expect("the cell").split('>').next().expect("its start");
+                which.iter().any(|w| cell.contains(w.as_str()))
+            })
+            .collect()
+    };
+    assert_eq!(set_in(look(vec![2])), ["B2", "B3"]);
+    assert_eq!(set_in(look(vec![1])), [""; 0]);
+}
+
+#[test]
+fn a_sheet_that_asks_for_nothing_looks_as_it_did() {
+    let mut plain = sheet("Plain", vec![text(1, 1, "Head"), text(2, 1, "x")]);
+    plain.headings = 1;
+    let bytes = workbook(&plan(vec![plain])).expect("writes");
+    let (xml, styles) = (part(&bytes, "xl/worksheets/sheet1.xml"), part(&bytes, "xl/styles.xml"));
+    assert!(!xml.contains("landscape") && !xml.contains("xSplit"), "{xml}");
+    assert!(!styles.contains("wrapText") && !styles.contains("1F5F3F") && !styles.contains("<top style"), "no wrap, no accent, no line above");
+    assert!(styles.contains("<b/>"), "its heading row is bold");
 }

@@ -766,6 +766,19 @@ pub enum HeadingTo {
     NoCost,
 }
 
+/// The category of costs with this name, if there is one. A category of another kind with the name
+/// is not found: making one of that name is refused as ever.
+fn expense_named(work: &Work<'_>, label: &str) -> Result<Option<CategoryId>, BuildError> {
+    let plain = |s: &str| s.trim().to_lowercase();
+    let v = work.view();
+    for node in v.all_of(class::CATEGORY)? {
+        if v.text(&node, vocab::LABEL)?.is_some_and(|l| plain(&l) == plain(label)) && v.text(&node, vocab::KIND)?.as_deref() == Some("expense") {
+            return Ok(CategoryId::parse(node.as_str()));
+        }
+    }
+    Ok(None)
+}
+
 /// One screen's answers about headings, with the categories they make: all, or none.
 ///
 /// # Errors
@@ -786,7 +799,11 @@ pub fn headings_change(m: &Model, list: &[(String, HeadingTo)], cx: &mut Context
             HeadingTo::New(name) => match made.iter().find(|(n, _)| *n == plain(name)) {
                 Some((_, id)) => Some(id.clone()),
                 None => {
-                    let id = add_category(&mut work, cx, name, CategoryKind::Expense)?;
+                    // A name he already has is that category, if it is one of costs.
+                    let id = match expense_named(&work, name)? {
+                        Some(id) => id,
+                        None => add_category(&mut work, cx, name, CategoryKind::Expense)?,
+                    };
                     made.push((plain(name), id.clone()));
                     Some(id)
                 }
