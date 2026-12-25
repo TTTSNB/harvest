@@ -38,7 +38,7 @@ fn set_mode(path: &Path, writing: bool) {
 }
 
 /// A folder with records in it, and the credential store that holds their key.
-struct Pc { dir: tempfile::TempDir, vault: Vault, store: One }
+struct Pc { dir: tempfile::TempDir, vault: Vault, store: One, typed: String }
 impl Pc {
     fn new(with_records: bool) -> Pc {
         WAITED.with(|w| w.set(0));
@@ -47,12 +47,13 @@ impl Pc {
         let mut vault = Vault::acquire(dir.path()).unwrap();
         vault.steps.wait = wait;
         let store = One::default();
+        let mut typed = String::new();
         if with_records {
             let pending = vault.begin().unwrap();
-            let typed = pending.words().join(" ");
+            typed = pending.words().join(" ");
             vault.finish(&pending, &typed, false, &store).unwrap();
         }
-        Pc { dir, vault, store }
+        Pc { dir, vault, store, typed }
     }
     fn records(&self) -> PathBuf { self.dir.path().join(DB) }
     /// The records can be read but not written, as when a program holds them.
@@ -142,14 +143,67 @@ fn only_what_a_held_file_looks_like_is_called_held() {
 
 #[test]
 fn records_that_cannot_be_written_are_never_taken_for_open_ones() {
-    // SQLite opened the file read-only without saying so: the start must see it, not go on
-    // with records that fail at the first answer.
+    // SQLite opened the file read-only without saying so: the open must name it at once.
     let pc = Pc::new(true);
     if !pc.hold() { return; }
     let key = match pc.store.0.borrow().as_ref() { Some(k) => DataKey::from_bytes(*k), None => panic!("no key") };
     assert_eq!(open_records(&pc.records(), &key).err(), Some(VaultError::InUse));
     fs::write(pc.dir.path().join("records.harvest-journal"), b"").unwrap();
     assert_eq!(open_records(&pc.records(), &key).err(), Some(VaultError::InUse), "the way for a log left by a crash");
+}
+
+// ---- the other ways to open the records ----
+
+#[test]
+fn recover_waits_for_a_held_file_like_the_start() {
+    let pc = Pc::new(true);
+    if !pc.hold() { return; }
+    pc.let_go_at(2);
+    assert!(matches!(pc.vault.recover(&pc.typed, &pc.store), Ok(o) if o.sheet_ok));
+    assert_eq!(waited(), 2);
+    assert!(pc.hold());
+    assert_eq!(pc.vault.recover(&pc.typed, &pc.store).err(), Some(VaultError::InUse));
+    assert_eq!(waited(), 2 + WAITS);
+}
+
+#[test]
+fn keeping_the_records_here_waits_for_a_held_file() {
+    let pc = Pc::new(true);
+    if !pc.hold() { return; }
+    pc.let_go_at(2);
+    let rows = look_at(&pc.records()).unwrap();
+    let key = DataKey::from_bytes(pc.store.0.borrow().unwrap());
+    let row = rows.slot.clone().unwrap();
+    let keys = Keys { id: rows.id, row, docs: Arc::new(pc.vault.docs(&key)), key };
+    let kept = pc.vault.keep_here(keys, Carry::No, &[], &pc.store, &|_, _| true, Vec::new());
+    assert!(matches!(kept, Ok(r) if r.kept_live), "opens once it is let go");
+    assert_eq!(waited(), 2);
+}
+
+thread_local! { static BORN: RefCell<Option<PathBuf>> = const { RefCell::new(None) }; }
+/// The restored file takes its name, and a scanner looks at it just then.
+fn held_when_named(from: &Path, to: &Path, real: fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+    real(from, to)?;
+    if to.file_name().is_some_and(|n| n == DB) {
+        allow(to, false);
+        BORN.with(|b| *b.borrow_mut() = Some(to.to_owned()));
+        LET_GO.with(|l| *l.borrow_mut() = Some((2, to.to_owned())));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_restored_file_that_a_scanner_holds_just_after_its_rename_is_waited_for() {
+    let (target, words, _) = super::tests::backed_up();
+    let found = crate::backup::Backup::find(target.path()).unwrap();
+    let pc = Pc::new(false);
+    let mut vault = pc.vault;
+    vault.steps.link = |a, b| held_when_named(a, b, |a, b| fs::hard_link(a, b));
+    vault.steps.rename = |a, b| held_when_named(a, b, |a, b| fs::rename(a, b));
+    let done = vault.restore(&found, &words, &One::default(), &|_, _| true);
+    assert!(matches!(done, Ok(r) if !r.kept_live), "the restore opens the records");
+    assert!(BORN.with(|b| b.borrow().is_some()), "the file was held after its rename");
+    assert_eq!(waited(), 2);
 }
 
 // ---- the lock file ----
@@ -205,50 +259,71 @@ fn another_running_harvest_is_busy_at_once() {
     assert_eq!(waited(), 0, "a program that is running is not waited for");
 }
 
-/// On Windows only: another handle on the real file, which lets others read and not write, as the test
-/// helper of run 51853893172 (step E17d) did. Not run on the other systems.
+/// On Windows only: another handle on the real file, as the test helper of run 51853893172 (step
+/// E17d) held it. Not run on the other systems. Every handle that is still open when the next hold
+/// begins is closed first: an open records handle has write access, and a hold that shares only
+/// reading would then be refused by Windows (a sharing violation) before the start even began.
 #[cfg(windows)]
 mod windows_held {
     use super::*;
     use std::os::windows::fs::OpenOptionsExt;
-    use std::time::Instant;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::thread::JoinHandle;
 
-    /// FILE_SHARE_READ: others may read, and nobody may write or delete.
-    fn hold(path: &Path) -> File { File::options().read(true).write(true).share_mode(1).open(path).unwrap() }
+    /// `share`: 1 is FILE_SHARE_READ (others may read, nobody may write), 0 shares nothing.
+    fn hold(path: &Path, share: u32) -> File { File::options().read(true).write(true).share_mode(share).open(path).unwrap() }
 
-    /// Lets go after `after`, or when `give_up` (a bound, so that a test cannot hang) has gone.
-    fn holder(path: PathBuf, after: Duration, release: std::sync::mpsc::Receiver<()>) -> std::thread::JoinHandle<()> {
-        let held = hold(&path);
+    /// Lets go when told, or after `at_most` (a bound, so that a test cannot hang).
+    fn holder(path: &Path, share: u32, at_most: Duration, release: Receiver<()>) -> JoinHandle<()> {
+        let held = hold(path, share);
         std::thread::spawn(move || {
-            let _ = release.recv_timeout(after);
+            let _ = release.recv_timeout(at_most);
             drop(held);
         })
     }
 
+    fn real(pc: Pc) -> (tempfile::TempDir, Vault, One) {
+        let mut vault = pc.vault;
+        vault.steps.wait = std::thread::sleep;
+        (pc.dir, vault, pc.store)
+    }
+
     #[test]
-    fn records_held_for_about_a_second_open_and_records_held_for_good_say_so() {
+    fn records_held_for_about_a_second_open() {
         let pc = Pc::new(true);
-        let (stop, release) = std::sync::mpsc::channel();
-        let mut real = pc.vault;
-        real.steps.wait = std::thread::sleep;
+        let (dir, vault, store) = real(pc);
+        let (_keep, release) = channel::<()>();
+        let holding = holder(&dir.path().join(DB), 1, Duration::from_secs(1), release);
         let began = Instant::now();
-        let holding = holder(pc.dir.path().join(DB), Duration::from_secs(1), release);
-        let started = real.start(&pc.store);
+        let started = vault.start(&store);
         let took = began.elapsed();
         holding.join().unwrap();
         assert!(matches!(started, Ok(Start::Open(_))), "held for about a second: opens");
         assert!(took < Duration::from_secs(10), "it did not wait for ever: {took:?}");
-        drop(stop);
-        // Held for the whole wait and longer: the new error, after about three seconds, nothing lost.
-        let (stop, release) = std::sync::mpsc::channel::<()>();
-        let holding = holder(pc.dir.path().join(DB), Duration::from_secs(30), release);
-        let began = Instant::now();
-        let started = real.start(&pc.store);
-        let took = began.elapsed();
-        stop.send(()).unwrap();
-        holding.join().unwrap();
-        assert_eq!(started.err(), Some(VaultError::InUse));
-        assert!(took >= Duration::from_secs(2) && took < Duration::from_secs(12), "about three seconds, and not for ever: {took:?}");
-        assert!(matches!(real.start(&pc.store), Ok(Start::Open(_))), "Try again, once it is let go");
+        // The records handle of `started` is closed here, before the temp folder goes.
+        drop(started);
+    }
+
+    #[test]
+    fn records_held_for_good_say_so_after_about_three_seconds_whatever_they_share() {
+        let pc = Pc::new(true);
+        let (dir, vault, store) = real(pc);
+        // Others may read: every look is quick, and the count of waits ends it. Nothing shared:
+        // SQLite itself retries for 1.4 s at every look, and only the clock ends it in time.
+        for (share, longest) in [(1, 12), (0, 8)] {
+            let (stop, release) = channel::<()>();
+            let holding = holder(&dir.path().join(DB), share, Duration::from_secs(60), release);
+            let began = Instant::now();
+            let started = vault.start(&store);
+            let took = began.elapsed();
+            stop.send(()).unwrap();
+            holding.join().unwrap();
+            assert_eq!(started.err(), Some(VaultError::InUse), "share mode {share}");
+            assert!(took >= Duration::from_secs(2) && took < Duration::from_secs(longest), "share mode {share}: {took:?}");
+        }
+        // Let go: Try again opens, and its handle is closed again before the temp folder goes.
+        let again = vault.start(&store);
+        assert!(matches!(again, Ok(Start::Open(_))));
+        drop(again);
     }
 }

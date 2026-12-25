@@ -288,9 +288,10 @@ fn sql_error(e: rusqlite::Error) -> VaultError {
         rusqlite::Error::InvalidColumnType(..) => VaultError::Damaged,
         e if matches!(e.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) => VaultError::Damaged,
         // What another program's hold on the file looks like from here. On Windows SQLite has already
-        // tried ten times over 1.4 s to get the file (`winRetryIoerr`) before it says CANTOPEN, or
-        // opened the file read-only without a word (`winOpen`: then READONLY, see `Journal::open`).
-        // A full disk (FULL) and every other fault stay `Io`.
+        // tried ten times over 1.4 s to get the file (`winRetryIoerr`) before it says CANTOPEN; a hold
+        // that lets others read makes it open the file read-only without a word, and the first write
+        // then says READONLY (`writing` in journal.rs asks for that at the open). A full disk (FULL)
+        // and every other fault stay `Io`.
         e if matches!(e.sqlite_error_code(), Some(ErrorCode::CannotOpen | ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked | ErrorCode::ReadOnly)) => VaultError::InUse,
         _ => VaultError::Io,
     }
@@ -498,23 +499,28 @@ impl Vault {
         Files { wait: self.steps.wait, ..self.steps.files }
     }
 
-    /// Looks at the folder and opens what is in it. It waits, as every other step does, while a
-    /// file is held by another program (`InUse`, which only a held file gives): `WAITS` times
-    /// `WAIT` (three seconds), and not past that on the clock either, since on Windows SQLite itself
-    /// tries for 1.4 s at every look. Nothing else waits: damage, a wrong key, a newer version,
-    /// missing records and a full disk are answered at once. It runs on the session's own thread,
-    /// never on the window's, which shows the opening screen meanwhile.
-    pub fn start(&self, s: &dyn SecretStore) -> Result<Start, VaultError> {
-        // A removal that fails here is tried again by `finish`.
-        self.sweep();
+    /// Runs `step` again while it says `InUse`, which only a file held by another program gives:
+    /// `WAITS` times `WAIT` (three seconds), and not past that on the clock either, since on
+    /// Windows SQLite itself tries for 1.4 s at every look. Every other answer comes at once.
+    fn waiting<T>(&self, mut step: impl FnMut() -> Result<T, VaultError>) -> Result<T, VaultError> {
         let began = Instant::now();
         for _ in 0..WAITS {
-            match self.look(s) {
+            match step() {
                 Err(VaultError::InUse) if began.elapsed() < WAIT * WAITS => (self.steps.wait)(WAIT),
                 done => return done,
             }
         }
-        self.look(s)
+        step()
+    }
+
+    /// Looks at the folder and opens what is in it, waiting for a held file (`waiting`). Nothing
+    /// else waits: damage, a wrong key, a newer version, missing records and a full disk are
+    /// answered at once. It runs on the session's own thread, never on the window's; the page shows
+    /// one line ("HARVEST is opening your records.") when the answer takes more than a second.
+    pub fn start(&self, s: &dyn SecretStore) -> Result<Start, VaultError> {
+        // A removal that fails here is tried again by `finish`.
+        self.sweep();
+        self.waiting(|| self.look(s))
     }
 
     fn look(&self, s: &dyn SecretStore) -> Result<Start, VaultError> {
@@ -900,7 +906,7 @@ impl Vault {
         self.name_it(copy)?;
         self.discard(copy);
         (self.steps.flush_dir)(&self.dir).map_err(|_| VaultError::Io)?;
-        let mut records = open_records(&path, &key)?;
+        let mut records = self.waiting(|| open_records(&path, &key))?;
         if !read_rows(&path)?.slot_proof_holds(&key) {
             records.mend_slot(&row).map_err(journal_error)?;
         }
@@ -915,7 +921,7 @@ impl Vault {
     fn keep_here(&self, keys: Keys, carry: Carry<'_>, from: &[&Found], s: &dyn SecretStore, step: &dyn Fn(u32, u32) -> bool, passed_over: Vec<(Found, Passed)>) -> Result<Restored, VaultError> {
         let Keys { id, key, row, docs } = keys;
         let path = self.dir.join(DB);
-        let mut records = open_records(&path, &key)?;
+        let mut records = self.waiting(|| open_records(&path, &key))?;
         if !read_rows(&path)?.slot_proof_holds(&key) {
             records.mend_slot(&row).map_err(journal_error)?;
         }
@@ -1082,7 +1088,7 @@ impl Vault {
             SlotError::Random => VaultError::Io,
         })?;
         if !rows.store_proof_holds(&key) { return Err(VaultError::Damaged); }
-        let records = open_records(&path, &key)?;
+        let records = self.waiting(|| open_records(&path, &key))?;
         let docs = Arc::new(Docs::new(&self.dir, &key));
         Ok(Opened { records, sheet_ok: rows.slot_proof_holds(&key), key_saved: save_key(s, &rows.id, &key), docs })
     }

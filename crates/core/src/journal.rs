@@ -73,10 +73,10 @@ pub struct Journal {
     waited: Option<i64>,
 }
 
-/// How a connection that writes is set, and the tables it writes to.
-/// A connection that can write. SQLite opens a file read-only, without an error, when another
-/// program holds it so that it cannot be got for writing (`winOpen` on Windows, `unixOpen` elsewhere): going on
-/// would show his records and then fail at his first answer, so it is an error here, at the open.
+/// A connection that can write. When SQLite cannot get a file for writing (another program holds it)
+/// it opens it read-only without an error (`winOpen` on Windows, `unixOpen` elsewhere), and the first
+/// write fails with READONLY. Asking here, at the open, names that cause where it happens, before
+/// anything is read through the connection, and does not leave it to whichever statement writes first.
 fn writing(path: &Path) -> Result<Connection, Error> {
     let db = Connection::open(path)?;
     if db.is_readonly(rusqlite::MAIN_DB)? {
@@ -84,6 +84,7 @@ fn writing(path: &Path) -> Result<Connection, Error> {
     }
     Ok(db)
 }
+/// How a connection that writes is set, and the tables it writes to.
 fn set_up(db: &Connection) -> Result<(), Error> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;
             CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, nonce BLOB NOT NULL, sealed BLOB NOT NULL) STRICT;

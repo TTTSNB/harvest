@@ -35,7 +35,7 @@ const CODE_TEXT: Partial<Record<Code, RegExp>> = {
   wrong_state: /This step is already done\./,
   sheet_damaged: /Your recovery sheet can no longer open these records\./,
   key_not_saved: /HARVEST will ask for the sheet next time\./,
-  records_held: /HARVEST cannot open your records right now, because another program is using a file\./,
+  records_held: /HARVEST cannot open your records right now, because another program is using a file\. Wait a moment, then press Try again\. If this is still so after you restart the PC, tell the person who looks after HARVEST\./,
   records_gone: /HARVEST cannot find its records file, but your stored documents are here\./,
   restored_live: /Your records were still here and are open again/,
   restored_missing: /Your records are back\. Some documents were not in the backup\./,

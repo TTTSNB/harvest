@@ -4,6 +4,7 @@ import * as ipc from '../ipc';
 import type { AppState } from '../ipc';
 import { TEXT, codeText } from '../messages';
 import { Frame, Heading } from '../shell/Frame';
+import { useSlow } from './Opening';
 import { ReportLink } from './help/Report';
 import { Restore } from './Restore';
 import { UpdateBlock } from './Updates';
@@ -14,6 +15,7 @@ const RESTORABLE = ['damaged', 'no_key_possible', 'records_gone'];
 export function Problem({ state, apply, lost }: { state: AppState; apply: Apply; lost: () => void }) {
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const slow = useSlow(busy);
   const restorable = RESTORABLE.includes(state.code ?? '');
   const retry = () => {
     setBusy(true);
@@ -50,7 +52,12 @@ export function Problem({ state, apply, lost }: { state: AppState; apply: Apply;
             {TEXT.restore.have}
           </button>
         )}
-        <button type="button" className="button primary push" disabled={busy} onClick={retry}>
+        {busy && slow && (
+          <span className="note push" role="status">
+            {TEXT.opening}
+          </span>
+        )}
+        <button type="button" className={busy && slow ? 'button primary' : 'button primary push'} disabled={busy} onClick={retry}>
           {TEXT.tryAgain}
         </button>
       </div>
