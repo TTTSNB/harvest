@@ -6,16 +6,20 @@ import { CODES, codeText } from '../../messages';
 const n = (count: number, one: string, more = `${one}s`) => `${count.toLocaleString('en-US')} ${count === 1 ? one : more}`;
 const joined = (all: string[]) => (all.length > 2 ? `${all.slice(0, -1).join(', ')}, and ${all.at(-1)}` : all.join(' and '));
 
-/** What a start over clears, as a list; what he never answered is left out. */
+/** What a start over clears, as a list; what he never answered is left out. The last item is what no number counts. */
 export function clears(look: AgainLook): string {
   const parts = [
-    look.sorted > 0 && n(look.sorted, 'sorted payment'),
+    look.sorted > 0 && n(look.sorted, 'payment you sorted yourself', 'payments you sorted yourself'),
     look.rules > 0 && n(look.rules, 'rule'),
     look.categories > 0 && n(look.categories, 'category', 'categories'),
     look.accounts > 0 && `what you said about ${n(look.accounts, 'account')}`,
+    look.other > 0 && 'your other answers',
   ].filter((part): part is string => part !== false);
   return joined(parts);
 }
+
+/** Whether only what no number counts is there: the list then cannot name anything. */
+export const onlyOther = (look: AgainLook) => look.other > 0 && look.sorted + look.rules + look.categories + look.accounts === 0;
 
 export const AGAIN = {
   title: 'Start over',
@@ -36,6 +40,7 @@ export const AGAIN = {
     clears: 'This clears',
     clearsAfter: (list: string) => `all your answers: ${list}. HARVEST will ask you again.`,
     clearsNothing: 'all your answers. HARVEST will ask you again.',
+    clearsOther: 'all your answers: the ones that are not counted here, such as how you answered about your company, a changed amount, shops you joined, or a file you took out. HARVEST will ask you again.',
     stays: 'This stays:',
     staysAfter: (files: number) => `your ${n(files, 'stored file')}, your folders and backups, your recovery sheet, and how sure HARVEST must be before it files by itself. Files in Google Drive are not touched.`,
     backup: 'HARVEST makes a backup first. You can go back later in Settings. A copy of your records stays on this PC, so this does not delete them.',

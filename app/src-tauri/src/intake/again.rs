@@ -19,6 +19,9 @@ pub struct Look {
     pub rules: u32,
     pub categories: u32,
     pub accounts: u32,
+    /// What else he said that is cleared and no number above counts (the company question, a changed amount, joined shops, a
+    /// workbook's year, a file taken out, an export): only whether there is any is told, in a word.
+    pub other: u32,
     /// Stored files.
     pub files: u32,
     /// Files he took out, which are read and counted again.
@@ -52,7 +55,7 @@ impl Intake {
         let missing = self.shared.docs.look(&listed).map_or(0, |l: docs::Look| l.missing.len());
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         Some(Look {
-            sorted: cleared.sorted, rules: cleared.rules, categories: cleared.categories, accounts: cleared.accounts,
+            sorted: cleared.sorted, rules: cleared.rules, categories: cleared.categories, accounts: cleared.accounts, other: cleared.other,
             files: count(files), taken_out: count(taken_out), missing: count(missing), exported, backup,
             earlier: settings.earlier.iter().rev().map(|e| Earlier { at: e.at, head: head_hex(&e.head) }).collect(),
         })

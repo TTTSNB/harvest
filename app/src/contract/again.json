@@ -25,6 +25,7 @@
       ],
       "files": 57,
       "missing": 2,
+      "other": 8,
       "rules": 14,
       "sorted": 412,
       "taken_out": 3
@@ -37,6 +38,19 @@
       "exported": [],
       "files": 4,
       "missing": 0,
+      "other": 0,
+      "rules": 0,
+      "sorted": 0,
+      "taken_out": 0
+    },
+    {
+      "accounts": 0,
+      "categories": 0,
+      "earlier": [],
+      "exported": [],
+      "files": 4,
+      "missing": 0,
+      "other": 2,
       "rules": 0,
       "sorted": 0,
       "taken_out": 0

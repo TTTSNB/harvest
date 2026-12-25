@@ -7,7 +7,7 @@ import * as ipc from '../../ipc';
 import type { AgainLook, Earlier, System } from '../../ipc';
 import { Frame, Heading } from '../../shell/Frame';
 import { ReportLink } from '../help/Report';
-import { AGAIN, clears, failure } from './againWords';
+import { AGAIN, clears, failure, onlyOther } from './againWords';
 
 type Asked = { kind: 'start' } | { kind: 'back'; earlier: Earlier };
 const WORD = 'clear';
@@ -64,7 +64,7 @@ export function Again({ system }: { system: System }) {
 }
 
 function Ready({ look, open, choose }: { look: AgainLook; open: (what: Asked) => void; choose: () => void }) {
-  const nothing = look.sorted + look.rules + look.categories + look.accounts === 0;
+  const nothing = look.sorted + look.rules + look.categories + look.accounts + look.other === 0;
   const noPlace = look.backup !== undefined;
   return (
     <>
@@ -202,7 +202,7 @@ function StartText({ look }: { look: AgainLook }): ReactNode {
   return (
     <>
       <p>
-        <strong>{T.clears}</strong> {list ? T.clearsAfter(list) : T.clearsNothing}
+        <strong>{T.clears}</strong> {onlyOther(look) ? T.clearsOther : list ? T.clearsAfter(list) : T.clearsNothing}
       </p>
       <p>
         <strong>{T.stays}</strong> {T.staysAfter(look.files)}

@@ -132,6 +132,39 @@ impl Carried {
     }
 }
 
+/// Where a start over looks for what he said, class by class: in which of the numbers `Cleared` gives it, or that it
+/// stays (a kind of the records that is no answer of his, or one that is carried). A class that is in no row does not
+/// compile into the test that holds this list to `vocab::class::ALL`: whoever adds one has to decide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Sorted,
+    Rules,
+    Categories,
+    Accounts,
+    /// The fifth number: what is cleared and no number above counts.
+    Other,
+    /// Only a thing an answer of his names, such as a company: it counts through that answer.
+    Through,
+    Stays,
+}
+pub const KINDS: [(&str, Kind); 36] = [
+    ("Document", Kind::Stays), ("Reading", Kind::Stays), ("Statement", Kind::Stays), ("Line", Kind::Stays), ("Value", Kind::Stays),
+    ("Account", Kind::Accounts), ("Category", Kind::Categories), ("Transaction", Kind::Stays), ("Part", Kind::Stays),
+    // The class of every answer: each answer is of a class of its own as well, and that one decides.
+    ("Answer", Kind::Stays),
+    ("Filing", Kind::Sorted), ("Override", Kind::Other), ("Pairing", Kind::Other), ("AccountChoice", Kind::Accounts),
+    ("Replacement", Kind::Other), ("Removal", Kind::Other),
+    // An undo takes an answer back; it is not one more.
+    ("Undo", Kind::Stays),
+    ("Acceptance", Kind::Other), ("NotAccount", Kind::Other), ("Party", Kind::Through), ("OwnTaxReturn", Kind::Other),
+    ("Ownership", Kind::Accounts), ("PaidFrom", Kind::Accounts), ("Always", Kind::Rules), ("Join", Kind::Other), ("SameMoney", Kind::Other),
+    ("NotSame", Kind::Other), ("NotJoined", Kind::Other), ("NoStatement", Kind::Other), ("FilesFromHistory", Kind::Other),
+    // How sure HARVEST must be is carried, so it is not cleared.
+    ("Certainty", Kind::Stays),
+    ("PastBook", Kind::Other), ("Heading", Kind::Other), ("AskAgain", Kind::Other), ("Export", Kind::Other),
+    ("Figure", Kind::Stays),
+];
+
 /// What starting over clears, counted in his words: the payments he sorted, his rules, his categories, and the
 /// accounts he said something about. Counted before he is asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -140,6 +173,22 @@ pub struct Cleared {
     pub rules: u32,
     pub categories: u32,
     pub accounts: u32,
+    /// Everything else he said that clearing takes away and no number above counts: how many answers.
+    pub other: u32,
+}
+
+/// His answers of the kinds that no number counts, as they stand: the live ones that have his hand behind them.
+fn others(v: View<'_>) -> Result<usize, QueryError> {
+    let mut found = 0;
+    for (name, _) in KINDS.iter().filter(|(_, kind)| *kind == Kind::Other) {
+        let class = format!("{}{name}", vocab::H);
+        for node in v.all_of(&class)? {
+            if v.text(&node, vocab::BY)?.as_deref() == Some("owner") && v.live(&node)? {
+                found += 1;
+            }
+        }
+    }
+    Ok(found)
 }
 
 impl Cleared {
@@ -155,10 +204,11 @@ impl Cleared {
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         // A payment is sorted while a filing of his is in force on it: a filing that was changed or taken back
         // is not one more, and a split is one. A payment whose paper is gone is not shown, so not counted.
-        let mut sorted = 0;
+        let (mut sorted, mut other) = (0, 0usize);
         for tx in v.all_of(class::TRANSACTION)? {
-            if v.node(&tx, vocab::FILING)?.is_some() && v.text(&tx, vocab::HELD)?.as_deref() != Some("no-source") {
-                sorted += 1;
+            if v.node(&tx, vocab::FILING)?.is_some() {
+                // A payment whose paper is gone is not shown: its filing is one more of his answers that goes.
+                if v.text(&tx, vocab::HELD)?.as_deref() == Some("no-source") { other += 1 } else { sorted += 1 }
             }
         }
         // Reading a statement makes an account of its own, which is no answer. What he said of one is: whose it is,
@@ -185,6 +235,7 @@ impl Cleared {
             // Categories are all his own: the program brings none.
             categories: count(v.all_of(class::CATEGORY)?.len()),
             accounts: count(accounts.len()),
+            other: count(other + others(v)?),
         })
     }
 }

@@ -550,3 +550,72 @@ fn an_account_reading_made_is_his_once_he_says_who_paid_it_and_once_he_names_one
     w.commit(built);
     assert_eq!(Cleared::of(&w.model).expect("counts").accounts, 3, "his own name for an account");
 }
+
+// ---- what no number counts, and is cleared all the same (W3-help section 6) ----
+
+/// `is_none` is false, and `other` says why: nothing of the four numbers is there.
+fn only_other(w: &World, what: &str) {
+    let counted = Cleared::of(&w.model).expect("counts");
+    assert!(counted.other > 0, "{what}: the other answers are not counted");
+    assert!(!counted.is_none(), "{what}: he would read that he has answered nothing");
+}
+
+#[test]
+fn what_no_number_counts_is_still_cleared_and_said() {
+    // The company question.
+    let mut w = only_read();
+    w.answer(Decision::OwnTaxReturn(true));
+    only_other(&w, "the company question");
+    assert_eq!((Cleared::of(&w.model).expect("counts").sorted, Cleared::of(&w.model).expect("counts").rules), (0, 0));
+
+    // A changed amount, and a changed day.
+    let mut w = only_read();
+    let a = w.id(2025, 1_250);
+    w.answer(Decision::Amount(a.clone(), money(1_300)));
+    only_other(&w, "a changed amount");
+    let mut w = only_read();
+    let a = w.id(2025, 1_250);
+    w.answer(Decision::Date(a, date((2025, 6, 9))));
+    only_other(&w, "a changed day");
+
+    // Shops joined, and "not the same".
+    let mut w = only_read();
+    let (a, b) = (w.id(2025, 1_250), w.id(2025, 4_000));
+    w.answer(Decision::Join(a.clone(), b.clone()));
+    only_other(&w, "joined shops");
+    let mut w = only_read();
+    let (a, b) = (w.id(2025, 1_250), w.id(2025, 4_000));
+    w.answer(Decision::NotJoined(a, b));
+    only_other(&w, "shops said not to be the same");
+
+    // "No statement".
+    let mut w = only_read();
+    let account = w.model.documents().into_iter().find_map(|d| d.account).expect("an account");
+    w.answer(Decision::NoStatement(harvest_core::file::days::NoPaper { account, from: date((2025, 7, 1)), to: None }));
+    only_other(&w, "no statement");
+
+    // A file taken out; and payments sorted only on a file that is out now.
+    let mut w = only_read();
+    let a = w.id(2025, 1_250);
+    w.answer(Decision::File(a, personal()));
+    assert_eq!(Cleared::of(&w.model).expect("counts").sorted, 1);
+    w.remove(1);
+    let counted = Cleared::of(&w.model).expect("counts");
+    assert_eq!(counted.sorted, 0, "the payment is not shown any more");
+    only_other(&w, "a file taken out, with a payment sorted on it");
+}
+
+#[test]
+fn how_sure_he_wants_it_is_no_answer_that_is_cleared() {
+    let mut w = only_read();
+    w.answer(Decision::Certainty(99));
+    assert!(Cleared::of(&w.model).expect("counts").is_none(), "it stays, so it is not a thing to clear");
+}
+
+#[test]
+fn an_answer_taken_back_is_not_another_answer() {
+    let mut w = only_read();
+    let done = w.answer(Decision::OwnTaxReturn(true));
+    w.undo(&done);
+    assert!(Cleared::of(&w.model).expect("counts").is_none());
+}
