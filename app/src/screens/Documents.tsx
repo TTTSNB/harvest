@@ -18,7 +18,7 @@ const ASKED: Code[] = ['not_proven', 'which_account', 'may_repeat', 'report_disa
 /** Statuses that are in order, waiting, or want him. */
 const TONE: Partial<Record<Code, string>> = {
   filed: 'good', to_read: 'plain', later: 'plain', export: 'plain', no_rows: 'plain', table_too_large: 'plain', not_readable: 'plain', out: 'plain',
-  past_workbook: 'good', blank_workbook: 'plain', other_spreadsheet: 'plain', workbook_too_large: 'plain',
+  past_workbook: 'good', blank_workbook: 'plain', other_spreadsheet: 'plain', workbook_too_large: 'plain', own_export: 'plain',
 };
 
 function kind(media: string): string {

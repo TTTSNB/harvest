@@ -33,7 +33,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     };
     let refused = |name: &str, code| NotTaken { name: name.to_owned(), code, dismiss: None, folder: None };
     let codes = [
-        Code::Empty, Code::TooBig, Code::Program, Code::Archive, Code::Shortcut, Code::GoogleLink, Code::InUse,
+        Code::Empty, Code::TooBig, Code::Program, Code::Archive, Code::OwnPacket, Code::Shortcut, Code::GoogleLink, Code::InUse,
         Code::DiskFull, Code::Io, Code::BadName, Code::BinRefused, Code::Unreadable,
     ];
     let mut not_taken: Vec<NotTaken> = codes.iter().enumerate().map(|(n, c)| refused(&format!("invented {n}.bin"), *c)).collect();
@@ -84,7 +84,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         ..row(n as u8 + 20, *c, "text/csv")
     }));
     // A spreadsheet is a workbook of the new kind or the old; what it turned out to be has its words.
-    let books = [Code::PastWorkbook, Code::BlankWorkbook, Code::OtherSpreadsheet, Code::OldWorkbook, Code::WorkbookTooLarge, Code::ToRead];
+    let books = [Code::PastWorkbook, Code::BlankWorkbook, Code::OtherSpreadsheet, Code::OldWorkbook, Code::WorkbookTooLarge, Code::OwnExport, Code::ToRead];
     rows.extend(books.iter().enumerate().map(|(n, c)| DocumentRow {
         name: format!("invented {n}.xlsx"),
         ..row(n as u8 + 40, *c, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

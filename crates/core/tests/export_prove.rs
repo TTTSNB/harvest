@@ -141,6 +141,15 @@ fn patched(bytes: &[u8], part: &str, change: impl Fn(&str) -> Option<String>) ->
     out.finish().expect("finishes").into_inner()
 }
 
+/// The file as the shape reader is given it here: without the mark. A file that has it is `own-export`
+/// and is refused by the reader (task A10, `tests/export_back.rs`), so the reading of its sheets is
+/// tried on the same sheets with the mark's text made a plain one.
+fn unmarked(bytes: &[u8]) -> Vec<u8> {
+    let plain = patched(bytes, "xl/sharedStrings.xml", |xml| Some(xml.replace(&MARK.text(), "Notes")));
+    assert_eq!(harvest_core::read::book::read(bytes).err(), Some(harvest_core::read::book::BookError::Own), "it has the mark");
+    plain
+}
+
 fn xml_of(sheet: usize) -> String {
     format!("xl/worksheets/sheet{}.xml", sheet + 1)
 }
@@ -273,7 +282,7 @@ fn the_mark_is_on_every_sheet_and_is_this_exports() {
 fn one_payment_alone_is_no_fault() {
     let plan = the_plan();
     let bytes = the_bytes(&plan);
-    let book = harvest_core::read::book::read(&bytes).expect("read");
+    let book = harvest_core::read::book::read(&unmarked(&bytes)).expect("read");
     let single = book.sheets.iter().find(|s| s.name == SINGLE_NAME);
     assert!(single.is_none_or(|s| s.rows.is_empty()), "the reader finds no list on a sheet of one payment");
     assert_eq!(prove(&plan, &bytes), Ok(()));
@@ -541,7 +550,7 @@ fn the_reader_finds_the_payments_again() {
     for wanted in ["Whole payment", "Share", "Changed", "Paper", "Where", "Also on"] {
         assert!(heads.iter().any(|h| h == wanted), "{wanted} is a column of Supplies");
     }
-    let book = read(&bytes).expect("the reader reads it");
+    let book = read(&unmarked(&bytes)).expect("the reader reads it");
     let found = |name: &str| book.sheets.iter().find(|s| s.name == name);
     // Lists and totals of the sheets that carry them. Each total is the sheet's own.
     let mut count = 0;
