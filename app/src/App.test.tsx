@@ -110,7 +110,7 @@ describe('U1: each state shows its screen', () => {
       expect(page()).toContain(text);
     }
     // With no answer from the records Overview shows no figure, and says so (W3 task 13).
-    expect(page()).toContain('HARVEST cannot show this right now.');
+    await waitFor(() => expect(page()).toContain('HARVEST cannot show this right now.'));
     expect(screen.getAllByText('Comes with a later update')).toHaveLength(2);
   });
 });
