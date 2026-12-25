@@ -1509,12 +1509,12 @@ impl Ledger {
     }
 
     /// The rule that files the charges of this rule's shop once this one is gone: of the rules of the
-    /// shop that begin earlier, those of the latest day, if they agree on what they do. A rule
+    /// shop that begin no later, those of the latest day, if they agree on what they do. A rule
     /// holds from the day it begins until a later one does, so this is what takes over.
     pub fn takes_over(&self, rule: &AlwaysRule) -> Option<&AlwaysRule> {
         let m = self.merchants.get(&rule.on)?;
         let earlier: Vec<&AlwaysRule> = self.input.answers.rules.iter()
-            .filter(|r| r.id != rule.id && self.merchants.get(&r.on) == Some(m) && r.always.since < rule.always.since)
+            .filter(|r| r.id != rule.id && self.merchants.get(&r.on) == Some(m) && r.always.since <= rule.always.since)
             .collect();
         let since = earlier.iter().map(|r| r.always.since).max()?;
         let holding: Vec<&AlwaysRule> = earlier.into_iter().filter(|r| r.always.since == since).collect();

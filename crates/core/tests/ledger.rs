@@ -836,6 +836,40 @@ fn two_rules_of_one_day_that_differ_file_nothing() {
     assert_eq!(ledger(&c.input).why(&third)[0].2, Step::Always(older));
 }
 
+/// What is said before he removes a rule must be what happens once it is gone.
+#[test]
+fn the_rule_that_takes_over_is_the_one_that_files_once_this_one_is_gone() {
+    let mut c = Case::new();
+    let shops: Vec<TransactionId> = (1..6).map(|d| c.shop((2025, 6, d), 1_000)).collect();
+    let elsewhere = c.row(CHECK, (2025, 6, 7), 1_000, Kind::Paid, "SHOP BIRCH");
+    let first = c.rule(&shops[0], personal_rule(), (2023, 1, 1));
+    let second = c.rule(&shops[1], business_rule(None), (2024, 1, 1));
+    let third = c.rule(&shops[2], personal_rule(), (2025, 1, 1));
+    let same_day = c.rule(&shops[3], business_rule(None), (2025, 1, 1));
+    c.rule(&elsewhere, personal_rule(), (2024, 6, 1));
+    let held = |c: &Case, id: &AnswerId| {
+        let l = ledger(&c.input);
+        let rule = c.input.answers.rules.iter().find(|r| r.id == *id).expect("the rule");
+        let said = l.takes_over(rule).map(|r| r.id.clone());
+        // The proof: the ledger without the rule.
+        let mut without = c.input.clone();
+        without.answers.rules.retain(|r| r.id != *id);
+        let filed = match &ledger(&without).why(&shops[4])[0].2 {
+            Step::Always(by) => Some(by.clone()),
+            _ => None,
+        };
+        (said, filed)
+    };
+    assert_eq!(held(&c, &third), (Some(same_day.clone()), Some(same_day.clone())), "of the same day");
+    c.input.answers.rules.retain(|r| r.id != same_day);
+    assert_eq!(held(&c, &third), (Some(second.clone()), Some(second.clone())), "the latest before it");
+    // Two of one day that differ file nothing.
+    c.rule(&shops[3], personal_rule(), (2024, 1, 1));
+    assert_eq!(held(&c, &third), (None, None), "two that differ");
+    c.input.answers.rules.retain(|r| r.id == first);
+    assert_eq!(held(&c, &first), (None, None), "none before it");
+}
+
 #[test]
 fn always_names_every_year_it_would_file() {
     let mut c = Case::new();
