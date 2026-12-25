@@ -371,8 +371,8 @@ Made after the maintainer's review of the six pull requests of Tasks 1 to 4 and 
 
 1. **Automatic filing starts switched off.** `FilingRule::default()` has both sides off, so percentages are shown and nothing is filed. The settled numbers (95% for each side, 3 answers, 2 of his own, under 20% for a true rate below 90%) are `FilingRule::proposed()`, and that is the only place where they are written. They stay adjustable. `suggest-check` runs with them, so its figures say what filing would do once it is on.
 2. **The caller names the merchant.** `learn`, `suggest`, `chances` and `answer` are given it and read no name out of a text. `None` is a charge without a merchant, such as a check or a line without a readable name: a merchant of its own, always "New merchant", never filed. `merchant_key` stays for `suggest-check` and Task 9. A label keeps the name it was given with, so the caller learns again after he has said that two shops are the same, and whenever it names its merchants anew.
-3. **Each label says where it came from:** a workbook, his own answer, or a suggestion he accepted. An accepted suggestion counts towards the chance and the 3 answers in all, replaces a workbook label, and can be undone, as his own answer can. It does not count towards the 2 of his own, so the model cannot confirm itself. His latest answer on a charge is the one that counts, own or accepted.
-4. **The reason names the side that the percentage names.** With a chance of 0.40 and one answer each way: "60% likely Personal", "Personal 1 of 2 times". Before, a tie always named Business.
+3. **Each label says where it came from:** a workbook, his own answer, or a suggestion he accepted. An accepted suggestion counts towards the chance and the 3 answers in all, replaces a workbook label, and can be undone, as his own answer can. It does not count towards the 2 of his own, so nothing is filed on accepted suggestions alone. Once he has given those 2 himself, an accepted suggestion can be the answer that makes a merchant file. His latest answer on a charge is the one that counts, own or accepted.
+4. **The reason names the side that the percentage names.** With a chance of 0.40 and one answer each way: "60% likely Personal", "Personal 1 of 2 times". Before, a tie always named Business. It can also be the side with fewer answers, when most merchants of the account are on it: "67% likely Personal", "Personal 0 of 1 times".
 5. **A category never shows 100%.** `CategorySuggestion::label()` gives "83%", rounded and held to 99% as the percentage of business or personal is, without the category's name.
 
 ### Interfaces as built
@@ -407,14 +407,16 @@ impl<C> CategorySuggestion<C> { pub fn label(&self) -> String; }
 | Settled values, "Enough data to file a side" and the note under the table | "2 of them his own in the app" means answers he gave himself. Accepted suggestions count like workbook labels there: towards the 3, not the 2 |
 | Settled values, "No readable name" | No merchant given by the caller |
 | Task 3, interfaces and rules | The interfaces above. `text` is `merchant`, `own: bool` is `source`, and `reason_text` names the side of `label` |
-| Task 3, tests | `a_tie_names_business` is replaced by `a_tie_names_the_side_of_the_label`. Tests of the filing numbers use `FilingRule::proposed()` |
-| Task 4 | "The default filing settings" are `FilingRule::proposed()`. The command reads the merchant out of the description with `merchant_key` and passes it on; his typed answers are `Source::Own`, all other labels `Source::Workbook` |
+| Task 3, tests | `a_tie_names_the_side_of_the_label` tests change 4. Tests of the filing numbers use `FilingRule::proposed()` |
+| Task 4 | "The default filing settings" are `FilingRule::proposed()`. The command reads the merchant out of the description with `merchant_key` and passes it on; the answers that the replay gives as his are `Source::Own`, all other labels `Source::Workbook` |
 | Task 10, interfaces | As above. Its test for enough data follows the business side, so it is off by default too |
-| Settled while building, on whose answer counts and on undo | "His own answers" are his answers in the app, own and accepted |
+| Task 3 and Settled while building, on whose answer counts and on undo | "His own answers" are his answers in the app, own and accepted |
 | Task 5, "Two merchants he joined" | Settled by change 2: the caller gives both the one name and learns again |
-| Task 5, "Accepted suggestions" | They reach this module as `Source::Accepted` |
+| Task 5, "Accepted suggestions" | Still not checked rows of G4. New: they reach this module as `Source::Accepted` in `learn` and as `Given::Accepted` in `answer` |
+| Task 6, automatic filings he keeps with one button | Still his own answers, as approved: `Given::Own` |
 
 ### Still open
 
 - Whether the rule under Task 5 about names that begin with an opening such as `ZELLE PAYMENT TO` is still needed when the caller's own names tell the payees apart. It holds for names made with `merchant_key`.
-- The two questions under "Open decisions": the test of G4, and one certainty setting or two. Filing is off until they are settled.
+- The two questions under "Open decisions": the test of G4, and one certainty setting or two. Filing is off until they are settled. D23 is on `main` now; filing that starts off agrees with it.
+- Whether a reason such as "Personal 0 of 1 times" is shown as it is or worded differently.
