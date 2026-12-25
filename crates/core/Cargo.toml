@@ -6,6 +6,11 @@ publish.workspace = true
 rust-version.workspace = true
 description = "Records engine for HARVEST: exact money, sealed journal, RDF graph"
 
+[features]
+# Rows of past workbooks, with their amounts, leave the core for the check on the maintainer's Mac:
+# `harvest-cli` alone turns this on, and the app has a test that it is off.
+check = []
+
 [dependencies]
 # Reads `.xlsx`. Exact: what the walk before it counts follows its source. Reader only.
 calamine = { version = "=0.40.0", default-features = false }

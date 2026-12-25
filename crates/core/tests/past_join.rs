@@ -4,7 +4,7 @@ use harvest_core::{
     file::{
         history::Side,
         merchant::key,
-        past::{compared, join, join_counted, learn, Joined, Known, Label, LabelId, Payment, Row, RowId, Text},
+        past::{compared, join, join_counted, learn, How, Joined, Known, Label, LabelId, Payment, Row, RowId, Text},
     },
     model::ids::{AccountId, CategoryId, DocumentId, TransactionId},
     money::Money,
@@ -663,6 +663,32 @@ fn labels_by_hand() {
     let same = [row(), row().sheet(2)];
     assert_eq!(ids(&labels_of(&same, &[pay(1, on, 1340, "CORNER CAFE")])), [LabelId::Charge(tx(1))]);
     assert_eq!(ids(&labels_of(&same, &[far("CORNER CAFE")])), by_row);
+}
+
+/// A label keeps by which rule its row was joined, so that each kind can be counted and a
+/// suggestion held to the stronger ones later. Nothing here decides anything.
+#[test]
+fn a_label_keeps_the_rule_that_joined_its_row() {
+    let how = |rows: &[R], charges: &[Payment]| labels_of(rows, charges).iter().map(|l| l.how).collect::<Vec<_>>();
+    let on = date(2024, 3, 10);
+    let cafe = |n| pay(n, on, 1340, "CORNER CAFE");
+    // A row with a day, joined by day and name.
+    assert_eq!(how(&[R::new(1, "Corner Cafe", 1340).day(2024, 3, 10)], &[cafe(1)]), [How::DayAndName]);
+    // A row with no day, and one whose day is outside the year: by name alone.
+    assert_eq!(how(&[R::new(1, "Corner Cafe", 1340)], &[cafe(1)]), [How::NameAlone]);
+    assert_eq!(how(&[R::new(1, "Corner Cafe", 1340).day(2022, 3, 10)], &[cafe(1)]), [How::NameAlone]);
+    // n times: all n labels say so.
+    let charges: Vec<Payment> = (1..=3).map(|n| pay(n, date(2024, n as u8, 3), 1340, "CORNER CAFE")).collect();
+    assert_eq!(how(&[R::new(1, "Corner Cafe", 1340).times(3)], &charges), [How::Times; 3]);
+    // Not joined, a key equal to a shop's: by key.
+    let far = pay(1, date(2023, 1, 1), 9, "CORNER CAFE");
+    assert_eq!(how(&[R::new(1, "Corner Cafe", 1340).day(2024, 3, 10)], &[far]), [How::Key]);
+    // Mixed in one workbook, each its own.
+    let rows = [R::new(1, "Corner Cafe", 1340).day(2024, 3, 10), R::new(2, "Elm Forge", 500)];
+    let charges = [cafe(1), pay(2, date(2024, 8, 8), 500, "ELM FORGE")];
+    let mut kinds = how(&rows, &charges);
+    kinds.sort();
+    assert_eq!(kinds, [How::DayAndName, How::NameAlone]);
 }
 
 #[test]
