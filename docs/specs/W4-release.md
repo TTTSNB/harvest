@@ -164,6 +164,8 @@ gh repo clone TTTSNB/harvest ~/harvest-release && cd ~/harvest-release && git co
 | 19 | `python3 tools/release.py publish 0.1.0`. **It cannot be undone** | "Now: release.py confirm" | nothing is public: do what it says |
 | 20 | `python3 tools/release.py confirm 0.1.0`, then `git switch main` | "public and right" | wait some minutes, repeat. If it stays: section E |
 
+**Release check (G7).** "How it works" says that HARVEST asks GitHub for updates, which is true only of a build with the keys. `release.py tag` and `draft` refuse empty keys (`keys()`), so every released version has them; `prepare` does not look. On the test PC of step 17, the installed 0.1.0 must show the Updates screen in Settings: if it does not, that build had updates off and the page is untrue of it. A run of `network.ps1 -Updates` over the release build (`docs/measurements/network.md`) is the measured form of this check.
+
 ### D. Then 0.1.1, the one he gets
 | # | Do | You should see | If not |
 |---|---|---|---|

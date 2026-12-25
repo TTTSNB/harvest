@@ -27,7 +27,7 @@ use tauri::{webview::NewWindowResponse, App, DragDropEvent, Manager, RunEvent, U
 /// Whether an address belongs to the app itself. `dev` is the development server, if any.
 fn own_origin(url: &Url, dev: Option<&Url>) -> bool {
     let is = |scheme, host| url.scheme() == scheme && url.host_str() == Some(host) && url.port().is_none();
-    is("tauri", "localhost") || is("http", "tauri.localhost") || dev.is_some_and(|dev| url.origin() == dev.origin())
+    is("tauri", "localhost") || is("https", "tauri.localhost") || dev.is_some_and(|dev| url.origin() == dev.origin())
 }
 
 /// Not the install folder and not the identifier folder: the uninstaller can delete the latter,
@@ -45,6 +45,10 @@ fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         .incognito(true)
         .general_autofill_enabled(false)
         .browser_accelerator_keys(false)
+        // The page and its commands are then https://tauri.localhost and https://ipc.localhost: a request that ever got past
+        // the program's own answer (the web view does not promise it for every request) meets a TLS handshake that no
+        // program on port 443 can finish, and no request leaves. With http it would meet a program on port 80.
+        .use_https_scheme(true)
         // Lifted once the records are open or there is a problem to show.
         .content_protected(true)
         .on_navigation(move |url| own_origin(url, dev.as_ref()))
@@ -58,6 +62,9 @@ fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         window.with_environment(webview::environment(&data)?)
     };
     let window = window.build()?;
+    // SmartScreen's checks go to Microsoft: see `webview::stop_reputation_checks`.
+    #[cfg(windows)]
+    let _ = window.with_webview(|web| webview::stop_reputation_checks(&web.controller()));
     let open = app.state::<intake_commands::Open>().inner().clone();
     window.on_window_event(move |event| {
         // What the page sent last is on disk before the window goes.
@@ -280,14 +287,16 @@ mod tests {
     fn navigation_stays_inside_the_app() {
         let url = |s: &str| Url::parse(s).unwrap();
         let dev = url("http://localhost:1420/");
-        for ok in ["tauri://localhost/index.html", "http://tauri.localhost/", "tauri://localhost/#x"] {
+        for ok in ["tauri://localhost/index.html", "https://tauri.localhost/", "tauri://localhost/#x"] {
             assert!(own_origin(&url(ok), None), "{ok}");
         }
         assert!(own_origin(&url("http://localhost:1420/index.html"), Some(&dev)));
         for bad in [
             "http://localhost:1420/", "https://example.com/", "http://localhost/", "tauri://example.com/",
-            "http://tauri.localhost.example.com/", "http://tauri.localhost:8080/", "file:///etc/hosts",
-            "data:text/html,x", "http://ipc.localhost/",
+            "https://tauri.localhost.example.com/", "https://tauri.localhost:8080/", "file:///etc/hosts",
+            // The old address of the page, before `use_https_scheme`: a page there would be one that a program on port 80 could serve.
+            "http://tauri.localhost/", "http://ipc.localhost/", "https://ipc.localhost/", "https://TAURI.localhost.evil/",
+            "data:text/html,x",
         ] {
             assert!(!own_origin(&url(bad), None), "{bad}");
         }

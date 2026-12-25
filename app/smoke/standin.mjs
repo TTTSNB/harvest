@@ -47,7 +47,7 @@ const script = `(() => {
   const internals = {
     invoke: (command, args) => {
       // As the app sends it on Windows, for the one answer the invented house takes the place of.
-      if (command === 'transactions') return fetch('http://ipc.localhost/transactions', { method: 'POST', body: JSON.stringify(args) }).then((r) => r.json());
+      if (command === 'transactions') return fetch('https://ipc.localhost/transactions', { method: 'POST', body: JSON.stringify(args) }).then((r) => r.json());
       // Settings: the place, the backup, the tick and the certainty (backup.mjs).
       if (['settings', 'intake_status', 'backup_now', 'check_backup', 'set_empty_inbox', 'certainty', 'set_certainty'].includes(command) || (command === 'choose_place' && args?.which === 'backup')) return Promise.resolve(window.__backup(command, args));
       if (command.startsWith('export_') || command === 'choose_place') return Promise.resolve(window.__export(command, args));

@@ -20,7 +20,7 @@ pub fn remove_dumps(data: &Path) {
 }
 
 #[cfg(windows)]
-pub use windows_only::{ask_yes_no, build_number, environment, exclude_from_crash_reports, free_space, open_mail, process_started, show_could_not_start, tell};
+pub use windows_only::{ask_yes_no, build_number, environment, exclude_from_crash_reports, stop_reputation_checks, free_space, open_mail, process_started, show_could_not_start, tell};
 
 #[cfg(windows)]
 mod windows_only {
@@ -28,7 +28,7 @@ mod windows_only {
     use std::{path::Path, sync::mpsc};
     use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
     use windows::{
-        core::{w, HSTRING, PCWSTR},
+        core::{w, Interface, HSTRING, PCWSTR},
         Wdk::System::SystemServices::RtlGetVersion,
         Win32::{
             Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, E_POINTER, E_UNEXPECTED, FILETIME},
@@ -137,6 +137,22 @@ mod windows_only {
         read.map_err(|_| ())?;
         let started = u64::from(times[0].dwHighDateTime) << 32 | u64::from(times[0].dwLowDateTime);
         Ok((code == STILL_ACTIVE).then_some(started))
+    }
+
+    /// Turns off Microsoft Defender SmartScreen's checks in the web view (`IsReputationCheckingRequired`, documented in
+    /// "Data and privacy in WebView2"): what it is for is that the web view then sends no address or download to
+    /// Microsoft's reputation service. HARVEST shows only its own page, so there is nothing to look up. The setting
+    /// is of `ICoreWebView2Settings8`; a runtime too old to have it, or a refusal, is not an error, as with `wry`'s own
+    /// settings, and the `--disable-features` argument above stays as it was. Call it on the window's thread, with the controller.
+    pub fn stop_reputation_checks(controller: &ICoreWebView2Controller) {
+        // SAFETY: the controller is alive for the call, and nothing is passed that outlives it.
+        unsafe {
+            let Ok(web_view) = controller.CoreWebView2() else { return };
+            let Ok(settings) = web_view.Settings() else { return };
+            if let Ok(settings) = settings.cast::<ICoreWebView2Settings8>() {
+                let _ = settings.SetIsReputationCheckingRequired(false);
+            }
+        }
     }
 
     /// The web view's environment as `wry` 0.58.2 builds it, plus custom crash reporting, without
