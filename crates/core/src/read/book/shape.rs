@@ -89,6 +89,7 @@ impl<'a> Page<'a> {
         let mut formulas = HashMap::new();
         let mut numbers = Numbers::default();
         let mut title = Vec::new();
+        let mut first_row_numbers = Vec::new();
         for cell in &grid.cells {
             let at = (cell.row, cell.column);
             cells.insert(at, cell);
@@ -99,6 +100,9 @@ impl<'a> Page<'a> {
                 title.push((cell.column, cell.text.as_str()));
             }
             let amount = money(cell);
+            if cell.row == 1 && (amount.is_some() || cell.formula.is_some()) {
+                first_row_numbers.push(cell.column);
+            }
             if amount.is_some() || cell.formula.is_some() {
                 let number = Number { row: cell.row, cents: amount.map(|a| a.0), rough: amount.is_some_and(|a| a.1) };
                 numbers.0.entry(cell.column).or_default().push(number);
@@ -108,6 +112,12 @@ impl<'a> Page<'a> {
             column.sort_by_key(|n| n.row);
         }
         title.sort_by_key(|t| t.0);
+        // A cell of words directly left of a number or a formula names that number ("Total:"): it is
+        // no part of the title, if other words are left.
+        let names_a_number = |column: u32| first_row_numbers.contains(&column.saturating_add(1));
+        if title.iter().any(|t| !names_a_number(t.0)) {
+            title.retain(|t| !names_a_number(t.0));
+        }
         let title = clipped(&title.iter().map(|t| t.1).collect::<Vec<_>>().join(" "));
         let covered = numbers.0.iter().map(|(&c, n)| (c, vec![(false, None); n.len()])).collect();
         Page { grid, cells, formulas, sums: Vec::new(), numbers, covered, title }

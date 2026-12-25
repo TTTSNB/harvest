@@ -1246,14 +1246,22 @@ fn learn_labels(index: &Index<'_>, stands: &BTreeMap<TransactionId, Stand>) -> (
         .rows
         .values()
         .filter_map(|r| {
-            let (&merchant, stand) = index.merchants.get(&r.id).zip(stands.get(&r.id))?;
-            may_be_a_row(r, stand).then(|| past::Payment {
+            let stand = stands.get(&r.id)?;
+            // The twin of a payment is the same payment; money in is no payment of his.
+            if r.amount.cents() <= 0 || stand.pieces.iter().any(|p| p.0 == Place::Twin) {
+                return None;
+            }
+            let merchant = index.merchants.get(&r.id).copied();
+            // Held, pending, paired, another company's, or a check: seen only.
+            let may_be = merchant.is_some() && may_be_a_row(r, stand);
+            Some(past::Payment {
                 id: r.id.clone(),
                 account: r.account.clone(),
                 day: r.date,
                 amount: r.amount,
                 texts: r.texts.iter().map(|t| past::Text::known(t.clone(), key_of(t))).collect(),
-                merchant,
+                merchant: merchant.unwrap_or(u32::MAX),
+                may_be,
             })
         })
         .collect();
@@ -2143,6 +2151,22 @@ impl Books {
         let rows = book_rows(&self.ledger.input);
         let joined = self.ledger.joined.iter().cloned();
         rows.into_iter().zip(joined).map(|(r, j)| (r.id, r.year, r.row.clone(), j)).collect()
+    }
+
+    /// The first text of the payments of each merchant, the lowest charge first: for a person to see
+    /// which shop a label means. Texts leave the core only for the check.
+    #[cfg(feature = "check")]
+    pub fn shop_texts(&self) -> BTreeMap<u32, String> {
+        let l = &self.ledger;
+        let mut first: BTreeMap<u32, (&TransactionId, &str)> = BTreeMap::new();
+        for (t, &m) in &l.merchants {
+            let Some(text) = l.input.rows.get(t).and_then(|r| r.texts.first()) else { continue };
+            let lowest = first.entry(m).or_insert((t, text));
+            if t < lowest.0 {
+                *lowest = (t, text);
+            }
+        }
+        first.into_iter().map(|(m, (_, text))| (m, text.to_owned())).collect()
     }
 
     /// For tests: a ledger read from the records from the start. The workbooks are not in the
