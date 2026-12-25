@@ -52,12 +52,13 @@ export function Paper({ charge, year, line }: { charge: Shown; year: YearView | 
   );
 }
 
-/** What differs between two rows, said: the amount, the day, how each is filed. */
+/** What differs between two rows, said: the amount, which way the money went, the day, the name,
+    how each is filed. */
 export function differences(year: YearView | null, a: Shown, b: Shown): string {
-  const parts: string[] = [
-    Math.abs(cents(a.amount)) === Math.abs(cents(b.amount)) ? PAIRS.sameAmount : PAIRS.amountsDiffer(read(cents(a.amount)), read(cents(b.amount))),
-    a.date === b.date ? PAIRS.sameDay : PAIRS.daysDiffer(isoDate(a.date), isoDate(b.date)),
-  ];
+  const parts: string[] = [Math.abs(cents(a.amount)) === Math.abs(cents(b.amount)) ? PAIRS.sameAmount : PAIRS.amountsDiffer(read(cents(a.amount)), read(cents(b.amount)))];
+  if (Math.sign(cents(a.amount)) !== Math.sign(cents(b.amount))) parts.push(PAIRS.direction);
+  parts.push(a.date === b.date ? PAIRS.sameDay : PAIRS.daysDiffer(isoDate(a.date), isoDate(b.date)));
+  if (a.text && b.text && a.text !== b.text) parts.push(PAIRS.names(a.text, b.text));
   if (a.filed && b.filed) parts.push(JSON.stringify(a.filed) === JSON.stringify(b.filed) ? PAIRS.filedSame : PAIRS.filedDiffer);
   else if (a.filed || b.filed) parts.push(PAIRS.onlyFiled(accountName(year, (a.filed ? a : b).account)));
   return parts.join(' ');

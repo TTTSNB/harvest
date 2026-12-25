@@ -51,7 +51,11 @@ const click = async (name: string | RegExp) => {
 const note = () => document.querySelector('.toast') as HTMLElement;
 const buttons = () => [...pane().querySelectorAll('.pane-body button')].map((b) => b.textContent);
 /** The payment as the second list shows it, and as the first does. */
-const view = (kind: 'twin' | 'not_filed', more = {}) => () => ({ id: 'a1', pieces: [{ place: { kind }, amount: '50.00', step: 'pair' }], notes: [], printed: { amount: '50.00', date: '2031-03-04' }, files: [], history: [], ...more });
+const view = (kinds: Record<string, string>) => (args: Record<string, unknown>) => ({
+  id: args.charge, pieces: [{ place: { kind: kinds[args.charge as string] ?? 'not_filed' }, amount: '50.00', step: 'pair' }], notes: [], printed: { amount: '50.00', date: '2031-03-04' }, files: [], history: [],
+});
+/** The first row counts and is not filed yet: the usual case. */
+const unfiled = view({ a1: 'not_filed', b1: 'twin' });
 
 describe('which payment is this', () => {
   const app = paper('a1', APP, 'ANN ASH');
@@ -59,7 +63,7 @@ describe('which payment is this', () => {
   const which = (others = [bank], more = {}) => data([item('which_payment', [app], { others, ...more })]);
 
   it('shows the payment and each row it may be, side by side with account, day, amount and how each is filed, and says what differs', async () => {
-    await review(which([bank, paper('b2', A2, 'PAYAPP *ANNE', undefined, '48.00', '2031-03-06')]), { detail: view('not_filed') });
+    await review(which([bank, paper('b2', A2, 'PAYAPP *ANNE', undefined, '48.00', '2031-03-06')]), { detail: unfiled });
     expect(paneHeading()).toHaveTextContent('ANN ASH');
     expect(pane()).toHaveTextContent('Which payment is this?');
     expect(pane()).toHaveTextContent('Payapp shows a payment of $50.00. Which of these is it?');
@@ -71,9 +75,9 @@ describe('which payment is this', () => {
     expect(first).toHaveAccessibleName('Checking 4417');
     expect(first).toHaveTextContent('PAYAPP *ANN');
     expect(first).toHaveTextContent('Supplies');
-    expect(first.closest('.candidate')).toHaveTextContent('The amounts are the same. The day is the same. Only the row on Checking 4417 is filed.');
+    expect(first.closest('.candidate')).toHaveTextContent('The amounts are the same. The day is the same. The names differ: ANN ASH and PAYAPP *ANN. Only the row on Checking 4417 is filed.');
     expect(second).toHaveAccessibleName('Card 8820');
-    expect(second.closest('.candidate')).toHaveTextContent('The amounts differ: $50.00 and $48.00. The days differ: Mar 4, 2031 and Mar 6, 2031.');
+    expect(second.closest('.candidate')).toHaveTextContent('The amounts differ: $50.00 and $48.00. The days differ: Mar 4, 2031 and Mar 6, 2031. The names differ: ANN ASH and PAYAPP *ANNE.');
     expect(pane()).toHaveTextContent('If you are not sure, a newer statement may settle it by itself.');
   });
 
@@ -84,7 +88,7 @@ describe('which payment is this', () => {
 
   it('counts it once for the row he picks, and says which counts and that the other stays', async () => {
     const d = which();
-    const { calls } = await review(d, { same_money: answered(d), detail: view('not_filed') });
+    const { calls } = await review(d, { same_money: answered(d), detail: view({ a1: 'business', b1: 'twin' }) });
     await click(/^This one/);
     expect(sent(calls, 'same_money')).toEqual([{ a: 'a1', b: 'b1', on }]);
     expect(sent(calls, 'detail')).toEqual([{ charge: 'a1' }]);
@@ -93,9 +97,22 @@ describe('which payment is this', () => {
 
   it('says the other row counts when this one is the twin', async () => {
     const d = which();
-    await review(d, { same_money: answered(d), detail: view('twin') });
+    await review(d, { same_money: answered(d), detail: view({ a1: 'twin', b1: 'personal' }) });
     await click(/^This one/);
     expect(note()).toHaveTextContent('It counts once, on Checking 4417. The row on Payapp stays in your records.');
+  });
+
+  it.each([
+    ['is not filed yet', { a1: 'not_filed', b1: 'twin' }, 'It will count once, on Payapp, as soon as you file it. It is in your list.', 'counts once, on'],
+    ['is not filed yet, on the other row', { a1: 'twin', b1: 'not_filed' }, 'It will count once, on Checking 4417, as soon as you file it. It is in your list.', 'counts once, on'],
+    ['is held for another question', { a1: 'held', b1: 'twin' }, 'HARVEST counts it once. It has one more question about it.', 'counts once, on'],
+    ['is money moved', { a1: 'moved', b1: 'moved' }, 'This is money moved between your accounts, kept once.', 'counts once, on'],
+  ])('says what is true of the row that counts when it %s', async (_, kinds, words, not) => {
+    const d = which();
+    await review(d, { same_money: answered(d), detail: view(kinds) });
+    await click(/^This one/);
+    expect(note()).toHaveTextContent(words);
+    expect(note()).not.toHaveTextContent(not);
   });
 
   it('says only what it knows when it cannot look which counts', async () => {
@@ -130,7 +147,7 @@ describe('which payment is this', () => {
     const { calls } = await review(d, { not_same: answered(d) });
     await click('None of them');
     expect(sent(calls, 'not_same')).toEqual([{ pairs: [['a1', 'b1'], ['a1', 'b2']], on }]);
-    expect(note()).toHaveTextContent('Saved: none of these rows is this payment. Each is counted on its own, and all stay in your records.');
+    expect(note()).toHaveTextContent('Saved: none of these rows is this payment. Each is kept as its own payment. What is not filed yet stays in your list.');
   });
 
   it('offers only "Decide later" and says why where the app names no other row', async () => {
@@ -141,10 +158,10 @@ describe('which payment is this', () => {
   });
 
   it('shows that the other party may be this payment’s, above the choices', async () => {
-    const d = data([item('which_payment', [{ ...app, notes: [{ kind: 'other_party', account: A3 }] }], { others: [bank] })]);
+    const d = data([item('which_payment', [{ ...app, notes: [{ kind: 'other_party' }] }], { others: [bank] })]);
     await review(d);
-    expect(pane()).toHaveTextContent('This may be the other party: Savings 1002.');
-    const noted = inPane().getByText('This may be the other party: Savings 1002.');
+    expect(pane()).toHaveTextContent('This was paid to an account that is not yours.');
+    const noted = inPane().getByText('This was paid to an account that is not yours.');
     expect(noted.compareDocumentPosition(button(/^This one/)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -165,7 +182,7 @@ describe('which payment is this', () => {
   it('does nothing for about 600 ms, so a second click does not answer the next question', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const d = which();
-    const { calls } = await review(d, { same_money: answered(d), detail: view('not_filed') }, 600);
+    const { calls } = await review(d, { same_money: answered(d), detail: unfiled }, 600);
     fireEvent.click(button(/^This one/));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(sent(calls, 'same_money')).toEqual([]);
@@ -268,12 +285,28 @@ describe('filed twice', () => {
     expect(sent(calls, 'split')[0].split).toEqual({ parts: [{ used: 'personal', amount: '-20.00' }, { used: 'business', category: SUPPLIES, amount: '-30.00' }] });
   });
 
-  it('does not keep a split of another amount: both filings, and only "Decide later"', async () => {
+  it('keeps the app’s filing against a bank split of another amount, and says how to keep the split', async () => {
     const parts = split(['personal', '20.00'], ['business', '25.00', SUPPLIES]);
-    await review(twice(personal, parts));
+    const d = twice(cost, parts);
+    const { calls } = await review(d, { file: answered(d) });
     expect(inPane().getAllByRole('group')[1]).toHaveTextContent('On Checking 4417: Split: Personal $20.00 + Supplies $25.00');
+    expect(buttons().slice(-4)).toEqual(['Keep Supplies (as on Payapp)', 'See the row on Payapp', 'See the row on Checking 4417', 'Decide later']);
+    expect(pane()).toHaveTextContent('To keep this split, split the payment on Payapp yourself.');
+    expect(pane()).not.toHaveTextContent('does not keep the same split');
+    await click('Keep Supplies (as on Payapp)');
+    expect(sent(calls, 'file')).toEqual([{ charges: ['b1'], used: { used: 'business', category: SUPPLIES }, offered: false, on }]);
+  });
+
+  it('opens either row on its statement from there', async () => {
+    await review(twice(cost, split(['personal', '20.00'], ['business', '25.00', SUPPLIES])));
+    await click('See the row on Checking 4417');
+    expect(screen.queryByRole('complementary', { name: 'Question' })).toBeNull();
+  });
+
+  it('says it cannot settle a payment when one row’s filing is not shown, and offers only "Decide later"', async () => {
+    await review(data([item('filed_twice', [paper('a1', APP, 'ANN ASH', cost)], { others: [paper('b1', A1, 'PAYAPP *ANN')] })]));
     expect(buttons()).toEqual(['Decide later']);
-    expect(pane()).toHaveTextContent('HARVEST cannot settle this one here yet');
+    expect(pane()).toHaveTextContent('HARVEST cannot show how one of these rows is filed');
   });
 
   it('offers only "Decide later" and says why where the app names no other row', async () => {
@@ -287,6 +320,30 @@ describe('filed twice', () => {
     await click('Keep Supplies (as on Payapp)');
     expect(inPane().getByRole('alert')).toHaveTextContent('HARVEST cannot do that. Nothing was changed. Please look again.');
     expect(buttons()).toHaveLength(3);
+  });
+
+  it('does nothing for about 600 ms, so a second click does not answer the next question', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const d = twice(cost, personal);
+    const { calls } = await review(d, { file: answered(d) }, 600);
+    fireEvent.click(button('Keep Supplies (as on Payapp)'));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(sent(calls, 'file')).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(700));
+    fireEvent.click(button('Keep Supplies (as on Payapp)'));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(sent(calls, 'file')).toHaveLength(1);
+  });
+
+  it('can be undone from the note, with the answer’s own click', async () => {
+    const d = twice(cost, personal);
+    const back = twice(cost, personal);
+    const { calls } = await review(d, { file: answered(d), undo: () => ((d.todo = back.todo), stored()) });
+    await click('Keep Supplies (as on Payapp)');
+    await userEvent.click(within(note()).getByRole('button', { name: 'Undo' }));
+    await flush();
+    expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/1', year: 2031 }]);
+    expect(buttons().slice(-3)).toEqual(['Keep Supplies (as on Payapp)', 'Keep Personal (as on Checking 4417)', 'Decide later']);
   });
 
   it('says a payment that is already settled is settled', async () => {
@@ -328,13 +385,30 @@ describe('filed, but the money only moved', () => {
     const { calls } = await review(d, { not_same: answered(d) });
     await click('No, this is a separate payment');
     expect(sent(calls, 'not_same')).toEqual([{ pairs: [['b1', 'a1']], on }]);
-    expect(note()).toHaveTextContent('Saved: these are two different payments. Both are counted, each once, and both stay in your records.');
+    expect(note()).toHaveTextContent('Saved: these are two different payments. Each is kept as its own payment. What is not filed yet stays in your list.');
   });
 
   it('offers only "Decide later" and says why where the app names no other row', async () => {
     await review(data([item('filed_but_moved', [bank])]));
     expect(buttons()).toEqual(['Decide later']);
     expect(pane()).toHaveTextContent('HARVEST has no other row to compare this with right now');
+  });
+
+  it('says what differs between the two rows: the name, and which way the money went', async () => {
+    await review(data([item('filed_but_moved', [bank], { others: [paper('a1', APP, 'ANN ASH', undefined, '-50.00')] })]));
+    expect(pane()).toHaveTextContent('The amounts are the same. One is money out, the other money in. The day is the same.');
+    expect(pane()).toHaveTextContent('The names differ: PAYAPP *ANN and ANN ASH. Only the row on Checking 4417 is filed.');
+  });
+
+  it('speaks of money that came in as not income, and as moved from the app', async () => {
+    const d = data([item('filed_but_moved', [paper('b1', A1, 'PAYAPP *ANN', cost, '-50.00')], { others: [app] })]);
+    const { calls } = await review(d, { file: answered(d) });
+    expect(pane()).toHaveTextContent('You filed this $50.00 received under Supplies. But it was not income: it came from Payapp.');
+    expect(pane()).not.toHaveTextContent('not spent');
+    await click('Right, do not count it here');
+    expect(sent(calls, 'file')[0].used).toEqual({ used: 'transfer', to: [APP] });
+    expect(note()).toHaveTextContent('Saved: this is money moved from Payapp, not income.');
+    expect(note()).not.toHaveTextContent('to Payapp');
   });
 
   it('knows a filing that is not a category, too', async () => {
@@ -344,17 +418,26 @@ describe('filed, but the money only moved', () => {
 });
 
 describe('pay, or moved money', () => {
-  const lines = [paper('p1', A1, 'INVENTED EMPLOYER', undefined, '-100.00', '2031-01-05'), paper('p2', A1, 'INVENTED EMPLOYER', undefined, '-100.00', '2032-01-05')];
-  const other = paper('o1', APP, 'TRANSFER IN', undefined, '-100.00', '2031-01-05');
-  const pay = (more: Partial<Books> = {}) => data([item('pay_or_moved', lines, { others: [other] })], more);
+  // As the core makes it: the business account's rows, each followed by the row of his own account that is its other side.
+  const lines = [paper('p1', A1, 'INVENTED EMPLOYER', undefined, '100.00', '2031-01-05'), paper('p2', A1, 'INVENTED EMPLOYER', undefined, '100.00', '2032-01-05')];
+  const other = [paper('q1', APP, 'TRANSFER IN', undefined, '-100.00', '2031-01-05'), paper('q2', APP, 'TRANSFER IN', undefined, '-100.00', '2032-01-05')];
+  const pay = (more: Partial<Books> = {}) => data([item('pay_or_moved', [lines[0], other[0], lines[1], other[1]], { others: other })], more);
 
-  it('asks it in his words with all its payments ticked, and says how many it decides about', async () => {
+  it('asks it in his words at the business account’s rows, ticked, and shows the other side with both accounts named', async () => {
     await review(pay());
     expect(paneHeading()).toHaveTextContent('INVENTED EMPLOYER');
     expect(pane()).toHaveTextContent('Did the business pay you this as wages or rent, or was the money only moved from one account to another?');
+    expect(pane()).toHaveTextContent('This is money between Checking 4417 and Payapp.');
     expect(inPane().getAllByRole('checkbox').map((c) => (c as HTMLInputElement).checked)).toEqual([true, true]);
+    expect(inPane().getByRole('heading', { name: 'The other side', level: 3 })).toBeTruthy();
+    expect(inPane().getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual(['Payapp', 'Payapp']);
     expect(pane()).toHaveTextContent('This decides about 2 payments, in 2031 and 2032.');
-    expect(buttons()).toEqual(['It paid me: wages or rent', 'Only moved between accounts', 'Decide later']);
+    expect(buttons().slice(-3)).toEqual(['It paid me: wages or rent', 'Only moved between accounts', 'Decide later']);
+  });
+
+  it('counts the business rows only, in the queue and in the pane’s head', async () => {
+    await review(pay());
+    expect(paneHeading().closest('.pane-head')).toHaveTextContent('2 payments, Jan 5, 2031 to Jan 5, 2032, $200.00');
   });
 
   it('counts only what stays ticked', async () => {
@@ -363,29 +446,37 @@ describe('pay, or moved money', () => {
     expect(pane()).toHaveTextContent('This decides about this payment, in 2031.');
   });
 
-  it('says moved for the ticked payments, to the account of the other row', async () => {
+  it('says moved for the ticked business rows, to the account of the other side, once', async () => {
     const d = pay();
     const { calls } = await review(d, { file: answered(d, [change(2, 0)]) });
     await userEvent.click(inPane().getAllByRole('checkbox')[1]);
     await click('Only moved between accounts');
     expect(sent(calls, 'file')).toEqual([{ charges: ['p1'], used: { used: 'transfer', to: [APP] }, offered: false, on }]);
-    expect(note()).toHaveTextContent('Saved: 1 payment moved between your accounts, not pay. They are not counted as income, and they stay in your records. 2 payments are settled by this.');
+    expect(note()).toHaveTextContent('Saved: this payment is money moved between your accounts, not pay. It is in no total, and it stays in your records. 2 payments are settled by this.');
   });
 
-  it('opens the list of categories for "It paid me", income first, and files the ticked ones', async () => {
+  it('says it for several payments in the plural', async () => {
+    const d = pay();
+    const { calls } = await review(d, { file: answered(d) });
+    await click('Only moved between accounts');
+    expect(sent(calls, 'file')[0].charges).toEqual(['p1', 'p2']);
+    expect(note()).toHaveTextContent('Saved: 2 payments are money moved between your accounts, not pay. They are in no total, and they stay in your records.');
+  });
+
+  it('opens the list of categories for "It paid me", costs first, and files the ticked business rows', async () => {
     const d = pay();
     const { calls } = await review(d, { file: answered(d, [change(2, 0)]) });
     await click('It paid me: wages or rent');
     const list = inPane().getByRole('combobox', { name: 'Which category is it?' }) as HTMLSelectElement;
-    expect([...list.options].map((o) => o.textContent)).toEqual(['Choose one', 'Rent received', 'Supplies', 'Add a category']);
+    expect([...list.options].map((o) => o.textContent)).toEqual(['Choose one', 'Supplies', 'Rent received', 'Add a category']);
     const go = inPane().getByRole('button', { name: 'File 2 payments' });
     expect(go).toBeDisabled();
     expect(go).toHaveAccessibleDescription('Choose a category first.');
-    await userEvent.selectOptions(list, 'Rent received');
+    await userEvent.selectOptions(list, 'Supplies');
     await userEvent.click(go);
     await flush();
-    expect(sent(calls, 'file')).toEqual([{ charges: ['p1', 'p2'], used: { used: 'business', category: RENT }, offered: false, on }]);
-    expect(note()).toHaveTextContent('Filed 2 payments, $200.00, as Rent received. 2 payments are settled by this.');
+    expect(sent(calls, 'file')).toEqual([{ charges: ['p1', 'p2'], used: { used: 'business', category: SUPPLIES }, offered: false, on }]);
+    expect(note()).toHaveTextContent('Filed 2 payments, $200.00, as Supplies. 2 payments are settled by this.');
   });
 
   it('keeps what he chose while he looks at the other answer', async () => {
@@ -403,20 +494,31 @@ describe('pay, or moved money', () => {
     await userEvent.selectOptions(inPane().getByRole('combobox', { name: 'Which category is it?' }), 'Add a category');
     await userEvent.type(inPane().getByRole('textbox', { name: 'Name' }), 'Wages');
     expect(unsavedScreen()).toBe('Needs review');
-    await userEvent.click(inPane().getByRole('radio', { name: 'Income' }));
-    d.year = year({ accounts, categories: [...d.year.categories, { id: 'urn:harvest:category/9', name: 'Wages', kind: 'income' }] });
+    await userEvent.click(inPane().getByRole('radio', { name: 'A cost' }));
+    d.year = year({ accounts, categories: [...d.year.categories, { id: 'urn:harvest:category/9', name: 'Wages', kind: 'expense' }] });
     await userEvent.click(inPane().getByRole('button', { name: 'Add' }));
     await flush();
-    expect(sent(calls, 'category')).toEqual([{ name: 'Wages', kind: 'income', on }]);
-    expect(note()).toHaveTextContent('New category: Wages, income.');
+    expect(sent(calls, 'category')).toEqual([{ name: 'Wages', kind: 'expense', on }]);
+    expect(note()).toHaveTextContent('New category: Wages, a cost.');
     expect(inPane().getByRole('button', { name: 'File 2 payments' })).toBeEnabled();
     expect((inPane().getByRole('combobox', { name: 'Which category is it?' }) as HTMLSelectElement).value).toBe('cat:urn:harvest:category/9');
   });
 
   it('offers only "Decide later" and says why where the app names no other row', async () => {
     await review(data([item('pay_or_moved', lines)]));
-    expect(buttons()).toEqual(['Decide later']);
+    expect(buttons().slice(-1)).toEqual(['Decide later']);
+    expect(buttons()).not.toContain('Only moved between accounts');
     expect(pane()).toHaveTextContent('HARVEST has no other row to compare this with right now');
+  });
+
+  it('can be undone from the note', async () => {
+    const d = pay();
+    const { calls } = await review(d, { file: answered(d), undo: () => ((d.todo = pay().todo), stored()) });
+    await click('Only moved between accounts');
+    await userEvent.click(within(note()).getByRole('button', { name: 'Undo' }));
+    await flush();
+    expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/1', year: 2031 }]);
+    expect(paneHeading()).toHaveTextContent('INVENTED EMPLOYER');
   });
 });
 
@@ -480,6 +582,7 @@ describe('a payment the statement does not show', () => {
     expect(inPane().getByRole('heading', { name: 'A part of it', level: 3 })).toBeTruthy();
     expect(pane()).toHaveTextContent('Pick the smaller payment your bank shows. The rest counts as paid from the app’s balance, and the whole payment counts once.');
     expect(pane()).toHaveTextContent('SHOP BIRCH');
+    expect(pane()).toHaveTextContent('If it is none of these, the buttons for that are at the end.');
     expect(pane()).toHaveTextContent('The amounts are the same.');
     expect(pane()).toHaveTextContent('The amounts differ: $50.00 and $12.00.');
     expect(buttons()).toEqual(['It is this row', 'Part was paid from the app’s balance', 'It was paid another way', 'Decide later']);
@@ -489,12 +592,13 @@ describe('a payment the statement does not show', () => {
   it('shows no heading for rows it has none of', async () => {
     await review(shown([], []));
     expect(inPane().queryByRole('heading', { level: 3 })).toBeNull();
+    expect(pane()).not.toHaveTextContent('the buttons for that are at the end');
     expect(buttons()).toEqual(['It was paid another way', 'Decide later']);
   });
 
   it('takes the row of the same amount for the payment, and says which counts', async () => {
     const d = shown([same], [part]);
-    const { calls } = await review(d, { same_money: answered(d), detail: view('not_filed') });
+    const { calls } = await review(d, { same_money: answered(d), detail: view({ a1: 'business', s1: 'twin' }) });
     await click(/^It is this row/);
     expect(sent(calls, 'same_money')).toEqual([{ a: 'a1', b: 's1', on }]);
     expect(note()).toHaveTextContent('Saved: these two are the same payment. It counts once, on Payapp. The row on Checking 4417 stays in your records.');
@@ -502,7 +606,7 @@ describe('a payment the statement does not show', () => {
 
   it('takes a smaller row as the bank’s part of the payment, which still counts once', async () => {
     const d = shown([same], [part]);
-    const { calls } = await review(d, { same_money: answered(d), detail: view('not_filed') });
+    const { calls } = await review(d, { same_money: answered(d), detail: view({ a1: 'business', t1: 'twin' }) });
     await click(/^Part was paid from the app’s balance/);
     expect(sent(calls, 'same_money')).toEqual([{ a: 'a1', b: 't1', on }]);
     expect(note()).toHaveTextContent(
@@ -515,7 +619,7 @@ describe('a payment the statement does not show', () => {
     const { calls } = await review(d, { paid_from: answered(d) });
     await click('It was paid another way');
     expect(sent(calls, 'paid_from')).toEqual([{ source: { charge: 'a1', only_this: true, to: [], not_from: [A1] }, on }]);
-    expect(note()).toHaveTextContent('Saved: this payment was paid another way. It stays in the list to be filed, once, and is not asked about this account again.');
+    expect(note()).toHaveTextContent('Saved: this payment was paid another way. It is not asked about this account again. If it is not filed yet, it stays in your list.');
   });
 
   describe('where a rule of his says it went to the account', () => {
@@ -684,13 +788,20 @@ describe('a payment the app holds', () => {
   });
 
   describe('for any other reason', () => {
-    it('says what it knows in its own words, and what he can do', async () => {
+    it('says which other question it waits for, and never prints that question', async () => {
       await review(held('which_source'));
       expect(paneHeading()).toHaveTextContent('INVENTED SHOP');
       expect(pane()).toHaveTextContent('HARVEST cannot count this yet');
-      expect(pane()).toHaveTextContent('took this money from an account or card of yours. Which one is it?');
-      expect(pane()).toHaveTextContent('Look at it on the statement. HARVEST looks at it again with each new statement.');
-      expect(buttons()).toEqual(['See it on the statement', 'Decide later']);
+      expect(pane()).toHaveTextContent('HARVEST first needs your answer to another question: which of your accounts Checking 4417 takes its money from. It is at the top of this list.');
+      expect(pane()).not.toHaveTextContent('Which one is it?');
+      expect(pane()).not.toHaveTextContent('Look at it on the statement. HARVEST looks at it again');
+      expect(buttons().slice(-2)).toEqual(['See it on the statement', 'Decide later']);
+    });
+
+    it('says that another question comes first for any other reason that is a question of its own', async () => {
+      await review(held('filed_twice'));
+      expect(pane()).toHaveTextContent('HARVEST first needs your answer to another question. It is at the top of this list.');
+      expect(pane()).not.toHaveTextContent('you filed it differently');
     });
 
     it('says it cannot count it yet for a reason the page does not know', async () => {
@@ -720,13 +831,16 @@ describe('a payment the app holds', () => {
 });
 
 describe('what may be the other party', () => {
-  it('stands in the shop pane above the choices, once for each account it says', async () => {
-    const note1 = { kind: 'other_party', account: A3 };
+  // The two shapes the core sends: sure, with no account; and perhaps, with its code and the account.
+  const sure = { kind: 'other_party' };
+  const perhaps = (account: string) => ({ kind: 'other_party', code: 'other_party_perhaps' as const, account });
+
+  it('stands in the shop pane above the choices, once for each thing it says', async () => {
     const d = books({
       todo: todo({
         groups: [
           {
-            charges: [paper('g1', A1, 'INVENTED MARKET', undefined, '5.00', '2031-01-05', { notes: [note1] }), paper('g2', A1, 'INVENTED MARKET', undefined, '6.00', '2031-01-06', { notes: [note1, { kind: 'other_party', code: 'other_party_perhaps', account: A2 }] })],
+            charges: [paper('g1', A1, 'INVENTED MARKET', undefined, '5.00', '2031-01-05', { notes: [sure] }), paper('g2', A1, 'INVENTED MARKET', undefined, '6.00', '2031-01-06', { notes: [sure, perhaps(A2)] })],
             suggestion: { kind: 'new' },
           },
         ],
@@ -737,15 +851,22 @@ describe('what may be the other party', () => {
     });
     await review(d, { would: () => ({ offered: false, same_shop: [], years: [] }) });
     const lines = [...pane().querySelectorAll('.other-party li')].map((li) => li.textContent);
-    expect(lines).toEqual(['This may be the other party: Savings 1002 (2 of 2 payments).', 'This may be the other party: Card 8820 (1 of 2 payments). HARVEST is not sure.']);
+    expect(lines).toEqual(['This was paid to an account that is not yours. (2 of 2 payments)', 'This was perhaps paid to Card 8820. HARVEST is not sure. (1 of 2 payments)']);
     const list = pane().querySelector('.other-party')!;
     expect(list.compareDocumentPosition(inPane().getByRole('combobox', { name: 'File under' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('says only that, for an account it does not name', async () => {
-    const d = data([item('which_payment', [paper('a1', APP, 'ANN ASH', undefined, '50.00', '2031-03-04', { notes: [{ kind: 'other_party' }, { kind: 'rules_differ' }] })], { others: [paper('b1', A1, 'X')] })]);
+  it('says the sure one without doubt and without naming an account, for one payment', async () => {
+    const d = data([item('which_payment', [paper('a1', APP, 'ANN ASH', undefined, '50.00', '2031-03-04', { notes: [sure, { kind: 'rules_differ' }] })], { others: [paper('b1', A1, 'X')] })]);
     await review(d);
-    expect(pane()).toHaveTextContent('This may be the other party.');
+    expect(pane().querySelector('.other-party')).toHaveTextContent(/^This was paid to an account that is not yours\.$/);
+    expect(pane()).not.toHaveTextContent('may be the other party');
+  });
+
+  it('uses the core’s own words for the unsure one', async () => {
+    const d = data([item('which_payment', [paper('a1', APP, 'ANN ASH', undefined, '50.00', '2031-03-04', { notes: [perhaps(A3)] })], { others: [paper('b1', A1, 'X')] })]);
+    await review(d);
+    expect(pane().querySelector('.other-party')).toHaveTextContent(/^This was perhaps paid to Savings 1002\. HARVEST is not sure\.$/);
   });
 });
 
@@ -769,7 +890,7 @@ describe('a rule an "Always" would replace', () => {
     [{ used: 'business' as const, category: SUPPLIES }, 'This replaces your rule: always Supplies.'],
     [{ used: 'personal' as const }, 'This replaces your rule: always Personal.'],
     [{ used: 'transfer' as const }, 'This replaces your rule: always Moved between my accounts.'],
-    [{ used: 'review' as const }, 'This replaces your rule: always Ask me each time.'],
+    [{ used: 'review' as const }, 'This replaces your rule: ask me each time.'],
   ])('says so before he makes the rule: %j', async (replaces, words) => {
     await review(shop(), { would: would(replaces) });
     await tick();

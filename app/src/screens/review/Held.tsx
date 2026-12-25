@@ -7,7 +7,7 @@ import { Outcome, StoreButton } from '../../Click';
 import { correct, detail, type DetailView } from '../../detailIpc';
 import { cents, money } from '../../format';
 import type { Code } from '../../ipc';
-import { CODES, TEXT, codeText } from '../../messages';
+import { CODES, TEXT } from '../../messages';
 import { useUnsaved } from './draft';
 import { FileOne } from './One';
 import { accountName, read } from './order';
@@ -135,20 +135,21 @@ function TwoAmounts(props: Props) {
   );
 }
 
-/** The words of a reason the app gave, as far as there are words for it; else that it cannot count it yet. */
+/** Why it is held, as far as there are words; a reason that is a question of its own is not asked here:
+    HARVEST says which answer it waits for, and where that question stands. */
 function Otherwise({ row, tools }: Props) {
   const { year } = tools;
   const item = row.items![0];
   const c = item.charges![0];
   const known = item.why !== undefined && item.why in CODES;
-  const words = known ? codeText(item.why as Code, 'windows', { account: accountName(year, c.account) }) : PAIRS.cannotCount;
+  const words = !known ? PAIRS.cannotCount : item.why === 'which_source' ? PAIRS.firstSource(accountName(year, c.account)) : PAIRS.firstOther;
   return (
     <>
       <PaneHead row={row} />
       <div className="pane-body">
         <p className="asks">{WORDS.titles[row.code]}</p>
         <p>{words}</p>
-        <p>{PAIRS.whatYouCanDo}</p>
+        {!known && <p>{PAIRS.whatYouCanDo}</p>}
         <OtherParty charges={[c]} year={year} />
         <Paper charge={c} year={year} />
         <Decides payments={1} rows={[c]} />

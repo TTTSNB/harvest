@@ -10,9 +10,7 @@ export const PAIRS = {
   noOther: 'HARVEST has no other row to compare this with right now, so it cannot be answered here yet. It asks again when a newer statement comes.',
   thePayment: 'This payment',
   mayBe: 'It may be one of these:',
-  otherParty: 'This may be the other party',
-  otherPartyOf: (account: string) => `This may be the other party: ${account}`,
-  notSure: 'HARVEST is not sure.',
+  otherParty: 'This was paid to an account that is not yours.',
   ofThese: (n: number, all: number) => `${n} of ${all} payments`,
 
   // How each paper has it, and what differs.
@@ -30,26 +28,43 @@ export const PAIRS = {
   filedDiffer: 'They are filed differently.',
   onlyFiled: (account: string) => `Only the row on ${account} is filed.`,
   twice: (a: string, af: string, b: string, bf: string) => `On ${a} you filed this as ${af}, and on ${b} as ${bf}. Only one can count, so it is not counted yet.`,
-  twiceUnproved: 'HARVEST cannot settle this one here yet: it does not keep the same split on both rows. You can decide later, or look at both rows on their statements.',
+  missingFiling: 'HARVEST cannot show how one of these rows is filed, so it cannot settle this one here yet. You can decide later.',
+  splitYourself: (app: string) => `To keep this split, split the payment on ${app} yourself.`,
+  seeRow: (account: string) => `See the row on ${account}`,
+  names: (a: string, b: string) => `The names differ: ${a} and ${b}.`,
+  direction: 'One is money out, the other money in.',
 
   // After he clicks.
   once: (account: string, other: string) => `Saved: these two are the same payment. It counts once, on ${account}. The row on ${other} stays in your records.`,
+  willCount: (account: string) => `Saved: these two are the same payment. It will count once, on ${account}, as soon as you file it. It is in your list.`,
+  oneMore: 'Saved: these two are the same payment. HARVEST counts it once. It has one more question about it.',
+  keptMoved: 'Saved: these two are the same payment. This is money moved between your accounts, kept once.',
   onceUnknown: 'Saved: these two are the same payment. HARVEST counts it once, and both rows stay in your records.',
   oncePart: (account: string, other: string) =>
     `Saved: the row on ${other} is the bank’s part of this payment. The payment counts once, on ${account}. The row on ${other} stays in your records.`,
   onceWhat: 'Say that these two rows are the same payment',
   partWhat: 'Say that this smaller row is the bank’s part of the payment',
-  separate: 'Saved: these are two different payments. Both are counted, each once, and both stay in your records.',
+  separate: 'Saved: these are two different payments. Each is kept as its own payment. What is not filed yet stays in your list.',
   separateWhat: 'Say that these two rows are different payments',
   noneWhat: 'Say that none of these rows is this payment',
-  none: 'Saved: none of these rows is this payment. Each is counted on its own, and all stay in your records.',
+  none: 'Saved: none of these rows is this payment. Each is kept as its own payment. What is not filed yet stays in your list.',
   kept: (filing: string, keptOn: string, countsOn: string, other: string) =>
     `Saved: you kept ${filing} (as on ${keptOn}). It counts once, on ${countsOn}. The row on ${other} stays in your records and is not counted again.`,
   keepWhat: (filing: string, account: string) => `Keep ${filing} as on ${account}, and not the other filing`,
   movedHere: (app: string) =>
     `Saved: this is money moved to ${app}, not a cost. What ${app} paid for is counted on ${app}’s own list, so nothing is counted twice. This row stays in your records.`,
+  movedInAsk: (amount: string, place: string, app: string) =>
+    `You filed this ${amount} under ${place}. But it was not income: it came from ${app}. What ${app} took in is counted on ${app}’s own list, so counting this too would count it twice.`,
+  movedInHere: (app: string) =>
+    `Saved: this is money moved from ${app}, not income. What ${app} took in is counted on ${app}’s own list, so nothing is counted twice. This row stays in your records.`,
+  movedInWhat: (app: string) => `Say that this is money moved from ${app}, not counted here`,
   movedWhat: (app: string) => `Say that this is money moved to ${app}, not counted here`,
-  payMoved: (n: string) => `Saved: ${n} moved between your accounts, not pay. They are not counted as income, and they stay in your records.`,
+  payMoved: (n: string, many: boolean) =>
+    many
+      ? `Saved: ${n} are money moved between your accounts, not pay. They are in no total, and they stay in your records.`
+      : 'Saved: this payment is money moved between your accounts, not pay. It is in no total, and it stays in your records.',
+  between: (a: string, b: string) => `This is money between ${a} and ${b}.`,
+  otherSide: 'The other side',
   payMovedWhat: (n: string) => `Say that ${n} only moved between accounts`,
   pay: 'It paid me',
   payUnder: 'Which category is it?',
@@ -58,7 +73,9 @@ export const PAIRS = {
   takenBack: 'Saved: your filing is taken back. The account is not yours, so this payment stays in your records and is counted nowhere in your totals.',
   takeBackWhat: 'Take my filing back: the account is not mine',
   backToQuestion: 'Back to the question',
-  anotherWay: 'Saved: this payment was paid another way. It stays in the list to be filed, once, and is not asked about this account again.',
+  anotherWay: 'Saved: this payment was paid another way. It is not asked about this account again. If it is not filed yet, it stays in your list.',
+  noneAtEnd: 'If it is none of these, the buttons for that are at the end.',
+  replacesAsk: 'This replaces your rule: ask me each time.',
   anotherWayWhat: (account: string) => `Say that this payment was not paid from ${account}`,
   movedToAccount: (account: string) => `Saved: this is money moved to ${account}, not a cost. It stays in your records.`,
   movedToWhat: (account: string) => `Say that this is money moved to ${account}`,
@@ -68,6 +85,8 @@ export const PAIRS = {
   // A payment held.
   reading: 'HARVEST is reading what the files say.',
   cannotCount: 'HARVEST cannot count this payment yet.',
+  firstSource: (app: string) => `HARVEST first needs your answer to another question: which of your accounts ${app} takes its money from. It is at the top of this list.`,
+  firstOther: 'HARVEST first needs your answer to another question. It is at the top of this list.',
   whatYouCanDo: 'Look at it on the statement. HARVEST looks at it again with each new statement.',
   rightAmount: 'Which amount is right?',
   typeAmount: 'Another amount',

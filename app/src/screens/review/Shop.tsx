@@ -13,6 +13,7 @@ import { filingName, moneyOf, nameOf, read } from './order';
 import { OtherParty } from './OtherParty';
 import { DecideLater, PaneHead, Payments, type Tools } from './Pane';
 import { ruleWord } from './Papers';
+import { PAIRS } from './pairsWords';
 import { Split } from './Split';
 import { Suggested } from './Suggested';
 import { NewCategory, Use, usedOf } from './Use';
@@ -260,7 +261,7 @@ export function Shop({ row, tools, ticks, gone }: Props) {
                 ...would!.years.filter((y) => y.year !== books.year).map((y) => T.moreFiled(y.count, y.year, yearAmount(y.amount))),
               )}
             </p>
-            {would!.replaces && <p>{T.replacesRule(ruleWord(year, would!.replaces))}</p>}
+            {would!.replaces && <p>{would!.replaces.used === 'review' ? PAIRS.replacesAsk : T.replacesRule(ruleWord(year, would!.replaces))}</p>}
             {!thisYear?.count && unanswered && <p>{T.rulesWait}</p>}
             <p>{T.lockedForRule}</p>
           </div>

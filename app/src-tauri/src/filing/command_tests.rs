@@ -647,13 +647,16 @@ fn a_payment_filed_twice_is_settled_by_keeping_either_filing() {
             assert_eq!((twice[0].charges[0].id.as_str(), twice[0].others[0].id.as_str()), (app.as_str(), bank.as_str()), "{name}: the app's row first");
             assert!(twice[0].charges[0].filed.is_some() && twice[0].others[0].filed.is_some(), "{name}: both filings are shown");
             assert_eq!(counted(books), nothing, "{name}: held, so counted nowhere yet");
+            let mut last = String::new();
             for ask in keep {
-                stored(books, ask);
+                last = stored(books, ask);
             }
             assert!(items(books, Code::FiledTwice).is_empty(), "{name}: not asked again");
             assert_eq!(counted(books), 5_000, "{name}: counted once");
             let kinds = places(books, "50.00", "PAYPAL *SHOP ALDER");
             assert!(!kinds.contains(&"held"), "{name}: {kinds:?}");
+            stored(books, Ask::Undo { click: last });
+            assert_eq!(items(books, Code::FiledTwice).len(), 1, "{name}: undone, asked again");
         });
     }
 }
@@ -713,4 +716,217 @@ fn a_smaller_row_the_bank_shows_can_be_taken_for_the_payment() {
             assert_eq!(bank.pieces.iter().map(|p| p.place.kind).collect::<Vec<_>>(), ["twin"], "{part}");
         });
     }
+}
+
+/// Money from the business account to the app of his own: the payment as the business account's
+/// row, and the row of his app. With `own_first` the statement of his own account is read first.
+fn pay_household(own_first: bool) -> Home {
+    let home = Home::new();
+    let bank = common::card("1111", Some((2025, 5, 21)), (2025, 6, 20), &[shop(5_000, (2025, 6, 4), "PAYAPP TRANSFER"), shop(700, (2025, 6, 9), "COPPER MARKET")]);
+    let app = common::card_as("app-list", Some("7777"), Some((2025, 5, 21)), (2025, 6, 20), &[common::Ln { kind: Kind::Transfer, ..shop(-5_000, (2025, 6, 3), "Moved") }]);
+    home.look(|books| {
+        let mut read = |n: u8, reading: &harvest_core::read::Reading| {
+            let mut mint = Random;
+            let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
+            let intake = Intake { file: common::file(n, "paper.pdf"), reading, account: Account::New, pairs: &[], accepted: None, click: None };
+            let built = model::statement_change(books, &intake, &mut cx).expect("builds").expect("new");
+            books.commit(built).expect("commits");
+        };
+        if own_first {
+            read(1, &app);
+            read(2, &bank);
+        } else {
+            read(1, &bank);
+            read(2, &app);
+        }
+        let owns = |account: String, choice: &str| Owns { account, card: None, choice: choice.to_owned(), name: None };
+        let (b, a) = (account_of(books, "50.00", "PAYAPP TRANSFER"), account_of(books, "-50.00", "Moved"));
+        stored(books, Ask::Own { accounts: vec![owns(b, "business"), owns(a, "personal")] });
+        stored(books, Ask::OwnReturn { says: true });
+        stored(books, Ask::SameMoney { a: id_of(books, "50.00", "PAYAPP TRANSFER"), b: id_of(books, "-50.00", "Moved") });
+    });
+    home
+}
+
+fn business_sum(books: &Books) -> i64 {
+    let places = year(books, 2025).expect("a year").places;
+    places.iter().filter(|p| p.place.kind == "business").map(|p| p.amount.replace('.', "").parse::<i64>().expect("cents")).sum()
+}
+
+/// Would fail if the money between the business and his own account were asked from both sides,
+/// if the business account's row were not first, or if either answer, sent for the question as the
+/// page sends it, did not settle both rows, or counted anything twice, or could not be undone.
+#[test]
+fn pay_or_moved_is_one_question_and_both_answers_settle_both_rows() {
+    for own_first in [true, false] {
+        for pays in [true, false] {
+            let home = pay_household(own_first);
+            home.look(|books| {
+                let supplies = category(books, "Supplies");
+                let asked = items(books, Code::PayOrMoved);
+                assert_eq!(asked.len(), 1, "one question for the pair, own_first {own_first}");
+                let item = &asked[0];
+                let (bank, app) = (id_of(books, "50.00", "PAYAPP TRANSFER"), id_of(books, "-50.00", "Moved"));
+                assert_eq!(item.charges[0].id, bank, "the business account's row first");
+                assert_eq!(item.others.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), [app.as_str()], "its partner");
+                assert!(item.charges.iter().any(|c| c.id == app), "the partner is asked once, in this question");
+                let used = if pays { used("business", Some(&supplies)) } else { Used { used: "transfer".to_owned(), category: None, to: vec![item.others[0].account.clone()] } };
+                let click = stored(books, Ask::File { charges: vec![bank.clone()], used, payee: None, offered: false });
+                assert!(items(books, Code::PayOrMoved).is_empty(), "not asked again, pays {pays}");
+                assert_eq!(held_charges(books), 0, "pays {pays}");
+            
+                assert_eq!(places(books, "50.00", "PAYAPP TRANSFER"), [if pays { "business" } else { "moved" }]);
+                assert_eq!(places(books, "-50.00", "Moved"), ["moved"]);
+                // His own row never counts as pay: the money counts once, on the business row.
+                assert_eq!(business_sum(books), if pays { 5_000 } else { 0 });
+
+                stored(books, Ask::Undo { click });
+                assert_eq!(items(books, Code::PayOrMoved).len(), 1, "undone: asked again, once");
+                assert_eq!(business_sum(books), 0);
+            });
+        }
+    }
+}
+
+/// Would fail if his own account's row of money paid across the turn of the year were asked in its
+/// own year, where the business row is not, or were not told as waiting for the other year.
+#[test]
+fn money_paid_across_the_new_year_is_asked_where_the_business_row_is() {
+    let home = Home::new();
+    let bank = common::card("1111", Some((2025, 12, 1)), (2026, 1, 20), &[shop(5_000, (2026, 1, 2), "PAYAPP TRANSFER")]);
+    let app = common::card_as("app-list", Some("7777"), Some((2025, 12, 1)), (2026, 1, 20), &[common::Ln { kind: Kind::Transfer, ..shop(-5_000, (2025, 12, 30), "Moved") }]);
+    home.look(|books| {
+        for (n, reading) in [(1, &bank), (2, &app)] {
+            let mut mint = Random;
+            let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
+            let intake = Intake { file: common::file(n, "paper.pdf"), reading, account: Account::New, pairs: &[], accepted: None, click: None };
+            let built = model::statement_change(books, &intake, &mut cx).expect("builds").expect("new");
+            books.commit(built).expect("commits");
+        }
+        let all = |books: &Books, year: i32| transactions(books, year).expect("lists");
+        let find = |rows: &[TxView], text: &str| rows.iter().find(|t| t.charge.text.as_deref() == Some(text)).expect("the row").charge.clone();
+        let (b, a) = (find(&all(books, 2026), "PAYAPP TRANSFER"), find(&all(books, 2025), "Moved"));
+        let owns = |account: &str, choice: &str| Owns { account: account.to_owned(), card: None, choice: choice.to_owned(), name: None };
+        stored(books, Ask::Own { accounts: vec![owns(&b.account, "business"), owns(&a.account, "personal")] });
+        stored(books, Ask::OwnReturn { says: true });
+        stored(books, Ask::SameMoney { a: b.id.clone(), b: a.id.clone() });
+        let (late, early) = (todo(books, 2026).expect("a list"), todo(books, 2025).expect("a list"));
+        let twice = |view: &TodoView| view.first.iter().chain(&view.then).filter(|i| i.code == Code::PayOrMoved).count();
+        assert_eq!((twice(&late), twice(&early)), (1, 0), "asked once, where the business row is");
+        let question = late.first.iter().chain(&late.then).find(|i| i.code == Code::PayOrMoved).expect("asked");
+        assert!(question.charges.iter().any(|c| c.id == a.id) && question.others[0].id == a.id);
+        let waiting = early.then.iter().find(|i| i.code == Code::WaitingAnswer).expect("told it waits");
+        assert_eq!((waiting.year, waiting.charges[0].id.as_str()), (Some(2026), a.id.as_str()));
+        let used = Used { used: "transfer".to_owned(), category: None, to: vec![a.account.clone()] };
+        let done = run(books, Ask::File { charges: vec![b.id.clone()], used, payee: None, offered: false });
+        // The year not at the top is begun by nothing: this one is stored and told.
+        assert!(matches!(done, Done::Stored { .. }), "{done:?}");
+        let (late, early) = (todo(books, 2026).expect("a list"), todo(books, 2025).expect("a list"));
+        assert!(late.first.iter().chain(&late.then).chain(&early.then).all(|i| !matches!(i.code, Code::PayOrMoved | Code::WaitingAnswer)));
+    });
+}
+
+/// Would fail if "Right, do not count it here", sent as the page sends it with the account it was
+/// put into, left the cost counted or the question asked, or "No, a separate payment" did not count
+/// the cost once, or either could not be undone.
+#[test]
+fn a_cost_that_was_only_moved_is_settled_both_ways() {
+    for moved in [true, false] {
+        let home = pay_household(false);
+        home.look(|books| {
+            stored(books, Ask::OwnReturn { says: false });
+            let supplies = category(books, "Supplies");
+            let (bank, app) = (id_of(books, "50.00", "PAYAPP TRANSFER"), id_of(books, "-50.00", "Moved"));
+            stored(books, file(&bank, used("business", Some(&supplies))));
+            let asked = items(books, Code::FiledButMoved);
+            assert_eq!(asked.len(), 1, "asked once");
+            assert_eq!((asked[0].charges[0].id.as_str(), asked[0].others[0].id.as_str()), (bank.as_str(), app.as_str()));
+            assert_eq!(business_sum(books), 0, "held: counted nowhere yet");
+            let click = if moved {
+                let to = vec![asked[0].others[0].account.clone()];
+                stored(books, Ask::File { charges: vec![bank.clone()], used: Used { used: "transfer".to_owned(), category: None, to }, payee: None, offered: false })
+            } else {
+                stored(books, Ask::NotSame { pairs: vec![[bank.clone(), app.clone()]] })
+            };
+            assert!(items(books, Code::FiledButMoved).is_empty(), "not asked again, moved {moved}");
+            assert_eq!(places(books, "50.00", "PAYAPP TRANSFER"), [if moved { "moved" } else { "business" }]);
+            assert_eq!(business_sum(books), if moved { 0 } else { 5_000 }, "counted once or not as a cost");
+            stored(books, Ask::Undo { click });
+            assert_eq!(items(books, Code::FiledButMoved).len(), 1, "undone: asked again");
+        });
+    }
+}
+
+/// Would fail if a payment of $50.00 whose bank row of $12.00 was split could not be settled by
+/// keeping the app's filing, if the question were not asked with the bank's split of another
+/// amount, or if the answer were counted twice or could not be undone.
+#[test]
+fn a_bank_split_of_another_amount_is_settled_by_keeping_the_apps_filing() {
+    let home = an_app_payment_the_bank_shows_in_parts();
+    home.look(|books| {
+        let supplies = category(books, "Supplies");
+        let (app, part) = (id_of(books, "50.00", "ANN ASH"), id_of(books, "12.00", "SHOP CEDAR"));
+        stored(books, Ask::SameMoney { a: app.clone(), b: part.clone() });
+        let parts = Split::Parts(vec![
+            PartOf { used: used("personal", None), amount: "5.00".to_owned() },
+            PartOf { used: used("business", Some(&supplies)), amount: "7.00".to_owned() },
+        ]);
+        stored(books, Ask::Split { charges: vec![part.clone()], split: parts, reason: "two".to_owned(), payee: None });
+        stored(books, file(&app, used("personal", None)));
+        let asked = items(books, Code::FiledTwice);
+        assert_eq!(asked.len(), 1);
+        assert_eq!((asked[0].charges[0].id.as_str(), asked[0].others[0].id.as_str()), (app.as_str(), part.as_str()));
+        assert_eq!(asked[0].others[0].filed.as_ref().map(|f| f.used), Some("split"));
+        let before = counted(books);
+
+        let click = stored(books, file(&part, used("personal", None)));
+        assert!(items(books, Code::FiledTwice).is_empty(), "not asked again");
+        assert_eq!(places(books, "50.00", "ANN ASH"), ["personal"]);
+        assert_eq!(counted(books) - before, 5_000, "counted once, on the app's row");
+        stored(books, Ask::Undo { click });
+        assert_eq!(items(books, Code::FiledTwice).len(), 1, "undone: asked again");
+    });
+}
+
+/// Would fail if "It was paid another way", sent as the page sends it, did not end the question of
+/// a payment the statement does not show, left the payment counted twice or held, or could not be undone.
+#[test]
+fn a_payment_the_statement_does_not_show_can_be_said_to_be_paid_another_way() {
+    let home = an_app_payment_the_bank_shows_in_parts();
+    home.look(|books| {
+        let app = id_of(books, "50.00", "ANN ASH");
+        let account = items(books, Code::NotShown)[0].account.clone().expect("the account");
+        let click = stored(books, Ask::PaidFrom { charge: app, only_this: true, to: Vec::new(), not_from: vec![account] });
+        assert!(items(books, Code::NotShown).is_empty(), "not asked of this account again");
+        assert_eq!(places(books, "50.00", "ANN ASH"), ["not_filed"], "left to be filed, once");
+        stored(books, Ask::Undo { click });
+        assert_eq!(items(books, Code::NotShown).len(), 1, "undone: asked again");
+    });
+}
+
+/// Would fail if "none of these" for a pair, or "the account is not mine: take my filing back",
+/// were not asked as the page sends them, or could not be undone.
+#[test]
+fn the_answers_of_a_which_payment_and_a_not_mine_can_be_undone() {
+    let home = an_app_and_its_bank();
+    home.look(|books| {
+        let (_, pair) = app_question(books);
+        let click = stored(books, Ask::NotSame { pairs: vec![pair.clone()] });
+        assert_ne!(app_question(books).1, pair);
+        stored(books, Ask::Undo { click });
+        assert_eq!(app_question(books).1, pair);
+    });
+    let home = june(&[shop(1_250, (2025, 6, 2), "PRAIRIE GAS")]);
+    home.look(|books| {
+        let id = charge(books, 1_250);
+        let account = books.ledger().rows(2025)[0].account.as_str().to_owned();
+        stored(books, file(&id, used("personal", None)));
+        stored(books, Ask::Own { accounts: vec![Owns { account, card: None, choice: "other".to_owned(), name: Some("Invented Company".to_owned()) }] });
+        assert_eq!(items(books, Code::NotMine).len(), 1);
+        let click = stored(books, file(&id, used("review", None)));
+        assert!(items(books, Code::NotMine).is_empty(), "his filing is taken back");
+        assert_eq!(places(books, "12.50", "PRAIRIE GAS"), ["other_books"]);
+        stored(books, Ask::Undo { click });
+        assert_eq!(items(books, Code::NotMine).len(), 1, "undone: asked again");
+    });
 }

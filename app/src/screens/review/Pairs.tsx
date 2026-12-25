@@ -43,36 +43,47 @@ export function Pairs(props: Props) {
 }
 
 type Bag = ReturnType<typeof useAnswer>;
-/** Which of the two rows the app counts: the one it has put on "counted on the other list" does not. */
-type Who = 'this' | 'other' | null;
+/** Which of the two rows the app counts, and where it stands: the row that is on "counted on the
+    other list" does not count; the other does, as filed, or still to be filed, or held, or moved. */
+type Count = { who: 'this' | 'other'; kind: string } | null;
 
-async function counting(charge: string): Promise<Who> {
+async function kindsOf(charge: string): Promise<string[] | null> {
   try {
     const view = await detail(charge);
-    if ('code' in view) return null;
-    return view.pieces.some((p) => p.place.kind === 'twin') ? 'other' : 'this';
+    return 'code' in view ? null : view.pieces.map((p) => p.place.kind);
   } catch {
     return null;
   }
 }
 
-function onceWords(who: Who, mine: string, theirs: string, part: boolean): string {
-  if (!who) return PAIRS.onceUnknown;
-  const [counts, stays] = who === 'this' ? [mine, theirs] : [theirs, mine];
+async function counting(mine: Shown, other: Shown): Promise<Count> {
+  const here = await kindsOf(mine.id);
+  if (!here) return null;
+  if (!here.includes('twin')) return { who: 'this', kind: here[0] ?? '' };
+  const there = await kindsOf(other.id);
+  return there && { who: 'other', kind: there[0] ?? '' };
+}
+
+function onceWords(found: Count, mine: string, theirs: string, part: boolean): string {
+  if (!found) return PAIRS.onceUnknown;
+  const [counts, stays] = found.who === 'this' ? [mine, theirs] : [theirs, mine];
+  if (found.kind === 'not_filed') return PAIRS.willCount(counts);
+  if (found.kind === 'held') return PAIRS.oneMore;
+  if (found.kind === 'moved') return PAIRS.keptMoved;
   return part ? PAIRS.oncePart(counts, stays) : PAIRS.once(counts, stays);
 }
 
 /** "These two are the same payment": stored, he is told which row counts, as the records now say. */
 function useJoin({ send, common }: Bag, mine: Shown, year: YearView | null) {
   return (other: Shown, part = false) => {
-    let who: Who = null;
+    let found: Count = null;
     void send({
       ...common(),
       what: part ? PAIRS.partWhat : PAIRS.onceWhat,
-      line: () => onceWords(who, accountName(year, mine.account), accountName(year, other.account), part),
+      line: () => onceWords(found, accountName(year, mine.account), accountName(year, other.account), part),
       send: async (on) => {
         const answer = await ipc.sameMoney(mine.id, other.id, on);
-        if ('click' in answer) who = await counting(mine.id);
+        if ('click' in answer) found = await counting(mine, other);
         return answer;
       },
     });
@@ -184,9 +195,10 @@ function FiledTwice(props: Props) {
 
   if (!o) return <Frame props={props} ask={ask}><Paper charge={c} year={year} /><Alone props={props} /></Frame>;
 
-  // What the core has been shown to carry out is kept, and nothing else: a split of another amount
-  // than the payment it would be copied to has no command yet.
-  const unproved = !c.filed || !o.filed || (o.filed.used === 'split' && total(o.filed.parts ?? []) !== Math.abs(cents(c.amount)));
+  // What the core has been shown to carry out is kept, and nothing else. The bank's split of
+  // another amount than the payment cannot be copied to it: it has to be made there by hand.
+  const missing = !c.filed || !o.filed;
+  const byHand = !!o.filed && o.filed.used === 'split' && total(o.filed.parts ?? []) !== Math.abs(cents(c.amount));
 
   function keep(own: boolean) {
     // The filing he keeps, where it stands, and the row that is to have it too.
@@ -214,21 +226,28 @@ function FiledTwice(props: Props) {
       </div>
       <p className="note">{differences(year, { ...c, filed: undefined }, { ...o, filed: undefined })}</p>
       <p>{PAIRS.twice(mine, filedWords(year, c.filed), theirs, filedWords(year, o.filed))}</p>
-      {unproved && <p>{PAIRS.twiceUnproved}</p>}
+      {missing && <p>{PAIRS.missingFiling}</p>}
+      {byHand && <p>{PAIRS.splitYourself(mine)}</p>}
       <Decides payments={1} rows={[c, o]} />
       <Outcome form={form} />
       {!asking && (
         <div className="buttons">
-          {!unproved && (
-            <>
-              <StoreButton of="keep app" className="button primary" disabled={busy} onClick={() => keep(true)}>
-                {T.keep(filedLabel(year, c.filed), mine)}
-              </StoreButton>
-              <StoreButton of="keep bank" className="button primary" disabled={busy} onClick={() => keep(false)}>
-                {T.keep(filedLabel(year, o.filed), theirs)}
-              </StoreButton>
-            </>
+          {!missing && (
+            <StoreButton of="keep app" className="button primary" disabled={busy} onClick={() => keep(true)}>
+              {T.keep(filedLabel(year, c.filed), mine)}
+            </StoreButton>
           )}
+          {!missing && !byHand && (
+            <StoreButton of="keep bank" className="button primary" disabled={busy} onClick={() => keep(false)}>
+              {T.keep(filedLabel(year, o.filed), theirs)}
+            </StoreButton>
+          )}
+          {byHand &&
+            [c, o].map((row) => (
+              <button key={row.id} type="button" className="button" onClick={() => tools.open(row.id)}>
+                {PAIRS.seeRow(accountName(year, row.account))}
+              </button>
+            ))}
           <DecideLater tools={tools} />
         </div>
       )}
@@ -246,7 +265,9 @@ function FiledButMoved(props: Props) {
   const { form, busy, send, asking, common } = bag;
   const apart = useApart(bag);
   const app = o ? accountName(year, o.account) : '';
-  const ask = codeText('filed_but_moved', 'windows', { amount: read(cents(c.amount)), place: filedWords(year, c.filed), app });
+  // Money that came in is not "spent" and is not moved "to" the account it came from.
+  const came = cents(c.amount) < 0;
+  const ask = came ? PAIRS.movedInAsk(read(cents(c.amount)), filedWords(year, c.filed), app) : codeText('filed_but_moved', 'windows', { amount: read(cents(c.amount)), place: filedWords(year, c.filed), app });
 
   return (
     <Frame props={props} ask={ask}>
@@ -257,6 +278,7 @@ function FiledButMoved(props: Props) {
             <Paper charge={c} year={year} />
             <Paper charge={o} year={year} />
           </div>
+          <p className="note">{differences(year, c, o)}</p>
           <Decides payments={1} rows={[c, o]} />
           <Outcome form={form} />
           {!asking && (
@@ -266,7 +288,7 @@ function FiledButMoved(props: Props) {
                 className="button primary"
                 disabled={busy}
                 onClick={() =>
-                  void send({ ...common(), what: PAIRS.movedWhat(app), line: PAIRS.movedHere(app), send: (on) => ipc.file([c.id], { used: 'transfer', to: [o.account] }, on) })
+                  void send({ ...common(), what: came ? PAIRS.movedInWhat(app) : PAIRS.movedWhat(app), line: came ? PAIRS.movedInHere(app) : PAIRS.movedHere(app), send: (on) => ipc.file([c.id], { used: 'transfer', to: [o.account] }, on) })
                 }
               >
                 {TEXT.filing.answers.filed_but_moved.moved}
@@ -293,8 +315,13 @@ function PayOrMoved(props: Props) {
   const { year } = tools;
   const books = useBooks();
   const item = row.items![0];
-  const lines = item.charges ?? [];
-  const o = item.others?.[0];
+  // The question stands at the business account's rows; the row of his own account that is the
+  // other side of each is in `charges` too, so that it is asked once, and in `others`.
+  const others = item.others ?? [];
+  const lines = (item.charges ?? []).filter((c) => !others.some((o) => o.id === c.id));
+  const o = others[0];
+  // The core puts each business row's partner right after it.
+  const partnerOf = new Map(lines.flatMap((l) => { const at = (item.charges ?? []).findIndex((c) => c.id === l.id); const next = item.charges?.[at + 1]; return next && others.some((x) => x.id === next.id) ? [[l.id, next] as const] : []; }));
   const bag = useAnswer(props, false);
   const { form, busy, send, asking, typed, chose, type, pick, common } = bag;
   const [catForm, why, under] = [`category:${form}`, useId(), useId()];
@@ -335,6 +362,7 @@ function PayOrMoved(props: Props) {
   return (
     <Frame props={props} ask={ask}>
       <OtherParty charges={lines} year={year} />
+      {o && lines[0] && <p className="note">{PAIRS.between(accountName(year, lines[0].account), accountName(year, o.account))}</p>}
       <ul className="payments-box" aria-label={WORDS.payments}>
         {lines.map((l) => (
           <li key={l.id}>
@@ -352,7 +380,13 @@ function PayOrMoved(props: Props) {
       </ul>
       {o ? (
         <>
-          <Decides payments={ticked.length} rows={ticked} />
+          <h3>{PAIRS.otherSide}</h3>
+          <div className="papers">
+            {others.map((p) => (
+              <Paper key={p.id} charge={p} year={year} />
+            ))}
+          </div>
+          <Decides payments={ticked.length} rows={[...ticked, ...ticked.flatMap((l) => partnerOf.get(l.id) ?? [])]} />
           {chose.mode === 'pay' && (
             <>
               <div className="field">
@@ -419,7 +453,7 @@ function PayOrMoved(props: Props) {
                   void send({
                     ...common(),
                     what: PAIRS.payMovedWhat(n),
-                    line: PAIRS.payMoved(n),
+                    line: PAIRS.payMoved(n, ticked.length > 1),
                     send: (on) =>
                       ipc.file(
                         ticked.map((l) => l.id),
@@ -565,6 +599,7 @@ function NotShown(props: Props) {
     <Frame props={props} ask={codeText('not_shown', 'windows', { app, account: there })}>
       <OtherParty charges={[c]} year={year} />
       <Paper charge={c} year={year} />
+      {same.length + parts.length > 0 && <p className="note">{PAIRS.noneAtEnd}</p>}
       {same.length > 0 && (
         <>
           <h3>{T.sameAmount}</h3>
