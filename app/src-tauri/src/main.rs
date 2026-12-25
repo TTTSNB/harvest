@@ -56,6 +56,9 @@ fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         window.with_environment(webview::environment(&data)?)
     };
     let window = window.build()?;
+    // SmartScreen's checks go to Microsoft: see `webview::stop_reputation_checks`.
+    #[cfg(windows)]
+    let _ = window.with_webview(|web| webview::stop_reputation_checks(&web.controller()));
     let open = app.state::<intake_commands::Open>().inner().clone();
     window.on_window_event(move |event| {
         // What the page sent last is on disk before the window goes.

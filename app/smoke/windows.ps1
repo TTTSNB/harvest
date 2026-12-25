@@ -43,21 +43,56 @@ function Get-WebViews { @(Get-CimInstance Win32_Process -Filter "Name='msedgeweb
 # and is stopped by the trap below when a step fails, so that the log holds what was seen up to then.
 $watchDir = Join-Path ([IO.Path]::GetTempPath()) 'harvest-smoke-network'
 $watcher = $null
+$port80 = $null
+$port80Dir = "$watchDir\port80"
+$port80Result = $null
 
 function Start-Watcher {
   if (Test-Path $watchDir) { Remove-Item -Recurse -Force $watchDir }
   New-Item -ItemType Directory $watchDir | Out-Null
   $pwsh = (Get-Process -Id $PID).Path
-  $script:watcher = Start-Process $pwsh -ArgumentList @('-NoProfile', '-File', "$PSScriptRoot\network.ps1", '-Out', $watchDir) -PassThru -WindowStyle Hidden -RedirectStandardOutput "$watchDir\stdout.txt" -RedirectStandardError "$watchDir\stderr.txt"
+  $script:watcher = Start-Process $pwsh -ArgumentList @('-NoProfile', '-File', "$PSScriptRoot\network.ps1", '-Out', "`"$watchDir`"", '-Folder', "`"$program`"") -PassThru -WindowStyle Hidden -RedirectStandardOutput "$watchDir\stdout.txt" -RedirectStandardError "$watchDir\stderr.txt"
   # Without this the exit code of a process that was not waited for can come back empty.
   $null = $script:watcher.Handle
   Wait-Until 'the network watcher to take its first sample' { (Test-Path "$watchDir\ready") -or $script:watcher.HasExited } 60
   Assert (-not $script:watcher.HasExited) 'the network watcher ended at once'
 }
 
+# The web view opens a connection to ::1:80 at each start, the address of its own page. A listener of the test's own
+# on 127.0.0.1:80 and [::1]:80 answers nothing and counts the bytes: any byte is a FAULT (port80.mjs says why).
+function Start-Port80 {
+  $node = (Get-Command node).Source
+  $script:port80 = Start-Process $node -ArgumentList @("`"$PSScriptRoot\port80.mjs`"", "`"$port80Dir`"") -PassThru -WindowStyle Hidden -RedirectStandardOutput "$watchDir\port80-stdout.txt" -RedirectStandardError "$watchDir\port80-stderr.txt"
+  $null = $script:port80.Handle
+  Wait-Until 'the listener on port 80' { (Test-Path "$port80Dir\ready") -or (Test-Path "$port80Dir\failed") -or $script:port80.HasExited } 60
+  if (-not (Test-Path "$port80Dir\ready")) {
+    foreach ($file in @("$port80Dir\failed", "$watchDir\port80-stderr.txt")) { if (Test-Path $file) { Get-Content $file | Write-Host } }
+    Assert $false 'the listener on port 80 could not start: who holds the port is above'
+  }
+}
+
+# Stops the listener and prints its report. Returns what is wrong with it, or an empty string.
+function Stop-Port80 {
+  if ($null -eq $script:port80) { return '' }
+  $done = $script:port80
+  $script:port80 = $null
+  New-Item -ItemType Directory -Force $port80Dir | Out-Null
+  New-Item -ItemType File "$port80Dir\stop" -Force | Out-Null
+  $ended = $done.WaitForExit(30000)
+  if (-not $ended) { Stop-Process -Id $done.Id -Force -ErrorAction SilentlyContinue }
+  foreach ($file in @("$port80Dir\port80-report.txt", "$watchDir\port80-stderr.txt")) {
+    if ((Test-Path $file) -and (Get-Item $file).Length -gt 0) { Write-Host "--- $(Split-Path $file -Leaf)"; Get-Content $file | Write-Host }
+  }
+  if (-not $ended -or -not (Test-Path "$port80Dir\port80-result.json")) { return 'the listener on port 80 did not end cleanly' }
+  $script:port80Result = Get-Content "$port80Dir\port80-result.json" -Raw | ConvertFrom-Json
+  if ($done.ExitCode -ne 0) { return 'bytes came to port 80, or it could not be listened on (the report is above)' }
+  return ''
+}
+
 # Stops the watcher and prints its report. $failing: another step failed, so a FAULT here only adds to the log.
 function Stop-Watcher([bool]$failing) {
-  if ($null -eq $script:watcher) { return }
+  $wrong = Stop-Port80
+  if ($null -eq $script:watcher) { if ($wrong -and -not $failing) { throw "smoke: $wrong" }; return }
   $done = $script:watcher
   $script:watcher = $null
   New-Item -ItemType File "$watchDir\stop" -Force | Out-Null
@@ -67,11 +102,16 @@ function Stop-Watcher([bool]$failing) {
     if ((Test-Path "$watchDir\$file") -and (Get-Item "$watchDir\$file").Length -gt 0) { Write-Host "--- $file"; Get-Content "$watchDir\$file" | Write-Host }
   }
   $clean = $ended -and $done.ExitCode -eq 0 -and (Test-Path "$watchDir\network-report.txt")
+  if ($wrong -and -not $failing) { throw "smoke: $wrong" }
   if (-not $clean -and -not $failing) { throw 'smoke: the network watch found a FAULT, or did not end cleanly (its report is above)' }
 }
 
+# The rule that picks the watched processes is tried first, on invented lists.
+& (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\network.ps1" -SelfTest
+Assert ($LASTEXITCODE -eq 0) 'the self-test of network.ps1 failed (its lines are above)'
 trap { Stop-Watcher $true; break }
 Start-Watcher
+Start-Port80
 
 # 1. A standard user can install and remove it, and nothing asks for more rights.
 $manifest = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($Installer))
@@ -265,4 +305,4 @@ Write-Host 'ok  4 /DELETEAPPDATA removed the web view folder; records and creden
 
 # 5. What it connected to, over the whole test.
 Stop-Watcher $false
-Write-Host 'ok  5 harvest.exe and its web view connected to nothing the rule does not allow (docs/measurements/network.md)'
+Write-Host "ok  5 harvest.exe and its web view connected to nothing the rule does not allow (docs/measurements/network.md); the listener on port 80 got $($port80Result.connections) connections, $($port80Result.empty) of them without a byte, and no byte at all"
