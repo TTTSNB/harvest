@@ -5,10 +5,15 @@
 //! `harvest-cli effort --year <year> --answers <file> --papers <folder> [--pdfium <library>]`
 //! files the papers into records of its own, which it removes again, and prints the effort figures.
 //!
+//! `harvest-cli export --year <year> --papers <folder> --out <folder> --now <seconds>` files the papers
+//! into records of its own, makes the accountant's workbook from them, reads it back against its plan and
+//! writes it to the folder; it prints counts. `harvest-cli book-totals <file>` prints the total cells of a
+//! workbook that HARVEST made, and refuses any other.
+//!
 //! `harvest-cli past-check --year <year> --papers <folder> --books <file> --out <folder>` (macOS only)
 //! does the same with the papers, reads the past workbooks the books file names, and prints counts of
 //! what they taught; `pairs.tsv` in the output folder is for the maintainer's eyes alone.
-use harvest_cli::{accounts::first_accepted, effort};
+use harvest_cli::{accounts::first_accepted, effort, export};
 use harvest_core::{
     file::ledger::Books,
     graph::Records,
@@ -34,6 +39,8 @@ use std::{
 
 const USAGE: &str = "usage: harvest-cli read <path> [--pdfium <library>]
        harvest-cli effort --year <year> --answers <file> --papers <folder> [--pdfium <library>]
+       harvest-cli export --year <year> --papers <folder> --out <folder> --now <seconds> [--pdfium <library>]
+       harvest-cli book-totals <file>
        harvest-cli past-check --year <year> --papers <folder> --books <file> --out <folder> [--pdfium <library>]";
 /// A larger PDF is not taken into memory.
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
@@ -60,6 +67,12 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "effort") {
         return told(effort_run(&args[1..]));
+    }
+    if args.first().is_some_and(|a| a == "export") {
+        return told(export_run(&args[1..]));
+    }
+    if args.first().is_some_and(|a| a == "book-totals") {
+        return told(totals_run(&args[1..]));
     }
     if args.first().is_some_and(|a| a == "past-check") {
         return told(past_check_run(&args[1..]));
@@ -179,11 +192,11 @@ fn listing(reading: &Reading) -> Option<Listing> {
 /// Files one paper; `false`: it is not taken. Where it fits several accounts by rule, the account
 /// whose papers came first that the records accept takes it (`came`: when each account's first paper
 /// was filed), never the first of the list, whose order is that of random ids.
-fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now: Time, came: &BTreeMap<AccountId, usize>) -> bool {
+fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now: Time, came: &BTreeMap<AccountId, usize>, mint: &mut dyn Mint) -> bool {
     let file = model::File { sha256, name: "paper", bytes, media_type: "application/octet-stream", pages: None };
-    let try_with = |model: &Model, account: Account| {
+    let mut try_with = |model: &Model, account: Account| {
         let intake = model::Intake { file, reading, account, pairs: &[], accepted: listing(reading), click: None };
-        statement_change(model, &intake, &mut Context { now, mint: &mut Random })
+        statement_change(model, &intake, &mut Context { now, mint: &mut *mint })
     };
     let account = match try_with(model, Account::ByRule) {
         Err(BuildError::WhichAccount(fit)) if fit.is_empty() => Account::New,
@@ -207,8 +220,10 @@ fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now:
 type Taken = Vec<(DocumentId, String)>;
 
 /// The papers of a folder in records of their own, how many were not taken, and where each one that
-/// was is.
-fn filed_papers(engine: &Engine, folder: &Path, journal: &Path, now: Time) -> Result<(Model, usize, Taken), String> {
+/// was is. With `by_hash` they are filed in the order of their contents and not of their names, so that
+/// the same papers in another order of the folder are filed the same way, and with a counted `mint`
+/// the records are the same.
+fn filed_papers(engine: &Engine, folder: &Path, journal: &Path, now: Time, mint: &mut dyn Mint, by_hash: bool) -> Result<(Model, usize, Taken), String> {
     let failed = || "the records could not be made".to_owned();
     let mut key = [0; 32];
     for half in key.chunks_mut(16) {
@@ -218,6 +233,11 @@ fn filed_papers(engine: &Engine, folder: &Path, journal: &Path, now: Time) -> Re
     let mut model = Model::open(Records::load(journal).map_err(|_| failed())?).map_err(|_| failed())?;
     let mut paths = vec![];
     papers_below(folder, &mut paths);
+    if by_hash {
+        let mut keyed: Vec<(Vec<u8>, PathBuf)> = paths.into_iter().filter_map(|path| Some((contents(&path).ok()?.0, path))).collect();
+        keyed.sort();
+        paths = keyed.into_iter().map(|(_, path)| path).collect();
+    }
     let (mut left, mut taken, mut places) = (0, 0, Taken::new());
     // When each account's first paper was filed: what tells accounts apart that nothing else does.
     let mut came: BTreeMap<AccountId, usize> = BTreeMap::new();
@@ -232,7 +252,7 @@ fn filed_papers(engine: &Engine, folder: &Path, journal: &Path, now: Time) -> Re
             Content::Text(bytes) => (bytes.len(), read_table(&bytes).ok()),
             Content::LargeText(_) | Content::Other => continue,
         };
-        if reading.is_some_and(|r| take(&mut model, sha256, bytes as u64, &r, now, &came)) {
+        if reading.is_some_and(|r| take(&mut model, sha256, bytes as u64, &r, now, &came, &mut *mint)) {
             taken += 1;
             let account = model.documents().into_iter().find(|d| d.id == DocumentId::of(&sha256)).and_then(|d| d.account);
             let next = came.len();
@@ -266,7 +286,7 @@ fn day_of(seconds: i64) -> Date {
 }
 
 /// Set-up in one click: every account for both uses, his own.
-fn set_up(books: &mut Books, year: i32, now: Time) -> Result<(), String> {
+fn set_up(books: &mut Books, year: i32, now: Time, mint: &mut dyn Mint) -> Result<(), String> {
     let whose = books.ledger().todo(year).whose;
     let answers: Vec<Answer> = whose
         .into_iter()
@@ -279,7 +299,7 @@ fn set_up(books: &mut Books, year: i32, now: Time) -> Result<(), String> {
         return Ok(());
     }
     let failed = |_| "the accounts could not be set up".to_owned();
-    let built = answer_change(books.model(), &answers, &mut Context { now, mint: &mut Random }).map_err(failed)?;
+    let built = answer_change(books.model(), &answers, &mut Context { now, mint }).map_err(failed)?;
     books.commit(built).map(drop).map_err(|_| "the accounts could not be set up".to_owned())
 }
 
@@ -309,11 +329,11 @@ fn effort_run(args: &[OsString]) -> Result<String, String> {
 fn figures(
     engine: &Engine, folder: &Path, journal: &Path, lines: &[effort::Line], year: i32, now: Time,
 ) -> Result<String, String> {
-    let (model, left, _) = filed_papers(engine, folder, journal, now)?;
+    let (model, left, _) = filed_papers(engine, folder, journal, now, &mut Random, false)?;
     let mut books = Books::open(model, day_of(now.0)).map_err(|_| "the records could not be read".to_owned())?;
     let asked = books.ledger().todo(year);
     let setting_up = usize::from(!asked.whose.is_empty()) + usize::from(asked.own_return);
-    set_up(&mut books, year, now)?;
+    set_up(&mut books, year, now, &mut Random)?;
     let mut list = effort::list(books.ledger(), lines, year, &|_| String::new());
     // The owner's question is still in the list; the accounts are answered.
     for _ in list.questions.iter().take_while(|q| **q == 0).count()..setting_up {
@@ -323,6 +343,47 @@ fn figures(
         eprintln!("papers-not-filed {left}");
     }
     Ok(effort::count(&list, lines, year).report())
+}
+
+/// The workbook of a year from a folder of papers, written to a folder that was checked first.
+fn export_run(args: &[OsString]) -> Result<String, String> {
+    let args = export::parse(args)?;
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    // Before anything is read that matters, and long before anything is written.
+    let out = export::refuse_out(&args.out, home.as_deref()).map_err(|why| why.to_string())?;
+    let engine = Engine::load(&library(args.pdfium.as_ref())).map_err(|_| "PDFium could not be loaded".to_owned())?;
+    let scratch = std::env::temp_dir().join(format!("harvest-export-{}", std::process::id()));
+    // The records hold the lines of the papers: his alone.
+    let mut folder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder.create(&scratch).map_err(|_| "no room for the records".to_owned())?;
+    let done = catch_unwind(AssertUnwindSafe(|| exported(&engine, &args, &scratch.join("journal"))));
+    // Removed whether or not it worked, and whether or not it stopped.
+    let removed = std::fs::remove_dir_all(&scratch);
+    let (made, left) = done.map_err(|_| "the export stopped".to_owned())??;
+    removed.map_err(|_| "the records made for this could not be removed".to_owned())?;
+    export::write(&out, args.year, &made.bytes)?;
+    if left > 0 {
+        eprintln!("papers-not-filed {left}");
+    }
+    Ok(made.report())
+}
+
+fn exported(engine: &Engine, args: &export::Args, journal: &Path) -> Result<(export::Made, usize), String> {
+    let now = Time(args.now);
+    let mut mint = export::Counted::default();
+    let (model, left, _) = filed_papers(engine, &args.papers, journal, now, &mut mint, true)?;
+    let today = day_of(now.0);
+    let mut books = Books::open(model, today).map_err(|_| "the records could not be read".to_owned())?;
+    set_up(&mut books, args.year, now, &mut mint)?;
+    Ok((export::make(&mut books, args.year, now, today, &mut mint)?, left))
+}
+
+/// The total cells of a workbook that HARVEST made.
+fn totals_run(args: &[OsString]) -> Result<String, String> {
+    let [path] = args else { return Err(export::USAGE_TOTALS.to_owned()) };
+    export::totals_of(Path::new(path))
 }
 
 /// The first source that is set is the only one tried.
@@ -620,9 +681,9 @@ mod past {
     /// The counts, `pairs.tsv`, and how many papers were left.
     fn check(engine: &Engine, args: &Args, plan: &Plan, journal: &Path, now: Time) -> Result<(String, String, usize), String> {
         let opening = open_books(plan);
-        let (model, left, places) = filed_papers(engine, &args.papers, journal, now)?;
+        let (model, left, places) = filed_papers(engine, &args.papers, journal, now, &mut Random, false)?;
         let mut books = or_say(Books::open(model, day_of(now.0)), "the records could not be read")?;
-        set_up(&mut books, args.year, now)?;
+        set_up(&mut books, args.year, now, &mut Random)?;
         said(&mut books, plan, &opening, now)?;
         let (rows, labels) = (books.past_rows(), books.ledger().labels().clone());
         // The reach counts what an earlier year taught, so the workbook of the year itself, and any
