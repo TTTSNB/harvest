@@ -35,7 +35,7 @@ Plan: `docs/plan/PLAN.md` waves W4 and W5, gates G1 to G12. Builds on `W1-update
 | Signing keys | `crates/update/keys/main.pub` and `spare.pub` are empty, so updates are off and `release.py tag` refuses | yours, section 3 A |
 | Repository settings | immutable releases off, no tag rule, no secret `HARVEST_HELP_ADDRESS`, Pages off, no variable `PAGES_ON` | the same |
 | `release.yml` | never ran. No tag, no release, no `docs/releases/` | the rehearsal |
-| The rehearsal | **would stop.** `release.yml` wants the secret in the throwaway repository too, and `rehearse` does not say so | **T3** |
+| The rehearsal | would have stopped: `release.yml` wants the secret in the throwaway repository too. Built (T3): `rehearse` names it at its first stop and asks GitHub; it also makes a second version and tries the way back | the run itself, section 3 B |
 | `main` | the job `speed` failed in each of the last three runs of `ci` on `main` that were not cancelled by the next merge, 9d85154 included: once `check_a_year_list`, twice `his_workbooks_within_budget` ("the reader's step" took 1.30 s and 1.45 s, budget 1 s). `tag` wants `ci` **and** `app` green for the very commit | **T1**, and no merges while a release is made |
 | Installer | icon, name and version of the *program* are right | Windows' list of apps would name the publisher **"github"** (the default is the second part of the identifier). The installer file has the plain icon of its toolkit. No check of shortcuts. **T2** |
 | Inbox | made in `Documents` | if OneDrive copies Documents, his statements go to the internet without a word. The export keeps out of it (`exporting/files.rs`), the inbox does not. **T8** |
@@ -56,7 +56,7 @@ Each is one builder, one branch from `main`, tests first, an independent review.
 |---|---|---|---|---|
 | **T1** | `main` is green and stays so | S | `crates/core/tests/model_exports.rs`, `app/src-tauri/src/filing/speed_tests.rs`, and the code they time | nothing |
 | **T2** | The installer as he meets it | S | `app/src-tauri/tauri.conf.json`, `app/smoke/windows.ps1`, `app/src-tauri/src/webview.rs` | question 3 |
-| **T3** | The rehearsal goes through | S | `tools/release.py`, `tools/test_release.py`, `docs/specs/W1-updater.md` 7 | nothing |
+| **T3** | The rehearsal goes through (built) | S | `tools/release.py`, `tools/test_release.py`, `docs/specs/W1-updater.md` 7 | nothing |
 | **T4** | Backup, Recycle Bin and restore in the installed app | M | new `app/smoke/backup.mjs`; `app/smoke/windows.ps1` | pull request 81 (`choose.ps1` picks a folder in the system's window), T2 |
 | **T5** | What the program connects to | S | new `app/smoke/network.ps1`, `app/smoke/windows.ps1`, new `docs/measurements/network.md` | T4 |
 | **T6** | Acceptance, first half: papers | M | new `crates/cli/src/accept.rs`, its `main.rs`, `lib.rs`, new `tests/accept.rs` | nothing |
@@ -145,9 +145,10 @@ gh repo clone TTTSNB/harvest ~/harvest-release && cd ~/harvest-release && git co
 ### B. Once: the rehearsal (needs T3)
 | # | Do | You should see | If not |
 |---|---|---|---|
-| 9 | `gh repo create <your account>/harvest-rehearsal --public`, then `python3 tools/release.py rehearse <your account>/harvest-rehearsal` | it stops and tells you what to do: the two settings, the secret, waiting for `ci` and `app`, the installer on the test PC | it names the step and the folder of its files. Mend, delete the repository, move the folder it names away, begin again |
-| 10 | Install its file on the test PC in a Windows account made only for this, so that nothing of it is there when 0.1.0 comes. Open it; remove the account afterwards | HARVEST opens. (It asks the real address for updates; that is expected) | stop: this is a finding |
-| 11 | At the end: "The rehearsal went through." Delete the repository and the folder it names | | |
+| 9 | In the terminal with `HARVEST_HELP_ADDRESS` exported: `gh repo create <your account>/harvest-rehearsal --public`, then `python3 tools/release.py rehearse <your account>/harvest-rehearsal`. Before it makes anything it checks that `git`, `gh`, `npm`, `node` (22.22.2 or newer) and `cargo` are there, that the address is in the environment, and that the repository is public and empty | **First stop:** it prints the two settings and the one command for the secret, `printf %s "$HARVEST_HELP_ADDRESS" | gh secret set HARVEST_HELP_ADDRESS -R <repository>` (the address is never shown). After Enter it asks GitHub for the secret's name and for the two settings, and says "Not yet: ..." and waits again until all are there. Then it runs `prepare`, and stops for `ci` and `app`, and later for the installer on the test PC | it names the step, the folder of its files and the command to go on by hand from there (`python3 tools/release.py <step>` in its `src` folder), or to begin again: delete the repository, move the two folders it names away |
+| 10 | Install its first file on the test PC in a Windows account made only for this, so that nothing of it is there when 0.1.0 comes. Open it; remove the account afterwards | HARVEST opens. (It asks the real address for updates; that is expected) | stop: this is a finding |
+| 11 | Then, with no more from you than three Enters, `rehearse` makes a second version, publishes it, and says in one sentence each what GitHub answered: that the newest address gives the second list; then the way back of E: `gh release edit v<first> --latest`, and that the newest address gives the first list again. If GitHub refuses (nobody knew whether immutable releases allow it), it says so, tries `gh release edit v<second> --prerelease` instead, and says that this is how the row of E must be answered; if that is refused too, it says that only the next version number is left | the sentences. A way that is not the row of E: write it into E, and into `W1-updater` 7 | |
+| 12 | At the end: "The rehearsal went through, and the way back of 3 E is: ..." Delete the repository and the two folders it names | | |
 
 ### C. Each release. First 0.1.0, for the test PC only
 | # | Do | You should see | If not |

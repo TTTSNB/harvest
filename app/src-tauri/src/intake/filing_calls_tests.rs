@@ -108,6 +108,51 @@ fn a_removal_and_its_undo_say_what_they_changed() {
     assert!(matches!(sorted, Done::Sorting(filing::Done::Stored { .. })), "{sorted:?}");
 }
 
+/// Would fail if a file that does not count could not be left out, if the year still waited for it
+/// afterwards, if a figure moved, if Documents did not say it was left out, or if its answer could
+/// not be taken back; and if a file that counts were left out by the same command without leaving
+/// its payments in the totals.
+#[test]
+fn a_file_that_cannot_be_read_is_left_out_and_comes_back() {
+    let home = home();
+    let intake = open(&home);
+    let locked = b"%PDF- invented, with a password".to_vec();
+    let sha256 = super::engine_tests::hash(&locked);
+    home.docs.put(&sha256, locked, "locked.pdf", 5).expect("puts");
+    home.look(|m| {
+        let file = harvest_core::model::File { sha256, name: "locked.pdf", bytes: 31, media_type: "application/pdf", pages: None };
+        super::write(m, 0, super::commit, |m, cx| harvest_core::model::refused_change(m, &file, harvest_core::model::Refused::Pdf(harvest_core::pdf::PdfError::Locked), cx)).expect("writes");
+    });
+    let id = harvest_core::model::ids::DocumentId::of(&sha256).as_str().to_owned();
+    let code = |intake: &super::engine::Intake| intake.documents().into_iter().find(|r| r.id == id).map(|r| (r.code, r.replaced)).expect("listed");
+    let waits = || home.look(|books| books.ledger().complete(2025).open.iter().any(|o| matches!(o, harvest_core::file::ledger::Open::Document(d) if d.as_str() == id)));
+    assert_eq!((code(&intake), waits()), ((Intaken::Locked, false), true));
+    let before = total(&home);
+    let Done::Click { click: Some(click), changed } = intake.remove_document(&id) else { panic!("leaves it out") };
+    assert!(changed.is_empty(), "no figure moves: {changed:?}");
+    assert_eq!((code(&intake), waits(), total(&home)), ((Intaken::Out, false), false, before));
+    // Taking the answer back brings the question back; and "Count again" does the same.
+    clicked(intake.undo(&click));
+    assert_eq!((code(&intake), waits()), ((Intaken::Locked, false), true));
+    intake.remove_document(&id);
+    assert!(matches!(intake.count_again(&id, None), Done::Click { .. }));
+    assert_eq!((code(&intake), waits(), total(&home)), ((Intaken::Locked, false), true, before));
+    // Left out twice is refused, and so is a file that is not there.
+    intake.remove_document(&id);
+    assert_eq!(intake.remove_document(&id), Done::Refused { code: Intaken::WrongState });
+    assert_eq!(intake.remove_document("nothing"), Done::Refused { code: Intaken::WrongState });
+    // The way the page sends it while he sorts the year.
+    clicked(intake.count_again(&id, None));
+    let sorted = intake.sorting(filing::Ask::Remove { document: id.clone() }, 2025, None);
+    assert!(matches!(sorted, Done::Sorting(filing::Done::Stored { .. })), "{sorted:?}");
+    assert_eq!((code(&intake), waits()), ((Intaken::Out, false), false));
+}
+
+fn clicked(done: Done) -> String {
+    let Done::Click { click: Some(click), .. } = done else { panic!("a click to undo: {done:?}") };
+    click
+}
+
 /// Would fail if a command that could not write left intake filing on, with nothing told him.
 #[test]
 fn a_command_that_cannot_write_stops_intake_and_says_so() {

@@ -748,13 +748,22 @@ fn a_refusal_is_in_the_group_its_name_says() {
     for name in ["section-total", "total", "balance", "row-sum", "broken-chain", "resaved", "rule-one-fact", "rule-two-rows-of-one-day"] {
         assert_eq!((group(name, PDF), group(name, CSV)), (Group::NotCounted, Group::NotCounted), "{name}");
     }
-    // A table only: what a statement of another kind says with these names is not "read".
-    for name in ["bad-date", "cut-short", "bad-table", "bad-amount", "unread-row", "missing-label", "unknown-word", "too-large"] {
-        assert_eq!((group(name, CSV), group(name, PDF)), (Group::NotCounted, Group::NotRead), "{name}");
-    }
-    assert_eq!((group("no-rows", CSV), group("no-rows", PDF)), (Group::Empty, Group::NotRead));
+    // A statement whose layout was known and whose rows could not all be read is "not counted",
+    // as a table or as a PDF: HARVEST knew what it was, and does not call it "not read".
     for name in [
-        "unknown-layout", "ambiguous-layout", "label-conflict", "date-outside-period", "overflow", "damaged", "locked", "no-text", "hidden-text", "reader-stopped",
+        "bad-date", "cut-short", "bad-table", "bad-amount", "unread-row", "missing-label", "unknown-word",
+        "label-conflict", "date-outside-period", "overflow",
+    ] {
+        assert_eq!((group(name, CSV), group(name, PDF)), (Group::NotCounted, Group::NotCounted), "{name}");
+    }
+    // Only a table is "too large" to count; a PDF of that name is a file that is too long to read.
+    assert_eq!((group("too-large", CSV), group("too-large", PDF)), (Group::NotCounted, Group::NotRead));
+    // The same for a list that has no rows: empty for a table, a statement that gave nothing for a PDF.
+    assert_eq!((group("no-rows", CSV), group("no-rows", PDF)), (Group::Empty, Group::NotCounted));
+    // Two layouts that fit: a table is an export of a kind not known; a PDF is a statement HARVEST would not choose for.
+    assert_eq!((group("ambiguous-layout", CSV), group("ambiguous-layout", PDF)), (Group::NotRead, Group::NotCounted));
+    for name in [
+        "unknown-layout", "damaged", "locked", "no-text", "hidden-text", "reader-stopped",
         "past-workbook", "blank-workbook", "other-spreadsheet", "old-workbook", "workbook-too-large", "own-export", "a-name-nobody-has-stored-yet", "",
     ] {
         assert_eq!((group(name, PDF), group(name, CSV)), (Group::NotRead, Group::NotRead), "{name:?}");
@@ -855,6 +864,10 @@ fn papers_of_a_year() {
     assert_eq!(counted(5), Some((Group::NotRead, Some(LeftOut::TakenOut))));
     assert_eq!(counted(6), Some((Group::NotRead, Some(LeftOut::Replaced))));
     assert_eq!(counted(7), Some((Group::Counted, None)), "the one that replaced it counts");
+    // Only the one that another took the place of is "replaced"; the one he took out, the one that counts and one nobody stored are not.
+    let model = h.0.model();
+    assert_eq!([5, 6, 7, 1].map(|n| model.replaced(&doc(n))), [false, true, false, false]);
+    assert!(!model.replaced(&doc(99)));
     // A card only personal with no payment of the workbook on it.
     assert_eq!(paper_of(&rows, 8).map(|p| (p.personal_only, p.payments)), Some((true, 0)));
 
@@ -1132,6 +1145,55 @@ fn what_he_saw_is_the_same_after_the_numbers_are_stored() {
     assert_ne!(seen(&sorted), seen(&after));
     stored(&mut w, 14, "b.pdf", "application/pdf", Refused::Reader(harvest_core::read::Refusal::Total));
     assert_ne!(seen(&rows(&w)), seen(&sorted));
+}
+
+/// Would fail if a file he left out still held the year, were not said on the first sheet, or if
+/// taking the answer back did not bring the question back; or if the line counted as open.
+#[test]
+fn a_file_left_out_no_longer_holds_the_year_and_is_still_said() {
+    let (mut w, all) = numbered();
+    let rows = |w: &World| {
+        let model = harvest_core::model::Model::open(records(w.path())).expect("opens again");
+        Books::open(model, date(TODAY)).expect("opens").export_rows(2025).expect("rows")
+    };
+    let holds = |r: &ExportRows| r.complete.open.contains(&Open::Document(all[1].clone()));
+    let said = |r: &ExportRows| open_items(r).into_iter().map(|i| i.says).filter(|s| s.contains("left out")).collect::<Vec<_>>();
+    let before = rows(&w);
+    assert!(holds(&before) && said(&before).is_empty());
+    let built = leave_out_change(&w.model, &all[1], &mut Context { now: NOW, mint: &mut w.mint }).expect("leaves out");
+    let answers = built.answers().to_vec();
+    w.commit(built);
+    let after = rows(&w);
+    assert!(!holds(&after), "the year is no longer held by it");
+    assert_eq!(said(&after), ["1 file was left out by the owner. Nothing in it is counted."]);
+    assert!(open_items(&after).iter().all(|i| !i.says.contains("not counted:") && !i.says.contains("was not read")));
+    assert_eq!(harvest_core::export::open::open_count(&after), harvest_core::export::open::open_count(&before) - 1, "its own line is gone and the standing line is not open");
+    assert_eq!(paper_of(&after, 13).map(|p| p.left_out), Some(Some(LeftOut::TakenOut)));
+    assert_ne!(seen(&before), seen(&after), "what he saw moved");
+    // The figures stay where they were.
+    assert_eq!(after.totals.income, before.totals.income);
+    assert_eq!(after.totals.expenses, before.totals.expenses);
+    // Taking it back in brings the question back.
+    let built = w.try_undo(Undo::Answers(&answers)).expect("undoes");
+    w.commit(built);
+    let back = rows(&w);
+    assert!(holds(&back) && said(&back).is_empty());
+}
+
+/// Would fail if a file that another replaced were called left out by the owner, or if two said "was".
+#[test]
+fn what_is_left_out_is_counted_in_its_own_words() {
+    let mut r = calm();
+    let out = |n: u8, why: LeftOut| YearPaper { left_out: Some(why), ..paper(n, &format!("f{n}.pdf"), Group::NotRead, None) };
+    r.papers = vec![out(1, LeftOut::Replaced), out(2, LeftOut::PastWorkbook), out(3, LeftOut::OwnExport), out(4, LeftOut::Gone)];
+    assert!(says(&r).iter().all(|i| !i.0.contains("left out")), "only what he took out is said: {:?}", says(&r));
+    r.papers.push(out(5, LeftOut::TakenOut));
+    let all = says(&r);
+    let at = all.iter().position(|i| i.0 == "1 file was left out by the owner. Nothing in it is counted.").expect("said");
+    assert_eq!(all[at + 1].0, "Not in this workbook yet: figures from tax forms, receipts and mileage.", "the standing lines come together");
+    r.papers.push(out(6, LeftOut::TakenOut));
+    assert!(says(&r).iter().any(|i| i.0 == "2 files were left out by the owner. Nothing in them is counted."));
+    assert!(says(&r).iter().any(|i| i.0 == NOTHING), "a standing line closes nothing: {NOTHING}");
 }
 
 /// Would fail if a day were made up where the records say none, or if the day of the name did not

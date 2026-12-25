@@ -21,7 +21,7 @@ fn s(e: impl std::fmt::Display) -> String {
 
 // ---- the shared reading of the shapes file, and what it says about paths ----
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Step {
     predicate: NamedNode,
     inverse: bool,
@@ -234,12 +234,59 @@ impl Walks {
     }
 }
 
+/// The walks by what sets them off, so that a changed statement looks only at its own, and a walk that
+/// several rules share is made once.
+#[derive(Default)]
+struct Ways {
+    /// Every way back there is, each once.
+    ways: Vec<Steps>,
+    /// For each predicate: the ways to go back from the subject, and from the object of an inverse step.
+    from_subject: HashMap<NamedNode, Vec<usize>>,
+    from_object: HashMap<NamedNode, Vec<usize>>,
+    /// For any statement about a node, and for one that says what a node is.
+    closed: Vec<usize>,
+    classes: Vec<usize>,
+}
+impl Ways {
+    fn of(walks: &Walks) -> Self {
+        let mut out = Ways::default();
+        for path in &walks.steps {
+            for (i, step) in path.iter().enumerate() {
+                let way = out.way(&path[..i]);
+                let by = if step.inverse { &mut out.from_object } else { &mut out.from_subject };
+                once(by.entry(step.predicate.clone()).or_default(), way);
+            }
+        }
+        for (prefix, _) in walks.closed.iter().filter(|c| !c.0.is_empty()) {
+            let way = out.way(prefix);
+            once(&mut out.closed, way);
+        }
+        for path in &walks.classes {
+            let way = out.way(path);
+            once(&mut out.classes, way);
+        }
+        out
+    }
+    fn way(&mut self, steps: &[Step]) -> usize {
+        self.ways.iter().position(|w| w == steps).unwrap_or_else(|| {
+            self.ways.push(steps.to_vec());
+            self.ways.len() - 1
+        })
+    }
+}
+fn once(list: &mut Vec<usize>, way: usize) {
+    if !list.contains(&way) {
+        list.push(way);
+    }
+}
+
 /// The parsed shapes. One graph is leaked on purpose: shacl-rust borrows it for the process.
 pub(crate) struct Rules {
     graph: &'static Graph,
     shapes: &'static [Shape<'static>],
     targets: Vec<(NamedNode, Constraints)>,
     walks: Walks,
+    ways: Ways,
 }
 
 /// (focus node, shape name, the message the owner reads)
@@ -283,7 +330,8 @@ impl Rules {
         }
         let graph: &'static Graph = Box::leak(Box::new(graph));
         let shapes = Vec::leak(shacl_rust::parse_shapes(graph).map_err(s)?);
-        Ok(Rules { graph, shapes, targets, walks })
+        let ways = Ways::of(&walks);
+        Ok(Rules { graph, shapes, targets, walks, ways })
     }
 
     /// Adds the nodes that reach `from` through `steps`.
@@ -311,29 +359,33 @@ impl Rules {
     /// it never walks back from the object through an ordinary step.
     pub fn follow(&self, t: &Transaction<'_>, changes: &[Quad], out: &mut Nodes) -> Result<(), String> {
         let ty = rdf_type();
+        let none = Vec::new();
+        // The statements of one node stand together in a change: what it is is asked once for all of
+        // them, and no way back from it is walked twice.
+        let mut at: Option<&NamedOrBlankNode> = None;
+        let mut walked = vec![false; self.ways.ways.len()];
         for q in changes {
-            for path in &self.walks.steps {
-                for (i, step) in path.iter().enumerate() {
-                    if step.predicate != q.predicate {
-                        continue;
-                    }
-                    let start = if step.inverse { as_node(q.object.clone()) } else { Some(q.subject.clone()) };
-                    if let Some(start) = start {
-                        self.back(t, &start, &path[..i], out)?;
-                    }
-                }
-            }
-            for (prefix, class) in &self.walks.closed {
-                if !prefix.is_empty() {
-                    self.back(t, &q.subject, prefix, out)?;
-                } else if objects(t, &q.subject, &ty)?.contains(&Term::from(class.clone())) {
+            if at != Some(&q.subject) {
+                at = Some(&q.subject);
+                walked.fill(false);
+                let types = objects(t, &q.subject, &ty)?;
+                if self.walks.closed.iter().any(|(prefix, class)| prefix.is_empty() && types.iter().any(|x| matches!(x, Term::NamedNode(x) if x == class))) {
                     out.insert(q.subject.clone());
                 }
             }
+            let mut ways: Vec<usize> = self.ways.from_subject.get(&q.predicate).unwrap_or(&none).iter().chain(&self.ways.closed).copied().collect();
             if q.predicate == ty {
                 out.insert(q.subject.clone());
-                for path in &self.walks.classes {
-                    self.back(t, &q.subject, path, out)?;
+                ways.extend(&self.ways.classes);
+            }
+            for way in ways {
+                if !std::mem::replace(&mut walked[way], true) {
+                    self.back(t, &q.subject, &self.ways.ways[way], out)?;
+                }
+            }
+            if let (Some(ways), Some(start)) = (self.ways.from_object.get(&q.predicate), as_node(q.object.clone())) {
+                for &way in ways {
+                    self.back(t, &start, &self.ways.ways[way], out)?;
                 }
             }
         }

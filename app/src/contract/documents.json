@@ -211,6 +211,18 @@
     "copy": false
   },
   {
+    "id": "urn:harvest:document/17",
+    "name": "invented 17.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "statement_not_read",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "put_back": false,
+    "copy": false
+  },
+  {
     "id": "urn:harvest:document/20",
     "name": "invented 0.csv",
     "added": 1900000000,
@@ -404,5 +416,18 @@
     "account": null,
     "put_back": false,
     "copy": false
+  },
+  {
+    "id": "urn:harvest:document/60",
+    "name": "invented replaced.pdf",
+    "added": 1900000000,
+    "kind": "application/pdf",
+    "code": "out",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "put_back": false,
+    "copy": false,
+    "replaced": true
   }
 ]

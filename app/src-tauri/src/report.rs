@@ -73,7 +73,7 @@ const CODES: &[&str] = &[
     "reader_stuck", "reading_books", "reads_anew", "reason_long", "reason_needed", "records_fault", "records_gone",
     "records_unread", "replaces", "report_disagrees", "resaved", "restored_live", "restored_missing",
     "restored_unread", "route", "rule", "rule_there", "rules_differ", "same_account", "same_days", "same_one",
-    "same_shop", "settings_lost", "sheet_damaged", "sheet_wrong", "shortcut", "split_sum", "split_zero", "started",
+    "same_shop", "settings_lost", "sheet_damaged", "sheet_wrong", "shortcut", "split_sum", "split_zero", "started", "statement_not_read",
     "still_busy", "still_reading", "store_unavailable", "suggestion_changed", "table_sum", "table_too_large",
     "to_read", "too_big", "too_many_files", "turned", "two_of_a_year", "two_payments", "unavailable", "unknown_word",
     "unreadable", "updating", "waiting_answer", "waiting_paper", "watching", "went_back", "which_account",
