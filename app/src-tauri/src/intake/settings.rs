@@ -230,10 +230,13 @@ fn keep<T: Serialize>(docs: &Docs, what: Small, value: &T) -> Result<(), DocErro
 /// he left is brought up to date. Each part can be done again, so a stop at any point is mended by
 /// the next start. `false`: something could not be done now; the note stays, and the next start tries again.
 pub fn after_exchange(docs: &Docs, wanted: Wanted, left: Option<Left>) -> bool {
-    // Once only: when the list already holds the records he left, this was done, and what he has typed
-    // since is his.
-    if let (Some(left), Ok(settings)) = (left, load(docs)) {
-        if settings.earlier.iter().any(|e| e.length == left.length && e.head == left.head) { return true; }
+    // The list is read before anything is wiped: if it cannot be read now, nothing is, and the note stays.
+    let listed = load(docs);
+    if matches!(listed, Err(Kept::Unreadable)) { return false; }
+    // Once only: when the list holds these very records he left, this was done, and what he has typed since
+    // is his. Records of the same head left at another time are another leaving.
+    if let (Some(left), Ok(settings)) = (left, &listed) {
+        if settings.earlier.iter().any(|e| (e.at, e.length, e.head) == (left.at, left.length, left.head)) { return true; }
     }
     if docs.forget(Small::Page).is_err() { return false; }
     match load_seen(docs) {
@@ -245,14 +248,19 @@ pub fn after_exchange(docs: &Docs, wanted: Wanted, left: Option<Left>) -> bool {
         // Nothing said, or nothing to be made out of what was kept: nothing is brought along.
         _ => {}
     }
-    match load(docs) {
-        Ok(mut settings) => {
-            if bring_up_to_date(&mut settings.earlier, wanted, left) && save(docs, &settings).is_err() { return false; }
-            true
-        }
-        Err(Kept::Damaged) => true,
-        Err(Kept::Unreadable) => false,
+    match listed {
+        Ok(mut settings) => !(bring_up_to_date(&mut settings.earlier, wanted, left) && save(docs, &settings).is_err()),
+        // Settings that cannot be made out hold no list: there is nothing to bring up to date.
+        Err(_) => true,
     }
+}
+
+/// The line he asked to go back to is on the list and the records are not on this PC: it goes off the list.
+pub fn forget_earlier(docs: &Docs, length: i64, head: [u8; 32]) -> bool {
+    let Ok(mut settings) = load(docs) else { return false };
+    let before = settings.earlier.len();
+    settings.earlier.retain(|e| !(e.length == length && e.head == head));
+    settings.earlier.len() == before || save(docs, &settings).is_ok()
 }
 
 /// The set he goes back to leaves the list, because he is in it; the set he leaves joins it. Once only.
@@ -263,9 +271,16 @@ fn bring_up_to_date(list: &mut Vec<LastGood>, wanted: Wanted, left: Option<Left>
     }
     let mut changed = list.len() != before;
     if let Some(left) = left {
-        if !list.iter().any(|e| e.length == left.length && e.head == left.head) {
-            list.push(LastGood { at: left.at, length: left.length, head: left.head });
-            changed = true;
+        match list.iter_mut().find(|e| e.length == left.length && e.head == left.head) {
+            // The same records, left again: the line has the time of the last leaving.
+            Some(line) => {
+                changed |= line.at != left.at;
+                line.at = left.at;
+            }
+            None => {
+                list.push(LastGood { at: left.at, length: left.length, head: left.head });
+                changed = true;
+            }
         }
     }
     changed

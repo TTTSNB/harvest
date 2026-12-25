@@ -32,7 +32,7 @@ pub enum Code {
     /// Why a restore was not done.
     BackupNotFound, BackupPlaceMissing, NothingChosen, Parted, LiveUnread, FileUnread, RecordsUnread,
     /// What the exchange of records (start over, go back) did at the start, or why it did not.
-    StartedOver, GoneBack, AgainFailed, AgainFull, AgainNotNow, EarlierGone,
+    StartedOver, GoneBack, AgainFailed, AgainFull, AgainRoom, AgainNotNow, EarlierGone,
     /// A file is held by another program and the exchange waits: the problem screen, with Try again.
     AgainWaits,
 }
@@ -109,6 +109,8 @@ pub struct Session {
     owed: Option<again::Made>,
     /// What the exchange says on the screen that opens.
     told: Vec<Code>,
+    /// The records he asked to go back to are not on this PC: their line goes off the list.
+    gone: Option<(i64, [u8; 32])>,
 }
 
 /// The problem screen an error leads to.
@@ -120,6 +122,7 @@ fn problem_code(e: &VaultError) -> Code {
         VaultError::RecordsGone => Code::RecordsGone,
         VaultError::NoKeyPossible => Code::NoKeyPossible,
         VaultError::Held => Code::AgainWaits,
+        VaultError::Full => Code::AgainRoom,
         _ => Code::Io,
     }
 }
@@ -129,7 +132,7 @@ fn refused(code: Code) -> Answer { Answer::Refused(Refusal { code, at: None }) }
 
 impl Session {
     pub fn new(dir: PathBuf, store: Box<dyn SecretStore>, build: Build) -> Self {
-        Session { books: None, day: crate::clock::today(), today: crate::clock::today, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default(), closed: update::Closed::default(), now: again::seconds, owed: None, told: Vec::new() }
+        Session { books: None, day: crate::clock::today(), today: crate::clock::today, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default(), closed: update::Closed::default(), now: again::seconds, owed: None, told: Vec::new(), gone: None }
     }
 
     pub fn on_open(&mut self, told: OnOpen) { self.on_open = Some(told); }
@@ -174,6 +177,7 @@ impl Session {
         if let Some((wanted, left)) = self.owed.take() {
             if again::settle(&opened.docs, wanted, left) { self.finish_exchange(); }
         }
+        if let Some((length, head)) = self.gone.take() { let _ = intake::forget_earlier(&opened.docs, length, head); }
         if let Some(told) = &mut self.on_open { told(opened.docs, id); }
         self.keep(Screen::Open, None, None, notices)
     }
@@ -205,7 +209,11 @@ impl Session {
         };
         // Before anything looks at the records: a note says they are to be exchanged.
         match self.exchange(&vault) {
-            Ok((done, told)) => (self.owed, self.told) = (done, told),
+            Ok((done, told)) => {
+                self.owed = done;
+                // What was not read yet stays: asking again says nothing new.
+                if !told.is_empty() { self.told = told; }
+            }
             Err(e) => {
                 self.vault = Some(vault);
                 return self.problem(&e);

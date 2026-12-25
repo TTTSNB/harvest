@@ -65,8 +65,18 @@ impl Pc {
 
 impl Run {
     fn books(&mut self) -> &mut harvest_core::file::ledger::Books { self.session.model().expect("open") }
+    fn session_leave_back(mut self, wanted: &Wanted) -> bool { let kept = self.kept(); self.session.leave_for_again(wanted, kept).is_ok() }
     /// Hands over to the next start, as the running app does.
-    fn leave(mut self, wanted: &Wanted) -> bool { self.session.leave_for_again(wanted).is_ok() }
+    fn leave(mut self, wanted: &Wanted) -> bool {
+        let kept = self.kept();
+        self.session.leave_for_again(wanted, kept).is_ok()
+    }
+    /// The length and head of the records now, as a backup just made would have them.
+    fn kept(&mut self) -> (i64, [u8; 32]) {
+        let m = self.books();
+        let length = m.records().len();
+        (length, m.head_at(length).expect("a head"))
+    }
     fn settings(&self) -> Settings { settings::load(&self.docs).unwrap() }
     fn seen(&self) -> Seen { settings::load_seen(&self.docs).unwrap() }
     /// The statements of the records, without the lines of the numbers' floor.
@@ -151,7 +161,7 @@ fn paper_numbers(run: &mut Run) -> BTreeMap<[u8; 32], u32> {
 fn leaving_needs_open_records_and_writes_nothing_else() {
     let pc = Pc::new();
     let mut s = pc.session();
-    assert!(s.leave_for_again(&Wanted::Begin).is_err(), "the records are not open");
+    assert!(s.leave_for_again(&Wanted::Begin, (0, [0; 32])).is_err(), "the records are not open");
     assert!(!pc.folder().join("start-over.txt").exists());
     let run = pc.start();
     assert!(run.leave(&Wanted::Begin));
@@ -470,4 +480,112 @@ fn the_small_files_are_put_in_order_once() {
     assert!(intake::after_exchange(&run.docs, Wanted::Begin, Some(left)));
     assert!(run.docs.kept(Small::Page).unwrap().is_some() && !run.seen().said.is_empty());
     assert_eq!(run.settings().earlier.len(), 1);
+}
+
+/// K: a change that came in after the backup was copied is "not now".
+#[test]
+fn records_that_are_longer_than_the_backup_are_not_left() {
+    let pc = Pc::new();
+    let mut run = pc.start();
+    fill_small(&run, &pc);
+    let (length, head) = run.kept();
+    let ok = run.session.leave_for_again(&Wanted::Back { length: 1, head: [0; 32] }, (length - 1, head));
+    assert_eq!(ok, Err(VaultError::WrongState));
+    assert!(!pc.folder().join("start-over.txt").exists(), "nothing was written");
+    assert!(run.session.model().is_some(), "and the records are open still");
+}
+
+/// L: the page must not say "being put in order" for good after a panic.
+#[test]
+fn the_flag_of_the_start_is_lowered_also_after_a_panic() {
+    let flag = std::sync::atomic::AtomicBool::new(true);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| again::lowered_after(&flag, || panic!("a start that fails"))));
+    assert!(caught.is_err());
+    assert!(!flag.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+/// N: records that are on the list and not on this PC: the line goes off the list.
+#[test]
+fn a_line_of_records_that_are_not_on_this_pc_goes_off_the_list() {
+    let pc = Pc::new();
+    let run = pc.start();
+    let mut s = run.settings();
+    s.earlier.push(LastGood { at: 5, length: 99, head: [1; 32] });
+    s.earlier.push(LastGood { at: 6, length: 7, head: [2; 32] });
+    settings::save(&run.docs, &s).unwrap();
+    assert!(run.session_leave_back(&Wanted::Back { length: 99, head: [1; 32] }));
+    let run = pc.start();
+    assert_eq!(run.state.notices, vec![Code::EarlierGone]);
+    assert_eq!(run.settings().earlier.iter().map(|e| e.length).collect::<Vec<_>>(), vec![7], "only the line that was asked for");
+}
+
+/// G: asking again on the words screen does not lose what the exchange said.
+#[test]
+fn what_the_exchange_said_is_kept_when_the_start_is_asked_again() {
+    let pc = Pc::new();
+    let run = pc.start();
+    assert!(run.leave(&Wanted::Begin));
+    *pc.keys.0.lock().unwrap() = None;
+    let mut s = pc.session();
+    assert_eq!(s.app_state().screen, Screen::NeedsCode);
+    assert_eq!(s.retry().screen, Screen::NeedsCode, "the note is gone; the start runs again");
+    let Answer::State(state) = s.recover(&pc.words) else { panic!("the words open the records") };
+    assert_eq!(state.notices, vec![Code::AgainFailed]);
+}
+
+/// E: no room is no room, not a held file.
+#[test]
+fn no_room_at_the_end_has_its_own_word() {
+    let pc = Pc::new();
+    let mut s = pc.session();
+    let state = s.problem(&VaultError::Full);
+    assert_eq!((state.screen, state.code), (Screen::Problem, Some(Code::AgainRoom)));
+}
+
+/// F: records he kept here are opened as they are, and what the exchange left is put in order.
+#[test]
+fn a_restore_that_kept_the_records_here_still_puts_the_small_files_in_order() {
+    for kept_live in [true, false] {
+        let pc = Pc::new();
+        let run = pc.start();
+        run.docs.keep(Small::Page, b"half-typed").unwrap();
+        drop(run);
+        let vault = Vault::acquire(&pc.folder()).unwrap();
+        let Ok(harvest_core::vault::Start::Open(opened)) = vault.start(&pc.keys) else { panic!("opens") };
+        let docs = Arc::clone(&opened.docs);
+        let restored = harvest_core::vault::Restored { opened, missing: 0, kept_live, fault: false, unread: 0, used: None, passed_over: Vec::new(), leapt: None };
+        let mut s = Session::new(pc.folder(), Box::new(pc.keys.clone()), BUILD);
+        s.owed = Some((Wanted::Begin, None));
+        let _ = s.restored(restored);
+        assert_eq!(docs.kept(Small::Page).unwrap().is_none(), kept_live, "kept_live {kept_live}");
+    }
+}
+
+/// C: the list is read before anything is wiped, and "done already" means these very records, left at this time.
+#[test]
+fn nothing_is_wiped_while_the_list_cannot_be_read_and_a_new_leaving_of_the_same_records_is_one() {
+    let pc = Pc::new();
+    let run = pc.start();
+    let left = harvest_core::vault::Left { at: 1, length: 4, head: [9; 32] };
+    // Settings held: nothing of his is wiped, and the note stays.
+    run.docs.keep(Small::Page, b"half-typed").unwrap();
+    let file = pc.folder().join("settings.sealed");
+    let kept = fs::read(&file).ok();
+    let _ = fs::remove_file(&file);
+    fs::create_dir(&file).unwrap();
+    assert!(!intake::after_exchange(&run.docs, Wanted::Begin, Some(left)));
+    assert!(run.docs.kept(Small::Page).unwrap().is_some(), "the draft is still there");
+    fs::remove_dir(&file).unwrap();
+    if let Some(kept) = kept { fs::write(&file, kept).unwrap(); }
+    // Done once; the same records left again at another time are another leaving, with the page wiped again.
+    assert!(intake::after_exchange(&run.docs, Wanted::Begin, Some(left)));
+    run.docs.keep(Small::Page, b"typed since").unwrap();
+    assert!(intake::after_exchange(&run.docs, Wanted::Begin, Some(left)));
+    assert!(run.docs.kept(Small::Page).unwrap().is_some(), "the same leaving: done already");
+    let later = harvest_core::vault::Left { at: 2, ..left };
+    assert!(intake::after_exchange(&run.docs, Wanted::Begin, Some(later)));
+    assert!(run.docs.kept(Small::Page).unwrap().is_none(), "another leaving of the same records");
+    assert_eq!(run.settings().earlier.len(), 1);
+    assert_eq!(run.settings().earlier[0].at, 2, "the line has the time of the last leaving");
+    assert!(intake::after_exchange(&run.docs, Wanted::Begin, Some(later)));
 }

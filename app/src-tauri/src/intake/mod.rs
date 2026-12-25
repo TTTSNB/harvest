@@ -44,9 +44,11 @@ pub mod pictures;
 pub mod questions;
 pub mod read;
 mod again;
-pub use again::{Earlier, Look as AgainLook};
+#[cfg(test)]
+pub use again::Earlier;
+pub use again::Look as AgainLook;
 pub(crate) mod settings;
-pub use settings::after_exchange;
+pub use settings::{after_exchange, forget_earlier};
 mod take;
 
 use harvest_core::{

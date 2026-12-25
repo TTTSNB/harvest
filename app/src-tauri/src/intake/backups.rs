@@ -120,10 +120,12 @@ impl Intake {
 
     /// The backup before the records are exchanged (start over, go back): the same, and marked as one that
     /// is never thinned (W3-help 4.4).
-    pub fn backup_before_again(&self) -> Result<(), Code> {
+    /// The length and head of the records the backup holds.
+    pub fn backup_before_again(&self) -> Result<(i64, [u8; 32]), Code> {
         let good = self.backup_good()?;
         let place = locked(&self.settings).backup.clone().ok_or(Code::BackupNone)?;
-        Backup::at(&place, &self.backups.id).keep(&good).map_err(|_| Code::BackupFailed)
+        Backup::at(&place, &self.backups.id).keep(&good).map_err(|_| Code::BackupFailed)?;
+        Ok((good.length, good.head))
     }
 
     fn backup_good(&self) -> Result<harvest_core::backup::Good, Code> {

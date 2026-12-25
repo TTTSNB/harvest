@@ -35,7 +35,7 @@ export type Code =
   | 'past_workbook' | 'blank_workbook' | 'other_spreadsheet' | 'old_workbook' | 'workbook_too_large' | 'own_export'
   // The backup.
   // Start over and go back.
-  | 'started_over' | 'gone_back' | 'again_failed' | 'again_full' | 'again_not_now' | 'again_waits' | 'earlier_gone'
+  | 'started_over' | 'gone_back' | 'again_failed' | 'again_full' | 'again_room' | 'again_not_now' | 'again_waits' | 'earlier_gone'
   | 'backup_none' | 'backup_good' | 'backup_running' | 'backup_late' | 'backup_full' | 'backup_no_sheet' | 'backup_failed'
   | 'documents_missing';
 export type System = 'windows' | 'macos';

@@ -50,13 +50,22 @@ async fn run(open: &Open, worker: &Worker, updater: &Arc<Updater>, wanted: Wante
     let code = tauri::async_runtime::spawn_blocking(move || hand_over(&open, &worker, &updater, &wanted)).await.map_err(|_| ())?;
     if code == "started" {
         // The answer reaches the page first, which says that HARVEST closes now.
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(1500));
-            app.request_restart();
-        });
+        let (restart, exit) = (app.clone(), app);
+        std::thread::spawn(move || close_for_restart(|| restart.request_restart(), || exit.exit(0), std::thread::sleep));
     }
     Ok(json!({ "code": code }))
 }
+
+/// Asks for the restart after the answer has reached the page, and if the program is still there some seconds
+/// later, ends it: the records are let go already, so it must not stay open, claimed. The next start (by itself
+/// or by his hand, as the page says) does the exchange.
+fn close_for_restart(restart: impl FnOnce(), exit: impl FnOnce(), sleep: impl Fn(Duration)) {
+    sleep(Duration::from_millis(1500));
+    restart();
+    sleep(RESTART_WAITS);
+    exit();
+}
+const RESTART_WAITS: Duration = Duration::from_secs(10);
 
 /// The word the page reads for a code.
 fn said(code: impl Serialize) -> String {
@@ -72,6 +81,11 @@ pub fn hand_over(open: &Open, worker: &Worker, updater: &Updater, wanted: &Wante
     if intake.is_exporting() || !updater.claim_for_again() {
         return said(Code::AgainNotNow);
     }
+    // A note that was left over, held when it should have gone: nothing is made until a start has seen to it.
+    if intake.note_waits() {
+        updater.release_again();
+        return said(Code::AgainNotNow);
+    }
     let undo = |code: String| {
         updater.release_again();
         worker.set_shut(false);
@@ -81,16 +95,19 @@ pub fn hand_over(open: &Open, worker: &Worker, updater: &Updater, wanted: &Wante
     if !intake.rest(QUIET) {
         return undo(said(UpdateCode::StillBusy));
     }
-    if let Err(code) = intake.backup_before_again() {
-        return undo(said(code));
-    }
+    let kept = match intake.backup_before_again() {
+        Ok(kept) => kept,
+        Err(code) => return undo(said(code)),
+    };
     // What the page sent last is on disk, and nothing more is written until the program has gone.
     intake.give_up_page();
     worker.set_shut(true);
     let w = *wanted;
-    match tauri::async_runtime::block_on(worker.ask(move |s| s.leave_for_again(&w))) {
+    match tauri::async_runtime::block_on(worker.ask(move |s| s.leave_for_again(&w, kept))) {
         Some(Ok(())) => "started".to_owned(),
         Some(Err(VaultError::Full)) => undo(said(IntakeCode::DiskFull)),
+        // A change came in after the copy: it is not in the backup that is kept.
+        Some(Err(VaultError::WrongState)) => undo(said(Code::AgainNotNow)),
         _ => undo(said(Code::AgainFailed)),
     }
 }
@@ -98,6 +115,16 @@ pub fn hand_over(open: &Open, worker: &Worker, updater: &Updater, wanted: &Wante
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    /// J: the restart is asked for, and if the program is still there after the wait, it ends itself.
+    #[test]
+    fn a_restart_that_does_not_come_ends_the_program() {
+        let log = RefCell::new(Vec::new());
+        close_for_restart(|| log.borrow_mut().push("restart".to_owned()), || log.borrow_mut().push("exit".to_owned()), |d| log.borrow_mut().push(format!("wait {}", d.as_millis())));
+        assert_eq!(*log.borrow(), ["wait 1500", "restart", "wait 10000", "exit"]);
+    }
+
     use crate::intake::Earlier;
     use std::path::Path;
 

@@ -23,6 +23,7 @@ export const CODES: Record<Code, string> = {
   gone_back: 'Your records from before are open again.',
   again_failed: 'HARVEST could not do this. Your records are as they were.',
   again_full: 'There is not enough room on this disk. Your records are as they were.',
+  again_room: 'There is not enough room on this disk to finish putting your records in order. Free some room, then press Try again. Nothing has been deleted.',
   again_not_now: 'HARVEST is looking for an update, or has one that it has not tried out yet. Try again in a few minutes. Nothing has changed.',
   again_waits: 'HARVEST has not finished putting your records in order, because another program is using a file. Press Try again. Nothing has been deleted.',
   earlier_gone: 'HARVEST cannot find or open those records on this PC. They should also be in the backup you made just before, in the backup place you had then. Please tell the person who looks after HARVEST.',

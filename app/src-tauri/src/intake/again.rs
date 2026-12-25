@@ -58,6 +58,11 @@ impl Intake {
         })
     }
 
+    /// A note of an exchange is waiting in the records folder.
+    pub fn note_waits(&self) -> bool {
+        self.records.join(harvest_core::vault::NOTE_NAME).exists()
+    }
+
     /// The records he left, by the head `again_look` gave: their length and head.
     pub fn earlier_by(&self, head: &str) -> Option<(i64, [u8; 32])> {
         locked(&self.settings).earlier.iter().find(|e| head_hex(&e.head) == head).map(|e| (e.length, e.head))

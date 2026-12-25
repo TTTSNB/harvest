@@ -54,7 +54,7 @@ const SCREENS: &[(&str, &str)] = &[
 /// Every code of `worker`, `intake`, `filing`, `updates` and `exporting`: the words of the page's own messages,
 /// which hold nothing of his. A test keeps this list equal to the five enums.
 const CODES: &[&str] = &[
-    "again_failed", "again_full", "again_not_now", "again_waits", "also_changed", "also_changes", "app_name", "archive", "back_missing",
+    "again_failed", "again_full", "again_not_now", "again_room", "again_waits", "also_changed", "also_changes", "app_name", "archive", "back_missing",
     "backup_failed", "backup_full", "backup_good", "backup_late", "backup_needed", "backup_no_sheet", "backup_none",
     "backup_not_found", "backup_place_missing", "backup_running", "bad_name", "bad_row", "bin_refused",
     "blank_workbook", "busy", "by_hand", "closed", "code_checksum", "code_count", "code_word", "copy_failed",

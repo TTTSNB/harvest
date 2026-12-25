@@ -199,12 +199,18 @@ impl Vault {
         if e.kind() == io::ErrorKind::StorageFull { Gave::Full } else { Gave::Failed }
     }
 
-    /// A restore that has named records ends a waiting exchange: the note and the second name hold
-    /// nothing that is not in a file set aside. Best effort; a start does it again.
-    pub(super) fn end_note(&self) {
-        let _ = self.remove(NEXT);
-        let _ = self.remove(NOTE);
-        let _ = (self.steps.flush_dir)(&self.dir);
+    /// A restore ends a waiting exchange before it sets anything aside: the note and the second name
+    /// hold nothing that is not in a file set aside. If they cannot go, nothing has been renamed yet, and
+    /// the restore stops.
+    pub(super) fn end_note(&self) -> Result<(), VaultError> {
+        self.remove(NEXT).map_err(|_| VaultError::Io)?;
+        self.remove(NOTE).map_err(|_| VaultError::Io)?;
+        (self.steps.flush_dir)(&self.dir).map_err(|_| VaultError::Io)
+    }
+
+    /// What a note that waits asks for, if there is one that can be read.
+    pub fn asked(&self) -> Option<Wanted> {
+        self.note().ok().flatten().map(|note| note.wanted)
     }
 
     /// Step 3 of the running app: the note, and nothing else. The caller has the records closed
@@ -256,8 +262,12 @@ impl Vault {
             Ok(Stage::Done) => self.carry_on(note, false),
             // The "exchanged" of the note was lost with the rest of a power cut, and the new records
             // have written since: the old set is a file set aside already, so this is past step 3.
-            Ok(Stage::Before) if self.left_is_aside(&note, s) => self.carry_on(note, false),
-            Ok(Stage::Before) => self.before(note, s, cx),
+            Ok(Stage::Before) => match self.left_is(&note, s)? {
+                Left_::Aside => self.carry_on(note, false),
+                // The records here are the set that was left: nothing is to be exchanged.
+                Left_::Here => self.give_up(Gave::Failed),
+                Left_::Nowhere => self.before(note, s, cx),
+            },
             // No records and no proved other set: the set that was left gets its place back, as a copy.
             Err(e @ (VaultError::Damaged | VaultError::RecordsGone)) if note.left.is_some() && !self.has(DB)? => {
                 if self.put_back(&note, s) { self.give_up(Gave::Failed) } else { Err(e) }
@@ -292,15 +302,23 @@ impl Vault {
         found.into_iter().map(|(_, n)| self.dir.join(n)).collect()
     }
 
-    /// Whether the set the note says was left is a file set aside: the records here are the other set.
-    fn left_is_aside(&self, note: &Note, s: &dyn SecretStore) -> bool {
-        let Some(left) = note.left else { return false };
-        let Ok(rows) = (if hot(&self.dir.join(DB)) { read_rows(&self.dir.join(DB)) } else { look_at(&self.dir.join(DB)) }) else { return false };
-        let Ok(Some(key)) = s.load(&rows.id) else { return false };
+    /// Where the set the note says was left is: set aside (the records here are the other set), or the records
+    /// here themselves (nothing was exchanged, or it was put back), or nowhere. A copy that cannot be made now
+    /// is a held file, not "nowhere".
+    fn left_is(&self, note: &Note, s: &dyn SecretStore) -> Result<Left_, VaultError> {
+        let Some(left) = note.left else { return Ok(Left_::Nowhere) };
+        let db = self.dir.join(DB);
+        let Ok(rows) = (if hot(&db) { read_rows(&db) } else { look_at(&db) }) else { return Ok(Left_::Nowhere) };
+        let Ok(Some(key)) = s.load(&rows.id) else { return Ok(Left_::Nowhere) };
+        if fits(&db, &rows.id, &key, left.length, &left.head) { return Ok(Left_::Here); }
         let new = docs::new_name(&self.dir.join("again"));
-        let found = self.copy_earlier(left.length, &left.head, &rows.id, &key, &new).is_ok();
+        let found = self.copy_earlier(left.length, &left.head, &rows.id, &key, &new, true);
         self.discard(&new);
-        found
+        match found {
+            Ok(()) => Ok(Left_::Aside),
+            Err(Gave::NotFound) => Ok(Left_::Nowhere),
+            Err(_) => Err(VaultError::Held),
+        }
     }
 
     /// Names a copy of the set that was left as the records. `false`: none could be.
@@ -394,7 +412,7 @@ impl Vault {
         let exists = match wanted {
             Wanted::Begin => false,
             Wanted::Back { length, head } => {
-                self.copy_earlier(length, &head, &rows.id, key, new)?;
+                self.copy_earlier(length, &head, &rows.id, key, new, false)?;
                 true
             }
         };
@@ -409,7 +427,7 @@ impl Vault {
     }
 
     /// Looks for the set he chose among the files set aside, newest first, and copies it to `new`.
-    fn copy_earlier(&self, length: i64, head: &[u8; 32], id: &StoreId, key: &DataKey, new: &Path) -> Result<(), Gave> {
+    fn copy_earlier(&self, length: i64, head: &[u8; 32], id: &StoreId, key: &DataKey, new: &Path, strict: bool) -> Result<(), Gave> {
         let number = |n: &String| n.to_ascii_lowercase().strip_prefix(ASIDE).and_then(|rest| rest.parse::<u32>().ok());
         let mut asides: Vec<(u32, String)> = self.names(&self.dir).map_err(|_| Gave::Failed)?.into_iter().filter_map(|n| number(&n).map(|k| (k, n))).collect();
         asides.sort_by(|a, b| b.cmp(a));
@@ -421,7 +439,9 @@ impl Vault {
             backup::clear(&files, new).map_err(|_| Gave::Failed)?;
             match docs::copy(&files, &from, new) {
                 Ok(()) => {}
-                Err(Cut::From(_)) => continue,
+                // A file that cannot be read now is passed over for the next, unless the answer must be sure.
+                Err(Cut::From(_)) if !strict => continue,
+                Err(Cut::From(_)) => return Err(Gave::Failed),
                 Err(Cut::To(e)) => return Err(if e.kind() == io::ErrorKind::StorageFull { Gave::Full } else { Gave::Failed }),
             }
             if fits(new, id, key, length, head) { return Ok(()); }
@@ -459,7 +479,8 @@ impl Vault {
         (self.steps.flush_dir)(&self.dir).map_err(|_| VaultError::Held)?;
         // Step 5: before anything opens the new records, which may change their bytes.
         note.exchanged = true;
-        self.put_note(&note)?;
+        // No room for the note is told as no room: the records are the new set already.
+        self.try_note(&note).map_err(|e| if e.kind() == io::ErrorKind::StorageFull { VaultError::Full } else { VaultError::Held })?;
         // The second name goes now if it can; if not, `exchanged` removes it.
         let _ = self.remove(NEXT);
         Ok(Exchanged::Done { wanted: note.wanted, left: note.left })
@@ -467,6 +488,9 @@ impl Vault {
 }
 
 enum Stage { Before, Ready, Done }
+/// Where the set that was left is.
+#[allow(non_camel_case_types)]
+enum Left_ { Aside, Here, Nowhere }
 
 /// Whether the file is the set of this store with this length and head.
 fn fits(path: &Path, id: &StoreId, key: &DataKey, length: i64, head: &[u8; 32]) -> bool {

@@ -543,16 +543,16 @@ fn held(pc: &Pc, at_naming: bool) {
 }
 
 #[test]
-fn an_other_set_that_is_not_what_was_proved_is_built_again_while_the_old_records_are_there() {
+fn an_other_set_that_is_not_what_was_proved_is_not_taken_and_the_old_records_stay() {
     let pc = Pc::new();
     let (old, ..) = pc.live();
-    let new = other_set(&pc, &Wanted::Begin);
     ask(&pc, &Wanted::Begin);
     held(&pc, false);
     fs::write(pc.dir.path().join("records.harvest.next"), b"not what was proved").unwrap();
+    // The records here are the set that was left: nothing is exchanged, and he is told so.
     let made = pc.next().unwrap();
-    assert_eq!((made.plain.as_str(), made.done), (new.as_str(), Some(Wanted::Begin)));
-    assert_eq!(pc.asides(), vec![old]);
+    assert_eq!((made.gave, made.done, made.plain.as_str()), (Some(Gave::Failed), None, old.as_str()));
+    assert!(pc.asides().is_empty() && !pc.has("start-over.txt") && !pc.has("records.harvest.next"));
 }
 
 #[test]
@@ -839,4 +839,92 @@ fn an_other_set_that_lacks_what_the_old_one_carries_is_not_taken() {
     for (what, change) in lacking {
         assert_eq!(spoiled(change), Exchanged::GaveUp(Gave::Failed), "an other set without {what}");
     }
+}
+
+/// A: the records here are the set that was left, a copy put back: the old set is still set aside, and still nothing was exchanged.
+#[test]
+fn records_that_are_the_set_that_was_left_are_not_exchanged_because_it_is_set_aside() {
+    let pc = Pc::new();
+    let (old, ..) = pc.live();
+    ask(&pc, &Wanted::Begin);
+    held(&pc, true);
+    let note = pc.dir.path().join("start-over.txt");
+    let text = fs::read_to_string(&note).unwrap();
+    fs::remove_file(pc.dir.path().join("records.harvest.next")).unwrap();
+    // The set that was left gets its place back, and the program stops before the note goes.
+    let put = pc.next().unwrap();
+    assert_eq!((put.gave, put.plain.as_str()), (Some(Gave::Failed), old.as_str()));
+    fs::write(&note, text).unwrap();
+    let made = pc.next().unwrap();
+    assert_eq!((made.gave, made.done, made.plain.as_str()), (Some(Gave::Failed), None, old.as_str()), "nothing is exchanged");
+    assert_eq!(pc.asides().len(), 1);
+}
+
+/// D: a copy that cannot be made now is a held file.
+#[test]
+fn a_set_aside_file_that_cannot_be_copied_now_is_a_held_file_and_not_a_set_that_is_not_there() {
+    let pc = Pc::new();
+    ask(&pc, &Wanted::Begin);
+    let vault = pc.vault();
+    let mut mint = Counted::default();
+    let Exchanged::Done { .. } = vault.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint }).unwrap() else { panic!("done") };
+    let note = pc.dir.path().join("start-over.txt");
+    let text = fs::read_to_string(&note).unwrap();
+    fs::write(&note, text.replace("exchanged\n", "")).unwrap();
+    drop(vault);
+    pc.answer_more("Lodging");
+    let mut vault = pc.vault();
+    vault.steps.files.copy = |_, _| Err(Cut::From(io::Error::from_raw_os_error(32)));
+    let mut mint = Counted::default();
+    assert_eq!(vault.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint }).err(), Some(VaultError::Held));
+    drop(vault);
+    assert_eq!(pc.asides().len(), 1, "no second exchange");
+    assert!(pc.next().unwrap().done.is_some(), "and it goes on once the file is free");
+    assert_eq!(pc.asides().len(), 1);
+}
+
+/// B: a restore ends a waiting note before it renames anything; a note that cannot go stops it.
+#[test]
+fn a_restore_stops_when_the_waiting_note_cannot_be_removed_and_nothing_is_renamed() {
+    let (target, words, _) = super::tests::backed_up();
+    let found = Backup::find(target.path()).unwrap();
+    let pc = Pc::new();
+    let (old, ..) = pc.live();
+    ask(&pc, &Wanted::Begin);
+    let mut vault = pc.vault();
+    vault.steps.remove = |p| if p.to_string_lossy().contains("start-over") { Err(io::Error::from_raw_os_error(32)) } else { fs::remove_file(p) };
+    vault.steps.files.remove = |p| if p.to_string_lossy().contains("start-over") { Err(io::Error::from_raw_os_error(32)) } else { fs::remove_file(p) };
+    assert!(vault.restore(&found, &words, &pc.store, &|_, _| true).is_err());
+    drop(vault);
+    assert!(pc.has("start-over.txt") && pc.asides().is_empty(), "the note waits and nothing was set aside");
+    assert_eq!(pc.live().0, old);
+}
+
+/// E: no room for "exchanged" is no room.
+#[test]
+fn no_room_for_the_note_of_the_end_is_no_room_and_the_exchange_goes_on_when_there_is() {
+    let pc = Pc::new();
+    ask(&pc, &Wanted::Begin);
+    let mut vault = pc.vault();
+    thread_local! { static WRITES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+    WRITES.with(|w| w.set(0));
+    vault.steps.files.write = |p, parts| {
+        let third = p.to_string_lossy().contains("start-over") && WRITES.with(|w| { w.set(w.get() + 1); w.get() > 2 });
+        if third { Err(io::ErrorKind::StorageFull.into()) } else { (FILES.write)(p, parts) }
+    };
+    let mut mint = Counted::default();
+    assert_eq!(vault.exchange(&pc.store, &mut Context { now: NOW, mint: &mut mint }).err(), Some(VaultError::Full));
+    drop(vault);
+    assert_eq!(pc.asides().len(), 1, "the records are the new set already");
+    let made = pc.next().unwrap();
+    assert!(made.done.is_some() && pc.asides().len() == 1);
+}
+
+#[test]
+fn what_a_waiting_note_asks_for_can_be_read() {
+    let pc = Pc::new();
+    assert_eq!(pc.vault().asked(), None);
+    let want = Wanted::Back { length: 3, head: [4; 32] };
+    ask(&pc, &want);
+    assert_eq!(pc.vault().asked(), Some(want));
 }

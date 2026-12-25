@@ -24,6 +24,7 @@ impl Session {
     /// made, and the notices it leaves on the screen that opens.
     pub(super) fn exchange(&mut self, vault: &Vault) -> Result<(Option<Made>, Vec<Code>), VaultError> {
         let mut cx = Context { now: lit::Time((self.now)()), mint: &mut Random };
+        let asked = vault.asked();
         Ok(match vault.exchange(&*self.store, &mut cx)? {
             Exchanged::NoNote => (None, Vec::new()),
             Exchanged::Done { wanted, left } => {
@@ -32,7 +33,10 @@ impl Session {
             }
             // The records are as they were. Without a key the screen asks for the words first; the notice comes after them.
             Exchanged::GaveUp(Gave::NoKey(_)) => (None, vec![Code::AgainFailed]),
-            Exchanged::GaveUp(Gave::NotFound) => (None, vec![Code::EarlierGone]),
+            Exchanged::GaveUp(Gave::NotFound) => {
+                if let Some(Wanted::Back { length, head }) = asked { self.gone = Some((length, head)); }
+                (None, vec![Code::EarlierGone])
+            }
             Exchanged::GaveUp(Gave::Full) => (None, vec![Code::AgainFull]),
             Exchanged::GaveUp(_) => (None, vec![Code::AgainFailed]),
         })
@@ -51,8 +55,12 @@ impl Session {
     ///
     /// # Errors
     /// `Full`: no room for the note. Anything else: nothing was changed, and the records are open still.
-    pub fn leave_for_again(&mut self, wanted: &Wanted) -> Result<(), VaultError> {
-        if self.books.is_none() { return Err(VaultError::WrongState); }
+    ///
+    /// `kept`: the length and head of the records as the backup made just before has them. If the records are
+    /// longer now, a change came in after the copy: it is not in the backup that is kept, so it is "not now".
+    pub fn leave_for_again(&mut self, wanted: &Wanted, kept: (i64, [u8; 32])) -> Result<(), VaultError> {
+        let Some(books) = &self.books else { return Err(VaultError::WrongState) };
+        if books.records().len() != kept.0 || books.head_at(kept.0) != Some(kept.1) { return Err(VaultError::WrongState); }
         let Some(vault) = &self.vault else { return Err(VaultError::WrongState) };
         vault.want(wanted)?;
         self.let_go_for_update();
@@ -68,16 +76,24 @@ impl Worker {
     pub fn first(&self, note_waits: bool) {
         self.putting_in_order.store(note_waits, std::sync::atomic::Ordering::SeqCst);
         let flag = Arc::clone(&self.putting_in_order);
-        let _ = self.jobs.send(Box::new(move |session| {
-            session.app_state();
-            flag.store(false, std::sync::atomic::Ordering::SeqCst);
-        }));
+        let _ = self.jobs.send(Box::new(move |session| lowered_after(&flag, || { session.app_state(); })));
     }
 
     /// Whether the records are being put in order at the start. Does not wait for the worker.
     pub fn putting_in_order(&self) -> bool {
         self.putting_in_order.load(std::sync::atomic::Ordering::SeqCst)
     }
+}
+
+/// Runs the first job and lowers the flag after it, also when it panics: the page must not say "being put in
+/// order" for good.
+pub(super) fn lowered_after(flag: &std::sync::atomic::AtomicBool, job: impl FnOnce()) {
+    struct Lower<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for Lower<'_> {
+        fn drop(&mut self) { self.0.store(false, std::sync::atomic::Ordering::SeqCst); }
+    }
+    let _lower = Lower(flag);
+    job();
 }
 
 /// For the smoke test of the installed test build (`app/smoke/again.mjs`): the file `restart-probe.txt`

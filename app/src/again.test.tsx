@@ -211,10 +211,10 @@ describe('the start and the notices', () => {
     expect(await screen.findByText(words)).toBeInTheDocument();
   });
 
-  it('says a file is held on the problem screen, with Try again', async () => {
-    backend({ app_state: () => state('problem', { code: 'again_waits' }), retry: () => state('problem', { code: 'again_waits' }) });
+  it.each(['again_waits', 'again_room'] as const)('says %s on the problem screen, with Try again', async (code) => {
+    backend({ app_state: () => state('problem', { code }), retry: () => state('problem', { code }) });
     start();
-    expect(await screen.findByRole('alert')).toHaveTextContent(CODES.again_waits);
+    expect(await screen.findByRole('alert')).toHaveTextContent(CODES[code]);
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });

@@ -179,7 +179,7 @@ impl Session {
         }
     }
 
-    fn restored(&mut self, restored: Restored) -> RestoreAnswer {
+    pub(in crate::worker) fn restored(&mut self, restored: Restored) -> RestoreAnswer {
         self.restoring = Restoring::default();
         let report = Report {
             used: restored.used.as_ref().map(|f| f.made),
@@ -189,7 +189,8 @@ impl Session {
             leapt: restored.leapt,
         };
         // He has named records: an exchange that was waiting is not carried out on them.
-        (self.owed, self.told) = (None, Vec::new());
+        // (Records he kept here are opened as they are, and the small files are put in order.)
+        if !restored.kept_live { (self.owed, self.told) = (None, Vec::new()); }
         let mut state = self.opened(restored.opened, Vec::new());
         if state.screen == Screen::Open {
             for (is_so, code) in [

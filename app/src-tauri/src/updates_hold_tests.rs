@@ -514,10 +514,28 @@ fn start_over_makes_the_backup_writes_the_note_and_lets_go_and_every_failure_cha
 fn the_look_before_start_over_counts_what_goes_and_what_stays() {
     let real = Real::new();
     real.worker.release();
+    // Statements are in the records and no paper is stored for them: their files are missing. Two papers are stored, and one
+    // of those has been taken away.
     real.statements(3);
+    let docs = Arc::clone(&real.intake().shared.docs);
+    real.model(move |m| {
+        for n in 0..2u8 {
+            let bytes = format!("an invented stored paper {n}").into_bytes();
+            let sha256: [u8; 32] = Sha256::digest(&bytes).into();
+            docs.put(&sha256, bytes, "p.pdf", 0).expect("stores");
+            let name = format!("stored {n}.pdf");
+            let file = model::File { sha256, name: &name, bytes: 20, media_type: "application/pdf", pages: Some(1) };
+            let mut mint = model::Random;
+            let built = model::store_change(m, &file, &mut Context { now: Time(1_900_000_000), mint: &mut mint }).expect("builds").expect("new");
+            m.commit(built).expect("commits");
+        }
+    });
+    let sealed: Vec<_> = fs::read_dir(real.dir.path().join("records").join("documents")).expect("lists").filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "sealed")).collect();
+    assert_eq!(sealed.len(), 2);
+    fs::remove_file(&sealed[0]).expect("takes one away");
     let intake = real.intake();
     let look = intake.again_look().expect("reads");
-    assert_eq!((look.files, look.sorted, look.rules, look.taken_out, look.missing), (3, 0, 0, 0, 0));
+    assert_eq!((look.files, look.sorted, look.rules, look.taken_out, look.missing), (5, 0, 0, 0, 4), "3 statements without papers, 1 taken away, 1 stored");
     assert!(look.accounts >= 3 && look.exported.is_empty() && look.earlier.is_empty());
     assert_eq!(look.backup, Some(crate::intake::Code::BackupNone), "no place yet");
     let stick = tempfile::tempdir().expect("a folder");
@@ -526,4 +544,20 @@ fn the_look_before_start_over_counts_what_goes_and_what_stays() {
     drop(stick);
     assert_eq!(intake.again_look().expect("reads").backup, Some(crate::intake::Code::BackupPlaceMissing));
     assert_eq!(intake.earlier_by("00"), None);
+}
+
+/// M: a note that was left over is "not now", asked before any backup is made.
+#[test]
+fn a_note_that_was_left_over_is_not_now_and_no_backup_is_made() {
+    use crate::again::hand_over;
+    use harvest_core::vault::Wanted;
+    let real = Real::new();
+    real.worker.release();
+    let (up, gate) = real.updater_of(State::default(), Box::new(Blocked), true);
+    let stick = tempfile::tempdir().expect("a folder");
+    real.intake().choose(Which::Backup, stick.path()).expect("a place");
+    fs::write(real.dir.path().join("records").join("start-over.txt"), "left over").expect("writes");
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin), "again_not_now");
+    assert_eq!(fs::read_dir(stick.path()).expect("lists").count(), 0, "no backup was made");
+    assert!(!gate.load(Ordering::SeqCst) && up.claim_for_again(), "the claim was let go");
 }

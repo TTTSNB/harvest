@@ -853,13 +853,14 @@ impl Vault {
         // The file must be complete by itself before it gets the records' name.
         if !self.log_empty(copy) { return Err(VaultError::Io); }
         if !save_key(s, &id, &key) { return Err(VaultError::Store(StoreError::Unavailable)); }
+        // He has named records: an exchange that was waiting has nothing left to do with them, and it
+        // ends before anything is renamed, so that a note that cannot go stops the restore with all as it was.
+        self.end_note()?;
         self.set_aside()?;
         for name in LIVE {
             if self.has(name)? { return Err(VaultError::Io); }
         }
         self.name_it(copy)?;
-        // He has named records: an exchange that was waiting has nothing left to do with them.
-        self.end_note();
         self.discard(copy);
         (self.steps.flush_dir)(&self.dir).map_err(|_| VaultError::Io)?;
         let mut records = open_records(&path, &key)?;
