@@ -373,6 +373,27 @@ fn a_likely_low_rate_never_files() {
 }
 
 #[test]
+fn a_likely_low_rate_files_a_new_merchant_later() {
+    // A cutoff of 90%, as at 95% the other conditions already settle it: with 3 answers alike and a chance of 95%,
+    // a rate under 90% is always less likely than the 20% that is allowed.
+    let rule = |max_below| FilingRule { business: Some(0.90), personal: Some(0.90), max_below, ..FilingRule::proposed() };
+    for (business, side) in [(true, Side::Business), (false, Side::Personal)] {
+        // `max_below` 1.0: a likely low rate holds nothing back.
+        for (max_below, first) in [(0.10, 4), (1.0, 3)] {
+            let mut suggester = learned();
+            let filed: Vec<Option<Side>> = (1..=5)
+                .map(|count| {
+                    suggester.answer(&format!("noodles {count}"), NOODLES, business, Given::Own);
+                    suggester.suggest(NOODLES).file_as(&rule(max_below))
+                })
+                .collect();
+            let want: Vec<Option<Side>> = (1..=5).map(|count| (count >= first).then_some(side)).collect();
+            assert_eq!(filed, want, "{side:?}, {max_below}");
+        }
+    }
+}
+
+#[test]
 fn settings_switch_each_side_off() {
     let mut suggester = learned();
     answer_times(&mut suggester, HARDWARE, true, 2);
