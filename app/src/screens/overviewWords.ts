@@ -16,12 +16,23 @@ export const WORDS = {
   /** Sorted, and what is still to check about the statements is not known or is open. */
   doneOnly: (year: number) => `Everything of ${year} is sorted.`,
   doneChecks: (year: number, n: number) => `Everything of ${year} is sorted. ${n === 1 ? 'One thing is' : `${n} things are`} left to check below.`,
+  /** Only files hold the year (F1b): what the rows of Documents say of them. */
+  files: {
+    sorted: (year: number) => `Everything HARVEST could read of ${year} is sorted.`,
+    noPaymentQuestion: 'No payment question is left.',
+    asked: (n: number) => `${many(n, 'file waits', 'files wait')} for your answer in Documents.`,
+    steps: (n: number) => `${many(n, 'file needs', 'files need')} a step from you. If you have added a better copy, or do not need a file, leave it out.`,
+    unread: (n: number) => `${many(n, 'file is', 'files are')} kept but ${n === 1 ? 'was' : 'were'} not read. If ${n === 1 ? 'it is a statement, its' : 'one of them is a statement, its'} payments are missing here.`,
+    look: 'Look at these files',
+    check: (n: number) => (n === 1 ? 'One thing is left to check below.' : `${n} things are left to check below.`),
+  },
   notOverOnly: (year: number) => `No question is left. ${year} is not over yet: come back when its last statements are here.`,
   readingQuestions: 'HARVEST is reading your questions.',
   /** Files are being read: this screen is not the list. */
   reading: (n: number) => (n > 0 ? `HARVEST is still reading ${many(n, 'file')}. This screen fills in as they are read.` : 'HARVEST is still reading your files. This screen fills in as they are read.'),
   welcomeReading: (n: number) => (n > 0 ? `HARVEST is reading your ${many(n, 'file')}. This screen fills in when they are read.` : 'HARVEST is reading your files. This screen fills in when they are read.'),
   openDocuments: 'Open Documents',
+  forms: 'Add your tax forms under Documents. HARVEST keeps them, and your accountant can get them in the packet. Nothing printed on them is in any total.',
   noQuestion: (year: number) => `No question is left. What ${year} still waits for is under Needs your attention.`,
   /** `lacks`: the statements by account and month, said plainly. */
   missingMonths: (lacks: { account: string; months: string[] }[], year: number) =>
@@ -35,6 +46,9 @@ export const WORDS = {
     enough: 'Enough',
     later: 'Later',
     comesLater: 'Comes with a later update',
+    filesNotRead: (n: number) => `${many(n, 'file')} not read`,
+    noExport: 'No export made',
+    toDo: 'To do',
     monthsHere: (here: number, of: number) => `${here} of ${of} months here`,
     noStatements: 'No statements yet',
     sorted: (share: number) => `${share}% of the money is sorted`,
@@ -109,6 +123,10 @@ export const WORDS = {
     whose: (account: string) => `HARVEST does not know what ${account} is used for.`,
     answer: 'Answer',
     document: 'A file has not been read yet, or could not be.',
+    /** Quiet lines: they close nothing. */
+    unread: (n: number) => `${many(n, 'file was', 'files were')} not read. ${n === 1 ? 'It is' : 'They are'} kept.`,
+    left: (n: number) => `${many(n, 'file is', 'files are')} left out. Nothing in ${n === 1 ? 'it is' : 'them is'} counted.`,
+    lookAtThem: 'Look at them',
     place: (label: string, count: number, amount: string, account?: string) => `${label}${account ? ` of ${account}` : ''}: ${many(count, 'payment')}, ${amount}`,
     show: { waiting: 'Show the waiting payments', not_final: 'Show the payments not final yet' },
     closedLater: (account: string, day: string) => `You said ${account} was closed on ${day}, but a statement shows later days.`,

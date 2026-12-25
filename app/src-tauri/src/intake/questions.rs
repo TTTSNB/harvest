@@ -1191,7 +1191,7 @@ impl Intake {
     pub fn remove_document_seen(&self, id: &str, seen: Option<String>) -> Done {
         if let Some(closed) = self.closed() { return closed; }
         let Some(document) = DocumentId::parse(id) else { return Done::Refused { code: Code::WrongState } };
-        self.told_change(None, seen, move |m, cx| model::remove_change(m, &document, None, cx).map(Some))
+        self.told_change(None, seen, move |m, cx| model::take_out_change(m, &document, cx).map(Some))
     }
     #[cfg(test)]
     pub fn count_again(&self, id: &str, ask: Option<&str>) -> Done {

@@ -69,7 +69,10 @@ pub enum Code {
     /// Places.
     Watching, Paused, DriveWaiting, DriveSlow,
     /// A stored file's row.
-    Filed, ToRead, Later, Export, NotReadable, DoesNotAddUp, Rule, Locked, DamagedFile, ReaderStopped, DocumentMissing,
+    Filed, ToRead, Later, Export, NotReadable,
+    /// A statement whose layout was known and that could not be read all through: nothing in it is counted.
+    StatementNotRead,
+    DoesNotAddUp, Rule, Locked, DamagedFile, ReaderStopped, DocumentMissing,
     WhichAccount, MayRepeat, ReportDisagrees, Replaces, Overlaps, Out,
     /// What a spreadsheet turned out to be (`damaged_file` and `resaved` serve it too).
     PastWorkbook, BlankWorkbook, OtherSpreadsheet, OldWorkbook, WorkbookTooLarge,
