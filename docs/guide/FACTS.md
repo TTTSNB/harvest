@@ -72,6 +72,7 @@ written (2026-12-25, d14acd1); the name of the button or the first words find th
 | 6 | The money was not spent. | `app/src/screens/overviewWords.ts:98` |
 | 6 | It is already counted somewhere else. | `app/src/messages.ts:386` |
 | 6 | Until you answer, it is in no total. | `app/src/screens/review/words.ts:3` |
+| 6 | Tick Always file this shop this way and press Make this rule. | `app/src/messages.ts:397`, `app/src/messages.ts:406` |
 | 6 | HARVEST then files this shop by itself, also later payments. It still asks about one that is more than twice the largest. | `app/src/messages.ts:402` |
 | 6 | Press Undo right after a click. | `app/src/messages.ts:253` |
 | 6 | Open Needs review and go down the list. Every answer is saved at once. | `app/src/messages.ts:308` |
