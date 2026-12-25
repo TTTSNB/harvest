@@ -204,8 +204,12 @@ async function answer(page, shop, how) {
     await dialog.getByRole('button', { name: 'Save split' }).click();
   } else {
     await chooseCategory(page, how);
-    if (how.rule) await pane(page).getByRole('checkbox', { name: /Always file this shop this way/ }).check();
-    await pane(page).getByRole('button', { name: /^File \d+ payments?$/ }).click();
+    // With the tick the button says what it does then: it makes a rule.
+    if (how.rule) {
+      await pane(page).getByRole('checkbox', { name: /Always file this shop this way/ }).check();
+      await settle();
+    }
+    await pane(page).getByRole('button', { name: how.rule ? 'Make this rule' : /^File \d+ payments?$/, exact: how.rule }).click();
   }
   await until(`${shop} to leave the list`, async () => (await queue(page).getByRole('rowheader', { name: shop, exact: true }).count()) === 0, 60);
 }
@@ -368,6 +372,11 @@ async function main() {
     let text = String(error?.stack ?? error);
     for (const word of secrets) text = text.replace(new RegExp(word, 'gi'), '***');
     console.error(text);
+    // What stood on the screen, in words: the family is invented, and nothing of set-up is told, where the recovery words stand.
+    const open = app?.page && await app.page.getByRole('navigation', { name: 'Main' }).count().catch(() => 0);
+    let screen = open ? await app.page.locator('main').innerText({ timeout: 5000 }).catch(() => '') : '';
+    for (const word of secrets) screen = screen.replace(new RegExp(word, 'gi'), '***');
+    console.error(`--- the screen then:\n${screen.slice(0, 3000)}`);
     process.exitCode = 1;
   } finally {
     if (app) {
