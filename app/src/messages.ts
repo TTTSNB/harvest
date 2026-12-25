@@ -631,6 +631,7 @@ export const TEXT = {
     reports: 'Reports',
     export: 'Export for accountant',
     settings: 'Settings',
+    help: 'How it works',
   },
   status: {
     encrypted: 'Records encrypted on this PC',

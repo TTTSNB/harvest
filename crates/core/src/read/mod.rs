@@ -266,6 +266,10 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+/// Whether invoices and tax forms are read: the first reader of them turns it on, and "How it works" is then said anew
+/// (`app/src-tauri/src/how_tests.rs`). Both are PDF too, so nothing in a file can tell them from a statement.
+pub const FORMS_READ: bool = false;
+
 const LAYOUTS: [&dyn Layout; 3] =
     [&two_date_card::TwoDateCard, &one_date_card::OneDateCard, &card_year_report::CardYearReport];
 

@@ -5,6 +5,7 @@ import { isoDate, money, periodText } from '../format';
 import type * as ipc from '../ipc';
 import type { Asked, Code, Question, System } from '../ipc';
 import { TEXT, refusalText } from '../messages';
+import { ReportLink } from './help/Report';
 
 const T = TEXT.documents;
 /** Refusals that mean the file now asks something else. */
@@ -42,6 +43,7 @@ export function QuestionForm(props: Props) {
       <p className="error" role="alert">
         {refused && (ASKS.includes(refused) ? T.another : refusalText(refused, system, named))}
       </p>
+      {refused && !ASKS.includes(refused) && <ReportLink code={refused} />}
     </div>
   );
 }

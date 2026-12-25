@@ -48,11 +48,11 @@ const SCREENS: &[(&str, &str)] = &[
     ("overview", "Overview"), ("documents", "Documents"), ("review", "Needs review"), ("transactions", "Transactions"),
     ("taxForms", "Tax forms"), ("reports", "Reports"), ("export", "Export for accountant"), ("settings", "Settings"),
     ("detail", "Transaction detail"), ("setup", "Set-up"), ("recover", "Recover"), ("restore", "Restore"),
-    ("problem", "Problem"), ("updates", "Updates"),
+    ("problem", "Problem"), ("updates", "Updates"), ("workbooks", "Your past workbooks"), ("help", "How it works"),
 ];
 
-/// Every code of `worker`, `intake`, `filing` and `updates`: the words of the page's own messages, which
-/// hold nothing of his. A test keeps this list equal to the four enums.
+/// Every code of `worker`, `intake`, `filing`, `updates` and `exporting`: the words of the page's own messages,
+/// which hold nothing of his. A test keeps this list equal to the five enums.
 const CODES: &[&str] = &[
     "also_changed", "also_changes", "app_name", "archive", "back_missing", "backup_failed", "backup_full",
     "backup_good", "backup_late", "backup_needed", "backup_no_sheet", "backup_none", "backup_not_found",
@@ -60,7 +60,8 @@ const CODES: &[&str] = &[
     "by_hand", "closed", "code_checksum", "code_count", "code_word", "copy_failed", "could_not_prepare",
     "counted_elsewhere", "cut_short", "damaged", "damaged_file", "day_not_possible", "days_reversed", "disk_full",
     "document_missing", "documents_missing", "does_not_add_up", "drive_slow", "drive_waiting", "empty", "empty_year",
-    "export", "fault", "file_question", "file_unread", "filed", "filed_but_moved", "filed_twice", "folder_missing",
+    "export", "export_check", "export_fault", "export_full", "export_gone", "export_moved", "export_overlap",
+    "export_place", "export_synced", "export_too_large", "fault", "file_question", "file_unread", "filed", "filed_but_moved", "filed_twice", "folder_missing",
     "gave_up", "google_link", "held", "in_use", "installer_blocked", "io", "key_not_saved", "later", "list_ends",
     "list_lost", "list_unread", "live_unread", "locked", "may_repeat", "mismatch", "missing", "name_blank",
     "name_long", "name_taken", "newer", "no_key_possible", "no_more_papers", "no_name", "no_paper", "no_rows",

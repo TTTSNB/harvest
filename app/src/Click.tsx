@@ -9,6 +9,7 @@ import type { Change, Code, DocumentRow, PlaceRef, Said, Sorting, System, Told, 
 import { useKept, useKeeper } from './kept';
 import type { KeptKey } from './keptIpc';
 import { TEXT, refusalText, type Values } from './messages';
+import { ReportLink } from './screens/help/Report';
 import type { ScreenId } from './shell/Rail';
 
 const T = TEXT.click;
@@ -577,9 +578,12 @@ export function Outcome({ form, back, refusals = true }: { form: string; back?: 
       </span>
       {asking && <Ask form={form} asking={asking} focus onStop={() => setLeft(true)} />}
       {refusals && refused && (
-        <p className="error" role="alert">
-          {refused.text}
-        </p>
+        <>
+          <p className="error" role="alert">
+            {refused.text}
+          </p>
+          <ReportLink code={refused.code} />
+        </>
       )}
     </>
   );
@@ -611,6 +615,7 @@ export function Note() {
               <button type="button" className="button small" onClick={() => clear(form)}>
                 {T.dismiss}
               </button>
+              {refused && <ReportLink code={refused.code} />}
             </>
           )}
         </div>

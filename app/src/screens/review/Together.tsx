@@ -7,6 +7,7 @@ import { cents, dollars, isoDate } from '../../format';
 import * as ipc from '../../ipc';
 import type { Used } from '../../ipc';
 import { TEXT } from '../../messages';
+import { ReportLink } from '../help/Report';
 import { asked, figures } from './filed';
 import { idOf, moneyOf, read } from './order';
 import type { Tools } from './Pane';
@@ -75,10 +76,13 @@ export function Together({ rows, off, chose, tools }: Props) {
       )}
       <Outcome form={FORM} back={button} refusals={false} />
       {refused && (
-        <p className="error" role="alert">
-          {refused.code === 'suggestion_changed' ? T.suggestionsChanged : refused.text}
-          {inTheWay && ` ${SHOP.inTheWay(inTheWay.text ?? '', isoDate(inTheWay.date), read(cents(inTheWay.amount)))}`}
-        </p>
+        <>
+          <p className="error" role="alert">
+            {refused.code === 'suggestion_changed' ? T.suggestionsChanged : refused.text}
+            {inTheWay && ` ${SHOP.inTheWay(inTheWay.text ?? '', isoDate(inTheWay.date), read(cents(inTheWay.amount)))}`}
+          </p>
+          <ReportLink code={refused.code} />
+        </>
       )}
     </div>
   );

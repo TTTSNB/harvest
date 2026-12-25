@@ -8,6 +8,7 @@ import type { Refusal, Setup as Code, System } from '../ipc';
 import { TEXT, codeText, longDate, say } from '../messages';
 import { Icon } from '../shell/Emblem';
 import { Frame, Heading } from '../shell/Frame';
+import { ReportLink } from './help/Report';
 import { QUIET } from './quiet';
 import { Restore } from './Restore';
 
@@ -127,6 +128,7 @@ export function Setup({ system, printed, onPrint, apply, lost }: Props) {
           </div>
         </form>
       )}
+      {refusal && code && typing && <ReportLink code={refusal.code} />}
     </Frame>
   );
 }
