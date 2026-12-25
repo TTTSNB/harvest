@@ -60,13 +60,15 @@ export class Camera {
   }
 
   /** One picture of `clip` (CSS pixels of the window), saved as `<group>/<name>.png`, with what its text says of the day. */
-  async shoot(group, name, clip) {
+  async shoot(group, name, clip, { edges = [], limit = clip, within } = {}) {
     if (!this.seen) throw new Error(`no picture may be taken before Overview shows (${group}/${name})`);
     const folder = join(this.out, group);
     mkdirSync(folder, { recursive: true });
     const file = join(folder, `${name}.png`);
-    // Looked at first: the text of what is cut, as the window holds it now.
+    // The screen is made ready (no note of the program, no search words left), then its text and its edges are looked at.
+    await this.page.prepare?.();
     const text = await this.page.textIn(clip);
+    const cut = edges.length ? await this.page.cutsIn(limit, edges, within) : [];
     await this.page.shoot(file, clip);
     const entry = {
       group,
@@ -77,6 +79,8 @@ export class Camera {
       // What of the picture names the day it was taken, or the person whose machine it was: the picture is then no use.
       named_day: findIn(text, this.days),
       named_user: findIn(text, this.users),
+      // What stands partly inside the picture and partly outside it, at the edges that are asked for.
+      cut,
     };
     this.made.push(entry);
     return entry;
@@ -87,6 +91,7 @@ export class Camera {
     return this.made.flatMap((p) => [
       ...p.named_day.map((word) => `${p.file} names the day it was taken: "${word}"`),
       ...p.named_user.map((word) => `${p.file} names the user of the machine: "${word}"`),
+      ...p.cut.map((what) => `${p.file}: ${what}`),
     ]);
   }
 

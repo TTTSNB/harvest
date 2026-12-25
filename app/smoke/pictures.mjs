@@ -76,9 +76,56 @@ const textIn = (page, rect) =>
     return seen.join('\n');
   }, rect);
 
+/** What no picture may have on it: a note of the program ("... stored. Undo Dismiss") and the words last typed in the search field. */
+async function tidy(page) {
+  const dismiss = page.getByRole('status').getByRole('button', { name: 'Dismiss', exact: true });
+  for (let turn = 0; turn < 8 && (await dismiss.count()); turn += 1) {
+    await dismiss.first().click();
+    await sleep(300);
+  }
+  const search = page.getByRole('textbox', { name: 'Search', exact: true });
+  if ((await search.count()) && (await search.first().inputValue()) !== '') {
+    await search.first().fill('');
+    await sleep(300);
+  }
+  assert.equal(await dismiss.count(), 0, 'a note of the program is on the screen');
+}
+
+/** Every scrolling part of the window at its top, so that a screen starts with its heading. */
+async function toTop(page) {
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    for (const el of document.querySelectorAll('*')) {
+      const { overflowY } = getComputedStyle(el);
+      if ((overflowY === 'auto' || overflowY === 'scroll') && el.scrollTop) el.scrollTop = 0;
+    }
+  });
+  await sleep(250);
+}
+
+const CUTTABLE = 'tr, li, button, input, select, textarea, h1, h2, h3, h4, label, th, [role=group]';
+
+/** What stands partly in a rectangle of the window and partly outside it, at the edges asked for (no more than a pixel and a half). */
+const cutsIn = (page, rect, edges, within = 'body') =>
+  page.evaluate(({ rect: r, edges: wanted, tags, within: root }) => {
+    const out = [];
+    for (const el of document.querySelector(root)?.querySelectorAll(tags) ?? []) {
+      const b = el.getBoundingClientRect();
+      if (!(b.width > 0 && b.height > 0) || getComputedStyle(el).visibility === 'hidden') continue;
+      if (!(b.right > r.x && b.left < r.x + r.width && b.bottom > r.y && b.top < r.y + r.height)) continue;
+      const over = { top: b.top < r.y - 1.5, bottom: b.bottom > r.y + r.height + 1.5, left: b.left < r.x - 1.5, right: b.right > r.x + r.width + 1.5 };
+      for (const edge of wanted) {
+        if (over[edge]) out.push(`${el.tagName.toLowerCase()} "${(el.innerText || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 30)}" is cut at the ${edge}`);
+      }
+    }
+    return out;
+  }, { rect, edges, tags: CUTTABLE, within });
+
 /** The camera's page: what takes a picture of a rectangle, and what reads its words. */
 const eyes = (page) => ({
+  prepare: () => tidy(page),
   textIn: (clip) => textIn(page, clip),
+  cutsIn: (clip, edges, within) => cutsIn(page, clip, edges, within),
   // Asked of the window itself: the page's own screenshot would not know that its pixels are twice as many.
   shoot: async (file, clip) => {
     await page.evaluate(() => document.activeElement?.blur());
@@ -88,6 +135,15 @@ const eyes = (page) => ({
     writeFileSync(file, Buffer.from(data, 'base64'));
   },
 });
+
+/** The height of a window of this width that ends under the nth row of the table of Documents, whole, with the bar at its foot. */
+async function heightUnderRow(page, width, n) {
+  await size(page, width, 1000);
+  await toTop(page);
+  const row = await page.locator('table.files tbody tr').nth(n - 1).boundingBox();
+  const bar = await footer(page).boundingBox();
+  return Math.ceil(row.y + row.height + bar.height);
+}
 
 /** The window above its status bar: what the bar says of the last backup is the program's own day and is cut off. */
 async function aboveBar(page) {
@@ -338,57 +394,69 @@ async function detailOfOnePayment(page, camera, bar) {
 export async function takePictures(page, camera, { run = true, detail = true, beforeExportDialog = async () => {} } = {}) {
   await size(page);
   const bar = () => aboveBar(page);
+  // A picture of the page starts at the top of its screen, whole at the top; what lies below the window is the screen's own.
+  const top = ['top'];
+  const all = ['top', 'bottom', 'left', 'right'];
 
   await go(page, 'Overview');
   await page.getByRole('region', { name: 'Totals to date' }).waitFor();
-  await camera.shoot('site', 'overview', await bar());
+  await toTop(page);
+  await camera.shoot('site', 'overview', await bar(), { edges: top });
 
   await go(page, 'Documents');
   await page.getByRole('table', { name: 'Your documents' }).waitFor();
-  await camera.shoot('site', 'documents', await bar());
+  await toTop(page);
+  await camera.shoot('site', 'documents', await bar(), { edges: top });
 
+  // The question of the review picture is the biggest shop that is still open: the page stands at its top, with the bar of the share,
+  // the first rows and the pane beside them.
   await go(page, 'Needs review');
-  await open(page, 'FIELDWAY MARKET');
-  await pane(page).getByRole('combobox', { name: 'File under' }).selectOption({ label: 'Supplies' });
-  await camera.shoot('site', 'review', await bar());
+  await open(page, (await names(page))[0]);
+  await toTop(page);
+  await camera.shoot('site', 'review', await bar(), { edges: top });
 
   if (detail) await detailOfOnePayment(page, camera, bar);
 
   // The screen before an export: what an export leaves behind carries the day.
   await openExport(page);
-  await camera.shoot('site', 'export', await bar());
+  await toTop(page);
+  await camera.shoot('site', 'export', await bar(), { edges: top });
 
   await openSettings(page);
-  await page.getByRole('region', { name: 'Backup', exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
-  await sleep(300);
-  await camera.shoot('site', 'settings-backup', await bar());
+  await toTop(page);
+  await camera.shoot('site', 'settings-backup', await bar(), { edges: top });
 
   await go(page, 'How it works');
-  await sleep(300);
-  await camera.shoot('site', 'how-it-works', await bar());
+  await toTop(page);
+  await camera.shoot('site', 'how-it-works', await bar(), { edges: top });
 
   // The four of the guide, in its names and cuts (docs/guide/shoot.mjs): each window is so narrow that its words print at 7 points or more.
+  // Documents: heading, "Choose files", "Needs you" and five whole rows above the bar at the foot (a sixth would peep out of it).
   await size(page);
   await go(page, 'Documents');
-  await size(page, 840, 440);
-  await camera.shoot('guide', 'documents', { x: 0, y: 0, width: 840, height: 440 });
+  const tall = await heightUnderRow(page, 840, 5);
+  await size(page, 840, tall);
+  await toTop(page);
+  const above = (await footer(page).boundingBox()).y;
+  await camera.shoot('guide', 'documents', { x: 0, y: 0, width: 840, height: tall }, { edges: ['bottom'], limit: { x: 0, y: 0, width: 840, height: above } });
 
   await size(page);
   await openSettings(page);
   await size(page, 580, 900);
   const backup = page.locator('.panel:has(h2:text-is("Backup"))');
   await backup.first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
-  await camera.shoot('guide', 'backup', await backup.first().boundingBox());
+  await camera.shoot('guide', 'backup', await backup.first().boundingBox(), { edges: all });
 
   await size(page);
   await go(page, 'Needs review');
   await open(page, 'FIELDWAY MARKET');
   await pane(page).getByRole('combobox', { name: 'File under' }).selectOption({ label: 'Supplies' });
   await size(page, 622, 900);
+  await toTop(page);
   const sheet = await page.locator('.pane').first().boundingBox();
-  const head = await page.locator('.pane').getByRole('heading', { name: 'FIELDWAY MARKET' }).boundingBox();
   const last = await page.locator('.pane').getByRole('button', { name: 'Decide later' }).boundingBox();
-  await camera.shoot('guide', 'review', { x: sheet.x, y: head.y - 10, width: sheet.width, height: last.y + last.height + 12 - head.y + 10 });
+  // From the top edge of the pane to below its buttons.
+  await camera.shoot('guide', 'review', { x: sheet.x, y: sheet.y, width: sheet.width, height: last.y + last.height + 12 - sheet.y }, { edges: all });
 
   {
     await size(page);
@@ -397,10 +465,10 @@ export async function takePictures(page, camera, { run = true, detail = true, be
     await openExport(page);
     if (run) await runExport(page);
     await page.locator('.export-done').waitFor();
-    await size(page, 420, 900);
+    // Both boxes and the buttons, whole: the window is tall enough for all of it.
+    await size(page, 420, 1000);
     const box = await page.locator('.export-done').boundingBox();
-    const text = await page.locator('.export-done .note').first().boundingBox();
-    await camera.shoot('guide', 'export', { x: box.x + 2, y: box.y + 2, width: box.width - 4, height: text.y + text.height - 1 - box.y });
+    await camera.shoot('guide', 'export', box, { edges: all, within: '.export-done' });
     await size(page);
     if (run) await closeDialog(page);
   }
