@@ -269,22 +269,6 @@ fn words_for(why: &BuildError) -> &'static str {
     }
 }
 
-#[cfg(test)]
-mod words_tests {
-    use super::{words_for, BuildError, ASKS_ELSE, ASKS_WHICH, REFUSED};
-
-    /// Would fail if a question of the records were told as a refusal, or a refusal as a question: the
-    /// tables would then ask the maintainer to sign what the owner only has to answer.
-    #[test]
-    fn a_question_is_told_from_a_refusal() {
-        assert_eq!(words_for(&BuildError::WhichAccount(vec![])), ASKS_WHICH);
-        for asks in [BuildError::MayRepeat(vec![]), BuildError::OtherAccount] {
-            assert_eq!(words_for(&asks), ASKS_ELSE, "{asks:?}");
-        }
-        assert_eq!(words_for(&BuildError::TooLarge), REFUSED);
-    }
-}
-
 /// Each paper that was taken, with its place below the folder.
 type Taken = Vec<(DocumentId, String)>;
 
@@ -936,5 +920,21 @@ mod past {
             eprintln!("papers-not-filed {left}");
         }
         Ok(counts)
+    }
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::{words_for, BuildError, ASKS_ELSE, ASKS_WHICH, REFUSED};
+
+    /// Would fail if a question of the records were told as a refusal, or a refusal as a question: the
+    /// tables would then ask the maintainer to sign what the owner only has to answer.
+    #[test]
+    fn a_question_is_told_from_a_refusal() {
+        assert_eq!(words_for(&BuildError::WhichAccount(vec![])), ASKS_WHICH);
+        for asks in [BuildError::MayRepeat(vec![]), BuildError::OtherAccount] {
+            assert_eq!(words_for(&asks), ASKS_ELSE, "{asks:?}");
+        }
+        assert_eq!(words_for(&BuildError::TooLarge), REFUSED);
     }
 }
