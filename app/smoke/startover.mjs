@@ -50,7 +50,27 @@ export async function startOverSteps(env) {
   let first = null; // the note of everything, before any round
 
   // The app open on Overview with its place of backups, as a round needs it.
+  // A step that failed may have left its dialog open, or the app on a screen that is not Overview: the next step must not
+  // inherit that. A dialog is cancelled; a page that does not come back to Overview in 20 s is ended and started again.
+  const tidy = async () => {
+    if (!env.app()) return;
+    try {
+      const page = here();
+      const dialog = dialogOf(page);
+      if (await dialog.count()) {
+        const leave = dialog.getByRole('button', { name: /^(Cancel|Close)$/ });
+        if (await leave.count()) await leave.first().click({ timeout: 5000 });
+        else await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'detached', timeout: 5000 });
+      }
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Overview/ }).click({ timeout: 10_000 });
+      await page.getByRole('heading', { level: 1, name: /^Overview/ }).waitFor({ timeout: 10_000 });
+    } catch {
+      await env.killApp().catch(() => {});
+    }
+  };
   const ready = async () => {
+    await tidy();
     if (!env.app()) await launch();
     await startSorting(here());
     await openSettings(here());

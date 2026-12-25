@@ -128,12 +128,24 @@ export async function helpSteps(env) {
     } catch (error) {
       throw new Error(`the stand-in could not be registered for mailto: ${String(error.stdout ?? error.message).trim().split('\n')[0]}`);
     }
+    // First the stand-in by itself: Windows is asked to open a link of this test's own, so that a fault of the
+    // registration is told from one of HARVEST. Then what is registered, for the failure to say.
+    const taken = () => readdirSync(folder).find((name) => name.startsWith('link-'));
+    script('mailto.ps1', 'probe');
+    const probed = await until('the stand-in to get the probe', taken, 20).then(() => true, () => false);
+    const registered = script('mailto.ps1', 'look').trim().replace(/\r?\n/g, ' | ');
+    // A window of Windows that asked which program to use is not left standing in front of the app.
+    powershell('Stop-Process -Name OpenWith -Force -ErrorAction SilentlyContinue');
+    for (const name of readdirSync(folder)) rmSync(join(folder, name), { force: true });
     try {
       await dialogOf(page).getByRole('button', { name: 'Open my email program', exact: true }).click();
-      const file = await until('the stand-in to get the link', () => readdirSync(folder).find((name) => name.startsWith('link-')), 60).catch(async (error) => {
-        // A window of Windows ("choose an app") would stand here; its title says so, and no page content is in it.
+      const file = await until('the stand-in to get the link', taken, probed ? 60 : 20).catch(async (error) => {
+        // Three things are told: what the page said (it says "opened" when Windows took the link, "no email program" when
+        // it did not), whether the registration stood without HARVEST, and which windows of Windows are open
+        // (the "how do you want to open this" window has no title of its own). No page content is in any of it.
+        const page_said = (await dialogOf(page).locator('.report-said').innerText().catch(() => '')).trim() || '(nothing)';
         const windows = powershell("(Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.ProcessName + ': ' + $_.MainWindowTitle }) -join '; '");
-        throw new Error(`${error.message}; windows open: ${windows}`);
+        throw new Error(`${error.message}; the page said "${page_said}"; the stand-in ${probed ? 'did get' : 'did NOT get'} a link that this test opened by itself (so the fault is ${probed ? "HARVEST's or the link's" : "the registration's"}); registered: ${registered}; windows open: ${windows}`);
       });
       const link = readLink(readFileSync(join(folder, file), 'utf8'));
       assert.equal(link.address, address, 'the link goes to another address than the dialog names');
