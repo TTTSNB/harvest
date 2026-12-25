@@ -386,6 +386,18 @@
     "name": "invented 5.xlsx",
     "added": 1900000000,
     "kind": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "code": "own_export",
+    "period": null,
+    "lines": 0,
+    "account": null,
+    "put_back": false,
+    "copy": false
+  },
+  {
+    "id": "urn:harvest:document/46",
+    "name": "invented 6.xlsx",
+    "added": 1900000000,
+    "kind": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "code": "to_read",
     "period": null,
     "lines": 0,

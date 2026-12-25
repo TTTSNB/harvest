@@ -6,6 +6,7 @@ import { Outcome, StoreButton, useClick, useForm, useWords } from '../../Click';
 import * as ipc from '../../ipc';
 import type { Again, AgainYear } from '../../ipc';
 import { TEXT } from '../../messages';
+import { ReportLink } from '../help/Report';
 import { Block } from '../settings/Block';
 import { WB } from './words';
 
@@ -77,6 +78,7 @@ function Year({ again: a, reread }: { again: Again; reread: () => void }) {
             </button>
           </div>
         )}
+        {opening.how === 'failed' && <ReportLink />}
       </li>
     );
 

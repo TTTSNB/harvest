@@ -140,6 +140,7 @@ fn the_lists_are_the_enums() {
     all.extend(names(include_str!("intake/mod.rs")));
     all.extend(names(include_str!("updates.rs")));
     all.extend(names(include_str!("filing/mod.rs")));
+    all.extend(names(include_str!("exporting/mod.rs")));
     assert!(all.len() > 100);
     let listed: std::collections::BTreeSet<String> = CODES.iter().map(|c| (*c).to_owned()).collect();
     assert_eq!(listed, all);
@@ -151,7 +152,7 @@ fn the_lists_are_the_enums() {
     for id in ids {
         assert!(SCREENS.iter().any(|(listed, _)| *listed == id), "{id}");
     }
-    for id in ["detail", "setup", "recover", "restore", "problem", "updates"] {
+    for id in ["detail", "setup", "recover", "restore", "problem", "updates", "workbooks"] {
         assert!(SCREENS.iter().any(|(listed, _)| *listed == id), "{id}");
     }
 }

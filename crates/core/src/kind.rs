@@ -1,4 +1,5 @@
 //! What a file is, from its bytes. It only sorts and labels: every reader decides again from the bytes.
+use crate::read::book::mark;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Kind {
@@ -19,7 +20,7 @@ pub enum Class {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotTaken { Empty, Archive, Program, Shortcut, GoogleLink }
+pub enum NotTaken { Empty, Archive, Program, Shortcut, GoogleLink, OwnPacket }
 
 /// A workbook: told by its parts, and read for the labels of a past year.
 pub const WORKBOOK: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -50,6 +51,10 @@ pub fn of(bytes: &[u8]) -> Kind {
     } else if starts(b"\xd0\xcf\x11\xe0") {
         kind(ReadNow, OLD_OFFICE)
     } else if starts(b"PK\x03\x04") || starts(b"PK\x05\x06") || starts(b"PK\x07\x08") {
+        // By its first entry alone: the rest of a packet is never looked at (`read::book::mark`).
+        if mark::made_by_harvest(bytes).is_some() {
+            return not(NotTaken::OwnPacket, "application/zip");
+        }
         match office(bytes) {
             Some(media_type) => kind(if media_type == WORKBOOK { ReadNow } else { Later }, media_type),
             None => not(NotTaken::Archive, "application/zip"),

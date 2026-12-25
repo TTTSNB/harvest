@@ -7,6 +7,8 @@ mod export_commands;
 mod exporting;
 mod filing;
 mod filing_commands;
+#[cfg(test)]
+mod how_tests;
 mod intake;
 mod intake_commands;
 mod os_store;

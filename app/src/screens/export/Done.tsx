@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { exportFolder, type ExportDone } from '../../exportIpc';
 import { EXPORT_WORDS } from '../../messages';
+import { ReportLink } from '../help/Report';
 import { XW } from './words';
 
 /** Where the files went, when this page began the export and knows: `service` names who copies the folder. */
@@ -78,6 +79,7 @@ export function Done({ done, copied, close, documents }: Props) {
             {XW.done}
           </button>
         </div>
+        {told && <ReportLink />}
       </div>
     </div>
   );

@@ -53,7 +53,8 @@ pub struct Listing {
 #[derive(Default)]
 pub struct Settling(HashMap<String, (Stamp, i64)>);
 
-/// Whether a name is not a finished file, or not his.
+/// Whether a name is not a finished file, or not his. `.harvest-part` is what an export of HARVEST is
+/// called while it is written (`docs/specs/W3-export.md` section 6.3, wall 2).
 pub fn passed_over(name: &str, sort: Sort) -> bool {
     let name = name.to_ascii_lowercase();
     let ends = |endings: &[&str]| endings.iter().any(|e| name.ends_with(e));
@@ -63,7 +64,7 @@ pub fn passed_over(name: &str, sort: Sort) -> bool {
         Sort::Folder | Sort::Unnamed => false,
         Sort::File => {
             name.starts_with("~$") || name == "desktop.ini" || name == "thumbs.db"
-                || ends(&[".tmp", ".part", ".partial", ".crdownload", ".sealed", ".harvest"])
+                || ends(&[".tmp", ".part", ".partial", ".crdownload", ".sealed", ".harvest", ".harvest-part"])
         }
     }
 }
@@ -172,7 +173,7 @@ mod tests {
 
     #[test]
     fn i5_what_is_not_a_finished_file_of_his_is_not_listed() {
-        let not = [".hidden", "~$letter.docx", "Desktop.ini", "THUMBS.DB", "a.tmp", "a.PART", "a.partial", "a.crdownload", "a.sealed", "records.harvest"];
+        let not = [".hidden", "~$letter.docx", "Desktop.ini", "THUMBS.DB", "a.tmp", "a.PART", "a.partial", "a.crdownload", "a.sealed", "records.harvest", "0123456789abcdef.harvest-part", "B.HARVEST-PART"];
         let mut root: Vec<Item> = not.iter().map(|n| file(n)).collect();
         root.push(Item { hidden: true, ..file("system.pdf") });
         root.push(item("outside", Sort::Link));

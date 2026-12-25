@@ -8,6 +8,7 @@ import type { Refusal, RestoreAnswer, System } from '../ipc';
 import { TEXT, codeText, say } from '../messages';
 import { usePoll } from '../poll';
 import { Frame, Heading } from '../shell/Frame';
+import { ReportLink } from './help/Report';
 import { QUIET } from './quiet';
 
 const T = TEXT.restore;
@@ -72,6 +73,7 @@ export function Restore({ system, apply, lost, back }: Props) {
       {refusal && codeText(refusal.code, system, { at: refusal.at, sheet: look?.sheet })}
     </p>
   );
+  // report-exempt here: the link stands at the end of the screen, below the buttons.
   const goBack = (
     <button type="button" className="button" disabled={busy !== null} onClick={back}>
       {T.back}
@@ -192,6 +194,7 @@ export function Restore({ system, apply, lost, back }: Props) {
           </div>
         </>
       )}
+      {refusal && busy !== 'restore' && <ReportLink code={refusal.code} screen="restore" />}
       </div>
     </Frame>
   );

@@ -176,7 +176,9 @@ describe('which payment is this', () => {
     await click(/^This one/);
     expect(inPane().getByRole('alert')).toHaveTextContent('These amounts differ, so this cannot be one payment.');
     expect(sent(calls, 'detail')).toEqual([]);
-    expect(buttons()).toHaveLength(3);
+    // The three answers, and the small link "Report this" after the refusal.
+    expect(buttons()).toHaveLength(4);
+    expect(buttons()).toContain('Report this');
   });
 
   it('does nothing for about 600 ms, so a second click does not answer the next question', async () => {
@@ -319,7 +321,8 @@ describe('filed twice', () => {
     await review(twice(cost, personal), { file: () => ({ code: 'not_possible' }) });
     await click('Keep Supplies (as on Payapp)');
     expect(inPane().getByRole('alert')).toHaveTextContent('HARVEST cannot do that. Nothing was changed. Please look again.');
-    expect(buttons()).toHaveLength(3);
+    expect(buttons()).toHaveLength(4);
+    expect(buttons()).toContain('Report this');
   });
 
   it('does nothing for about 600 ms, so a second click does not answer the next question', async () => {
@@ -685,7 +688,8 @@ describe('a payment the app holds', () => {
       const { calls } = await review(held('sources_disagree'), { detail: () => (failing ? { code: 'io' } : seen()) });
       expect(pane()).toHaveTextContent('HARVEST cannot show this right now.');
       expect(pane()).not.toHaveTextContent('HARVEST is reading');
-      expect(buttons()).toEqual(['Try again', 'Decide later']);
+      // The link stands after the buttons, so that Try again stays the first.
+      expect(buttons()).toEqual(['Try again', 'Decide later', 'Report this']);
       failing = false;
       const before = sent(calls, 'detail').length;
       await click('Try again');

@@ -10,6 +10,8 @@ import { Heading } from '../shell/Frame';
 import { Categories } from './settings/Categories';
 import { Certainty } from './settings/Certainty';
 import { Rules } from './settings/Rules';
+import { HelpBlock } from './help/Block';
+import { ReportLink } from './help/Report';
 import { Told } from './settings/Told';
 import { Used } from './settings/Used';
 import { UpdateBlock } from './Updates';
@@ -19,9 +21,9 @@ const T = TEXT.settings;
 const TROUBLE: Code[] = ['backup_none', 'backup_late', 'backup_place_missing', 'backup_full', 'backup_failed', 'backup_no_sheet', 'records_fault'];
 const FOLDER_TROUBLE: Code[] = ['folder_missing', 'too_many_files', 'drive_slow', 'part_stopped'];
 
-type Props = { system: System; status: Status | null; refresh: () => void; workbooks: () => void };
+type Props = { system: System; status: Status | null; refresh: () => void; workbooks: () => void; how: () => void };
 
-export function Settings({ system, status, refresh, workbooks }: Props) {
+export function Settings({ system, status, refresh, workbooks, how }: Props) {
   const [settings, ask, set] = useAsk(ipc.settings);
   const [refused, setRefused] = useState<{ at: Which; code: Code } | null>(null);
   useEffect(ask, [ask]);
@@ -42,9 +44,12 @@ export function Settings({ system, status, refresh, workbooks }: Props) {
     );
   };
   const error = (at: Which) => (
-    <p className="error" role="alert">
-      {refused?.at === at && codeText(refused.code, system)}
-    </p>
+    <>
+      <p className="error" role="alert">
+        {refused?.at === at && codeText(refused.code, system)}
+      </p>
+      {refused?.at === at && <ReportLink code={refused.code} />}
+    </>
   );
   const choose = (which: Which, label: string, primary = false) => (
     <button type="button" className={primary ? 'button primary' : 'button'} onClick={() => change(which, () => ipc.choosePlace(which))}>
@@ -156,6 +161,7 @@ export function Settings({ system, status, refresh, workbooks }: Props) {
           <Told workbooks={workbooks} />
         </div>
       </div>
+      <HelpBlock how={how} />
     </div>
   );
 }

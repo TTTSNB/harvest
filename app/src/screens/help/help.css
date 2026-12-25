@@ -1,0 +1,66 @@
+/* "Report a problem" and "How it works". */
+.report-link { margin-top: 0; align-self: flex-start; font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.report-link:hover { text-decoration: none; }
+.error + .report-link, .look-failed + .report-link { margin-top: 2px; }
+.notice + .report-link { display: block; margin: 4px 20px 0; }
+
+/* The dialog. */
+.report-backdrop { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 12px; background: rgba(42, 26, 20, 0.45); }
+.report {
+  width: 560px; max-width: 100%; max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px;
+  background: var(--card); border: 1px solid var(--edge); border-radius: 4px; box-shadow: 0 0 0 3px var(--card), 0 0 0 4px var(--gold-light);
+}
+.report:focus, .report:focus-visible { outline: none; }
+.report h2 { font: 400 20px/26px var(--serif); color: var(--rust); }
+.report p { margin: 0; max-width: none; }
+.report-head { margin: 0; }
+.report-head div { display: flex; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.report-head dt { flex: none; width: 56px; color: var(--ink-2); }
+.report-head dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.report textarea {
+  width: 100%; min-height: 180px; resize: vertical; padding: 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--tint);
+  font: 12px/18px var(--mono); color: var(--ink);
+}
+.report-said { min-height: 20px; font-weight: 600; color: var(--accent-dark); }
+.report-said:empty { display: none; }
+.report-actions { margin-top: 0; flex-wrap: wrap; }
+
+/* Settings, block "Help". */
+.help-block .buttons { margin-top: 2px; }
+
+/* How it works. */
+.help { max-width: 760px; }
+.how-index ul { list-style: none; margin: 0; padding: 8px 12px; columns: 2; column-gap: 20px; background: var(--card); border: 1px solid var(--rule); border-radius: 4px; }
+.how-index li { break-inside: avoid; }
+.how-index .link { margin: 0; text-align: left; font-weight: 500; font-size: 13px; line-height: 18px; padding: 2px 0; }
+.how-item { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.how-item h2 { font-size: 14px; line-height: 20px; font-weight: 700; color: var(--rust); }
+.how-item h2:focus, .how-item h2:focus-visible { outline: none; }
+.how-item p { margin: 0; max-width: 640px; }
+.how-steps-list { margin: 0; padding-left: 20px; max-width: 640px; display: flex; flex-direction: column; gap: 4px; }
+
+/* The picture. */
+.how-picture { margin: 8px 0 2px; padding: 12px; background: var(--tint); border: 1px solid var(--gold); border-radius: 4px; box-shadow: inset 0 0 0 3px var(--card), inset 0 0 0 4px var(--gold-light); }
+.how-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
+.how-step { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.how-step h3 { margin: 0; font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); }
+.how-paper { background: var(--card); border: 1px solid var(--edge); padding: 8px 10px; font: 11px/17px var(--mono); }
+.how-paper-head { font-weight: 600; color: var(--ink-2); padding-bottom: 3px; margin-bottom: 3px; border-bottom: 1px solid var(--rule); }
+.how-line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; }
+.how-shop { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.how-amount { text-align: right; }
+.how-more { color: var(--ink-3); padding-top: 2px; }
+.how-check { background: var(--card); border: 1px solid var(--edge); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.how-sum { font-weight: 600; }
+.how-good { color: #46600f; font-weight: 600; }
+.how-result { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; background: var(--card); border: 1px solid var(--edge); border-radius: 4px; }
+.how-result p { margin: 0; }
+.how-done { border-color: #46600f; background: #ebf1d8; }
+.how-ask { border-color: #8a4f00; background: #fff4d6; }
+.how-mark { flex: none; width: 18px; height: 18px; border-radius: 9px; font-size: 12px; line-height: 18px; text-align: center; font-weight: 700; color: #fff; }
+.how-done .how-mark { background: #46600f; }
+.how-ask .how-mark { background: #8a4f00; }
+
+@media (max-width: 800px) {
+  .how-index ul { columns: 1; }
+}
