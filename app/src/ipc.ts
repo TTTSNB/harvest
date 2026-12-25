@@ -163,7 +163,8 @@ export type Settings = {
   empty_inbox: boolean;
   code: Code | null;
 };
-export type Which = 'inbox' | 'watched' | 'backup';
+/** `exports`: where the export for his accountant is saved. */
+export type Which = 'inbox' | 'watched' | 'backup' | 'exports';
 export type Side = 'backup' | 'here';
 /** What is not known is absent. `made`: when a backup's file was made. */
 export type Figures = { rows: number; documents?: number; last?: number; made?: number };
@@ -232,6 +233,8 @@ export type YearView = {
   papers: boolean;
   sorted: boolean;
   open: OpenRef[];
+  /** The day, `YYYY-MM-DD`, of the last export of this year in force; none yet: null. */
+  exported?: string | null;
   categories: { id: string; name: string; kind: CategoryKind }[];
   accounts: { id: string; name: string | null; ending: string | null; layout: string | null }[];
 };

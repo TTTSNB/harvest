@@ -7,6 +7,9 @@ import { KeptProvider, useKeeper, useKept } from './kept';
 import { useAsk, usePoll } from './poll';
 import type { AppState, Refusal } from './ipc';
 import { Documents, needs } from './screens/Documents';
+import { Export } from './screens/export/Export';
+import { useRun } from './screens/export/run';
+import { XW } from './screens/export/words';
 import { Overview } from './screens/Overview';
 import { Settings } from './screens/Settings';
 import { NotReady } from './screens/NotReady';
@@ -153,6 +156,8 @@ function Open({ state, recheck, flight }: RecordsProps) {
     if (held) show();
   }, [place, held, show]);
   const [status, refresh] = usePoll(ipc.intakeStatus);
+  // An export goes on whatever he looks at.
+  const run = useRun();
   const attention = useAttention();
   // The records can no longer be written: the app has the problem screen ready.
   const broken = status?.pause === 'io';
@@ -219,6 +224,14 @@ function Open({ state, recheck, flight }: RecordsProps) {
             </button>
           </p>
         )}
+        {screen !== 'export' && run.ready && (
+          <p className="notice arrived" role="status">
+            {XW.noteReady(run.ready.year)}
+            <button type="button" className="link" onClick={() => go('export')}>
+              {XW.show}
+            </button>
+          </p>
+        )}
         <ShareNote shown={detail === null && (screen === 'overview' || screen === 'review')} />
         {detail !== null ? (
           <Detail {...props} charge={detail} from={screen} back={() => (leave(), setDetail(null))} />
@@ -230,6 +243,8 @@ function Open({ state, recheck, flight }: RecordsProps) {
           <Review {...props} />
         ) : screen === 'transactions' ? (
           <Transactions {...props} />
+        ) : screen === 'export' ? (
+          <Export run={run} system={state.system} go={go} add={add} />
         ) : screen === 'settings' ? (
           <Settings system={state.system} status={status} refresh={refresh} />
         ) : (

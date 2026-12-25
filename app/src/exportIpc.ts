@@ -56,8 +56,9 @@ export type ExportFailed = { code: ExportCode; folder?: string; mb?: number };
 export type ExportStep = 'idle' | 'workbook' | 'papers' | 'checking' | 'stopping' | 'stopped' | 'done' | 'failed';
 /** Asked once a second. `stopped` has no result: "Stopped. No file was made." */
 export type ExportStatus = { done: number; of: number; result?: ExportDone | ExportFailed; step: ExportStep };
-/** Nothing: it began. Else why not; `service` names who copies the folder in `export_synced`. */
-export type ExportStarted = { code?: ExportCode; service?: string };
+/** Nothing: it began. Else why not; `service` names who copies the folder in `export_synced`, `mb` and
+    `folder` fill `export_full` and `export_place` as in `ExportFailed` (the contract has not shown them yet). */
+export type ExportStarted = { code?: ExportCode; service?: string; mb?: number; folder?: string };
 
 export const exportLook = (year: number) => invoke<ExportView | { code: ExportCode }>('export_look', { year });
 /** `seen` is what `export_look` gave; `open_ok` says he has been told that the folder is copied to the internet. */

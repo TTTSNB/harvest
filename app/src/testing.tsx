@@ -28,6 +28,8 @@ export function backend(handlers: Record<string, (args: Args) => unknown>): Call
     const answer = handlers[command];
     // Every page asks these two; a test that says nothing of them does not see them.
     if (!answer && (command === 'update_state' || command === 'app_drawn')) return UPDATES_OFF;
+    // The app is asked at every start whether an export is going on; most tests have none.
+    if (!answer && command === 'export_status') return { done: 0, of: 0, step: 'idle' };
     calls.push([command, (args ?? {}) as Args]);
     if (!answer) throw new Error(`unexpected command ${command}`);
     return answer((args ?? {}) as Args);
