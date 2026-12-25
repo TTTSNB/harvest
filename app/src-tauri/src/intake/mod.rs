@@ -345,6 +345,7 @@ pub fn write(
                     Rule::UnknownTerm => "UnknownTerm",
                     Rule::OneFact => "OneFact",
                     Rule::Placement => "Placement",
+                    Rule::Unique => "Unique",
                 })));
             }
             Err(WriteError::Journal(e)) if e.is_full() => return Err(Failure::Full),
