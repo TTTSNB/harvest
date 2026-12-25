@@ -3,9 +3,10 @@
 //! date and makes the ledger again after each change.
 use super::{
     days::{cover, Cover, Missing, PaperDays},
-    history::{self, Filed, Record, Seen, Suggestion},
+    history::{self, Filed, Past, Record, Seen, Suggestion},
     links::{self, Alone, Charge, Link, Relation},
     merchant::{self, Key},
+    past::{self, Labels},
 };
 use crate::{
     model::{
@@ -13,7 +14,7 @@ use crate::{
         Filing, Held, Model, OnCharge, Owned, QueryError, Row, Use, UsedFor, Whose, WriteError,
     },
     money::Money,
-    read::{Date, Kind},
+    read::{book::Book, Date, Kind},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -105,6 +106,9 @@ pub struct Input {
     pub keys: Arc<HashMap<String, Option<Key>>>,
     /// The carrier of each text read so far, kept as the keys are.
     pub carriers: Arc<HashMap<String, Option<Key>>>,
+    /// The past workbooks read so far, by document. Which of them count, and for which year, is his
+    /// word (`answers.past_books`). They teach labels only: no place, total or `fits` reads them.
+    pub books: BTreeMap<DocumentId, Arc<Book>>,
     /// For tests: step 10 files although [`LEARNED_MAY_START`] is false.
     #[doc(hidden)]
     pub learned_may_file: bool,
@@ -227,6 +231,11 @@ pub struct Ledger {
     filed: HashMap<u32, Vec<Filed>>,
     /// Personal, then business.
     records: [Record; 2],
+    /// What his workbooks say of each shop. Made after every place is settled, so none depends on it.
+    labels: Labels,
+    /// What the join said of each row of the books in use, in the order `book_rows` gives them.
+    #[cfg(feature = "check")]
+    joined: Vec<past::Joined>,
 }
 
 // ---- merchants ----
@@ -269,6 +278,12 @@ impl Keys {
 
 /// The merchant of each charge: keys are one by the texts of a charge, or by a join.
 fn merchants(input: &Input) -> HashMap<TransactionId, u32> {
+    merchants_and_keys(input).0
+}
+
+/// [`merchants`], and the keys it had to read because `input.keys` lacked them. Between them, every
+/// text of every charge has its key: the labels take them from here and read none again.
+fn merchants_and_keys(input: &Input) -> (HashMap<TransactionId, u32>, HashMap<String, Option<Key>>) {
     let rows = input.rows.values().map(|r| (&r.id, &r.texts));
     let all = rows.chain(input.gone.iter().map(|g| (&g.id, &g.texts)));
     let mut read: HashMap<String, Option<Key>> = HashMap::new();
@@ -294,7 +309,8 @@ fn merchants(input: &Input) -> HashMap<TransactionId, u32> {
         }
     }
     let number = |n: usize, parent: &mut [usize]| u32::try_from(root(parent, n)).unwrap_or(u32::MAX);
-    of_charge.into_iter().map(|(id, n)| (id.clone(), number(n, &mut keys.parent))).collect()
+    let of_merchant = of_charge.into_iter().map(|(id, n)| (id.clone(), number(n, &mut keys.parent))).collect();
+    (of_merchant, read)
 }
 
 /// Who carried each charge: the app or processor its text begins with, else whom it names.
@@ -450,16 +466,21 @@ fn second_card<'r>(input: &Input, r: &'r Row) -> Option<&'r str> {
 // ---- the ledger ----
 
 /// What is suggested for a charge of a merchant he has filed so. The one place to ask: step 8 and
-/// the list of work both do, and a percentage from elsewhere goes in front of it (D23). Past
-/// workbook rows do not exist yet.
-fn suggest(seen: &Seen, of_merchant: Option<&Vec<Filed>>) -> Suggestion {
-    history::suggested(seen, of_merchant.map_or(&[][..], Vec::as_slice), &[])
+/// the list of work both do, and a percentage from elsewhere goes in front of it (D23). Only the
+/// list of work gives `past`, what his workbooks say: step 8 never does, so that no place depends
+/// on whether a workbook can be read today.
+fn suggest(seen: &Seen, of_merchant: Option<&Vec<Filed>>, past: &[Past]) -> Suggestion {
+    history::suggested(seen, of_merchant.map_or(&[][..], Vec::as_slice), past)
 }
 
 /// What is looked up while the places are worked out.
 struct Index<'a> {
     input: &'a Input,
     merchants: HashMap<TransactionId, u32>,
+    /// The keys of the texts that `input.keys` did not have.
+    read_keys: HashMap<String, Option<Key>>,
+    /// The category his workbooks said a charge is, where he asked to be asked again.
+    again: HashMap<&'a TransactionId, &'a CategoryId>,
     carriers: HashMap<TransactionId, u32>,
     /// The second cards on each account.
     cards: HashMap<&'a AccountId, BTreeSet<&'a str>>,
@@ -483,9 +504,12 @@ struct Index<'a> {
 
 impl<'a> Index<'a> {
     fn new(input: &'a Input) -> Self {
+        let (of_merchant, read_keys) = merchants_and_keys(input);
         let mut index = Index {
             input,
-            merchants: merchants(input),
+            merchants: of_merchant,
+            read_keys,
+            again: input.answers.ask_again.iter().filter_map(|a| Some((&a.charge, a.category.as_ref()?))).collect(),
             carriers: carriers(input),
             cards: HashMap::new(),
             rules: HashMap::new(),
@@ -925,7 +949,9 @@ impl<'a> Index<'a> {
         if may_file && !piece.fee {
             // 8
             if standing.only_personal && !to_other {
-                return match self.filed_for_business(r) {
+                // His own filings first; then what he was asked again and the workbooks said.
+                let costs = self.filed_for_business(r).or_else(|| self.again.get(&r.id).map(|&c| c.clone()));
+                return match costs {
                     Some(category) => {
                         notes.push(Note::CardIsPersonal(category));
                         (Place::NotFiled, account_step())
@@ -984,7 +1010,7 @@ impl<'a> Index<'a> {
         };
         let suggested = || -> Option<CategoryId> {
             let of_merchant = self.filed.get(self.merchants.get(&r.id)?);
-            match suggest(&self.seen_as(r), of_merchant) {
+            match suggest(&self.seen_as(r), of_merchant, &[]) {
                 Suggestion::Usual { side: history::Side::Business(c), .. }
                 | Suggestion::Once { side: history::Side::Business(c) } => Some(c),
                 _ => None,
@@ -1133,8 +1159,78 @@ fn work_out(input: Input, today: Date) -> Result<Ledger, QueryError> {
         stands.insert(r.id.clone(), stand);
     }
     let years = sums.into_iter().map(|(y, s)| (y, s.finish())).collect();
+    // Last, when every place is settled: nothing above has read a label, and nothing can.
+    let (labels, _joined) = learn_labels(&index, &stands);
     let (merchants, carriers, filed, records) = (index.merchants, index.carriers, index.filed, index.records);
-    Ok(Ledger { input, today, cover: covered, stands, years, merchants, carriers, filed, records })
+    Ok(Ledger {
+        input,
+        today,
+        cover: covered,
+        stands,
+        years,
+        merchants,
+        carriers,
+        filed,
+        records,
+        labels,
+        #[cfg(feature = "check")]
+        joined: _joined,
+    })
+}
+
+/// The rows of the workbooks in use, each with the year he gave its workbook: his latest word for
+/// each year, for the documents that are read. Nothing is read from a file here.
+fn book_rows(input: &Input) -> Vec<past::Row<'_>> {
+    let mut rows = Vec::new();
+    for book in input.answers.books_in_use() {
+        let (Some(year), Some(read)) = (book.year, input.books.get(&book.document)) else { continue };
+        for sheet in &read.sheets {
+            for row in &sheet.rows {
+                let at = |n: i32| u32::try_from(n).unwrap_or_default();
+                let id = past::RowId { document: book.document.clone(), sheet: sheet.number, row: at(row.at.top), column: at(row.at.left) };
+                rows.push(past::Row { id, year, row });
+            }
+        }
+    }
+    rows
+}
+
+/// A charge a row of a workbook may be (W2-workbooks section 5): a payment out that nothing holds,
+/// is no side of a pair that settled, and is not another company's.
+fn may_be_a_row(r: &Row, stand: &Stand) -> bool {
+    let settled = |p: &(Place, Money, Step)| matches!(p.0, Place::Business(_) | Place::Personal | Place::SetAside | Place::NotFiled);
+    !matches!(r.kind, Kind::Hold | Kind::Pending) && r.amount.cents() > 0 && stand.pieces.iter().all(settled)
+}
+
+/// What his workbooks say of each shop, with what each row was joined to.
+fn learn_labels(index: &Index<'_>, stands: &BTreeMap<TransactionId, Stand>) -> (Labels, Vec<past::Joined>) {
+    let input = index.input;
+    let rows = book_rows(input);
+    if rows.is_empty() {
+        return (Labels::default(), Vec::new());
+    }
+    // Every text has its key already: from the keys kept between changes, or from the merchants.
+    let key_of = |t: &String| input.keys.get(t).or_else(|| index.read_keys.get(t)).cloned().unwrap_or_else(|| merchant::key(t));
+    let charges: Vec<past::Payment> = input
+        .rows
+        .values()
+        .filter_map(|r| {
+            let (&merchant, stand) = index.merchants.get(&r.id).zip(stands.get(&r.id))?;
+            may_be_a_row(r, stand).then(|| past::Payment {
+                id: r.id.clone(),
+                account: r.account.clone(),
+                day: r.date,
+                amount: r.amount,
+                texts: r.texts.iter().map(|t| past::Text::known(t.clone(), key_of(t))).collect(),
+                merchant,
+            })
+        })
+        .collect();
+    let headings: BTreeMap<String, CategoryId> =
+        input.answers.headings.iter().filter_map(|h| Some((h.text.clone(), h.category.clone()?))).collect();
+    let known = past::Known { endings: input.endings.clone() };
+    let (joined, labels) = past::learn(&rows, &charges, &known, &headings);
+    (labels, joined)
 }
 
 /// The notes of the charges of a year.
@@ -1246,7 +1342,15 @@ impl Ledger {
         let found = self.input.rows.get(t).zip(self.merchants.get(t));
         let Some((r, m)) = found else { return Suggestion::New };
         let seen = Seen { day: r.date, amount: r.amount, card: second_card(&self.input, r).map(str::to_owned) };
-        suggest(&seen, self.filed.get(m))
+        // Without the charges he filed himself: one purchase would count twice.
+        let filed = |t: &TransactionId| self.input.rows.get(t).is_some_and(|r| r.filing.is_some());
+        suggest(&seen, self.filed.get(m), &self.labels.of(*m, &filed))
+    }
+
+    /// What his workbooks say of each shop. It moves no figure: no place, total or `history::fits`
+    /// reads it.
+    pub fn labels(&self) -> &Labels {
+        &self.labels
     }
 
     /// The pieces of a year that the learned rule filed.
@@ -1520,6 +1624,14 @@ impl Ledger {
     }
 }
 
+/// The charges of one year that his workbooks say are costs, on a card he said is only personal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PastDue {
+    pub year: i32,
+    /// With the category the workbooks give.
+    pub charges: Vec<(TransactionId, CategoryId)>,
+}
+
 // ---- with the records ----
 
 /// The records and the ledger made of them. The records change only through [`Books::commit`].
@@ -1656,13 +1768,68 @@ impl Books {
         Ok(None)
     }
 
-    /// For tests: a ledger read from the records from the start.
+    /// The workbooks read so far for a document: `None` takes its rows away. Nothing but the labels
+    /// can change, and no place does.
+    ///
+    /// # Errors
+    /// A total is too large.
+    pub fn set_book(&mut self, document: DocumentId, book: Option<Arc<Book>>) -> Result<(), QueryError> {
+        let mut input = self.ledger.input.clone();
+        match book {
+            Some(book) => input.books.insert(document, book),
+            None => input.books.remove(&document),
+        };
+        self.again(input, self.ledger.today).map(|_| ())
+    }
+
+    /// The charges that are `Personal` because the card is only personal, whose shop his workbooks
+    /// file as a cost, and that were never asked about again: by year, for the years not in
+    /// `exported`. His own filing wins (a shop he filed the other way, or has a rule for, is none),
+    /// and what he undid, or said is personal, is never due again.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn past_due(&self, exported: &BTreeSet<i32>) -> Result<Vec<PastDue>, QueryError> {
+        let l = &self.ledger;
+        if l.labels.all().is_empty() {
+            return Ok(Vec::new());
+        }
+        let asked = self.model.asked_again_ever()?;
+        let ruled: BTreeSet<u32> = l.input.answers.rules.iter().filter_map(|x| l.merchants.get(&x.on).copied()).collect();
+        let mut by_year: BTreeMap<i32, Vec<(TransactionId, CategoryId)>> = BTreeMap::new();
+        for (t, stand) in l.stands.iter().filter(|s| !exported.contains(&s.1.year)) {
+            // Step 8 made it personal: the answer for the account says so.
+            let by_card = stand.pieces.iter().any(|p| matches!((&p.0, &p.2), (Place::Personal, Step::Account(_))));
+            if !by_card || asked.contains(t) || l.merchants.get(t).is_some_and(|m| ruled.contains(m)) {
+                continue;
+            }
+            if let Suggestion::Usual { side: history::Side::Business(c), .. } | Suggestion::Once { side: history::Side::Business(c) } =
+                l.suggestion(t)
+            {
+                by_year.entry(stand.year).or_default().push((t.clone(), c));
+            }
+        }
+        Ok(by_year.into_iter().map(|(year, charges)| PastDue { year, charges }).collect())
+    }
+
+    /// The rows of the workbooks in use, each with its year and what the join said of it. These
+    /// carry amounts, so they leave the core only for the check on the maintainer's Mac.
+    #[cfg(feature = "check")]
+    pub fn past_rows(&self) -> Vec<(past::RowId, i32, crate::read::book::PastRow, past::Joined)> {
+        let rows = book_rows(&self.ledger.input);
+        let joined = self.ledger.joined.iter().cloned();
+        rows.into_iter().zip(joined).map(|(r, j)| (r.id, r.year, r.row.clone(), j)).collect()
+    }
+
+    /// For tests: a ledger read from the records from the start. The workbooks are not in the
+    /// records: they are the same as the books have.
     ///
     /// # Errors
     /// As [`Books::open`].
     #[doc(hidden)]
     pub fn afresh(&self) -> Result<Ledger, QueryError> {
         let mut input = self.model.ledger_input()?;
+        input.books.clone_from(&self.ledger.input.books);
         input.asked.clone_from(&self.ledger.input.asked);
         Ledger::new(input, self.ledger.today)
     }

@@ -192,7 +192,7 @@ The ledger cuts a charge into *pieces* that sum to its amount in force: one, or 
 | 5 | in a settled pair | `Moved`, `Twin`, or go on (the side that stands) |
 | 6 | filed by him | `Business(category)`, `Personal`, `SetAside`, `Moved`; sent back: `NotFiled`, and no rule applies |
 | 7 | a side without a partner, section 5 | `Moved`, `Waiting(account)`, `NotFiled`, or go on |
-| 8 | the account or card is only personal | `Personal`. But if a business "always", the learned rule (on or off) or a `Usual` or `Once` business suggestion fits: `NotFiled`, both named: "You usually file this shop under Supplies, but this card is only personal" |
+| 8 | the account or card is only personal | `Personal`. But if a business "always", the learned rule (on or off) or a `Usual` or `Once` business suggestion fits: `NotFiled`, both named: "You usually file this shop under Supplies, but this card is only personal". The same where his answer `h:AskAgain` names a category for this charge (W2-workbooks section 7): it is read after his own filings, and a past workbook is never read here |
 | 9 | an "always" fits | as it says |
 | 10 | the learned rule fits and is on | `Business(category)` or `Personal`, marked |
 | 11 | else | `NotFiled` |
@@ -402,7 +402,7 @@ pub fn categories_change(m: &Model, list: &[(String, CategoryKind)], cx: &mut Co
 - `would(on, always)` also takes the charge: an `Always` alone names no shop.
 - `Ledger::notes` carries what section 11 has no name for: rules that differ (`rules_differ`; the place is `NotFiled`), a limit passed, a card that is only personal, the rule on a twin's text, another party. `Ledger::stale` lists once the answers about a charge that is now part of another.
 - An account with an open "same account?" question is told to the books (`Books::set_asked`); the worker of Part D does that after each scan.
-- Step 8 asks, in this order: his rule, `history::fits` (switched on or not), then `history::suggested` (`Usual` or `Once`) on his own filings. No workbook rows yet.
+- Step 8 asks, in this order: his rule, `history::fits` (switched on or not), then `history::suggested` (`Usual` or `Once`) on his own filings, and then a stored `AskAgain` with a category (W2-workbooks section 7); an `AskAgain` without one, or undone, leaves the charge `Personal`. The list of work (`Ledger::suggestion`) adds the labels of past workbooks, leaving out charges he filed himself; step 8 never does, so no place depends on whether a workbook can be read today.
 - Step 10 files only for a side he has switched on and whose record passes at his limit; a shop with a route or of another company is left to him.
 - Another's account: his rows are settled among themselves first, so another's row takes no partner from them and makes none unclear. A row of his that speaks and found none is settled again against the others' rows only; met there, alone or as one of several, or naming only such an account (an ending in its words or its `through`, the route of its shop, his answer on the source), it is `NotFiled` with that note until he files it or a rule of his does.
 - Step 10 files nothing while `LEARNED_MAY_START` is false.
