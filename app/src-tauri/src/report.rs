@@ -68,7 +68,7 @@ const CODES: &[&str] = &[
     "no_way_back", "not_equal", "not_found", "not_genuine", "not_installed", "not_joined", "not_mine", "not_offered",
     "not_one_payment", "not_possible", "not_proven", "not_readable", "not_shown", "not_stored", "not_there",
     "nothing_chosen", "offline", "old_workbook", "other_party_perhaps", "other_spreadsheet", "out", "out_of_range",
-    "overlaps", "own_return", "part_stopped", "parted", "past_workbook", "paused", "pay_or_moved", "payee",
+    "overlaps", "own_export", "own_packet", "own_return", "part_stopped", "parted", "past_workbook", "paused", "pay_or_moved", "payee",
     "payee_long", "place_overlap", "place_unusable", "program", "question_changed", "read_newer", "reader_stopped",
     "reader_stuck", "reading_books", "reads_anew", "reason_long", "reason_needed", "records_fault", "records_gone",
     "records_unread", "replaces", "report_disagrees", "resaved", "restored_live", "restored_missing",
