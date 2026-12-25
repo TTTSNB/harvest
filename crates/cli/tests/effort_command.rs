@@ -88,7 +88,8 @@ fn what_cannot_be_counted_is_told_in_fixed_words() {
     assert_eq!(err, "papers-not-filed 1\n");
 }
 
-/// Two lists that may be one account, a file too large for a table, and a year no paper is of.
+/// Two lists that may be one account, one of them twice, a file too large for a table, and a year no
+/// paper is of.
 #[test]
 fn odd_folders_are_counted() {
     let dir = tempfile::tempdir().unwrap();
@@ -98,10 +99,17 @@ fn odd_folders_are_counted() {
     for (name, rows) in [
         ("a.csv", "2025-03-01,SHOP ALDER,- $50.00\n2025-03-09,SHOP BIRCH,- $30.00\n"),
         ("b.csv", "2025-03-05,SHOP CEDAR,- $20.00\n2025-03-20,SHOP MAPLE,- $10.00\n"),
+        // Some rows of the first list again, and one more: whether they are the same payments only he can say.
+        ("c.csv", "2025-03-01,SHOP ALDER,- $50.00\n2025-03-12,SHOP HAZEL,- $40.00\n"),
     ] {
         std::fs::write(papers.join(name), format!("{head}{rows}")).unwrap();
     }
+    // The same file under another name is one paper: taken, and nothing is filed twice.
+    std::fs::copy(papers.join("a.csv"), papers.join("copy.csv")).unwrap();
     std::fs::write(papers.join("large.csv"), head.repeat(21_000_000 / head.len() + 2_000)).unwrap();
+    // Without the right to make a link there is none, and the rest holds as well.
+    #[cfg(windows)]
+    let _ = std::os::windows::fs::symlink_file(papers.join("a.csv"), papers.join("link.csv"));
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(papers.join("a.csv"), papers.join("link.csv")).unwrap();
@@ -117,6 +125,7 @@ fn odd_folders_are_counted() {
         ];
         let (code, out, err) = effort(&args);
         assert!(code == Some(0) && out.starts_with("decisions "), "{year}: {err}");
+        assert_eq!(err, "papers-not-filed 1\n", "{year}");
     }
     let output = Command::new(env!("CARGO_BIN_EXE_harvest-cli"))
         .arg("read")
