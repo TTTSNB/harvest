@@ -9,7 +9,9 @@ import { useAsk } from '../poll';
 import { Heading } from '../shell/Frame';
 import { Categories } from './settings/Categories';
 import { Certainty } from './settings/Certainty';
+import { CloudQuestion } from './settings/CloudQuestion';
 import { Rules } from './settings/Rules';
+import { Again } from './settings/Again';
 import { HelpBlock } from './help/Block';
 import { ReportLink } from './help/Report';
 import { Told } from './settings/Told';
@@ -26,14 +28,18 @@ type Props = { system: System; status: Status | null; refresh: () => void; workb
 export function Settings({ system, status, refresh, workbooks, how }: Props) {
   const [settings, ask, set] = useAsk(ipc.settings);
   const [refused, setRefused] = useState<{ at: Which; code: Code } | null>(null);
+  // The inbox he picked is copied to the internet: the app kept the folder and waits for his word.
+  const [asked, setAsked] = useState<string | null>(null);
   useEffect(ask, [ask]);
 
   /** Runs a change. What it gives is the new settings, or why there is none. */
   const change = (at: Which, call: () => Promise<object>) => {
     setRefused(null);
+    setAsked(null);
     call().then(
       (answer) => {
         if ('empty_inbox' in answer) set(answer as ipc.Settings);
+        else if ('code' in answer && answer.code === 'place_synced' && 'service' in answer) setAsked(String(answer.service));
         else {
           if ('code' in answer && answer.code !== 'nothing_chosen') setRefused({ at, code: answer.code as Code });
           ask();
@@ -100,6 +106,15 @@ export function Settings({ system, status, refresh, workbooks, how }: Props) {
                 <span className="folder-name">{settings.inbox || T.notChosen}</span>
                 {choose('inbox', T.change)}
               </div>
+              {settings.inbox_cloud && (
+                <div className="folder">
+                  <span className="note warn">{T.inboxCloud(settings.inbox_cloud)}</span>
+                  {choose('inbox', T.chooseAnother)}
+                </div>
+              )}
+              {asked && (
+                <CloudQuestion service={asked} system={system} yes={() => change('inbox', ipc.usePlaceAnyway)} another={() => change('inbox', () => ipc.choosePlace('inbox'))} />
+              )}
               <p className={inbox && FOLDER_TROUBLE.includes(inbox) ? 'note warn' : 'note'}>
                 {inbox === 'folder_missing' ? TEXT.documents.inboxLost : inbox && codeText(inbox, system, { n: status!.inbox.waiting })}
               </p>
@@ -162,6 +177,7 @@ export function Settings({ system, status, refresh, workbooks, how }: Props) {
         </div>
       </div>
       <HelpBlock how={how} />
+      <Again system={system} />
     </div>
   );
 }

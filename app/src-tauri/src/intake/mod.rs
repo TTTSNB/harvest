@@ -7,6 +7,8 @@ mod tests;
 #[cfg(test)]
 mod engine_tests;
 #[cfg(test)]
+mod inbox_tests;
+#[cfg(test)]
 mod review_tests;
 #[cfg(test)]
 mod exports_tests;
@@ -43,7 +45,12 @@ mod filing_calls;
 pub mod pictures;
 pub mod questions;
 pub mod read;
-mod settings;
+mod again;
+#[cfg(test)]
+pub use again::Earlier;
+pub use again::Look as AgainLook;
+pub(crate) mod settings;
+pub use settings::{after_exchange, forget_earlier};
 mod take;
 
 use harvest_core::{
@@ -64,6 +71,10 @@ pub enum Code {
     /// A packet of HARVEST's own (`read::book::mark`): not taken, and said so.
     OwnPacket,
     InUse, DiskFull, FolderMissing, TooManyFiles, PlaceOverlap, PlaceUnusable, SettingsLost,
+    /// A folder he picked for the inbox is copied to the internet: he is asked first.
+    PlaceSynced,
+    /// Windows has put Documents in OneDrive after the inbox was made there.
+    InboxMoved,
     ReaderStuck, Io,
     BadName,
     /// Places.

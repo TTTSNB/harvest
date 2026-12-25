@@ -7,7 +7,8 @@ import type { BackupState, Settings } from './ipc';
 import { CODES } from './messages';
 import { backend, opened, quiet, start, type Call } from './testing';
 
-const [FIRST, CHOSEN] = contract.settings as unknown as Settings[];
+const [FIRST, CHOSEN, CLOUD] = contract.settings as unknown as Settings[];
+const [ONEDRIVE, GOOGLE] = contract.asked;
 const sent = (calls: Call[], command: string) => calls.filter(([c]) => c === command).map(([, args]) => args);
 
 async function show(settings: Settings, more: Parameters<typeof opened>[0] = {}) {
@@ -94,5 +95,60 @@ describe('with the places chosen', () => {
     });
     expect(await within(panel('Backup')).findByText('No backup for 9 days. Check that the backup place can be reached, then press Back up now.')).toBeInTheDocument();
     expect(panel('Backup')).toHaveTextContent('Google Drive uploads it when you are online.');
+  });
+});
+
+// T8 (W4-release): the inbox keeps out of OneDrive, and he is asked when he picks a folder that is copied.
+describe('an inbox in a cloud', () => {
+  it('says so in one sentence, offers another folder, and says nothing where there is no cloud', async () => {
+    const calls = await show({ ...CLOUD, code: null }, { choose_place: () => ({ code: 'nothing_chosen' }) });
+    expect(within(panel('Inbox folder')).getByText('OneDrive copies this folder to the internet.')).toBeInTheDocument();
+    await userEvent.click(button('Inbox folder', 'Choose another folder'));
+    expect(sent(calls, 'choose_place')).toEqual([{ which: 'inbox' }]);
+    expect(panel('Inbox folder')).toHaveTextContent('Documents › HARVEST Inbox');
+  });
+
+  it('has no such sentence or button where the inbox is not copied', async () => {
+    await show(FIRST);
+    expect(panel('Inbox folder')).not.toHaveTextContent('copies this folder');
+    expect(within(panel('Inbox folder')).queryByRole('button', { name: 'Choose another folder' })).not.toBeInTheDocument();
+  });
+
+  it('tells him that Windows moved Documents, and that nothing was lost', async () => {
+    await show(CLOUD);
+    expect(screen.getByText(CODES.inbox_moved)).toBeInTheDocument();
+    expect(CODES.inbox_moved).toMatch(/Nothing was lost\./);
+  });
+});
+
+describe.each([[ONEDRIVE, 'OneDrive'], [GOOGLE, 'Google Drive']])('a folder that is copied by %#', (asked, service) => {
+  const question = () => screen.getByRole('alertdialog');
+
+  it('is asked about first, in words for the inbox, and "Use it anyway" is his right', async () => {
+    const calls = await show(FIRST, { choose_place: () => asked, use_place_anyway: () => ({ ...FIRST, inbox: 'Documents › Cloud', inbox_cloud: service }) });
+    await userEvent.click(button('Inbox folder', 'Change'));
+    expect(question()).toHaveTextContent(`This folder is copied to the internet by ${service}. Your statements would be copied there too. Use it anyway?`);
+    expect(panel('Inbox folder')).toHaveTextContent('Documents › HARVEST Inbox');
+    expect(sent(calls, 'use_place_anyway')).toEqual([]);
+    await userEvent.click(within(question()).getByRole('button', { name: 'Use it anyway' }));
+    expect(sent(calls, 'use_place_anyway')).toEqual([{}]);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(panel('Inbox folder')).toHaveTextContent('Documents › Cloud');
+    expect(await within(panel('Inbox folder')).findByText(`${service} copies this folder to the internet.`)).toBeInTheDocument();
+  });
+
+  it('can be answered by choosing another folder, and the question goes', async () => {
+    const calls = await show(FIRST, { choose_place: () => asked });
+    await userEvent.click(button('Inbox folder', 'Change'));
+    await userEvent.click(within(question()).getByRole('button', { name: 'Choose another folder' }));
+    expect(sent(calls, 'choose_place')).toEqual([{ which: 'inbox' }, { which: 'inbox' }]);
+    expect(sent(calls, 'use_place_anyway')).toEqual([]);
+  });
+
+  it('is not asked of the Drive folder or the backup', async () => {
+    await show(CHOSEN, { choose_place: () => ({ ...CHOSEN }), intake_status: backup({}) });
+    await userEvent.click(button('Google Drive folder', 'Change'));
+    await userEvent.click(button('Backup', 'Change'));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 });

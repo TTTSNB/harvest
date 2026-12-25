@@ -29,7 +29,7 @@ pub mod vocab;
 mod work;
 
 pub use build::*;
-pub use carry::{apply_floors, bring, restore_floors, restore_into, BringError, Carried, CarriedFile, Numbers, Plan, Sure, LEAP, LEAP_EXPORTS};
+pub use carry::{apply_floors, Cleared, NO_ROOM, bring, restore_floors, restore_into, BringError, Carried, CarriedFile, Numbers, Plan, Sure, LEAP, LEAP_EXPORTS};
 pub use files::*;
 pub use said::{
     account_change, always_change, categories_change, party_change, history_change, history_stop, kind_change, past_due_change, rename_change, Always, AlwaysUse, Answers, AskAgain, ExportKept, ExportSaid, HeadingSaid, KeptFigure, EXPORT_PLACES, PastBook, Party, FilesFromHistory, OnCharge, Owned, Owner, PaidFrom, Role, Rule as AlwaysRule, Standing, UsedFor, Whose,

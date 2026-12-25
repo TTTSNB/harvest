@@ -12,6 +12,7 @@ import { useRun } from './screens/export/run';
 import { XW } from './screens/export/words';
 import { Overview } from './screens/Overview';
 import { Settings } from './screens/Settings';
+import { PuttingInOrder } from './screens/settings/Again';
 import { How } from './screens/help/How';
 import { Here, ReportLink, ReportProvider } from './screens/help/Report';
 import { Workbooks } from './screens/workbooks/Workbooks';
@@ -48,6 +49,14 @@ export default function App() {
     ipc.appState().then(setState, lost);
   }, [lost]);
   useEffect(load, [load]);
+  // The records are put in order at a start where he asked for it: until the app answers, the screen says so.
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    if (state) return;
+    const look = () => void ipc.againWaiting().then(setWaiting, () => {});
+    const timer = setInterval(look, 700);
+    return () => clearInterval(timer);
+  }, [state]);
 
   useEffect(() => {
     const cancel = (event: Event) => event.preventDefault();
@@ -85,7 +94,7 @@ export default function App() {
   );
 
   function view() {
-    if (!state) return null;
+    if (!state) return waiting ? <PuttingInOrder /> : null;
     switch (state.screen) {
       case 'first_run':
         return (
@@ -127,7 +136,7 @@ function Records(props: RecordsProps) {
 }
 
 /** The notices at the top that tell of something that went wrong: they carry the link to report it. */
-const TROUBLE: Code[] = ['sheet_damaged', 'key_not_saved', 'records_fault', 'restored_unread'];
+const TROUBLE: Code[] = ['sheet_damaged', 'key_not_saved', 'records_fault', 'restored_unread', 'again_failed', 'again_full', 'earlier_gone'];
 
 /** Where he can be and go back to (W3 section 3.5). */
 const WORKING: ScreenId[] = ['review', 'transactions'];

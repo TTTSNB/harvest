@@ -204,6 +204,7 @@ const CHANGING: &[&str] = &[
     "add_files",
     "set_paused",
     "choose_place",
+    "use_place_anyway",
     "forget_place",
     "set_empty_inbox",
     "answer",
@@ -232,6 +233,8 @@ const CHANGING: &[&str] = &[
     "set_headings",
     "say_again",
     "export_start",
+    "again_start",
+    "again_back",
 ];
 /// The same, where the page expects a status and nothing else.
 const STATUS_ONLY: &[&str] = &[
@@ -326,6 +329,8 @@ mod tests {
         "update_go_back",
         "update_note_read",
         "app_drawn",
+        "again_look",
+        "again_waiting",
     ];
 
     /// Would fail if an installer stopped before it could be asked about were taken to be at work:
