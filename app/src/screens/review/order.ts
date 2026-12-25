@@ -17,7 +17,10 @@ export const findRow = (rows: Row[], key: KeptKey): Row | undefined =>
 export function chargesOf(row: Row): Shown[] {
   if (row.app) return row.app.pairs.map((pair) => pair[0]);
   if (row.group) return row.group.charges;
-  return row.code === 'whose_account' || row.code === 'own_return' ? [] : (row.items?.[0].charges ?? []);
+  if (row.code === 'whose_account' || row.code === 'own_return') return [];
+  const item = row.items?.[0];
+  // Money between the business and his own account: the rows of his own are the other side, not more payments.
+  return (item?.charges ?? []).filter((c) => item?.code !== 'pay_or_moved' || !item.others?.some((o) => o.id === c.id));
 }
 
 const newest = (charges: Shown[]) => charges.reduce<Shown | undefined>((a, b) => (a && a.date > b.date ? a : b), undefined);

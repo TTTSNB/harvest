@@ -117,3 +117,14 @@
 .saying { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0; padding: 0; list-style: none; }
 .account-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
 .account-head .rename .field { flex-basis: 100%; }
+
+/* Payments that may be one, or that disagree: each row under its account, what differs under it. */
+.papers { align-items: start; }
+.candidate { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.candidate .paper { align-self: stretch; }
+.candidate .note { margin: 0; }
+.paper .filed { font-size: 13px; color: var(--ink-2); }
+.pane h3 { margin: 4px 0 0; font-size: 13px; line-height: 18px; font-weight: 700; color: var(--ink-2); }
+.other-party { margin: 0; padding: 6px 10px; list-style: none; border: 1px solid var(--rule); border-left: 3px solid var(--accent); border-radius: 4px; background: var(--tint); font-weight: 600; }
+.payments-box li { list-style: none; }
+ul.payments-box { margin: 0; padding: 0; }
