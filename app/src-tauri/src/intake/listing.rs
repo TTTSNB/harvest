@@ -152,4 +152,96 @@ mod tests {
             assert_eq!(code_of(&row(name), &HashSet::new()), code, "{name}");
         }
     }
+    /// The words of the status column, as the page has them.
+    fn statuses() -> std::collections::HashMap<String, String> {
+        let words = include_str!("../../../src/messages.ts");
+        let block = words.split("filed: 'Read'").nth(1).and_then(|b| b.split("} as Record").next()).expect("the status words");
+        let mut out = std::collections::HashMap::from([("filed".to_owned(), "Read".to_owned())]);
+        for pair in block.trim_start_matches(',').split(',') {
+            let Some((key, label)) = pair.split_once(':') else { continue };
+            out.insert(key.trim().to_owned(), label.trim().trim_matches('\'').to_owned());
+        }
+        out
+    }
+
+    /// Every name a refusal can be stored under, each variant of each kind once. The `match`es
+    /// name every variant, so that a refusal that is new does not compile until it is here, and
+    /// its group is looked at.
+    fn every_stored_name() -> Vec<String> {
+        use harvest_core::{model::Refused, pdf::PdfError, read::{book::Outcome, Refusal}, rows::Region};
+        let at = Region { page: 1, left: 0, top: 0, right: 1, bottom: 1 };
+        let readers = [
+            Refusal::UnknownLayout, Refusal::AmbiguousLayout, Refusal::MissingLabel(harvest_core::read::Label::Closing), Refusal::LabelConflict(harvest_core::read::Label::Closing),
+            Refusal::BadDate(at), Refusal::DateOutsidePeriod(at), Refusal::BadAmount(at), Refusal::UnreadRow(at), Refusal::SectionTotal(harvest_core::read::Kind::Purchase),
+            Refusal::Total, Refusal::Balance, Refusal::Overflow, Refusal::NoRows, Refusal::CutShort, Refusal::BadTable(at), Refusal::Resaved, Refusal::TooLarge,
+            Refusal::UnknownWord(at), Refusal::RowSum(at), Refusal::BrokenChain(at),
+        ];
+        let reader = |r: &Refusal| match r {
+            Refusal::UnknownLayout => 0, Refusal::AmbiguousLayout => 1, Refusal::MissingLabel(_) => 2, Refusal::LabelConflict(_) => 3, Refusal::BadDate(_) => 4,
+            Refusal::DateOutsidePeriod(_) => 5, Refusal::BadAmount(_) => 6, Refusal::UnreadRow(_) => 7, Refusal::SectionTotal(_) => 8, Refusal::Total => 9,
+            Refusal::Balance => 10, Refusal::Overflow => 11, Refusal::NoRows => 12, Refusal::CutShort => 13, Refusal::BadTable(_) => 14, Refusal::Resaved => 15,
+            Refusal::TooLarge => 16, Refusal::UnknownWord(_) => 17, Refusal::RowSum(_) => 18, Refusal::BrokenChain(_) => 19,
+        };
+        assert_eq!(readers.iter().map(reader).collect::<std::collections::BTreeSet<_>>(), (0..20).collect());
+        let pdfs = [PdfError::Damaged, PdfError::Locked, PdfError::TooLarge, PdfError::NoText, PdfError::HiddenText];
+        let pdf = |e: &PdfError| match e { PdfError::Damaged => 0, PdfError::Locked => 1, PdfError::TooLarge => 2, PdfError::NoText => 3, PdfError::HiddenText => 4 };
+        assert_eq!(pdfs.iter().map(pdf).collect::<std::collections::BTreeSet<_>>(), (0..5).collect());
+        let books = [Outcome::Past, Outcome::Blank, Outcome::Other, Outcome::Old, Outcome::Damaged, Outcome::TooLarge];
+        let book = |o: &Outcome| match o { Outcome::Past => 0, Outcome::Blank => 1, Outcome::Other => 2, Outcome::Old => 3, Outcome::Damaged => 4, Outcome::TooLarge => 5 };
+        assert_eq!(books.iter().map(book).collect::<std::collections::BTreeSet<_>>(), (0..6).collect());
+        let other = DocumentId::of(&[2; 32]);
+        let mut all: Vec<Refused> = readers.into_iter().map(Refused::Reader).collect();
+        all.extend(pdfs.into_iter().map(Refused::Pdf));
+        all.extend(books.into_iter().map(Refused::Book));
+        all.extend([
+            Refused::WhichAccount, Refused::MayRepeat, Refused::ReportDisagrees, Refused::Replaces(other.clone()), Refused::Overlaps(other),
+            Refused::Rule("OneFact"), Refused::Rule("TwoRowsOfOneDay"), Refused::Stopped, Refused::NotProven,
+        ]);
+        let kind = |r: &Refused| match r {
+            Refused::Reader(_) => 0, Refused::Pdf(_) => 1, Refused::WhichAccount => 2, Refused::MayRepeat => 3, Refused::ReportDisagrees => 4, Refused::Replaces(_) => 5,
+            Refused::Overlaps(_) => 6, Refused::Rule(_) => 7, Refused::Stopped => 8, Refused::NotProven => 9, Refused::Book(_) => 10,
+        };
+        assert_eq!(all.iter().map(kind).collect::<std::collections::BTreeSet<_>>(), (0..11).collect());
+        all.iter().map(Refused::name).collect()
+    }
+
+    /// Would fail if a file the export puts in a group were shown on the Documents screen under
+    /// another word: "Not counted", "Needs an answer", or what is neither, for each name the core
+    /// can store, for a table and for a file of any other kind, and for what is not a refusal.
+    #[test]
+    fn groups_say_what_documents_says() {
+        use harvest_core::export::{open::group_of, Group};
+        let status = statuses();
+        let names = every_stored_name();
+        assert!(names.len() >= 40, "{} names", names.len());
+        let row = |state: State, media: &str| DocRow {
+            id: DocumentId::of(&[1; 32]), name: String::new(), added: harvest_core::model::lit::Time(0), bytes: 1,
+            media_type: media.to_owned(), state, period: None, lines: 0, account: None, read_by: None,
+            known: None, aside: 0, pending: None, method: None, proof: None, at: None,
+        };
+        let mut seen = std::collections::HashSet::new();
+        for media in ["application/pdf", "text/csv", "application/zip", "image/jpeg"] {
+            let mut states: Vec<State> = names.iter().map(|n| State::Refused { name: n.clone(), against: None }).collect();
+            states.extend([State::Waiting, State::Out(harvest_core::model::ids::AnswerId::parse(&format!("{}x/{}", harvest_core::model::vocab::ID, "1".repeat(32))).expect("an id"))]);
+            for state in states {
+                let (code, group) = (code_of(&row(state.clone(), media), &HashSet::new()), group_of(&state, media));
+                let key = serde_json::to_value(code).expect("a code").as_str().expect("a word").to_owned();
+                let shown = status.get(&key).unwrap_or_else(|| panic!("the screen has no word for {key}")).as_str();
+                let why = format!("{state:?} as {media}: the screen says {shown:?}");
+                assert_eq!(group == Group::NotCounted, shown == "Not counted", "{why}");
+                assert_eq!(matches!(group, Group::NeedsAnswer | Group::NotProven), shown == "Needs an answer", "{why}");
+                assert_eq!(group == Group::Empty, code == Code::NoRows, "{why}");
+                assert_eq!(group == Group::NotProven, matches!(&state, State::Refused { name, .. } if name == "not-proven"), "{why}");
+                seen.insert(group_name(group));
+            }
+        }
+        // Every group was seen for a refusal, and a file read is counted.
+        assert_eq!(seen.len(), 5, "{seen:?}");
+        assert_eq!(group_of(&State::In(harvest_core::model::ids::ReadingId::parse(&format!("{}r/{}", harvest_core::model::vocab::ID, "1".repeat(32))).expect("an id")), "application/pdf"), Group::Counted);
+    }
+
+    fn group_name(g: harvest_core::export::Group) -> &'static str {
+        use harvest_core::export::Group;
+        match g { Group::Counted => "counted", Group::NotCounted => "not counted", Group::NeedsAnswer => "needs an answer", Group::NotProven => "not proven", Group::Empty => "empty", Group::NotRead => "not read" }
+    }
 }

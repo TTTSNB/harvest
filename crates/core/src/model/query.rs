@@ -186,7 +186,7 @@ fn id<T>(node: &NamedNode, parse: fn(&str) -> Option<T>) -> Result<T, QueryError
 }
 
 /// The stored region of a printed value; none rather than one that marks nothing.
-fn spot(r: Region, export: bool) -> Option<Spot> {
+pub(super) fn spot(r: Region, export: bool) -> Option<Spot> {
     if export {
         let cell = |n: i32| u32::try_from(n).ok().filter(|n| *n > 0);
         return Some(Spot::Cell { row: cell(r.top)?, column: cell(r.left)? });
@@ -195,7 +195,7 @@ fn spot(r: Region, export: bool) -> Option<Spot> {
 }
 
 /// When it was stored; none where the records do not say, so that no day is made up.
-fn time_of(v: View<'_>, node: &NamedNode) -> Result<Option<Time>, QueryError> {
+pub(super) fn time_of(v: View<'_>, node: &NamedNode) -> Result<Option<Time>, QueryError> {
     Ok(v.object(node, vocab::PROV_ENDED_AT)?.and_then(|t| lit::read_time(&t)))
 }
 
