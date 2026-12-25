@@ -127,6 +127,16 @@ fn samples() -> serde_json::Value {
                 click: None,
                 changes: vec![change(2024)],
                 because: None,
+                moved: None,
+            },
+            Told {
+                code: Code::AlsoChanged,
+                why: Cause::Workbook,
+                document: Some(text("urn:harvest:document/02")),
+                click: Some(text("urn:harvest:click/2")),
+                changes: vec![change(2022)],
+                because: None,
+                moved: Some(Moved { year: 2022, count: 4, charges: vec![text("urn:harvest:txn/1")] }),
             },
             Told {
                 code: Code::AlsoChanged,
@@ -135,6 +145,7 @@ fn samples() -> serde_json::Value {
                 click: None,
                 changes: vec![change(2025)],
                 because: Some(Because { account: text("urn:harvest:account/1"), other: text("urn:harvest:account/2"), count: 12 }),
+                moved: None,
             },
         ],
     };
@@ -296,11 +307,15 @@ fn samples() -> serde_json::Value {
             seen: text("0123456789abcdef"),
         },
         Done::Refused { code: Code::SplitZero, charge: Some(text("urn:harvest:txn/1")) },
+        Done::Two {
+            code: Code::TwoOfAYear,
+            only_in: vec![OnlyIn { document: text("urn:harvest:document/02"), year: 2021, rows: 0 }, OnlyIn { document: text("urn:harvest:document/03"), year: 2021, rows: 17 }],
+        },
     ];
     let why = [
         Code::NotThere, Code::NameTaken, Code::NotEqual, Code::SameOne, Code::TwoPayments, Code::DaysReversed, Code::ReasonNeeded, Code::SplitSum,
         Code::OutOfRange, Code::NotOffered, Code::RuleThere, Code::NotStored, Code::WrongState, Code::DiskFull, Code::Io,
-        Code::NameBlank, Code::NameLong, Code::PayeeLong, Code::ReasonLong, Code::NotOnePayment, Code::SuggestionChanged,
+        Code::NameBlank, Code::NameLong, Code::PayeeLong, Code::ReasonLong, Code::NotOnePayment, Code::SuggestionChanged, Code::YearOutOfRange, Code::ReadingBooks,
         Code::NotPossible, Code::Fault, Code::Updating, Code::CountedElsewhere, Code::ZeroAmount, Code::Turned, Code::DayNotPossible,
     ];
     // One answer of every kind, in the shape the core sends it (`the_answers_of_the_contract_have_the_shapes_the_core_sends`).
@@ -333,11 +348,111 @@ fn samples() -> serde_json::Value {
         // A rule: the payment it was made on.
         SaidView { charges: vec![shown(1)], ..one(13, "rule") },
     ];
+    let past = PastView {
+        reading: 1,
+        books: vec![
+            BookLine {
+                document: text("urn:harvest:document/02"),
+                name: text("costs 2021.xlsx"),
+                added: 172_800,
+                year: None,
+                proposed: Some(2021),
+                dates_say: Some(2020),
+                proposed_from: Some("name"),
+                rows: 300,
+                not_used: vec![
+                    NotUsed { sheet: text("Overview"), why: "summary" },
+                    NotUsed { sheet: text("Totals"), why: "no_totals" },
+                    NotUsed { sheet: text("Blank"), why: "no_amounts" },
+                    NotUsed { sheet: text("Old"), why: "hidden" },
+                ],
+                in_use: false,
+                not_mine: false,
+            },
+            BookLine {
+                document: text("urn:harvest:document/03"),
+                name: text("costs 2020.xlsx"),
+                added: 259_200,
+                year: Some(2020),
+                proposed: None,
+                dates_say: None,
+                proposed_from: None,
+                rows: 0,
+                not_used: vec![],
+                in_use: true,
+                not_mine: false,
+            },
+            BookLine {
+                document: text("urn:harvest:document/04"),
+                name: text("notes.xlsx"),
+                added: 345_600,
+                year: None,
+                proposed: None,
+                dates_say: None,
+                proposed_from: None,
+                rows: 0,
+                not_used: vec![],
+                in_use: false,
+                not_mine: true,
+            },
+        ],
+        headings: vec![
+            HeadingLine {
+                heading: text("POTTERY"),
+                name: text("Pottery"),
+                years: vec![2020, 2021],
+                rows: 300,
+                shops: vec![text("Cedar Clay Supply"), text("Moon Tea")],
+                proposed: Some(Proposal::Category { category: text("urn:harvest:category/1") }),
+                said: None,
+            },
+            HeadingLine {
+                heading: text("MATERIALS"),
+                name: text("Materials"),
+                years: vec![2020],
+                rows: 40,
+                shops: vec![],
+                proposed: Some(Proposal::As { r#as: text("POTTERY") }),
+                said: None,
+            },
+            HeadingLine {
+                heading: text("STUDIORENT"),
+                name: text("Studio rent"),
+                years: vec![2021],
+                rows: 12,
+                shops: vec![text("Old Landlord")],
+                proposed: Some(Proposal::New { new: text("Studio rent") }),
+                said: None,
+            },
+            HeadingLine { heading: text("KILNFEES"), name: text("Kiln fees"), years: vec![2021], rows: 3, shops: vec![], proposed: None, said: None },
+            // What he has answered follows the questions.
+            HeadingLine {
+                heading: text("FARES"),
+                name: text("Fares"),
+                years: vec![2020],
+                rows: 5,
+                shops: vec![text("Bus")],
+                proposed: None,
+                said: Some(HeadingSays::NoCost { no_cost: true }),
+            },
+            HeadingLine {
+                heading: text("RENT"),
+                name: text("Rent"),
+                years: vec![],
+                rows: 0,
+                shops: vec![],
+                proposed: None,
+                said: Some(HeadingSays::Category { category: text("urn:harvest:category/1") }),
+            },
+        ],
+        again: vec![Again { year: 2024, count: 2 }],
+    };
+    let past_year = Some(AgainYear { year: 2024, charges: vec![text("urn:harvest:txn/1"), text("urn:harvest:txn/2")], changes: vec![change(2024)], seen: text("0123456789abcdef") });
     let empty: Read<YearView> = Read::Code { code: Code::EmptyYear };
     serde_json::json!({
         "year": year, "todo": todo, "transactions": transactions, "coverage": coverage, "rules": rules, "would": would,
         "done": done, "refused": why.map(refused), "empty": empty, "answers": said, "years": [2024, 2025], "detail": detail,
-        "certainty": Certainty { at_least: 90, may_start: false },
+        "certainty": Certainty { at_least: 90, may_start: false }, "past": past, "past_year": past_year,
     })
 }
 
@@ -358,7 +473,7 @@ fn c1_f20_the_filing_contract_is_what_the_real_types_serialise_with_each_code_on
             .flat_map(|(at, c)| (c.is_ascii_uppercase() && at > 0).then_some('_').into_iter().chain([c.to_ascii_lowercase()]))
             .collect();
         // A line of what also changed is there once for each cause the app sends.
-        let times = if snake == "also_changed" { 2 } else { 1 };
+        let times = if snake == "also_changed" { 3 } else { 1 };
         assert_eq!(made.matches(&format!("\"code\": \"{snake}\"")).count(), times, "{snake}");
     }
     if std::env::var_os("HARVEST_WRITE_CONTRACT").is_some_and(|v| v == "1") {
@@ -394,7 +509,7 @@ fn c1_what_the_page_sends_is_what_the_commands_read() {
         assert_eq!(&back.expect("writes"), sample);
         names.insert(sample["cmd"].as_str().expect("a name").to_owned());
     }
-    let all = "accept always answers category category_kind certainty correct coverage detail file join no_statement not_same own own_return paid_from rename rules \
-        same_money set_certainty split take_back that_payment todo transactions would year years";
+    let all = "accept always answers category category_kind certainty choose_books correct coverage detail file join no_statement not_same own own_return paid_from past past_year rename rules \
+        same_money say_again set_certainty set_headings split take_back that_payment todo transactions would year years";
     assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), all.split_whitespace().collect::<Vec<_>>());
 }

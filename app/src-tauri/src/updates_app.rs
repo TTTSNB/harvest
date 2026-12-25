@@ -225,6 +225,9 @@ const CHANGING: &[&str] = &[
     "category_kind",
     "correct",
     "set_certainty",
+    "choose_books",
+    "set_headings",
+    "say_again",
 ];
 /// The same, where the page expects a status and nothing else.
 const STATUS_ONLY: &[&str] = &[
@@ -305,6 +308,8 @@ mod tests {
         "years",
         "detail",
         "certainty",
+        "past",
+        "past_year",
         "update_state",
         "update_check",
         "update_install",

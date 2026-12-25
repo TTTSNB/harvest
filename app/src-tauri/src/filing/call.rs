@@ -19,6 +19,30 @@ pub struct Sources {
     pub not_from: Vec<String>,
 }
 
+/// What he says a workbook is: the year, or `null` for "not a workbook of mine".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BookChoice {
+    pub document: String,
+    pub year: Option<i32>,
+}
+
+/// What he says a heading means.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Meaning {
+    /// One of his categories.
+    Category(String),
+    /// A new category of this name.
+    New(String),
+}
+
+/// One heading of the screen, and what it means; `null`: no cost of the business.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeadingChoice {
+    pub heading: String,
+    pub to: Option<Meaning>,
+}
+
 /// A command that changes something: its name and its parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
@@ -66,6 +90,18 @@ pub enum Call {
         turned: bool,
         on: Sorting,
     },
+    /// Which year each past workbook is. `last`: the one he picked of each year that has two.
+    ChooseBooks { books: Vec<BookChoice>, last: Vec<String> },
+    /// What the headings of his workbooks mean, all or none.
+    SetHeadings { headings: Vec<HeadingChoice> },
+    /// What to do with payments his workbooks list as costs. It sorts no year of its own.
+    SayAgain {
+        year: i32,
+        charges: Vec<String>,
+        ask: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
+    },
     /// The Documents screen sorts no year.
     ThatPayment {
         charge: String,
@@ -104,6 +140,9 @@ impl Call {
                 sorted(Ask::Correct { charge, amount, date, reason, turned }, on)
             }
             Call::ThatPayment { charge, with, year, seen } => (Ask::ThatPayment { charge, with }, year, seen),
+            Call::ChooseBooks { books, last } => (Ask::ChooseBooks { books, last }, None, None),
+            Call::SetHeadings { headings } => (Ask::SetHeadings { headings }, None, None),
+            Call::SayAgain { year, charges, ask, seen } => (Ask::SayAgain { year, charges, ask }, None, seen),
         }
     }
 }
@@ -122,4 +161,6 @@ pub enum Look {
     Years {},
     Detail { charge: String },
     Certainty {},
+    Past {},
+    PastYear { year: i32 },
 }

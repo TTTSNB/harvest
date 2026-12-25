@@ -57,5 +57,6 @@ export const opened = (more: Handlers = {}): Handlers => ({
   documents: () => [],
   questions: () => [],
   only_here: () => null,
+  past: () => ({ reading: 0, books: [], headings: [], again: [] }),
   ...more,
 });

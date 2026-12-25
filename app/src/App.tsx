@@ -1,7 +1,7 @@
 // What the app says it is doing decides the screen.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as ipc from './ipc';
-import { BooksProvider, leftOf, useBook, useBooks } from './books';
+import { BooksProvider, leftOf, useBook, useBooks, usePastAsks } from './books';
 import { ClickProvider, createFlight, Note, type Flight } from './Click';
 import { KeptProvider, useKeeper, useKept } from './kept';
 import { useAsk, usePoll } from './poll';
@@ -9,6 +9,7 @@ import type { AppState, Refusal } from './ipc';
 import { Documents, needs } from './screens/Documents';
 import { Overview } from './screens/Overview';
 import { Settings } from './screens/Settings';
+import { Workbooks } from './screens/workbooks/Workbooks';
 import { NotReady } from './screens/NotReady';
 import { Problem } from './screens/Problem';
 import { Recover } from './screens/Recover';
@@ -115,6 +116,9 @@ function Open({ state, recheck, flight }: RecordsProps) {
   // The app opens on Overview; where he stopped is one button further.
   const [screen, setScreen] = useState<ScreenId>('overview');
   const [detail, setDetail] = useState<string | null>(null);
+  // The page of his past workbooks, and the screen he came from.
+  const [workbooks, setWorkbooks] = useState<ScreenId | null>(null);
+  const asks = usePastAsks();
   // The file whose question Documents is to have open.
   const [asking, setAsking] = useState<string | undefined>(undefined);
   const keeper = useKeeper();
@@ -125,7 +129,7 @@ function Open({ state, recheck, flight }: RecordsProps) {
   // Each place keeps how far it was scrolled.
   const main = useRef<HTMLElement>(null);
   const scrolled = useRef(new Map<string, number>());
-  const place = detail === null ? screen : `detail ${screen}`;
+  const place = workbooks ? 'workbooks' : detail === null ? screen : `detail ${screen}`;
   const leave = () => scrolled.current.set(place, main.current!.scrollTop);
   useLayoutEffect(() => {
     main.current!.scrollTop = scrolled.current.get(place) ?? 0;
@@ -136,6 +140,7 @@ function Open({ state, recheck, flight }: RecordsProps) {
       scrolled.current.delete(`detail ${to}`);
       setAsking(document);
       setDetail(null);
+      setWorkbooks(null);
       setScreen(to);
     },
     [place],
@@ -197,12 +202,16 @@ function Open({ state, recheck, flight }: RecordsProps) {
     scrolled.current.delete(`detail ${screen}`);
     setDetail(charge);
   };
-  const props: ScreenProps = { system: state.system, status, go, open, add };
+  const look = () => {
+    leave();
+    setWorkbooks(screen);
+  };
+  const props: ScreenProps = { system: state.system, status, go, open, add, workbooks: look };
   return (
     <ClickProvider flight={flight} screen={place} system={state.system} recheck={recheck} onStored={stored} go={go} files={rows}>
     <div className="app">
       <AppBar add={add} years={books.years} year={books.year} choose={books.choose} words={words} search={search} />
-      <Rail screen={screen} go={go} waiting={waiting} questions={todo ? leftOf(todo, later).left : 0} />
+      <Rail screen={screen} go={go} waiting={waiting} questions={todo ? leftOf(todo, later, asks).left : 0} />
       <main ref={main}>
         {state.notices.map((code) => (
           <p key={code} className="notice" role="status">
@@ -220,18 +229,20 @@ function Open({ state, recheck, flight }: RecordsProps) {
           </p>
         )}
         <ShareNote shown={detail === null && (screen === 'overview' || screen === 'review')} />
-        {detail !== null ? (
+        {workbooks ? (
+          <Workbooks from={workbooks} back={() => setWorkbooks(null)} go={go} />
+        ) : detail !== null ? (
           <Detail {...props} charge={detail} from={screen} back={() => (leave(), setDetail(null))} />
         ) : screen === 'overview' ? (
           <Overview go={go} update={attention} />
         ) : screen === 'documents' ? (
-          <Documents system={state.system} status={status} refresh={refresh} rows={rows} asked={asked} reload={reload} openSettings={() => go('settings')} wanted={asking} />
+          <Documents system={state.system} status={status} refresh={refresh} rows={rows} asked={asked} reload={reload} openSettings={() => go('settings')} wanted={asking} workbooks={look} />
         ) : screen === 'review' ? (
           <Review {...props} />
         ) : screen === 'transactions' ? (
           <Transactions {...props} />
         ) : screen === 'settings' ? (
-          <Settings system={state.system} status={status} refresh={refresh} />
+          <Settings system={state.system} status={status} refresh={refresh} workbooks={look} />
         ) : (
           <NotReady screen={screen} />
         )}

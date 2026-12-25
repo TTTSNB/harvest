@@ -56,7 +56,7 @@ pub(super) fn file(charge: &str, used: Used) -> Ask {
 pub(super) fn code(done: &Done) -> Option<Code> {
     match done {
         Done::Stored { .. } => None,
-        Done::Also { code, .. } | Done::Refused { code, .. } => Some(*code),
+        Done::Also { code, .. } | Done::Refused { code, .. } | Done::Two { code, .. } => Some(*code),
     }
 }
 

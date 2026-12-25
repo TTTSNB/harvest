@@ -1,0 +1,30 @@
+/* The page "Your past workbooks": the look of the pages beside it; only how its lines stand. A line
+   is one row: what it is on the left, the choice on the right; narrow, the choice goes under it. */
+.workbooks { max-width: 920px; }
+.workbooks .wb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.workbooks .wb-line { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--rule); min-width: 0; }
+.workbooks .wb-line:last-child { border-bottom: 0; }
+.workbooks .wb-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); align-items: center; gap: 2px 16px; min-width: 0; }
+.workbooks .wb-what { min-width: 0; display: flex; flex-direction: column; }
+.workbooks .wb-name { font-weight: 700; overflow-wrap: anywhere; min-width: 0; line-height: 19px; }
+.workbooks .wb-small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.workbooks .wb-small .wb-inline { display: inline; margin: 0; font-size: inherit; line-height: inherit; }
+.workbooks .wb-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.workbooks .wb-choice select { flex: 1 1 180px; min-width: 0; max-width: 100%; }
+.workbooks .wb-choice .choice { padding: 0; }
+.workbooks .wb-badge { margin: 0; }
+.workbooks .wb-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 0 16px; padding: 0 0 3px; border-bottom: 1px solid var(--rule); font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.workbooks .wb-group h3 { font-size: 13px; line-height: 20px; margin: 8px 0 0; }
+.workbooks .wb-folded { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-top: 6px; }
+.workbooks .note { overflow-wrap: anywhere; }
+.workbooks .wb-small.note { overflow-wrap: normal; }
+.workbooks .wb-sheets { margin: 0 0 0 18px; padding: 0; }
+.workbooks .wb-last { border: 1px solid var(--rule); border-radius: 4px; padding: 8px 12px; margin: 8px 0 0; min-width: 0; }
+.workbooks .wb-last legend { font-weight: 700; padding: 0 4px; }
+.workbooks .wb-last .choice span { overflow-wrap: anywhere; min-width: 0; }
+.workbooks .panel-head { min-width: 0; }
+@media (max-width: 760px) {
+  .workbooks .wb-row, .workbooks .wb-columns { grid-template-columns: minmax(0, 1fr); }
+  .workbooks .wb-columns { display: none; }
+  .workbooks .wb-small { white-space: normal; }
+}

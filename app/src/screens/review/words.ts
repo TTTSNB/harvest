@@ -23,6 +23,7 @@ export const WORDS = {
   titles: {
     whose_account: 'Your accounts and cards',
     own_return: 'Your rental and its tax return',
+    past_books: 'Your past workbooks',
     which_source: 'Which account paid?',
     app_name: 'The same payment on two lists?',
     route: 'Money between your accounts?',

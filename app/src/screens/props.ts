@@ -13,4 +13,6 @@ export type ScreenProps = {
   open: (charge: string) => void;
   /** The file window, as "Add documents" does. */
   add: () => void;
+  /** The page of his past workbooks, and back to this screen from it. */
+  workbooks: () => void;
 };

@@ -984,6 +984,7 @@ impl Intake {
 
     pub(super) fn after_his_change(&self) {
         self.shared.changed.store(true, Ordering::Relaxed);
+        self.shared.due_again.store(true, Ordering::SeqCst);
         // What was compared stays shown until it has been compared again.
         self.questions.compare.store(true, Ordering::SeqCst);
         self.recount();
@@ -1237,6 +1238,7 @@ impl Intake {
     /// An undo or a removal made while he sorts `year`: what it changes of another year is shown
     /// first, and stored once `seen` says he has read it.
     pub fn sorting(&self, ask: filing::Ask, year: i32, seen: Option<String>) -> Done {
+        self.looking_at(year);
         let now = self.shared.now();
         Done::Sorting(self.his_filing(move |m| filing::change(m, &ask, Some(year), seen.as_deref(), now)))
     }
@@ -1288,7 +1290,7 @@ fn ask_about(
             other: pair[1].as_str().to_owned(),
             count: u32::try_from(waiting).unwrap_or(u32::MAX),
         };
-        told.push(filing::Told { code: filing::Code::AlsoChanged, why: filing::Cause::Account, document: None, click: None, changes, because: Some(because) });
+        told.push(filing::Told { code: filing::Code::AlsoChanged, why: filing::Cause::Account, document: None, click: None, changes, because: Some(because), moved: None });
     }
     told
 }
