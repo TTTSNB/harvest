@@ -494,13 +494,13 @@ describe('Your accounts', () => {
     it('says the name may be kept when the Save of a change in a year is refused', async () => {
       await other('It changed in 2031', { own: () => ({ code: 'not_stored' }) });
       await press(block('Your accounts'), 'Save');
-      expect(inBlock('Your accounts').getByRole('alert')).toHaveTextContent('It was not saved. Please try again. Nothing was changed, except that HARVEST may keep the name Invented Holdings. It changes no figure.');
+      expect(inBlock('Your accounts').getByRole('alert')).toHaveTextContent('Your answer did not change. HARVEST may keep the name Invented Holdings. That changes no figure. The second step: It was not saved. Please try again.');
     });
 
     it('says it after the old answer was taken back, with the account having no answer', async () => {
       await other('It was wrong from the start', { take_back: () => stored(), own: () => ({ code: 'not_stored' }) });
       await press(block('Your accounts'), 'Save');
-      expect(inBlock('Your accounts').getByRole('alert')).toHaveTextContent('Your old answer is taken back. This account has no answer now. HARVEST may keep the name Invented Holdings. It changes no figure.');
+      expect(inBlock('Your accounts').getByRole('alert')).toHaveTextContent('Your old answer is taken back. This account has no answer now. HARVEST may keep the name Invented Holdings. That changes no figure.');
     });
 
     it('says it when he answers No to the question about another year', async () => {
@@ -508,7 +508,7 @@ describe('Your accounts', () => {
       await other('It changed in 2031', { own: () => ({ code: 'also_changes', changes, seen: 'abc' }) });
       await press(block('Your accounts'), 'Save');
       await press(block('Your accounts'), 'No, change nothing');
-      expect(inBlock('Your accounts').getByRole('alert')).toHaveTextContent('Nothing was changed, except that HARVEST may keep the name Invented Holdings.');
+      expect(inBlock('Your accounts').getByRole('alert')).toHaveTextContent('Your answer did not change. HARVEST may keep the name Invented Holdings.');
     });
 
     it('says nothing of a name when none was typed', async () => {

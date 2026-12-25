@@ -350,7 +350,7 @@ describe('Your accounts', () => {
     await userEvent.type(inPane().getByRole('textbox', { name: 'Whose is it?' }), 'Invented Holdings');
     await userEvent.click(save());
     await flush();
-    expect(inPane().getByRole('alert')).toHaveTextContent('It was not saved. Please try again. Nothing was changed, except that HARVEST may keep the name Invented Holdings. It changes no figure.');
+    expect(inPane().getByRole('alert')).toHaveTextContent('Your answer did not change. HARVEST may keep the name Invented Holdings. That changes no figure. The second step: It was not saved. Please try again.');
     expect(inPane().getByRole('textbox', { name: 'Whose is it?' })).toHaveValue('Invented Holdings');
   });
 
@@ -363,7 +363,7 @@ describe('Your accounts', () => {
     await flush();
     await userEvent.click(inPane().getByRole('button', { name: 'No, change nothing' }));
     await flush();
-    expect(pane()).toHaveTextContent('Nothing was changed, except that HARVEST may keep the name Invented Holdings. It changes no figure.');
+    expect(pane()).toHaveTextContent('Your answer did not change. HARVEST may keep the name Invented Holdings. That changes no figure.');
   });
 
   it('says nothing of a name when none was typed', async () => {
@@ -503,7 +503,7 @@ describe('an account he answered before', () => {
     await flush();
     expect(sent(calls, 'take_back')).toHaveLength(1);
     const text = screen.getByRole('alert').textContent;
-    expect(text).toBe('It was not saved. Please try again. Your old answer is taken back. This account has no answer now.');
+    expect(text).toBe('Your old answer is taken back. This account has no answer now. The second step: It was not saved. Please try again.');
     // The pane stays open with his choice.
     expect(screen.getByRole('radiogroup', { name: 'Checking 4417' })).toBeTruthy();
   });

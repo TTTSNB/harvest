@@ -259,7 +259,7 @@ fn samples() -> serde_json::Value {
         to: vec![],
         filed: vec![YearSum { year: 2025, count: 14, amount: text("612.40") }],
         otherwise: 1,
-        then: Some(Then { used: "business", category: Some(text("urn:harvest:category/2")), since: text("2024-01-01"), to: vec![] }),
+        then: Some(Then { used: "business", category: Some(text("urn:harvest:category/2")), since: text("2024-01-01"), to: vec![], up_to: Some("40.00".to_owned()) }),
     };
     // The earlier rule of the same shop, which takes over once the later one is removed.
     let earlier = RuleView {

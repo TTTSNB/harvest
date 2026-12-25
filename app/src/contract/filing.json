@@ -522,6 +522,7 @@
       "then": {
         "category": "urn:harvest:category/2",
         "since": "2024-01-01",
+        "up_to": "40.00",
         "used": "business"
       },
       "to": [],
