@@ -71,7 +71,7 @@ fn check_file(file: &Path, log: &Path) -> Result<String, Failure> {
     let began = Instant::now();
     let input = contents(file).ok();
     let loaded = began.elapsed();
-    let rule = FilingRule::default();
+    let rule = FilingRule::proposed();
     logged(&mut log, (input.as_deref(), loaded), &rule, |log, input| check(log, input, &rule))
 }
 
@@ -685,7 +685,7 @@ mod tests {
         }
         let Input { charges, .. } = read(input.as_bytes());
         let mut answered = Answered::default();
-        check_year(&mut Log::new(Disk::default()), &charges[..50], &charges[50..], &FilingRule::default(), &mut answered).unwrap();
+        check_year(&mut Log::new(Disk::default()), &charges[..50], &charges[50..], &FilingRule::proposed(), &mut answered).unwrap();
         assert_eq!(answered.left, HashSet::from(["0", "1", "4", "5"]));
         assert_eq!(answered.corrected, HashSet::from(["0", "1", "4", "5", "7", "8"]));
     }
@@ -718,7 +718,7 @@ mod tests {
         let disk = Disk::default();
         let nap = Duration::from_millis(5);
         let mut stage = 0.0;
-        logged(&mut Log::new(disk.clone()), (Some(b""), nap), &FilingRule::default(), |log, _| {
+        logged(&mut Log::new(disk.clone()), (Some(b""), nap), &FilingRule::proposed(), |log, _| {
             stage = log.stage("read", None, 0, || {
                 std::thread::sleep(nap);
                 ((), 0, String::new())
@@ -735,7 +735,7 @@ mod tests {
     #[test]
     fn a_panic_still_ends_the_run() {
         let disk = Disk::default();
-        let got = logged(&mut Log::new(disk.clone()), (Some(b"MARLOW"), Duration::ZERO), &FilingRule::default(), |_, _| panic!("MARLOW HARDWARE"));
+        let got = logged(&mut Log::new(disk.clone()), (Some(b"MARLOW"), Duration::ZERO), &FilingRule::proposed(), |_, _| panic!("MARLOW HARDWARE"));
         assert_eq!(got, Err(Failure::Internal));
         let text = disk.text();
         assert!(!text.contains("MARLOW"), "{text}");
@@ -751,7 +751,7 @@ mod tests {
             let (label, text) = if i % 2 == 0 { ("business", "MARLOW HARDWARE") } else { ("personal", "CORNER BEAN CAFE") };
             input += &format!("{i}\t{}-01-01\t1.00\t{label}\t{text}\n", if i < 50 { 2024 } else { 2025 });
         }
-        let run = |log: &mut Log<_>| logged(log, (Some(input.as_bytes()), Duration::ZERO), &FilingRule::default(), |log, bytes| check(log, bytes, &FilingRule::default()));
+        let run = |log: &mut Log<_>| logged(log, (Some(input.as_bytes()), Duration::ZERO), &FilingRule::proposed(), |log, bytes| check(log, bytes, &FilingRule::proposed()));
         let mut whole = Log::new(Full(1 << 20));
         assert!(run(&mut whole).is_ok());
         let written = (1 << 20) - whole.out.0;

@@ -134,7 +134,26 @@ fn no_name_no_shared_record() {
     for id in ["58", "59", "60"] { suggester.answer(id, None, true, Given::Own); }
     let suggestion = suggester.suggest(None);
     assert_eq!((&suggestion.reason, suggestion.own_answers), (&Reason::New, 0));
-    assert_eq!(suggestion.file_as(&FilingRule::default()), None);
+    assert_eq!(suggestion.file_as(&FilingRule::proposed()), None);
+}
+
+/// Until he switches a side on, percentages are shown and nothing is filed.
+#[test]
+fn nothing_is_filed_until_a_side_is_switched_on() {
+    let mut suggester = learned();
+    answer_times(&mut suggester, HARDWARE, true, 5);
+    answer_times(&mut suggester, CAFE, false, 5);
+    let mut categories = categories();
+    for id in ["25", "26", "27"] { categories.answer(id, HARDWARE, REPAIRS, Given::Own); }
+    let filed = |rule: FilingRule| {
+        let sides = [HARDWARE, CAFE].map(|shop| suggester.suggest(shop).file_as(&rule));
+        (sides, categories.suggest(HARDWARE).unwrap().enough(&rule))
+    };
+    assert_eq!(filed(FilingRule::default()), ([None, None], false));
+    assert_eq!(filed(FilingRule::proposed()), ([Some(Side::Business), Some(Side::Personal)], true));
+    // Switched on, the other numbers are the proposed ones.
+    let on = FilingRule { business: Some(0.95), personal: Some(0.95), ..FilingRule::default() };
+    assert_eq!(on, FilingRule::proposed());
 }
 
 /// The two lines have the same first three words, and `merchant_key` reads one name in them.
@@ -145,9 +164,9 @@ fn two_payees_named_apart_never_share_answers() {
     let mut suggester = learned();
     let new = suggester.suggest(Some(birch));
     answer_times(&mut suggester, Some(alder), true, 5);
-    assert_eq!(suggester.suggest(Some(alder)).file_as(&FilingRule::default()), Some(Side::Business));
+    assert_eq!(suggester.suggest(Some(alder)).file_as(&FilingRule::proposed()), Some(Side::Business));
     assert_same(&suggester.suggest(Some(birch)), &new);
-    assert_eq!((&new.reason, new.file_as(&FilingRule::default())), (&Reason::New, None));
+    assert_eq!((&new.reason, new.file_as(&FilingRule::proposed())), (&Reason::New, None));
 
     let mut categories = categories();
     for id in ["25", "26", "27"] { categories.answer(id, Some(alder), REPAIRS, Given::Own); }
@@ -225,9 +244,9 @@ fn order_of_history_does_not_matter() {
 #[test]
 fn workbook_answers_alone_never_file() {
     let mut suggester = learned();
-    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::default()), None);
+    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::proposed()), None);
     answer_times(&mut suggester, HARDWARE, true, 2);
-    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::default()), Some(Side::Business));
+    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::proposed()), Some(Side::Business));
 }
 
 #[test]
@@ -236,15 +255,15 @@ fn accepted_suggestions_alone_never_file() {
     for id in ["58", "59"] { suggester.answer(id, HARDWARE, true, Given::Accepted); }
     let accepted = suggester.suggest(HARDWARE);
     assert_eq!((&accepted.reason, accepted.own_answers), (&Reason::Before { business: 27, total: 27 }, 0));
-    assert_eq!(accepted.file_as(&FilingRule::default()), None);
+    assert_eq!(accepted.file_as(&FilingRule::proposed()), None);
     let rows = history().into_iter().chain(["58", "59"].map(|id| past(id, HARDWARE, true, Source::Accepted)));
     let again = Suggester::learn(rows).unwrap().suggest(HARDWARE);
     assert_eq!((again.reason, again.own_answers), (accepted.reason, 0));
 
     answer_times(&mut suggester, HARDWARE, true, 1);
-    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::default()), None);
+    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::proposed()), None);
     answer_times(&mut suggester, HARDWARE, true, 2);
-    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::default()), Some(Side::Business));
+    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::proposed()), Some(Side::Business));
 }
 
 #[test]
@@ -257,7 +276,7 @@ fn an_accepted_suggestion_is_one_of_the_answers_needed() {
         // The chance is not what decides here.
         let suggestion = suggester.suggest(NOODLES);
         assert!(suggestion.business > before);
-        suggestion.file_as(&FilingRule { business: Some(0.5), max_below: 1.0, ..FilingRule::default() })
+        suggestion.file_as(&FilingRule { business: Some(0.5), max_below: 1.0, ..FilingRule::proposed() })
     };
     assert_eq!((filed(0), filed(1)), (None, Some(Side::Business)));
 }
@@ -308,20 +327,20 @@ fn his_own_answer_after_an_accepted_one_is_his_own() {
 fn both_sides_file() {
     let mut suggester = learned();
     answer_times(&mut suggester, CAFE, false, 2);
-    assert_eq!(suggester.suggest(CAFE).file_as(&FilingRule::default()), Some(Side::Personal));
+    assert_eq!(suggester.suggest(CAFE).file_as(&FilingRule::proposed()), Some(Side::Personal));
 }
 
 #[test]
 fn answered_both_ways_never_files() {
     let mut suggester = learned();
-    let half = FilingRule { business: Some(0.5), personal: Some(0.5), ..FilingRule::default() };
+    let half = FilingRule { business: Some(0.5), personal: Some(0.5), ..FilingRule::proposed() };
     answer_times(&mut suggester, PARCEL, true, 2);
     assert_eq!(suggester.suggest(PARCEL).file_as(&half), None);
 
     answer_times(&mut suggester, HARDWARE, true, 2);
-    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::default()), Some(Side::Business));
+    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::proposed()), Some(Side::Business));
     answer_times(&mut suggester, HARDWARE, false, 1);
-    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::default()), None);
+    assert_eq!(suggester.suggest(HARDWARE).file_as(&FilingRule::proposed()), None);
 }
 
 #[test]
@@ -330,7 +349,7 @@ fn a_new_merchant_files_once_it_reaches_the_cutoff() {
     let filed: Vec<Option<Side>> = (1..=10)
         .map(|count| {
             suggester.answer(&format!("noodles {count}"), NOODLES, true, Given::Own);
-            suggester.suggest(NOODLES).file_as(&FilingRule::default())
+            suggester.suggest(NOODLES).file_as(&FilingRule::proposed())
         })
         .collect();
     let first = filed.iter().position(Option::is_some).unwrap();
@@ -341,7 +360,7 @@ fn a_new_merchant_files_once_it_reaches_the_cutoff() {
 #[test]
 fn no_answer_of_his_own_never_files() {
     let suggester = learned();
-    let lax = FilingRule { business: Some(0.5), personal: Some(0.5), min_answers: 0, min_own: 0, ..FilingRule::default() };
+    let lax = FilingRule { business: Some(0.5), personal: Some(0.5), min_answers: 0, min_own: 0, ..FilingRule::proposed() };
     for merchant in [NOODLES, HARDWARE] { assert_eq!(suggester.suggest(merchant).file_as(&lax), None, "{merchant:?}"); }
 }
 
@@ -349,7 +368,7 @@ fn no_answer_of_his_own_never_files() {
 fn a_likely_low_rate_never_files() {
     let mut suggester = learned();
     answer_times(&mut suggester, HARDWARE, true, 2);
-    let never = FilingRule { max_below: 0.0, ..FilingRule::default() };
+    let never = FilingRule { max_below: 0.0, ..FilingRule::proposed() };
     assert_eq!(suggester.suggest(HARDWARE).file_as(&never), None);
 }
 
@@ -359,9 +378,9 @@ fn settings_switch_each_side_off() {
     answer_times(&mut suggester, HARDWARE, true, 2);
     answer_times(&mut suggester, CAFE, false, 2);
     let filed = |rule: FilingRule| [HARDWARE, CAFE].map(|merchant| suggester.suggest(merchant).file_as(&rule));
-    assert_eq!(filed(FilingRule { business: None, ..FilingRule::default() }), [None, Some(Side::Personal)]);
-    assert_eq!(filed(FilingRule { personal: None, ..FilingRule::default() }), [Some(Side::Business), None]);
-    assert_eq!(filed(FilingRule { min_own: 3, ..FilingRule::default() }), [None, None]);
+    assert_eq!(filed(FilingRule { business: None, ..FilingRule::proposed() }), [None, Some(Side::Personal)]);
+    assert_eq!(filed(FilingRule { personal: None, ..FilingRule::proposed() }), [Some(Side::Business), None]);
+    assert_eq!(filed(FilingRule { min_own: 3, ..FilingRule::proposed() }), [None, None]);
 }
 
 #[test]
@@ -370,7 +389,7 @@ fn never_files_against_his_answers() {
     answer_times(&mut suggester, HARDWARE, true, 2);
     answer_times(&mut suggester, CAFE, false, 2);
     // Settings that let any chance through.
-    let any = FilingRule { business: Some(0.0), personal: Some(0.0), floor: 0.0, max_below: 1.0, ..FilingRule::default() };
+    let any = FilingRule { business: Some(0.0), personal: Some(0.0), floor: 0.0, max_below: 1.0, ..FilingRule::proposed() };
     assert_eq!(suggester.suggest(HARDWARE).file_as(&any), Some(Side::Business));
     assert_eq!(suggester.suggest(CAFE).file_as(&any), Some(Side::Personal));
     assert_eq!(suggester.suggest(CAFE).file_as(&FilingRule { personal: None, ..any }), None);
@@ -563,19 +582,19 @@ fn equal_shares_are_equal_whatever_the_merchants() {
 fn two_categories_never_enough() {
     let mut categories = categories();
     for (id, category) in [("25", REPAIRS), ("26", REPAIRS), ("27", REPAIRS)] { categories.answer(id, HARDWARE, category, Given::Own); }
-    assert!(categories.suggest(HARDWARE).unwrap().enough(&FilingRule::default()));
+    assert!(categories.suggest(HARDWARE).unwrap().enough(&FilingRule::proposed()));
     categories.answer("28", HARDWARE, SUPPLIES, Given::Own);
     let suggestion = categories.suggest(HARDWARE).unwrap();
     assert_eq!((suggestion.category, suggestion.answers, suggestion.total), (REPAIRS, 15, 16));
     for business in [0.95, 0.5] {
-        assert!(!suggestion.enough(&FilingRule { business: Some(business), ..FilingRule::default() }), "{business}");
+        assert!(!suggestion.enough(&FilingRule { business: Some(business), ..FilingRule::proposed() }), "{business}");
     }
 }
 
 #[test]
 fn enough_needs_his_own_answers() {
     let mut categories = categories();
-    let enough = |categories: &Categories<_>| categories.suggest(HARDWARE).unwrap().enough(&FilingRule::default());
+    let enough = |categories: &Categories<_>| categories.suggest(HARDWARE).unwrap().enough(&FilingRule::proposed());
     assert!(!enough(&categories));
     categories.answer("25", HARDWARE, REPAIRS, Given::Own);
     assert!(!enough(&categories));
@@ -586,7 +605,7 @@ fn enough_needs_his_own_answers() {
 #[test]
 fn an_accepted_category_counts_but_is_not_his_own() {
     let mut categories = categories();
-    let counts = |categories: &Categories<_>| categories.suggest(HARDWARE).map(|s| (s.answers, s.total, s.own_answers, s.enough(&FilingRule::default())));
+    let counts = |categories: &Categories<_>| categories.suggest(HARDWARE).map(|s| (s.answers, s.total, s.own_answers, s.enough(&FilingRule::proposed())));
     for id in ["25", "26"] { categories.answer(id, HARDWARE, REPAIRS, Given::Accepted); }
     assert_eq!(counts(&categories), Some((14, 14, 0, false)));
     let rows = category_workbook(12, 12).into_iter().chain(["25", "26"].map(|id| past_category(id, HARDWARE, REPAIRS, Source::Accepted)));
@@ -684,7 +703,7 @@ fn a_category_missing_from_the_list_counts_as_listed() {
     for id in ["26", "27", "28", "29", "30"] { unlisted.answer(id, NOODLES, "Postage", Given::Own); }
     let suggestion = unlisted.suggest(NOODLES).unwrap();
     assert_eq!((suggestion.category, suggestion.answers), ("Postage", 5));
-    assert!(suggestion.enough(&FilingRule::default()), "{suggestion:?}");
+    assert!(suggestion.enough(&FilingRule::proposed()), "{suggestion:?}");
     assert_eq!(unlisted.chances(HARDWARE), listed.chances(HARDWARE));
 }
 

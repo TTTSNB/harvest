@@ -83,13 +83,16 @@ pub struct FilingRule {
     pub max_below: f64,
 }
 
+/// Files nothing: both sides are off until he switches them on.
 impl Default for FilingRule {
-    fn default() -> FilingRule {
-        FilingRule { business: Some(0.95), personal: Some(0.95), min_answers: 3, min_own: 2, floor: 0.90, max_below: 0.20 }
-    }
+    fn default() -> FilingRule { FilingRule { business: None, personal: None, ..FilingRule::proposed() } }
 }
 
 impl FilingRule {
+    /// What to file by once he has switched both sides on.
+    pub fn proposed() -> FilingRule {
+        FilingRule { business: Some(0.95), personal: Some(0.95), min_answers: 3, min_own: 2, floor: 0.90, max_below: 0.20 }
+    }
     /// Whether a merchant's record is enough to file by, with all its answers alike. `prior`: what is added to
     /// those answers, and to the ones that differ from them.
     fn passes(&self, cutoff: Option<f64>, chance: f64, answers: u32, own: u32, prior: (f64, f64)) -> bool {
@@ -308,7 +311,7 @@ mod tests {
     #[test]
     fn filing_starts_with_the_settled_numbers() {
         let settled = FilingRule { business: Some(0.95), personal: Some(0.95), min_answers: 3, min_own: 2, floor: 0.90, max_below: 0.20 };
-        assert_eq!(FilingRule::default(), settled);
+        assert_eq!(FilingRule::proposed(), settled);
     }
     #[test]
     fn files_from_the_cutoff_on_unrounded() {

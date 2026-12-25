@@ -443,7 +443,7 @@ mod tests {
     fn enough_with_a_single_category_to_choose_from() {
         for total in [3, 30] {
             let only = CategorySuggestion { answers: total, total, added: 0.02, weight: 0.02, ..suggestion(1.0) };
-            assert!(only.enough(&FilingRule::default()), "{total}");
+            assert!(only.enough(&FilingRule::proposed()), "{total}");
             assert!(!only.enough(&FilingRule { floor: f64::NAN, ..any() }), "{total}");
         }
     }
