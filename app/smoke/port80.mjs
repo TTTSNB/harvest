@@ -99,6 +99,9 @@ export async function startWatch(plain, secure) {
         feedTls(reader, chunk);
         seen.what = reader.bad ? '' : `TLS handshake${serverName(reader.hello) ? `, name ${serverName(reader.hello)}` : ''}`;
         seen.bad = reader.bad;
+        // A handshake message is all that may come, and nobody answers it: the connection is closed at once, so that a
+        // command that waits on it does not wait for the web view's own timeout (about 30 s).
+        if (!reader.bad && reader.records >= 1 && reader.left === 0 && reader.header.length === 0) socket.destroy();
       } else {
         if (!seen.what) seen.what = describe(chunk);
         seen.bad = `${seen.bytes} bytes came to port 80`;
@@ -213,6 +216,19 @@ async function selfTest() {
   const secondDone = await second.stop();
   check(secondDone.lines.some((l) => l.startsWith('FAULT:')) && secondDone.result.failures > 0, 'a taken port is no FAULT');
   await first.stop();
+
+  // A handshake message is closed on at once (no 30 s wait for whoever sent it); a silent connection without bytes is not.
+  const watch = await startWatch(plain, secure);
+  const closedIn = (chunks) => new Promise((resolve) => {
+    const began = Date.now();
+    const socket = net.connect({ host: '::1', port: secure }, async () => { for (const chunk of chunks) { socket.write(chunk); await new Promise((r) => setTimeout(r, 30)); } });
+    socket.on('close', () => resolve(Date.now() - began));
+    socket.on('error', () => {});
+    setTimeout(() => { socket.destroy(); resolve(Infinity); }, 1500);
+  });
+  check((await closedIn([hello])) < 800, 'the listener does not close at once after a handshake message');
+  check((await closedIn([hello.subarray(0, 40)])) === Infinity, 'the listener closed on half a handshake message');
+  await watch.stop();
 
   check(describe(Buffer.from([0x16, 0x03, 0x01, 0x02])) === 'not HTTP', 'a TLS hello is not told');
   check(serverName(Buffer.from([1, 0, 0, 0])) === '', 'a short hello has a name');
