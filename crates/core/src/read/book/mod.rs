@@ -3,6 +3,8 @@
 //!
 //! No type here shows a text, a name or an amount in its `Debug`: counts and places only.
 pub mod open;
+mod shape;
+mod sums;
 
 pub use open::{cell, open};
 
@@ -46,6 +48,22 @@ pub enum BookError {
     TooLarge,
     #[error("an export saved as a workbook")]
     Resaved,
+}
+
+/// The rows of a past workbook, as far as its own sums prove them (section 4).
+///
+/// # Errors
+/// Why there is no book.
+pub fn read(bytes: &[u8]) -> Result<Book, BookError> {
+    read_counted(bytes, &mut Work::default())
+}
+
+/// [`read`], saying in `work` how much was done, also when the file is refused.
+///
+/// # Errors
+/// Why there is no book.
+pub fn read_counted(bytes: &[u8], work: &mut Work) -> Result<Book, BookError> {
+    shape::book(&open(bytes, work)?, work)
 }
 
 /// What one cell holds. `number` is the stored fraction, for the two factors of a product only.
@@ -126,6 +144,8 @@ pub struct Work {
     pub text_chars: usize,
     /// Characters of the formula texts kept, those written out for shared formulas too.
     pub formula_chars: usize,
+    /// Cells added for all the sum checks together.
+    pub added: usize,
 }
 
 /// `outcome` is `Past`, `Blank` or `Other`.

@@ -5,4 +5,5 @@ pub mod history;
 pub mod ledger;
 pub mod links;
 pub mod merchant;
+pub mod past;
 pub mod todo;
