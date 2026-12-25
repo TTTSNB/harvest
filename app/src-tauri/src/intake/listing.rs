@@ -62,6 +62,12 @@ fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
             "overlaps-statement" => Code::Overlaps,
             "locked" => Code::Locked,
             "damaged" => Code::DamagedFile,
+            "resaved" => Code::Resaved,
+            "old-workbook" => Code::OldWorkbook,
+            "past-workbook" => Code::PastWorkbook,
+            "blank-workbook" => Code::BlankWorkbook,
+            "other-spreadsheet" => Code::OtherSpreadsheet,
+            "workbook-too-large" => Code::WorkbookTooLarge,
             "reader-stopped" => Code::ReaderStopped,
             "section-total" | "total" | "balance" | "row-sum" | "broken-chain" => Code::DoesNotAddUp,
             n if n.starts_with("rule-") => Code::Rule,
@@ -148,6 +154,8 @@ mod tests {
             ("damaged", Code::DamagedFile), ("reader-stopped", Code::ReaderStopped), ("total", Code::DoesNotAddUp),
             ("section-total", Code::DoesNotAddUp), ("balance", Code::DoesNotAddUp), ("rule-one-fact", Code::Rule),
             ("unknown-layout", Code::NotReadable), ("no-text", Code::NotReadable),
+            ("resaved", Code::Resaved), ("old-workbook", Code::OldWorkbook), ("past-workbook", Code::PastWorkbook),
+            ("blank-workbook", Code::BlankWorkbook), ("other-spreadsheet", Code::OtherSpreadsheet), ("workbook-too-large", Code::WorkbookTooLarge),
         ] {
             assert_eq!(code_of(&row(name), &HashSet::new()), code, "{name}");
         }
