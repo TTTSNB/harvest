@@ -240,6 +240,8 @@ pub enum Decision {
     /// "Ask me about this charge again": his workbooks say it is that category; without one, he
     /// said it is personal.
     AskAgain(TransactionId, Option<CategoryId>),
+    /// An export that was written and read back: what he may have sent (W3-export 7.3).
+    Export(super::ExportKept),
 }
 
 #[derive(Clone)]
@@ -325,6 +327,12 @@ pub enum BuildError {
     NotOffered,
     #[error("a workbook is of a year from 1990 to 2999")]
     YearOutOfRange,
+    #[error("an export of that year has that number")]
+    NumberTaken,
+    #[error("a file name is a name and no path, with the ending of its kind")]
+    BadFileName,
+    #[error("a figure is of a category or of a place, once")]
+    BadFigure,
     #[error("there is nothing to undo")]
     NothingToUndo,
     #[error("the system could not supply random numbers")]

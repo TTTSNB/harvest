@@ -92,6 +92,7 @@ A lone equal number may be a fixed yearly figure that fits by chance: it is left
 
 - **Amounts.** Cents to a number of two decimals; the file holds the shortest text of it, which is exact. Format `$#,##0.00`, negative with a minus.
 - **Totals** are plain `SUM` over the column. The stored result is the core's figure, written from cents as text. A program that adds again in binary drifts far below half a cent: 0.00000002 over 12,000 amounts that sum to 17.9 million.
+  A program that adds again, as Excel does when it opens the file, is welcome to; the stored result is for viewers that do not (previews, phones) and for our own reading back.
 - **The amount of a line** is `=D3*E3` with its result stored, as `price x how often`.
 - **Total above:** `SUM` from the first line to the last, or to where the old one ended if that is further. **(B) Total below:** in the old row; only if there are more payments than lines does it move, to the row under the last one.
 - **Days** are real dates, format `mm/dd/yyyy`, 1900 calendar.

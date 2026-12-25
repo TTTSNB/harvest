@@ -269,6 +269,7 @@ fn key(decision: &Decision) -> (String, &'static str) {
         Decision::PastBook(d, _) => one(d.as_str(), "past-book"),
         Decision::Heading(text, _) => one(text, "heading"),
         Decision::AskAgain(t, _) => one(t.as_str(), "ask-again"),
+        Decision::Export(e) => (format!("{} {}", e.year, e.number), "export"),
     }
 }
 
@@ -456,9 +457,9 @@ fn reach(v: View<'_>, answer: &NamedNode, documents: &mut Vec<NamedNode>, charge
             return Err(BuildError::Graph("undos in a circle".into()));
         }
     }
-    // A word about a workbook, a heading or a charge his workbooks ask again moves no line, paper or
-    // place: taking it back only changes what it says.
-    for kind in [class::PAST_BOOK, class::HEADING, class::ASK_AGAIN] {
+    // A word about a workbook, a heading, a charge his workbooks ask again or an export moves no
+    // line, paper or place: taking it back only changes what it says.
+    for kind in [class::PAST_BOOK, class::HEADING, class::ASK_AGAIN, class::EXPORT] {
         if v.is_a(&node, kind)? {
             return Ok(());
         }

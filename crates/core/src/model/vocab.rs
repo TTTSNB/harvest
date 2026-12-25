@@ -48,6 +48,9 @@ terms! {
     MODEL_VERSION_OF = "modelVersion" 1,
     READS = "reads" 1,
     PAST_BOOK = "PastBook" 1, HEADING = "Heading" 1, ASK_AGAIN = "AskAgain" 1, YEAR = "year" 1,
+    EXPORT = "Export" 1, FIGURE_CLASS = "Figure" 1,
+    PAPER_NUMBER = "paperNumber" 1, EXPORT_NUMBER = "exportNumber" 1, WORKBOOK_HASH = "workbookHash" 1, PACKET_HASH = "packetHash" 1,
+    WORKBOOK_NAME = "workbookName" 1, PACKET_NAME = "packetName" 1, ONLY_SUMS = "onlySums" 1, FIGURE = "figure" 1, PLACE = "place" 1, COUNT = "count" 1,
 }
 
 /// The facts a value node can carry: exactly one of them.
@@ -91,9 +94,12 @@ pub mod class {
     pub const HEADING: &str = super::HEADING;
     pub const ASK_AGAIN: &str = super::ASK_AGAIN;
 
-    pub const ALL: [&str; 34] = [
+    pub const EXPORT: &str = super::EXPORT;
+    pub const FIGURE: &str = super::FIGURE_CLASS;
+
+    pub const ALL: [&str; 36] = [
         DOCUMENT, READING, STATEMENT, LINE, VALUE, ACCOUNT, CATEGORY, TRANSACTION, PART, ANSWER, FILING, OVERRIDE, PAIRING, ACCOUNT_CHOICE, REPLACEMENT, REMOVAL, UNDO, ACCEPTANCE, NOT_ACCOUNT,
         PARTY, OWN_TAX_RETURN, OWNERSHIP, PAID_FROM, ALWAYS, JOIN, SAME_MONEY, NOT_SAME, NOT_JOINED, NO_STATEMENT, FILES_FROM_HISTORY, CERTAINTY,
-        PAST_BOOK, HEADING, ASK_AGAIN,
+        PAST_BOOK, HEADING, ASK_AGAIN, EXPORT, FIGURE,
     ];
 }
