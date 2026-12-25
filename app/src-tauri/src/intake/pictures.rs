@@ -1,7 +1,7 @@
 //! The printed page beside a payment (`docs/specs/W3-screens.md` section 11): a picture of one
 //! page of a PDF, or the rows around one row of a table. Made off the records' thread, which is
 //! only asked whether the records name the document. Nothing is written to the disk or a log.
-use super::{engine::Intake, take};
+use super::{engine::Intake, pack, take};
 use harvest_core::{
     docs::DocError,
     model::{ids::DocumentId, QueryError, State},
@@ -170,12 +170,13 @@ pub(super) fn cut(cell: &str) -> String {
     harvest_core::cut::long_numbers(&out).chars().take(CELL).collect()
 }
 
-/// A picture goes to the page as bytes; why there is none, as `{ "code": … }`.
+/// A picture goes to the page packed, as one JSON string (`pack.rs`); why there is none, as `{ "code": … }`.
 pub fn picture_answer(picture: Result<Vec<u8>, No>) -> Response {
-    Response::new(match picture {
-        Ok(bytes) => InvokeResponseBody::Raw(bytes),
-        Err(code) => InvokeResponseBody::Json(json!({ "code": code }).to_string()),
-    })
+    let text = match picture.and_then(|bytes| pack::answer(&bytes).ok_or(No::Fault)) {
+        Ok(packed) => packed,
+        Err(code) => json!({ "code": code }).to_string(),
+    };
+    Response::new(InvokeResponseBody::Json(text))
 }
 
 pub fn rows_answer(rows: Result<Rows, No>) -> Value {

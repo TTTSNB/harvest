@@ -47,7 +47,9 @@ fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         .browser_accelerator_keys(false)
         // The page and its commands are then https://tauri.localhost and https://ipc.localhost: a request that ever got past
         // the program's own answer (the web view does not promise it for every request) meets a TLS handshake that no
-        // program on port 443 can finish, and no request leaves. With http it would meet a program on port 80.
+        // program can finish unless it holds a certificate authority this PC trusts (a debugging proxy, a company's or an
+        // antivirus's root, or a program that put one in this user's store: it could read the page anyway), and then no
+        // request leaves. With http it would meet a program on port 80. The one known exception is that sentence.
         .use_https_scheme(true)
         // Lifted once the records are open or there is a problem to show.
         .content_protected(true)
@@ -64,7 +66,10 @@ fn open_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     let window = window.build()?;
     // SmartScreen's checks go to Microsoft: see `webview::stop_reputation_checks`.
     #[cfg(windows)]
-    let _ = window.with_webview(|web| webview::stop_reputation_checks(&web.controller()));
+    let _ = window.with_webview(|web| {
+        webview::stop_reputation_checks(&web.controller());
+        webview::cancel_certificate_errors(&web.controller());
+    });
     let open = app.state::<intake_commands::Open>().inner().clone();
     window.on_window_event(move |event| {
         // What the page sent last is on disk before the window goes.

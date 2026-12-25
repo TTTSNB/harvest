@@ -20,7 +20,7 @@ pub fn remove_dumps(data: &Path) {
 }
 
 #[cfg(windows)]
-pub use windows_only::{ask_yes_no, build_number, environment, exclude_from_crash_reports, stop_reputation_checks, free_space, open_mail, process_started, show_could_not_start, tell};
+pub use windows_only::{ask_yes_no, build_number, cancel_certificate_errors, environment, exclude_from_crash_reports, stop_reputation_checks, free_space, open_mail, process_started, show_could_not_start, tell};
 
 #[cfg(windows)]
 mod windows_only {
@@ -152,6 +152,29 @@ mod windows_only {
             if let Ok(settings) = settings.cast::<ICoreWebView2Settings8>() {
                 let _ = settings.SetIsReputationCheckingRequired(false);
             }
+        }
+    }
+
+    /// Cancels every certificate error of the web view (`ServerCertificateErrorDetected`), whatever the page or the name: the
+    /// default would, for a page that is loaded, show a box with a link that goes on anyway, and a page that a program of
+    /// his served under `https://tauri.localhost` would then be taken for the app's own. The window's address is answered by
+    /// the program itself, so no certificate is ever asked of it; an error can only come from a request that missed that
+    /// answer. Set on the controller of the window, in the same call as `stop_reputation_checks`, right after `build()`:
+    /// the web view gives no earlier hold of it, and the first page is the program's own answer, which has no certificate.
+    /// An older web view without `ICoreWebView2_14` is left as it is, as with the setting above, and the default stands.
+    pub fn cancel_certificate_errors(controller: &ICoreWebView2Controller) {
+        // SAFETY: the controller is alive for the call; the handler owns nothing of ours.
+        unsafe {
+            let Ok(web_view) = controller.CoreWebView2() else { return };
+            let Ok(web_view) = web_view.cast::<ICoreWebView2_14>() else { return };
+            let handler = ServerCertificateErrorDetectedEventHandler::create(Box::new(|_, args| {
+                if let Some(args) = args {
+                    args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
+                }
+                Ok(())
+            }));
+            let mut token = 0_i64;
+            let _ = web_view.add_ServerCertificateErrorDetected(&handler, &mut token);
         }
     }
 

@@ -1,4 +1,10 @@
 {
+  "app": {
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
+      "devCsp": "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src ws://localhost:1420; base-uri 'none'; form-action 'none'; object-src 'none'"
+    }
+  },
   "bundle": {
     "resources": {
       "../../vendor/pdfium/x86_64-pc-windows-msvc/pdfium.dll": "pdfium.dll",
