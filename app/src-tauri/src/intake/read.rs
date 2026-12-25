@@ -112,12 +112,10 @@ pub struct Reader {
     later: HashMap<[u8; 32], i64>,
     /// Which of the documents the queue was last filled from are workbooks.
     books: HashSet<[u8; 32]>,
-    /// The last look found nothing left to read: every workbook has been read, or has failed in this run.
-    settled: bool,
 }
 impl Default for Reader {
     fn default() -> Self {
-        Reader { version: read::VERSION, queue: VecDeque::new(), passed: HashSet::new(), later: HashMap::new(), books: HashSet::new(), settled: false }
+        Reader { version: read::VERSION, queue: VecDeque::new(), passed: HashSet::new(), later: HashMap::new(), books: HashSet::new() }
     }
 }
 impl Reader {
@@ -288,8 +286,6 @@ impl Reader {
     pub fn pending(&self) -> usize { self.queue.len() }
     /// How many of them are workbooks.
     pub fn books_waiting(&self) -> usize { self.queue.iter().filter(|d| self.books.contains(*d)).count() }
-    /// Nothing is left to read, and no workbook waits to be tried again.
-    pub fn settled(&self) -> bool { self.settled && self.queue.is_empty() }
 
     /// The next document of the queue, filling it first if it has run out.
     fn next(&mut self, shared: &Shared) -> Option<[u8; 32]> {
@@ -311,14 +307,12 @@ impl Reader {
                 found.retain(|d| !locked(&shared.missing).contains(d));
             }
             self.queue = found.into();
-            self.settled = self.queue.is_empty();
         }
         self.queue.pop_front()
     }
 
     /// Reads the next document. `false`: there is nothing to do, or nothing can be written.
     pub fn step(&mut self, shared: &Shared, pages: &dyn Pages) -> bool {
-        self.settled = false;
         if shared.trouble().is_some() {
             return false;
         }

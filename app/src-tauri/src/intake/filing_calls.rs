@@ -7,7 +7,7 @@ use harvest_core::{
     model::{self, ids::TransactionId},
 };
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, sync::atomic::Ordering};
+use std::{collections::BTreeSet, sync::{atomic::Ordering, Arc}};
 
 fn value<T: serde::Serialize>(read: Result<T, filing::Code>) -> Value {
     // The answers are plain data: writing them cannot fail.
@@ -17,6 +17,10 @@ fn value<T: serde::Serialize>(read: Result<T, filing::Code>) -> Value {
 impl Intake {
     /// Carries out a changing command.
     pub fn call(&self, call: Call) -> Done {
+        // His workbooks are not all read: what they say is not final, so nothing is stored of it yet.
+        if matches!(call, Call::SayAgain { .. }) && self.shared.books_left.load(Ordering::Relaxed) > 0 {
+            return filing::refused(filing::Code::ReadingBooks);
+        }
         let (ask, year, seen) = call.asked();
         if let Some(year) = year {
             self.looking_at(year);
@@ -40,15 +44,12 @@ impl Intake {
         done.unwrap_or_else(|| filing::refused(filing::Code::Fault))
     }
 
-    /// The year at the top of the page is this one. His workbooks ask about it before they move anything of it.
+    /// He has looked at this year. His workbooks ask about it before they move anything of it, and go
+    /// on asking if he looks at another. Any look that carries a year counts: asking is the safe side.
     pub(super) fn looking_at(&self, year: i32) {
-        if self.shared.top.swap(year, Ordering::SeqCst) != year {
+        if locked(&self.shared.looked).insert(year) {
             self.shared.due_again.store(true, Ordering::SeqCst);
         }
-    }
-
-    fn top(&self) -> Option<i32> {
-        Some(self.shared.top.load(Ordering::SeqCst)).filter(|y| *y != 0)
     }
 
     /// Answers a reading command.
@@ -57,7 +58,7 @@ impl Intake {
             self.looking_at(*year);
         }
         let told = self.told();
-        let (reading, top) = (self.shared.books_left.load(Ordering::Relaxed), self.top());
+        let (reading, looked) = (self.shared.books_left.load(Ordering::Relaxed), locked(&self.shared.looked).clone());
         let missing = super::locked(&self.shared.missing).clone();
         self.his_reading(move |books| match look {
             Look::Year { year } => value(filing::year(books, year)),
@@ -69,7 +70,7 @@ impl Intake {
             Look::Answers {} => value(filing::answers(books)),
             Look::Years {} => value(Ok(filing::years(books))),
             Look::Certainty {} => value(Ok(filing::certainty(books))),
-            Look::Past {} => value(filing::past(books, reading, top)),
+            Look::Past {} => value(filing::past(books, reading, &looked)),
             Look::Detail { charge } => value(filing::detail(books, &charge, &missing)),
         })
     }
@@ -82,24 +83,33 @@ impl Intake {
 
 impl Intake {
     /// What his workbooks say of payments on a card he said is only personal (W2-workbooks, section 7),
-    /// asked once nothing is left to read, and again only when the records, the labels or the year at
-    /// the top have moved since. A year he has begun, or looks at, is left to him: `past` asks. Any
+    /// asked once nothing is left to read, and again only when the records, the labels or the years he has
+    /// looked at have moved since. A year he has begun, or has looked at, is left to him: `past` asks. Any
     /// other year is put under "To sort" in one click for each year, and he is told, with its Undo.
     /// `false`: there was nothing to do.
     pub(super) fn past_step(&self) -> bool {
         if !self.shared.due_again.swap(false, Ordering::SeqCst) {
             return false;
         }
-        let (top, last) = (self.top(), *locked(&self.shared.due));
-        let (now, commit) = (self.shared.now(), self.shared.commit);
+        let (now, commit, shared) = (self.shared.now(), self.shared.commit, Arc::clone(&self.shared));
         let made = self.shared.desk.ask(move |books| {
-            let stamp = books.stamp();
-            if last == Some((stamp, top)) {
+            // Read here, where the records are held: a year he opened a moment ago is in it.
+            let looked = locked(&shared.looked).clone();
+            let (stamp, last) = (books.stamp(), *locked(&shared.due));
+            // Before the page has asked for any year nothing is moved: he is about to see one.
+            if looked.is_empty() || last == Some((stamp, looked.len())) {
                 return None;
             }
             let (mut told, mut failure) = (Vec::new(), None);
-            for due in books.past_due(&BTreeSet::new()).unwrap_or_default() {
-                if books.ledger().begun(due.year) || Some(due.year) == top {
+            let due = match books.past_due(&BTreeSet::new()) {
+                Ok(due) => due,
+                Err(_) => {
+                    failure = Some(Code::Io);
+                    Vec::new()
+                }
+            };
+            for due in due {
+                if books.ledger().begun(due.year) || looked.contains(&due.year) {
                     continue;
                 }
                 let ids: Vec<TransactionId> = due.charges.iter().map(|c| c.0.clone()).collect();
@@ -127,15 +137,15 @@ impl Intake {
                     Err(Failure::Broken) => failure = Some(Code::Io),
                 }
             }
-            Some((books.stamp(), told, failure))
+            Some((books.stamp(), looked.len(), told, failure))
         });
-        let Some(Some((stamp, told, failure))) = made else { return false };
+        let Some(Some((stamp, years, told, failure))) = made else { return false };
         if failure.is_some() {
             // Nothing was lost: it is tried again once the trouble has passed, if it does.
             self.shared.set_trouble(failure);
             self.shared.due_again.store(true, Ordering::SeqCst);
         } else {
-            *locked(&self.shared.due) = Some((stamp, top));
+            *locked(&self.shared.due) = Some((stamp, years));
         }
         let moved = !told.is_empty();
         for line in told {

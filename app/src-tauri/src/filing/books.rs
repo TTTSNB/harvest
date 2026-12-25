@@ -92,10 +92,11 @@ pub struct PastView {
     pub again: Vec<Again>,
 }
 
-/// How many workbooks one year has been given, and the rows each alone has.
+/// A workbook given a year that has more than one, and the rows it alone has.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OnlyIn {
     pub document: String,
+    pub year: i32,
     pub rows: u32,
 }
 
@@ -281,10 +282,10 @@ enum Target {
     As(String),
 }
 
-fn proposal_of(target: &Target, on_screen: &BTreeMap<String, &Heading>) -> Option<Proposal> {
+fn proposal_of(target: &Target, on_screen: &BTreeMap<String, &Heading>, forms: &BTreeMap<String, String>) -> Option<Proposal> {
     Some(match target {
         Target::Category(id) => Proposal::Category { category: id.as_str().to_owned() },
-        Target::As(key) => Proposal::As { r#as: long_numbers(&on_screen.get(key)?.key) },
+        Target::As(key) => Proposal::As { r#as: forms.get(&on_screen.get(key)?.key)?.clone() },
     })
 }
 
@@ -348,6 +349,7 @@ fn propose(
 fn heading_lines(books: &Books, categories: &[(CategoryId, String)]) -> Vec<HeadingLine> {
     let used = in_use(books);
     let all = headings_in(used.iter().copied());
+    let forms = sent_forms(books);
     let newest_year = used.iter().map(|b| b.0).max();
     let newest = headings_in(used.iter().copied().filter(|b| Some(b.0) == newest_year));
     let answers = books.ledger().answers();
@@ -360,10 +362,10 @@ fn heading_lines(books: &Books, categories: &[(CategoryId, String)]) -> Vec<Head
         .map(|(_, h)| {
             let proposed = match propose(h, categories, &newest, &answered) {
                 None => Some(Proposal::New { new: h.name.clone() }),
-                Some(target) => target.and_then(|t| proposal_of(&t, &on_screen)),
+                Some(target) => target.and_then(|t| proposal_of(&t, &on_screen, &forms)),
             };
             HeadingLine {
-                heading: long_numbers(&h.key),
+                heading: forms.get(&h.key).cloned().unwrap_or_default(),
                 name: h.name.clone(),
                 years: h.years.iter().copied().collect(),
                 rows: h.rows,
@@ -384,10 +386,10 @@ fn expense_categories(books: &Books) -> Result<Vec<(CategoryId, String)>, Code> 
 
 /// What is due for each year: for a year he has begun, or is looking at, the question; the others
 /// the reader stores by itself.
-fn again_lines(books: &Books, top: Option<i32>) -> Result<Vec<Again>, Code> {
+fn again_lines(books: &Books, looked: &BTreeSet<i32>) -> Result<Vec<Again>, Code> {
     let due = books.past_due(&BTreeSet::new()).map_err(|_| Code::Io)?;
     let mut out = Vec::new();
-    for year in due.into_iter().filter(|d| books.ledger().begun(d.year) || Some(d.year) == top) {
+    for year in due.into_iter().filter(|d| books.ledger().begun(d.year) || looked.contains(&d.year)) {
         let (changes, seen) = again_changes(books, year.year, &year.charges).map_err(|_| Code::Io)?;
         let mut charges: Vec<String> = year.charges.iter().map(|c| c.0.as_str().to_owned()).collect();
         charges.sort();
@@ -401,20 +403,38 @@ fn again_lines(books: &Books, top: Option<i32>) -> Result<Vec<Again>, Code> {
 ///
 /// # Errors
 /// The records are damaged.
-pub fn past(books: &Books, reading: u32, top: Option<i32>) -> Result<PastView, Code> {
+pub fn past(books: &Books, reading: u32, looked: &BTreeSet<i32>) -> Result<PastView, Code> {
     let categories = expense_categories(books)?;
-    let again = if reading == 0 { again_lines(books, top)? } else { Vec::new() };
+    let again = if reading == 0 { again_lines(books, looked)? } else { Vec::new() };
     Ok(PastView { reading, books: book_lines(books), headings: heading_lines(books, &categories), again })
 }
 
 // ---- what a click about them says ----
 
-/// The meaning a heading has on the screen, by the text it is sent as.
-pub(super) fn heading_by_key(books: &Books, sent: &str) -> Option<String> {
+/// Every heading he knows, workbooks' and answered, as the text it is sent as: the compared text with
+/// long numbers cut. Where two share one cut form each also carries its place among them, so that
+/// neither can take the other's answer and the long number is never sent.
+fn sent_forms(books: &Books) -> BTreeMap<String, String> {
     let used = in_use(books);
-    let known = headings_in(used.iter().copied());
-    let said = books.ledger().answers().headings.iter().map(|h| h.text.clone());
-    known.into_keys().chain(said).find(|key| long_numbers(key) == sent)
+    let mut keys: BTreeSet<String> = headings_in(used.iter().copied()).into_keys().collect();
+    keys.extend(books.ledger().answers().headings.iter().map(|h| h.text.clone()));
+    let mut by_cut: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for key in keys {
+        by_cut.entry(long_numbers(&key)).or_default().push(key);
+    }
+    let mut out = BTreeMap::new();
+    for (cut, keys) in by_cut {
+        let shared = keys.len() > 1;
+        for (n, key) in keys.into_iter().enumerate() {
+            out.insert(key, if shared { format!("{cut} #{}", n + 1) } else { cut.clone() });
+        }
+    }
+    out
+}
+
+/// The heading a text sent by the page stands for.
+pub(super) fn heading_by_key(books: &Books, sent: &str) -> Option<String> {
+    sent_forms(books).into_iter().find(|(_, form)| form == sent).map(|(key, _)| key)
 }
 
 /// A key for a row, to tell the rows two workbooks have both from those only one has.
@@ -427,14 +447,14 @@ fn row_keys(book: &Book) -> BTreeSet<RowKey> {
 }
 
 /// For each of these workbooks, how many of its rows no other of them has.
-pub(super) fn only_in(books: &Books, documents: &[DocumentId]) -> Vec<OnlyIn> {
+pub(super) fn only_in(books: &Books, year: i32, documents: &[DocumentId]) -> Vec<OnlyIn> {
     let keys: Vec<BTreeSet<RowKey>> = documents.iter().map(|d| books.ledger().books_read().get(d).map(|b| row_keys(b)).unwrap_or_default()).collect();
     documents
         .iter()
         .enumerate()
         .map(|(at, d)| {
             let alone = keys[at].iter().filter(|k| keys.iter().enumerate().all(|(o, other)| o == at || !other.contains(*k))).count();
-            OnlyIn { document: d.as_str().to_owned(), rows: u32::try_from(alone).unwrap_or(u32::MAX) }
+            OnlyIn { document: d.as_str().to_owned(), year, rows: u32::try_from(alone).unwrap_or(u32::MAX) }
         })
         .collect()
 }
