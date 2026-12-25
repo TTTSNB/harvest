@@ -138,19 +138,19 @@ A *heading* is the text over or under a column, or that of a *Lines* sheet, comp
 
 **The one way to move a payment.** On a card he said is only personal, step 8 of `W2-filing` section 6 files charges as `Personal`, unless his own filings say the shop is a cost. If only his workbooks say so, the charge should be asked about: a cost lost as personal gives no sign. **Step 8 does not read workbooks for this.** It reads a stored answer, `h:AskAgain` about that charge, and then gives `NotFiled` with the note `CardIsPersonal(category)`. So a place never depends on whether a workbook can be read today.
 
-`Books::past_due(exported)` finds the charges that are `Personal` by step 8, whose suggestion with the labels is a business category, and that never had an `AskAgain`, live or undone. The reader thread asks for it when its queue is empty, every `past-workbook` has been read or has failed in this run, and the records or the labels have changed since the last time. Then:
+`Books::past_due(exported)` finds the charges that are `Personal` by step 8, whose suggestion with the labels is a business category, and that never had an `AskAgain`, live or undone. The reader thread asks for it when its queue is empty, every `past-workbook` has been read or has failed in this run, and the records or the labels have changed since the last time. Then (with at least one year looked at; the set is read inside the job that holds the records):
 
 | The year of the charge | What happens |
 |---|---|
 | exported | nothing, ever. No export exists yet, so `exported` is an empty set until W3 passes the exported years |
-| begun (D24; `Ledger::begun` of `W3-screens` section 5.1, which Task 6 adds as defined there if it is not on `main` yet), also the one at the top of the screen | nothing is stored. He is asked: "Your workbooks list 4 payments of 2024 as costs, on a card you said is only personal." with the changed figures. *Put them under "To sort"* stores the answers; *They are personal* stores that, and they are not asked about again |
+| begun (D24; `Ledger::begun` of `W3-screens` section 5.1, which Task 6 adds as defined there if it is not on `main` yet), also any year he has looked at in this run (the page has asked for it; a look that carries a year counts, whatever it is for), also after he looks at another | nothing is stored. He is asked: "Your workbooks list 4 payments of 2024 as costs, on a card you said is only personal." with the changed figures. *Put them under "To sort"* stores the answers; *They are personal* stores that, and they are not asked about again |
 | any other | stored in one click, and he is told (`also_changed`, with the workbook that gave most of them): "4 payments of 2022 are now under 'To sort': your workbooks list them as costs, and the card is only personal." with **Undo**. After Undo they stay personal for good |
 
 **What happens without any click of his.** Before any unread paper, the reader takes each `past-workbook` whose rows are not in memory and hands them over with `set_book`; its outcome is stored again only if it differs.
 
 | When | Places | Suggestions | He sees |
 |---|---|---|---|
-| Ordinary start | the ledger opens at once, from the records alone: all as he left it | from his own filings; those of a workbook join them as each is read, before new papers are | "Reading your workbooks" in the status |
+| Ordinary start | the ledger opens at once, from the records alone: all as he left it. **Until the page has asked for a year, the reader moves nothing:** he is about to see one | from his own filings; those of a workbook join them as each is read, before new papers are | "Reading your workbooks" in the status |
 | A workbook cannot be opened at start | none moves | those of the other workbooks | `document_missing`, or it is tried again after 60 seconds, as for any stored file |
 | It stops the reader twice | none moves | it gives no labels until the next reader version | `reader_stopped` on the document |
 | `read::VERSION` rises | none moves by the reading; new findings go through `past_due` | from the new reading | the new outcome of the document. If it is no `past-workbook` any more, his answer about it stays and has no effect |

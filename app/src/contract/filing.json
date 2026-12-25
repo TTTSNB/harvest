@@ -419,11 +419,13 @@
       "only_in": [
         {
           "document": "urn:harvest:document/02",
-          "rows": 0
+          "rows": 0,
+          "year": 2021
         },
         {
           "document": "urn:harvest:document/03",
-          "rows": 17
+          "rows": 17,
+          "year": 2021
         }
       ]
     }
@@ -630,6 +632,9 @@
     },
     {
       "code": "year_out_of_range"
+    },
+    {
+      "code": "reading_books"
     },
     {
       "code": "not_possible"

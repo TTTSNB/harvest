@@ -46,8 +46,9 @@ describe('the wording', () => {
   });
 
   it('asks about two workbooks of one year, and tells what his workbooks moved', () => {
-    expect(codeText('two_of_a_year', 'windows', { year: 2021 })).toBe('You have two workbooks for 2021. Which is the last one? Nothing was changed.');
+    expect(codeText('two_of_a_year', 'windows', { year: 2021 })).toBe('You have more than one workbook for 2021. Which is the last one? Nothing was changed.');
     expect(codeText('year_out_of_range', 'windows')).toBe('That year is not possible. Please use a year from 1990 to 2999.');
+    expect(CODES.reading_books).toBe('HARVEST is still reading your workbooks. Nothing was changed. Please try again in a moment.');
     const W = TEXT.workbooks;
     expect(W.moved(4, 2022)).toBe('4 payments of 2022 are now under “To sort”: your workbooks list them as costs, and the card is only personal.');
     expect(W.moved(1, 2022)).toBe('1 payment of 2022 is now under “To sort”: your workbooks list it as a cost, and the card is only personal.');

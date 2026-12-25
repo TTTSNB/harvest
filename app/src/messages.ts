@@ -162,7 +162,8 @@ export const CODES: Record<Code, string> = {
   file_question: 'A question about this file is open under Documents. HARVEST counts the payment once you have answered it.',
   waiting_answer: 'This waits for a question of {year}. HARVEST asks it there.',
   updating: 'HARVEST is being updated. Nothing was changed. It opens again by itself in a moment.',
-  two_of_a_year: 'You have two workbooks for {year}. Which is the last one? Nothing was changed.',
+  two_of_a_year: 'You have more than one workbook for {year}. Which is the last one? Nothing was changed.',
+  reading_books: 'HARVEST is still reading your workbooks. Nothing was changed. Please try again in a moment.',
   year_out_of_range: 'That year is not possible. Please use a year from 1990 to 2999.',
 };
 

@@ -54,6 +54,8 @@ pub enum Code {
     TwoOfAYear,
     /// A year of a workbook that no year can be.
     YearOutOfRange,
+    /// A workbook still waits to be read: what he is asked about it is not final.
+    ReadingBooks,
     NameBlank, NameLong, PayeeLong, ReasonLong, NotOnePayment, SuggestionChanged, NotPossible,
     /// A part of HARVEST stopped on the way: the one step is refused.
     Fault,

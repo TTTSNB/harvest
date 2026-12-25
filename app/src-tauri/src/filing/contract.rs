@@ -309,13 +309,13 @@ fn samples() -> serde_json::Value {
         Done::Refused { code: Code::SplitZero, charge: Some(text("urn:harvest:txn/1")) },
         Done::Two {
             code: Code::TwoOfAYear,
-            only_in: vec![OnlyIn { document: text("urn:harvest:document/02"), rows: 0 }, OnlyIn { document: text("urn:harvest:document/03"), rows: 17 }],
+            only_in: vec![OnlyIn { document: text("urn:harvest:document/02"), year: 2021, rows: 0 }, OnlyIn { document: text("urn:harvest:document/03"), year: 2021, rows: 17 }],
         },
     ];
     let why = [
         Code::NotThere, Code::NameTaken, Code::NotEqual, Code::SameOne, Code::TwoPayments, Code::DaysReversed, Code::ReasonNeeded, Code::SplitSum,
         Code::OutOfRange, Code::NotOffered, Code::RuleThere, Code::NotStored, Code::WrongState, Code::DiskFull, Code::Io,
-        Code::NameBlank, Code::NameLong, Code::PayeeLong, Code::ReasonLong, Code::NotOnePayment, Code::SuggestionChanged, Code::YearOutOfRange,
+        Code::NameBlank, Code::NameLong, Code::PayeeLong, Code::ReasonLong, Code::NotOnePayment, Code::SuggestionChanged, Code::YearOutOfRange, Code::ReadingBooks,
         Code::NotPossible, Code::Fault, Code::Updating, Code::CountedElsewhere, Code::ZeroAmount, Code::Turned, Code::DayNotPossible,
     ];
     // One answer of every kind, in the shape the core sends it (`the_answers_of_the_contract_have_the_shapes_the_core_sends`).
