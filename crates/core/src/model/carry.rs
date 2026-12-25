@@ -152,12 +152,39 @@ impl Cleared {
     /// The records could not be read.
     pub fn of(m: &Model) -> Result<Cleared, QueryError> {
         let v = View(m.records().store(), None);
-        let count = |class: &str| -> Result<u32, QueryError> { Ok(u32::try_from(v.all_of(class)?.len()).unwrap_or(u32::MAX)) };
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        // A payment is sorted while a filing of his is in force on it: a filing that was changed or taken back
+        // is not one more, and a split is one. A payment whose paper is gone is not shown, so not counted.
+        let mut sorted = 0;
+        for tx in v.all_of(class::TRANSACTION)? {
+            if v.node(&tx, vocab::FILING)?.is_some() && v.text(&tx, vocab::HELD)?.as_deref() != Some("no-source") {
+                sorted += 1;
+            }
+        }
+        // Reading a statement makes an account of its own, which is no answer. What he said of one is: whose it is,
+        // who paid it, the paper he put on it, or his name for it. Only what still holds.
+        let mut accounts: BTreeSet<String> = BTreeSet::new();
+        let said = m.answers()?;
+        accounts.extend(said.owned.iter().map(|o| o.account.as_str().to_owned()));
+        accounts.extend(said.paid_from.iter().filter_map(|p| p.about.as_ref().ok()).map(|a| a.as_str().to_owned()));
+        for node in v.all_of(class::ACCOUNT)? {
+            if v.text(&node, vocab::LABEL)?.is_some() {
+                accounts.insert(node.as_str().to_owned());
+            }
+        }
+        for document in v.all_of(class::DOCUMENT)? {
+            if let Some(choice) = v.winner(&document, class::ACCOUNT_CHOICE)? {
+                if v.text(&choice, vocab::BY)?.as_deref() == Some("owner") {
+                    accounts.extend(v.node(&choice, vocab::TO)?.map(|a| a.as_str().to_owned()));
+                }
+            }
+        }
         Ok(Cleared {
-            sorted: count(class::FILING)?,
-            rules: u32::try_from(m.answers()?.rules.len()).unwrap_or(u32::MAX),
-            categories: count(class::CATEGORY)?,
-            accounts: count(class::ACCOUNT)?,
+            sorted,
+            rules: count(said.rules.len()),
+            // Categories are all his own: the program brings none.
+            categories: count(v.all_of(class::CATEGORY)?.len()),
+            accounts: count(accounts.len()),
         })
     }
 }

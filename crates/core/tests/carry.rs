@@ -9,7 +9,8 @@ use harvest_core::{
     docs::Docs,
     journal::{DataKey, SlotRow},
     model::{
-        answer_change, check, ids::DocumentId, numbers_change, store_change, Answer, Carried, Context, Decision, ExportKept, File, Model, LEAP, LEAP_EXPORTS,
+        account_change, answer_change, check, ids::DocumentId, Account, PaidFrom, numbers_change, store_change, Answer, Carried, Cleared, Context, Decision, ExportKept, File, Filing, Model, Owner, Use, UsedFor, Whose,
+        LEAP, LEAP_EXPORTS,
     },
     slot::StoreId,
     vault::{SecretStore, Shown, Side, StoreError, Vault, VaultError},
@@ -466,4 +467,86 @@ fn vault_walk(seeds: std::ops::Range<u64>) {
         }
         pc.with(|m, _| assert!(check::all(m).expect("checks").is_empty(), "seed {seed}"));
     }
+}
+
+
+// ---- what "Start over" says it clears (W3-help section 6) ----
+
+const JUNE: (Day, Day) = ((2025, 5, 21), (2025, 6, 20));
+const MAY: (Day, Day) = ((2025, 4, 21), (2025, 5, 20));
+const JULY: (Day, Day) = ((2025, 6, 21), (2025, 7, 20));
+
+/// Records that were only read: one card statement of four payments.
+fn only_read() -> World {
+    let mut w = World::new();
+    w.add(1, &card("1111", Some(JUNE.0), JUNE.1, &[on(1_250, (2025, 6, 2)), on(4_000, (2025, 6, 3)), on(2_200, (2025, 6, 4)), on(3_300, (2025, 6, 5))]));
+    w
+}
+
+fn personal() -> Filing { Filing::Whole(Use::Personal) }
+
+#[test]
+fn records_that_were_only_read_have_nothing_to_clear() {
+    let w = only_read();
+    let counted = Cleared::of(&w.model).expect("counts");
+    assert!(counted.is_none(), "reading a statement made an account, which is no answer of his: {:?}", (counted.sorted, counted.rules, counted.categories, counted.accounts));
+}
+
+#[test]
+fn only_the_payments_sorted_now_are_counted_and_a_split_is_one() {
+    let mut w = only_read();
+    let (a, b, c) = (w.id(2025, 1_250), w.id(2025, 4_000), w.id(2025, 2_200));
+    // Filed, then filed again another way: one payment, not two.
+    w.answer(Decision::File(a.clone(), personal()));
+    w.answer(Decision::File(a.clone(), Filing::Whole(Use::Personal)));
+    // Filed and taken back: not sorted now.
+    let done = w.answer(Decision::File(b.clone(), personal()));
+    w.undo(&done);
+    // A split is one payment, whatever the number of its parts.
+    w.answer(Decision::File(c.clone(), Filing::Split(vec![(Use::Personal, money(1_000)), (Use::Personal, money(1_200))])));
+    assert_eq!(Cleared::of(&w.model).expect("counts").sorted, 2, "the payments with a filing in force are the first and the third");
+    // Sent back to be asked again is not sorted either.
+    w.answer(Decision::File(a, Filing::Review));
+    assert_eq!(Cleared::of(&w.model).expect("counts").sorted, 1);
+}
+
+#[test]
+fn an_account_counts_when_he_said_something_of_it_that_holds() {
+    let mut w = only_read();
+    let account = w.model.documents().into_iter().find_map(|d| d.account).expect("an account");
+    let whose = Owner { whose: Whose::Business(UsedFor::Business), card: None, since: None };
+    let done = w.answer(Decision::Owner(account.clone(), whose));
+    assert_eq!(Cleared::of(&w.model).expect("counts").accounts, 1, "whose it is");
+    w.undo(&done);
+    assert_eq!(Cleared::of(&w.model).expect("counts").accounts, 0, "the answer was taken back");
+    assert!(Cleared::of(&w.model).expect("counts").is_none());
+}
+
+#[test]
+fn a_paper_he_put_on_an_account_is_counted_but_the_programs_own_choice_is_not() {
+    let mut w = only_read();
+    let first = w.model.documents().into_iter().find_map(|d| d.account).expect("an account");
+    // A second statement that reading puts on an account by itself: nothing of his.
+    w.add(2, &card("1111", Some(MAY.0), MAY.1, &[on(500, (2025, 5, 6))]));
+    assert!(Cleared::of(&w.model).expect("counts").is_none(), "the program's own choice is no answer");
+    // A third that he puts on a new account by his own word, and a fourth on the first.
+    w.add_as(3, &card("2222", Some(JUNE.0), JUNE.1, &[on(600, (2025, 6, 7))]), Account::New, &[]);
+    assert_eq!(Cleared::of(&w.model).expect("counts").accounts, 1, "the paper he put on a new account");
+    w.add_as(4, &card("2222", Some(JULY.0), JULY.1, &[on(700, (2025, 7, 8))]), Account::Existing(first), &[]);
+    assert_eq!(Cleared::of(&w.model).expect("counts").accounts, 2, "the paper he put on an account");
+}
+
+#[test]
+fn an_account_reading_made_is_his_once_he_says_who_paid_it_and_once_he_names_one() {
+    let mut w = only_read();
+    let made = w.model.documents().into_iter().find_map(|d| d.account).expect("an account");
+    w.add_as(2, &card("2222", Some(JUNE.0), JUNE.1, &[on(800, (2025, 6, 9))]), Account::New, &[]);
+    let other = w.model.documents().into_iter().find(|d| d.id == doc(2)).and_then(|d| d.account).expect("an account");
+    assert_eq!(Cleared::of(&w.model).expect("counts").accounts, 1, "the paper he put on a new account");
+    let paid = PaidFrom { about: Ok(made), through: Some("card 5678".into()), to: vec![other], not_from: vec![] };
+    w.answer(Decision::PaidFrom(paid));
+    assert_eq!(Cleared::of(&w.model).expect("counts").accounts, 2, "who paid it");
+    let (_, built) = account_change(&w.model, "Smoke account", &mut Context { now: NOW, mint: &mut w.mint }).expect("builds");
+    w.commit(built);
+    assert_eq!(Cleared::of(&w.model).expect("counts").accounts, 3, "his own name for an account");
 }

@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import { restartTen } from './again.mjs';
 import { serve } from './serve.mjs';
 
 const [installers, key, work] = process.argv.slice(2).map((p) => resolve(p));
@@ -261,6 +262,46 @@ async function broken() {
   await close(app);
 }
 
+// The first step of task H3 (docs/specs/W3-help.md section 4.2): "Start over" restarts the installed program, so it
+// must be known that `request_restart` brings it back every time, with one harvest.exe only. The test build is
+// installed and closed here (0.0.2 after `updated`, 0.0.3 only offered). It stands alone: a fault is told with FAULT,
+// a picture of the window if there is one (no word of his is on it: the records are the invented ones), and the run ends with 1.
+const PICTURES = process.env.SMOKE_PICTURES;
+const RESTART_SECONDS = 180;
+// The program of the update has its own name ("HARVEST 0.0.2"), so both are counted.
+const count = () => Number(powershell("@(Get-Process -Name 'harvest*' -ErrorAction SilentlyContinue).Count"));
+async function restarts() {
+  const began = Date.now();
+  try {
+    await restartTen({ records, launch, attach, until, count, step });
+    const took = Math.round((Date.now() - began) / 1000);
+    assert.ok(took <= RESTART_SECONDS, `ten restarts took ${took} s, over the ${RESTART_SECONDS} s that the plan allows the job to grow by`);
+    step(`ten restarts took ${took} s`);
+  } catch (error) {
+    console.error(`FAULT ten restarts: looked for ten starts, one harvest.exe after each, and a whole program at the end\n${error.message}`);
+    // What the probe wrote tells how far it came: the lines of a log, no content.
+    const log = join(records, 'restart-probe.log');
+    console.error(`the probe's log holds ${existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0} starts; ${count()} program(s) of HARVEST run`);
+    if (PICTURES) {
+      try {
+        mkdirSync(PICTURES, { recursive: true });
+        const { browser, page } = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`).then(async (b) => ({ browser: b, page: b.contexts()[0]?.pages()[0] }));
+        await page?.screenshot({ path: join(PICTURES, `restart-${Date.now()}.png`) });
+        console.error(`picture: ${PICTURES}`);
+        await browser.close().catch(() => {});
+      } catch (shot) {
+        console.error(`no picture could be taken: ${shot.message}`);
+      }
+    }
+    process.exitCode = 1;
+  } finally {
+    // Whatever happened, no program of this test stays to hold the records of the steps after it.
+    powershell("Get-Process -Name 'harvest*' -ErrorAction SilentlyContinue | Stop-Process -Force");
+    await until('the app to be gone', () => count() === 0, 60).catch(() => {});
+    rmSync(join(records, 'restart-probe.txt'), { force: true });
+  }
+}
+
 const server = await serve(root);
 env = { ...process.env, HARVEST_TEST_UPDATES: String(server.port) };
 try {
@@ -272,6 +313,7 @@ try {
   await updated();
   await broken();
   assert.ok(existsSync(join(records, 'records.harvest')));
+  await restarts();
 } catch (error) {
   console.error(String(error?.stack ?? error).replace(/fill\(.*\)/g, 'fill(***)'));
   // A message box of the app keeps it from opening, and no page shows it.

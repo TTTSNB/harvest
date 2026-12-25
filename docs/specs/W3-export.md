@@ -144,7 +144,7 @@ These rows are what he has not looked at yet, and some may be personal. So he is
 ## 5. The packet
 
 ### 5.1 The number of a paper
-Each document gets a number when it first goes into an export: 1, 2, 3, over all years, by first day, then time added, then id. It is stored (`h:paperNumber`) before any file is written, never changes, is never given again, and stays if the paper is taken out. An export that is stopped leaves its numbers behind; gaps mean nothing. So "P12" is one paper in every export of these records. "Start over" (D19) is not built yet; the task that builds it must carry the highest paper and export numbers over, or two sent files could both say P12.
+Each document gets a number when it first goes into an export: 1, 2, 3, over all years, by first day, then time added, then id. It is stored (`h:paperNumber`) before any file is written, never changes, is never given again, and stays if the paper is taken out. An export that is stopped leaves its numbers behind; gaps mean nothing. So "P12" is one paper in every export of these records. "Start over" and "Go back" (D19, `W3-help` 4 and 5) carry the numbers of every paper and every export over, and a restore raises the floors above what was given since, so that a number is never given twice.
 
 ### 5.2 Which papers belong to a year
 1. Read and in force: its days touch the year, or a payment of this workbook or of "Not sorted" stands on it.
@@ -463,7 +463,7 @@ Nothing here stops stage A.
 | 4 | Elliott, before Task B6 is merged | Compare the lists of tax-form lines with the published forms | One sitting for each form and year. Without it B6 ships without the lists, and the choice says so |
 
 ## 14. Room left, what was tried, risks
-**Room left.** *Tax forms:* a sheet of confirmed boxes, their folders, a W-9 known by its reader and not by his mark, one more `OpenItem`. *Receipts:* a second paper in *Paper*, and entries without a payment, marked so (behaviour 11); `From` and `PlanPaper` allow both. *Reports:* mileage, totals for each contractor and donations as sheets behind his. *Later:* filling a list by columns; which payments changed since the last export; closing a year; colours and widths of his workbook; learning from an export after "Start over".
+**Room left.** *Tax forms:* a sheet of confirmed boxes, their folders, a W-9 known by its reader and not by his mark, one more `OpenItem`. *Receipts:* a second paper in *Paper*, and entries without a payment, marked so (behaviour 11); `From` and `PlanPaper` allow both. *Reports:* mileage, totals for each contractor and donations as sheets behind his. *Later:* filling a list by columns; which payments changed since the last export; closing a year; colours and widths of his workbook; learning from an export after "Start over" (the export is not asked about after one: `W3-help` 4.1).
 
 **Tried 2026-12-24.** A draft made by the Python sister of the chosen crate, with 12,000 invented payments, a link to a sheet with `&` in its name, and texts beginning with `=`, `+`, `-` and `@`: LibreOffice opened it, showed the stored total and kept every such text as text. The drift of section 3 was measured there. The crate's source was searched for `unsafe` and network calls, with none found. **Not tried:** the crate itself, Excel, Google Sheets, any speed, and whether 2.3 and 2.5 find enough of a real workbook to be of use; B1 answers that before B2 is built.
 
