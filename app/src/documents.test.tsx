@@ -379,3 +379,37 @@ describe('the progress line', () => {
     expect(count(calls, 'documents')).toBe(settled + 1);
   });
 });
+
+// T8 (W4-release): the inbox and OneDrive, as Documents tells it.
+describe('the inbox and a cloud', () => {
+  const lost = quiet({ inbox: { label: 'Documents › HARVEST Inbox', state: 'folder_missing', waiting: 0 }, pause: 'inbox_moved' });
+
+  it('says that Windows moved Documents, once, with the one button that chooses the inbox again', async () => {
+    const calls = await show({ documents: () => [], intake_status: () => lost, choose_place: () => ({ code: 'nothing_chosen' }) });
+    expect(await screen.findByText(CODES.inbox_moved)).toBeInTheDocument();
+    expect(page()).not.toContain('HARVEST cannot find your inbox folder.');
+    await userEvent.click(within(needs()).getByRole('button', { name: 'Choose the inbox folder' }));
+    expect(sent(calls, 'choose_place')).toEqual([{ which: 'inbox' }]);
+  });
+
+  it('says it also where the old folder is still there and watched', async () => {
+    await show({ documents: () => [], intake_status: () => quiet({ pause: 'inbox_moved' }) });
+    expect(await screen.findByText(CODES.inbox_moved)).toBeInTheDocument();
+  });
+
+  it('asks about a folder that is copied, right where he chose it, and "Use it anyway" is his right', async () => {
+    const calls = await show({
+      documents: () => [],
+      intake_status: () => quiet({ inbox: { label: 'a › b', state: 'folder_missing', waiting: 0 } }),
+      choose_place: () => ({ code: 'place_synced', service: 'OneDrive' }),
+      use_place_anyway: () => ({ code: 'nothing_chosen' }),
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Choose the inbox folder' }));
+    const question = await screen.findByRole('alertdialog');
+    expect(question).toHaveTextContent('This folder is copied to the internet by OneDrive. Your statements would be copied there too. Use it anyway?');
+    expect(within(question).getByRole('button', { name: 'Choose another folder' })).toBeInTheDocument();
+    await userEvent.click(within(question).getByRole('button', { name: 'Use it anyway' }));
+    expect(sent(calls, 'use_place_anyway')).toEqual([{}]);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+});

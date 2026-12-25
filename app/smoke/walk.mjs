@@ -12,6 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { closeDialog, dayNames, inThePacket, look as exportLook, namesOf, openExport, openFolder, runExport, stopIt, stoppedWords, until as waitFor, workbookTotals, YEAR as EXPORT_YEAR, zipEntries } from './export.mjs';
 import { overflowing, sizes } from './fit.mjs';
+import { inboxFolder } from './places.mjs';
 import { houseScript, HOUSE, measureRegister, within } from './register.mjs';
 
 const exe = process.argv[2];
@@ -236,7 +237,7 @@ async function secondStart() {
 const PDFS = join(import.meta.dirname, '..', '..', 'fixtures', 'synthetic');
 
 async function intake() {
-  const inbox = join(powershell("[Environment]::GetFolderPath('MyDocuments')"), 'HARVEST Inbox');
+  const inbox = inboxFolder(powershell);
   await launch();
   await heading(app.page, /^Overview, tax year \d{4}$/);
   await until('the inbox folder', () => existsSync(inbox));
@@ -688,7 +689,7 @@ async function exporting() {
     assert.equal(papers.length, expected, `the page counts ${expected} papers for the packet (${JSON.stringify(asked.counts)}), the zip holds ${papers.length}: ${papers.map((e) => e.name).join('; ')}`);
     assert.deepEqual(papers.filter((e) => e.size === 0).map((e) => e.name), [], 'a paper of the packet is empty');
     const byName = new Map(papers.map((e) => [e.name.split('/').pop().replace(/^P\d+ /, ''), e.size]));
-    const inbox = join(documents, 'HARVEST Inbox');
+    const inbox = inboxFolder(powershell);
     const owed = readdirSync(inbox).filter((name) => /^invented .*\.txt$/.test(name));
     assert.ok(owed.length > 0, 'the inbox holds none of the notes this test made');
     const lacking = owed.filter((name) => byName.get(name) !== statSync(join(inbox, name)).size);
@@ -772,7 +773,7 @@ async function exporting() {
   // knows, go into the inbox first. They stay in the records, and the later steps take them along.
   let heavy = false;
   await soft('E15', 'six large invented files are stored, so that the packet takes a few seconds', async () => {
-    const inbox = join(documents, 'HARVEST Inbox');
+    const inbox = inboxFolder(powershell);
     await go(page, 'Documents');
     const table = page.getByRole('table', { name: 'Your documents' });
     const stored = await table.locator('tbody tr').count();
@@ -817,7 +818,7 @@ async function exporting() {
   } else {
     await soft('E14', 'the workbook, the zip and the whole unpacked packet dropped into the inbox: no figure moves, no new paper, each has its words', async () => {
       assert.ok(one, 'no export was made');
-      const inbox = join(documents, 'HARVEST Inbox');
+      const inbox = inboxFolder(powershell);
       const { page: view } = app;
       await go(view, 'Documents');
       const table = view.getByRole('table', { name: 'Your documents' });
