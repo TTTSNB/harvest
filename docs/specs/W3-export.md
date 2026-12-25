@@ -159,13 +159,13 @@ Each document gets a number when it first goes into an export: 1, 2, 3, over all
   Statements/Personal only/Card 8820/P9 card.pdf
   Not counted/P7 april.pdf             the groups "not counted" and "needs an answer" of 7.1
   Not read by HARVEST/P12 scan0007.jpg the groups "not read" and "empty"
-  Index of papers.xlsx                 always the last: it says what really went in
+  Index of papers.txt                  always the last: it says what really went in (plain text: it opens on any PC, and no name in it can be a formula)
 ```
 "Personal only" holds the papers of accounts he said are only personal and on which no payment of this workbook or of "Not sorted" stands. Later folders, when their readers exist: `Receipts`, `Tax forms`, `Other people's tax numbers`. An empty folder is not made.
 
 - *Name:* `P<number> <his name>`. The number in front makes two files of one name different, and names such as `CON` harmless.
 - His name stays as it is here, long numbers too: he and his accountant know the file by it, and the statement shows the number anyway. Only `< > : " / \ | ? *`, control characters and marks that turn the direction of writing become `_`; dots and spaces at the end go. The part before the ending is cut to 80 characters, never inside a character; a folder's name to 40; the whole path to 160, so that Windows can unpack it.
-- No ending: the one of the stored type. An ending Windows would run (`.exe .js .vbs .bat .cmd .ps1 .hta .scr .lnk .msi`): `.txt` is added.
+- No ending: the one of the stored type. An ending Windows would run (`.exe .js .vbs .bat .cmd .ps1 .hta .scr .lnk .msi .com .pif .jar .vbe .jse .wsf .reg`): `.txt` is added.
 - The bytes are his, unchanged.
 
 ### 5.4 Papers that may hold another person's tax number (behaviour 14) (B)
