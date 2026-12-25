@@ -4,7 +4,7 @@ ones (recorded with gh 2.62). No network, no key, no tag. All values are invente
 With --signer, also: the list builder of release.py, the pinned `tauri signer` with a throwaway key
 and crates/update/examples/check.rs accept each other.
 """
-import contextlib, hashlib, importlib.util, io, json, os, pathlib, re, shutil, sys, tempfile, unittest, zipfile
+import contextlib, hashlib, importlib.util, io, json, os, pathlib, re, shutil, sys, tarfile, tempfile, unittest, zipfile
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -69,6 +69,13 @@ class World:
         self.push_fails = self.signer_fails = self.check_fails = False
         self.served = {}                           # url -> bytes, after publishing
         self.remote_holds = b""                    # of a repository to rehearse against
+        self.secrets = [tool.HELP_ENV]             # the names of the repository's secrets
+        self.private = self.missing = False        # the repository to rehearse against
+        self.live = None                           # the copy that a rehearsal works in: its files are the commits
+        self.latest = None                         # which release the newest address gives, once there is one
+        self.latest_refused = self.pre_refused = self.main_push_fails = False
+        self.made = 0
+        self.node = "v24.1.0"
 
     @staticmethod
     def a_run(number, name, conclusion="success", status="completed", event="push"):
@@ -106,6 +113,9 @@ class World:
                 return ok(self.remote_holds)
             case ["git", "show", what]:
                 path = what.split(":", 1)[1]
+                if self.live:
+                    file = pathlib.Path(self.live, path)
+                    return ok(file.read_bytes()) if file.is_file() else no
                 return ok(self.committed[path]) if path in self.committed else no
             case ["git", "tag", "-d", tag]:
                 self.writes.append(args); del self.local_tags[tag]; return ok()
@@ -139,13 +149,24 @@ class World:
                 base = f"https://github.com/{repo}/releases"
                 for name, data in release["assets"].items():
                     self.served[f"{base}/download/{tag}/{name}"] = data
-                    self.served[f"{base}/latest/download/{name}"] = data
+                self.point_latest(tag)
+                return ok()
+            case ["gh", "release", "edit", tag, "-R", _, "--latest"]:
+                if self.latest_refused:
+                    return no
+                self.writes.append(args); self.point_latest(tag); return ok()
+            case ["gh", "release", "edit", tag, "-R", _, "--prerelease"]:
+                if self.pre_refused:
+                    return no
+                self.writes.append(args); self.releases[tag]["pre"] = True
+                self.point_latest(next(t for t, r in reversed(self.releases.items()) if not r["draft"] and not r.get("pre")))
                 return ok()
             case ["gh", "run", "list", "-R", _, "--commit", commit, "--json", _, "--limit", _]:
                 return ok(json.dumps(self.ci if commit == self.head else []))
-            case ["gh", "run", "list", "-R", _, "--workflow", "release.yml", "--branch", _, "--json", _,
+            case ["gh", "run", "list", "-R", _, "--workflow", "release.yml", "--branch", branch, "--json", _,
                   "--limit", _]:
-                return ok(json.dumps(self.build))
+                return ok(json.dumps([{**r, "headSha": self.tags.get(branch, r["headSha"])} for r in self.build]
+                                     if self.live else self.build))
             case ["gh", "run", "watch", number, "-R", _]:
                 for run in self.build:
                     if str(run["databaseId"]) == number:
@@ -166,10 +187,52 @@ class World:
                 return ok()
             case ["cargo", "run", "--quiet", "--locked", "-p", "harvest-update", "--example", "check", "--", *rest]:
                 return self.check(rest)
+            # What a rehearsal does besides: its own copy, its own commits, the six commands run in it.
+            case ["node", "--version"]:
+                return ok(self.node + "\n")
+            case ["gh", "secret", "list", "-R", repo, "--json", "name"]:
+                assert repo == self.repo
+                return ok(json.dumps([{"name": n} for n in self.secrets]))
+            case ["git", "archive", "--format=tar", "-o", out, "HEAD"]:
+                with tarfile.open(out, "w") as t:
+                    for p in sorted(pathlib.Path(cwd).rglob("*")):
+                        if p.is_file() and "node_modules" not in p.parts:
+                            t.add(p, arcname=p.relative_to(cwd).as_posix())
+                return ok()
+            case ["npm", "--prefix", _, "run", "tauri", "signer", "generate", "--", "--ci", "-w", path]:
+                self.writes.append(args)
+                name = pathlib.Path(path).name
+                pathlib.Path(path).write_text(f"private {name}")
+                pathlib.Path(f"{path}.pub").write_bytes(f"public {name}\n".encode())
+                return ok()
+            case ["git", "init", "-q", "-b", "main"] | ["git", "remote", "add", "origin", _] | ["git", "add", "-A"]:
+                return ok()
+            case ["git", "-c", *_, "commit", "-q", "-m", _]:
+                self.made += 1; self.head = f"{self.made + 16:02x}" * 20
+                return ok()
+            case ["git", "push", "-q", "-u", "origin", "main"]:
+                self.writes.append(args)
+                if self.main_push_fails:
+                    return no
+                self.origin_main, self.remote_holds = self.head, b"x\trefs/heads/main\n"
+                return ok()
+            case [exe, script, command, version, *extra] if exe == sys.executable and str(script).endswith("release.py"):
+                src = pathlib.Path(script).parent.parent
+                self.live = src
+                with mock.patch.object(tool, "ROOT", src):
+                    return tool.main([command, version, *extra]), b""
         raise AssertionError(f"not a command the stand-ins know: {args}")
+
+    def point_latest(self, tag):
+        self.latest = tag
+        base = f"https://github.com/{self.repo}/releases"
+        for name, data in self.releases[tag]["assets"].items():
+            self.served[f"{base}/latest/download/{name}"] = data
 
     def api(self, path):
         ok = lambda value: (0, json.dumps(value).encode())
+        if re.fullmatch(r"repos/[^/]+/[^/]+", path):
+            return (1, b"") if self.missing else ok({"full_name": path[6:], "private": self.private})
         root = f"repos/{self.repo}/"
         assert path.startswith(root), path
         match path.removeprefix(root).split("/"):
@@ -200,7 +263,8 @@ class World:
                 data = json.loads(pathlib.Path(update).read_bytes())
                 inside = json.loads(tool.base64.b64decode(data["release"]))
                 right = inside["sha256"] == sha(pathlib.Path(installer).read_bytes())
-                return (0 if right and keys == (MAIN_PUB, SPARE_PUB) and not self.check_fails else 1), b""
+                made_here = bool(self.live and all(keys) and keys[0] != keys[1])   # the keys of a rehearsal
+                return (0 if right and (keys == (MAIN_PUB, SPARE_PUB) or made_here) and not self.check_fails else 1), b""
         raise AssertionError(rest)
 
 
@@ -228,7 +292,7 @@ class Base(unittest.TestCase):
         env.start(); self.addCleanup(env.stop)
         for target, value in [("ROOT", self.root), ("RELEASES", self.releases), ("run", self.world.run),
                               ("ask", self.ask), ("sleep", lambda s: None), ("today", lambda: "2031-03-09"),
-                              ("denied_words", lambda: deny)]:
+                              ("denied_words", lambda: deny), ("which", lambda name: f"/usr/bin/{name}")]:
             patch = mock.patch.object(tool, target, value, create=True)
             patch.start(); self.addCleanup(patch.stop)
 
@@ -381,6 +445,19 @@ class Tag(Base):
             self.world.ci.append(World.a_run(60, name, event="pull_request"))
             self.refused("tag", V, saying=f"{name} is not green")
 
+    def test_a_red_run_is_named_so_that_it_can_be_looked_at(self):
+        self.world.ci = [World.a_run(11, "ci", "failure"), self.world.ci[1]]
+        self.refused("tag", V, saying="ci is not green")
+        self.assertIn(f"gh run view 11 -R {REAL}", self.out)
+        self.assertIn("failure", self.out)
+
+    def test_the_secret_of_the_help_address_must_be_there_or_the_number_is_used_up(self):
+        self.world.secrets = ["SOMETHING_ELSE"]
+        self.refused("tag", V, saying=f"{tool.HELP_ENV} is not set in {REAL}")
+        self.assertIn("used up", self.out)
+        self.assertIn(f"gh secret set {tool.HELP_ENV} -R {REAL}", self.out)
+        self.assertNotIn(HELP, self.out)
+
     def test_cargo_and_the_notes_fit(self):
         self.world.committed["Cargo.toml"] = b'[workspace.package]\nversion = "0.1.1"\n'
         self.refused("tag", V, saying="Cargo.toml")
@@ -437,7 +514,205 @@ class Rehearsal(Base):
         self.refused("rehearse", "someone/used", saying="holds something")
 
 
+class Rehearse(Base):
+    """`rehearse` from the empty repository to the way back, against the same stand-ins: each of the six
+    commands runs in-process in the copy, with the files of the copy as its commits."""
+    repo = OTHER
+    FIRST, SECOND = "0.1.3", "0.1.4"
+
+    def setUp(self):
+        super().setUp()
+        self.put("crates/update/keys/main.pub", "")
+        self.put("crates/update/keys/spare.pub", "")
+        self.world.tags, self.world.local_tags, self.world.releases = {}, {}, {}
+        self.world.secrets, self.world.immutable = [], False
+        self.versions, self.hooks, self.stops = [self.FIRST, self.SECOND], [], 0
+        self.made = self.tmp / "made-by-rehearse"
+        real = tempfile.mkdtemp
+
+        def mkdtemp(suffix=None, prefix=None, dir=None):
+            if prefix == "harvest-rehearsal-":
+                self.made.mkdir()
+                return str(self.made)
+            return real(suffix, prefix, dir)
+
+        patch = mock.patch.object(tool.tempfile, "mkdtemp", mkdtemp)
+        patch.start(); self.addCleanup(patch.stop)
+
+    def ask(self, prompt):
+        """The maintainer: types the version that draft asks for, and does what the hooks say at each stop."""
+        self.asked.append(prompt)
+        if "Type the version" in prompt:
+            return self.versions.pop(0)
+        if "settings" in prompt or "Press Enter when all" in prompt:
+            self.stops += 1
+            if self.hooks:
+                self.hooks.pop(0)()
+        return ""
+
+    def settings(self):
+        self.world.immutable = True
+
+    def secret(self):
+        self.world.secrets.append(tool.HELP_ENV)
+
+    def both(self):
+        self.settings(); self.secret()
+
+    def rehearse(self, hooks=None):
+        self.hooks = hooks if hooks is not None else [self.both]
+        return self.call("rehearse", OTHER)
+
+    def folder_of(self, version):
+        return self.releases / "rehearsal-someone-harvest-rehearsal" / version
+
+    def test_the_first_stop_names_the_secret_and_does_not_go_on_without_it(self):
+        self.assertEqual(self.rehearse([self.settings, self.both]), 0, self.out)
+        self.assertIn(f"gh secret set {tool.HELP_ENV} -R {OTHER}", self.out)
+        self.assertGreaterEqual(self.stops, 2, "the first Enter was not enough: GitHub did not have the secret")
+        self.assertIn(f"{tool.HELP_ENV} is not in {OTHER} yet", self.out)
+        went = [i for i, (args, _, _) in enumerate(self.world.calls) if args[-2:] == ["prepare", self.FIRST]][0]
+        asked = [i for i, (args, _, _) in enumerate(self.world.calls[:went]) if args[:3] == ["gh", "secret", "list"]]
+        self.assertGreaterEqual(len(asked), 2, "GitHub was asked once, before and after the secret was set")
+
+    def test_the_settings_are_asked_for_at_the_first_stop_too(self):
+        self.assertEqual(self.rehearse([self.secret, self.both]), 0, self.out)
+        self.assertIn("immutable releases are not on", self.out)
+        self.assertGreaterEqual(self.stops, 2)
+
+    def test_the_address_is_never_printed_or_passed_on(self):
+        self.assertEqual(self.rehearse(), 0, self.out)
+        self.assertNotIn(HELP, self.out)
+        self.assertNotIn(HELP, " ".join(self.asked))
+        for args, env, _ in self.world.calls:
+            self.assertNotIn(HELP, " ".join(args))
+        self.assertIn(f'"${tool.HELP_ENV}"', self.out, "the command takes the address from the environment")
+
+    def test_two_versions_are_published_and_the_first_is_the_newest_again(self):
+        self.assertEqual(self.rehearse(), 0, self.out)
+        self.assertEqual(sorted(self.world.releases), [f"v{self.FIRST}", f"v{self.SECOND}"])
+        self.assertFalse(any(r["draft"] for r in self.world.releases.values()))
+        self.assertEqual(self.world.latest, f"v{self.FIRST}")
+        newest = self.world.served[f"https://github.com/{OTHER}/releases/latest/download/update.json"]
+        self.assertEqual(newest, (self.folder_of(self.FIRST) / "update.json").read_bytes())
+        self.assertNotEqual(newest, (self.folder_of(self.SECOND) / "update.json").read_bytes())
+        for sentence in (f"GitHub published v{self.FIRST}, and the newest address gives its list.",
+                         f"GitHub published v{self.SECOND}, and the newest address gives its list.",
+                         f"GitHub made v{self.FIRST} the newest again, and the newest address gives the first list again."):
+            self.assertIn(sentence, self.out)
+        self.assertIn("The rehearsal went through", self.out)
+        self.assertLess(self.out.index(f"published v{self.SECOND}"), self.out.index("the newest again"))
+
+    def test_when_github_refuses_the_newest_the_row_is_answered_by_a_prerelease(self):
+        self.world.latest_refused = True
+        self.assertEqual(self.rehearse(), 0, self.out)
+        self.assertIn(f"GitHub refused to make v{self.FIRST} the newest again", self.out)
+        self.assertIn(f"GitHub marked v{self.SECOND} as a pre-release, and the newest address gives the first list again.",
+                      self.out)
+        self.assertEqual(self.world.latest, f"v{self.FIRST}")
+        self.assertIn(f"gh release edit v{self.SECOND} -R", self.out)
+
+    def test_when_github_refuses_both_the_output_says_what_is_left(self):
+        self.world.latest_refused = self.world.pre_refused = True
+        self.assertEqual(self.rehearse(), 0, self.out)
+        self.assertIn(f"GitHub refused to make v{self.FIRST} the newest again", self.out)
+        self.assertIn(f"GitHub refused to mark v{self.SECOND} as a pre-release too", self.out)
+        self.assertIn("next version number", self.out)
+        self.assertNotIn("The rehearsal went through.", self.out)
+        self.assertEqual(self.world.latest, f"v{self.SECOND}")
+
+    def test_a_newest_address_that_stays_behind_is_said_so(self):
+        # GitHub accepts the change and the address does not follow.
+        world, point = self.world, self.world.point_latest
+        world.point_latest = lambda tag: None if (tag == f"v{self.FIRST}" and f"v{self.SECOND}" in world.releases) \
+            else point(tag)
+        self.assertEqual(self.rehearse(), 0, self.out)
+        self.assertIn(f"GitHub accepted it, but the newest address does not give the first list again", self.out)
+        self.assertNotIn("The rehearsal went through.", self.out)
+
+    def test_a_stop_in_the_middle_says_where_and_how_to_go_on_or_begin_again(self):
+        self.world.check_fails = True                            # draft refuses
+        self.assertEqual(self.rehearse(), 1, self.out)
+        self.assertIn(f"stopped at: draft {self.FIRST}", self.out)
+        self.assertIn(str(self.made), self.out)
+        self.assertIn(f"python3 tools/release.py draft {self.FIRST}", self.out)
+        self.assertIn(str(self.releases / "rehearsal-someone-harvest-rehearsal"), self.out)
+        self.assertIn("delete", self.out)
+        # A second run against the repository it filled says so, and where the first one's files are.
+        self.refused("rehearse", OTHER, saying="holds something")
+        self.assertIn("left half done", self.out)
+
+    def test_a_stop_by_the_maintainer_at_a_question_is_a_stop_too(self):
+        def interrupt():
+            raise KeyboardInterrupt
+        self.assertEqual(self.rehearse([interrupt]), 1, self.out)
+        self.assertIn("stopped", self.out)
+        self.assertIn(str(self.made), self.out)
+
+    def test_a_push_that_github_does_not_take_names_the_two_usual_causes(self):
+        self.world.main_push_fails = True
+        self.assertEqual(self.rehearse(), 1, self.out)
+        self.assertIn("gh auth refresh -s workflow", self.out)
+
+    def test_the_repository_must_be_there_public_and_empty(self):
+        self.world.missing = True
+        self.refused("rehearse", OTHER, saying=f"gh repo create {OTHER} --public")
+        self.world.missing, self.world.private = False, True
+        self.refused("rehearse", OTHER, saying="not public")
+        self.world.private, self.world.remote_holds = False, b"x\tHEAD\n"
+        self.refused("rehearse", OTHER, saying="holds something")
+
+    def test_everything_that_is_missing_here_is_said_before_anything_is_made(self):
+        with mock.patch.dict(os.environ):
+            del os.environ[tool.HELP_ENV]
+            self.refused("rehearse", OTHER, saying=tool.HELP_ENV)
+        with mock.patch.object(tool, "which", lambda name: None if name in ("cargo", "npm") else f"/usr/bin/{name}"):
+            self.refused("rehearse", OTHER, saying="npm, cargo")
+        self.world.node = "v20.11.0"
+        self.refused("rehearse", OTHER, saying="22.22.2")
+        self.world.node = "v22.22.2"
+        self.assertFalse(self.made.exists())
+
+    def test_files_of_an_earlier_rehearsal_of_either_version_are_named(self):
+        for version in (self.FIRST, self.SECOND):
+            earlier = self.folder_of(version)
+            earlier.mkdir(parents=True)
+            self.refused("rehearse", OTHER, saying=str(earlier))
+            earlier.rmdir()
+            shutil.rmtree(earlier.parent)
+
+    def test_an_older_python_that_cannot_filter_a_tar_still_unpacks_the_copy(self):
+        real = tool.tarfile.TarFile.extractall
+
+        def old(self, path=".", members=None, *, numeric_owner=False, **kw):
+            if kw:
+                raise TypeError("extractall() got an unexpected keyword argument 'filter'")
+            return real(self, path, members, numeric_owner=numeric_owner)
+
+        with mock.patch.object(tool.tarfile.TarFile, "extractall", old):
+            self.assertEqual(self.rehearse(), 0, self.out)
+
+    def test_the_dry_run_reads_and_says_what_it_would_do_for_both_versions(self):
+        before = self.world.state()
+        self.done("--dry-run", "rehearse", OTHER)
+        self.assertEqual(self.world.state(), before)
+        text = self.out.replace("\n", " ")
+        for words in ("would push that copy", HELP_ENV_WORDS, self.FIRST, self.SECOND, "newest again"):
+            self.assertIn(words, text)
+        self.assertFalse(self.made.exists())
+
+
+HELP_ENV_WORDS = "the secret " + tool.HELP_ENV
+
+
 class Fetch(Base):
+    def test_a_red_build_is_named_with_its_run_and_the_usual_cause(self):
+        self.world.build = [{**self.world.build[0], "conclusion": "failure"}]
+        self.refused("fetch", V, saying="not a green build")
+        self.assertIn(f"gh run view 31 -R {REAL}", self.out)
+        self.assertIn(f"gh secret set {tool.HELP_ENV} -R {REAL}", self.out)
+        self.assertNotIn(HELP, self.out)
+
     def setUp(self):
         super().setUp()
         self.tagged()
@@ -704,6 +979,7 @@ class Publish(Base):
         del assets["more.txt"]
         self.done("publish", V)
         self.refused("publish", V, saying="already public")
+        self.assertIn(f"confirm {V}", self.out)
 
     def test_without_the_files_of_the_draft(self):
         self.drafted()
