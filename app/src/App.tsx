@@ -1,17 +1,19 @@
 // What the app says it is doing decides the screen.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as ipc from './ipc';
 import { BooksProvider, leftOf, useBook, useBooks, usePastAsks } from './books';
 import { ClickProvider, createFlight, Note, type Flight } from './Click';
 import { KeptProvider, useKeeper, useKept } from './kept';
 import { useAsk, usePoll } from './poll';
-import type { AppState, Refusal } from './ipc';
+import type { AppState, Code, Refusal } from './ipc';
 import { Documents, needs } from './screens/Documents';
 import { Export } from './screens/export/Export';
 import { useRun } from './screens/export/run';
 import { XW } from './screens/export/words';
 import { Overview } from './screens/Overview';
 import { Settings } from './screens/Settings';
+import { How } from './screens/help/How';
+import { Here, ReportLink, ReportProvider } from './screens/help/Report';
 import { Workbooks } from './screens/workbooks/Workbooks';
 import { NotReady } from './screens/NotReady';
 import { Problem } from './screens/Problem';
@@ -78,7 +80,7 @@ export default function App() {
 
   return (
     <UpdatesProvider screen={state?.screen} system={state?.system ?? 'windows'}>
-      {view()}
+      <ReportProvider system={state?.system ?? 'windows'}>{view()}</ReportProvider>
     </UpdatesProvider>
   );
 
@@ -86,11 +88,23 @@ export default function App() {
     if (!state) return null;
     switch (state.screen) {
       case 'first_run':
-        return <Setup system={state.system} printed={printed} onPrint={() => setPrinted(true)} apply={apply} lost={lost} />;
+        return (
+          <Here value="setup">
+            <Setup system={state.system} printed={printed} onPrint={() => setPrinted(true)} apply={apply} lost={lost} />
+          </Here>
+        );
       case 'needs_code':
-        return <Recover state={state} apply={apply} lost={lost} />;
+        return (
+          <Here value="recover">
+            <Recover state={state} apply={apply} lost={lost} />
+          </Here>
+        );
       case 'problem':
-        return <Problem state={state} apply={apply} lost={lost} />;
+        return (
+          <Here value="problem">
+            <Problem state={state} apply={apply} lost={lost} />
+          </Here>
+        );
       case 'open':
         // Once, and only while the records are open: the app gives what was kept only then.
         return (
@@ -111,6 +125,9 @@ function Records(props: RecordsProps) {
     </BooksProvider>
   );
 }
+
+/** The notices at the top that tell of something that went wrong: they carry the link to report it. */
+const TROUBLE: Code[] = ['sheet_damaged', 'key_not_saved', 'records_fault', 'restored_unread'];
 
 /** Where he can be and go back to (W3 section 3.5). */
 const WORKING: ScreenId[] = ['review', 'transactions'];
@@ -214,14 +231,18 @@ function Open({ state, recheck, flight }: RecordsProps) {
   const props: ScreenProps = { system: state.system, status, go, open, add, workbooks: look };
   return (
     <ClickProvider flight={flight} screen={place} system={state.system} recheck={recheck} onStored={stored} go={go} files={rows}>
+    <Here value={detail !== null ? 'detail' : workbooks ? 'workbooks' : screen}>
     <div className="app">
       <AppBar add={add} years={books.years} year={books.year} choose={books.choose} words={words} search={search} />
       <Rail screen={screen} go={go} waiting={waiting} questions={todo ? leftOf(todo, later, asks).left : 0} />
       <main ref={main}>
         {state.notices.map((code) => (
-          <p key={code} className="notice" role="status">
-            {codeText(code, state.system, { n: code === 'restored_missing' ? state.restored?.missing : undefined })}
-          </p>
+          <Fragment key={code}>
+            <p className="notice" role="status">
+              {codeText(code, state.system, { n: code === 'restored_missing' ? state.restored?.missing : undefined })}
+            </p>
+            {TROUBLE.includes(code) && <ReportLink code={code} />}
+          </Fragment>
         ))}
         {state.restored && <Restored report={state.restored} system={state.system} />}
         {screen === 'overview' && <UpdateNote />}
@@ -257,7 +278,9 @@ function Open({ state, recheck, flight }: RecordsProps) {
         ) : screen === 'export' ? (
           <Export run={run} system={state.system} go={go} add={add} />
         ) : screen === 'settings' ? (
-          <Settings system={state.system} status={status} refresh={refresh} workbooks={look} />
+          <Settings system={state.system} status={status} refresh={refresh} workbooks={look} how={() => go('help')} />
+        ) : screen === 'help' ? (
+          <How />
         ) : (
           <NotReady screen={screen} />
         )}
@@ -265,6 +288,7 @@ function Open({ state, recheck, flight }: RecordsProps) {
       </main>
       <StatusBar state={state} status={status} openUpdates={() => go('settings')} />
     </div>
+    </Here>
     </ClickProvider>
   );
 }

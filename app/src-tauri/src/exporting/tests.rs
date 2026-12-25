@@ -1403,6 +1403,11 @@ fn the_start_waits_for_the_records_and_for_the_intake() {
         assert!(began.elapsed() < Duration::from_secs(10), "the part was never dealt with");
         std::thread::sleep(Duration::from_millis(20));
     }
+    // The part goes a moment before that clean-up has ended, and a second one beside it would not start.
+    while locked(&w.exporter.run).running {
+        assert!(began.elapsed() < Duration::from_secs(10), "the clean-up did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     // Records that are not ready are waited for, and what cannot be known is left alone.
     fs::write(&part, b"y").expect("writes");
     let ready = Arc::new(AtomicBool::new(false));

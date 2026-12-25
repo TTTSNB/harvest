@@ -9,6 +9,7 @@ import type { Code, System } from '../../ipc';
 import { exportFolder, exportLook, exportStart, type Earlier, type ExportFailed, type OpenLine, type ExportStarted, type ExportView } from '../../exportIpc';
 import { EXPORT_WORDS, TEXT, codeText } from '../../messages';
 import { useAsk } from '../../poll';
+import { ReportLink } from '../help/Report';
 import { Heading } from '../../shell/Frame';
 import type { ScreenProps } from '../props';
 import { Done } from './Done';
@@ -187,9 +188,12 @@ export function Export({ run, system, go, add }: Props) {
                     </button>
                   </div>
                   {folderTold && (
-                    <p role="alert" className="error">
-                      {folderTold}
-                    </p>
+                    <>
+                      <p role="alert" className="error">
+                        {folderTold}
+                      </p>
+                      <ReportLink />
+                    </>
                   )}
                   <p className="note">{XW.layout}</p>
                   <p className="note">{XW.laterPacket}</p>
@@ -260,12 +264,15 @@ const nothingSorted = (view: ExportView) => view.unsorted.count > 0 && view.shee
 
 function Trouble({ code, look }: { code: string; look: () => void }) {
   return (
-    <div className="look-failed" role="alert">
-      <p>{EXPORT_WORDS[code as keyof typeof EXPORT_WORDS] ?? EXPORT_WORDS.fault}</p>
-      <button type="button" className="button small" onClick={look}>
-        {XW.tryAgain}
-      </button>
-    </div>
+    <>
+      <div className="look-failed" role="alert">
+        <p>{EXPORT_WORDS[code as keyof typeof EXPORT_WORDS] ?? EXPORT_WORDS.fault}</p>
+        <button type="button" className="button small" onClick={look}>
+          {XW.tryAgain}
+        </button>
+      </div>
+      <ReportLink code={code} />
+    </>
   );
 }
 
@@ -322,6 +329,7 @@ function Failed({ failed, year, folder, choose, again }: { failed: Said; year: n
           {XW.tryAgain}
         </button>
       )}
+      <ReportLink code={failed.code} />
     </div>
   );
 }

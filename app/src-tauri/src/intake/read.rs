@@ -78,6 +78,8 @@ fn book_of(pages: &dyn Pages, bytes: &[u8]) -> (Refused, Option<Arc<Book>>) {
         Err(BookError::Damaged) => (Refused::Book(book::Outcome::Damaged), None),
         Err(BookError::TooLarge) => (Refused::Book(book::Outcome::TooLarge), None),
         Err(BookError::Resaved) => (Refused::Reader(read::Refusal::Resaved), None),
+        // Kept, and never taught from: no rows are handed on.
+        Err(BookError::Own) => (Refused::Reader(read::Refusal::OwnExport), None),
     }
 }
 

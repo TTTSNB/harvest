@@ -68,6 +68,7 @@ fn code_of(row: &DocRow, missing: &HashSet<[u8; 32]>) -> Code {
             "blank-workbook" => Code::BlankWorkbook,
             "other-spreadsheet" => Code::OtherSpreadsheet,
             "workbook-too-large" => Code::WorkbookTooLarge,
+            "own-export" => Code::OwnExport,
             "reader-stopped" => Code::ReaderStopped,
             "section-total" | "total" | "balance" | "row-sum" | "broken-chain" => Code::DoesNotAddUp,
             n if n.starts_with("rule-") => Code::Rule,
@@ -156,6 +157,7 @@ mod tests {
             ("unknown-layout", Code::NotReadable), ("no-text", Code::NotReadable),
             ("resaved", Code::Resaved), ("old-workbook", Code::OldWorkbook), ("past-workbook", Code::PastWorkbook),
             ("blank-workbook", Code::BlankWorkbook), ("other-spreadsheet", Code::OtherSpreadsheet), ("workbook-too-large", Code::WorkbookTooLarge),
+            ("own-export", Code::OwnExport),
         ] {
             assert_eq!(code_of(&row(name), &HashSet::new()), code, "{name}");
         }
@@ -182,15 +184,15 @@ mod tests {
             Refusal::UnknownLayout, Refusal::AmbiguousLayout, Refusal::MissingLabel(harvest_core::read::Label::Closing), Refusal::LabelConflict(harvest_core::read::Label::Closing),
             Refusal::BadDate(at), Refusal::DateOutsidePeriod(at), Refusal::BadAmount(at), Refusal::UnreadRow(at), Refusal::SectionTotal(harvest_core::read::Kind::Purchase),
             Refusal::Total, Refusal::Balance, Refusal::Overflow, Refusal::NoRows, Refusal::CutShort, Refusal::BadTable(at), Refusal::Resaved, Refusal::TooLarge,
-            Refusal::UnknownWord(at), Refusal::RowSum(at), Refusal::BrokenChain(at),
+            Refusal::UnknownWord(at), Refusal::RowSum(at), Refusal::BrokenChain(at), Refusal::OwnExport,
         ];
         let reader = |r: &Refusal| match r {
             Refusal::UnknownLayout => 0, Refusal::AmbiguousLayout => 1, Refusal::MissingLabel(_) => 2, Refusal::LabelConflict(_) => 3, Refusal::BadDate(_) => 4,
             Refusal::DateOutsidePeriod(_) => 5, Refusal::BadAmount(_) => 6, Refusal::UnreadRow(_) => 7, Refusal::SectionTotal(_) => 8, Refusal::Total => 9,
             Refusal::Balance => 10, Refusal::Overflow => 11, Refusal::NoRows => 12, Refusal::CutShort => 13, Refusal::BadTable(_) => 14, Refusal::Resaved => 15,
-            Refusal::TooLarge => 16, Refusal::UnknownWord(_) => 17, Refusal::RowSum(_) => 18, Refusal::BrokenChain(_) => 19,
+            Refusal::TooLarge => 16, Refusal::UnknownWord(_) => 17, Refusal::RowSum(_) => 18, Refusal::BrokenChain(_) => 19, Refusal::OwnExport => 20,
         };
-        assert_eq!(readers.iter().map(reader).collect::<std::collections::BTreeSet<_>>(), (0..20).collect());
+        assert_eq!(readers.iter().map(reader).collect::<std::collections::BTreeSet<_>>(), (0..21).collect());
         let pdfs = [PdfError::Damaged, PdfError::Locked, PdfError::TooLarge, PdfError::NoText, PdfError::HiddenText];
         let pdf = |e: &PdfError| match e { PdfError::Damaged => 0, PdfError::Locked => 1, PdfError::TooLarge => 2, PdfError::NoText => 3, PdfError::HiddenText => 4 };
         assert_eq!(pdfs.iter().map(pdf).collect::<std::collections::BTreeSet<_>>(), (0..5).collect());
