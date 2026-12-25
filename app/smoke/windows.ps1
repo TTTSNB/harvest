@@ -61,6 +61,14 @@ function Start-Watcher {
 # The web view opens a connection to ::1:80 at each start, the address of its own page. A listener of the test's own
 # on 127.0.0.1:80 and [::1]:80 answers nothing and counts the bytes: any byte is a FAULT (port80.mjs says why).
 function Start-Port80 {
+  # GitHub's machine comes with a web server of its own (IIS) on port 80. It is stopped there, and nowhere else:
+  # on a person's PC the test says who holds the port and ends.
+  $web = Get-Service W3SVC -ErrorAction SilentlyContinue
+  if ($env:GITHUB_ACTIONS -eq 'true' -and $web -and $web.Status -ne 'Stopped') {
+    Stop-Service W3SVC -Force
+    Wait-Until 'the web server of the machine to leave port 80' { -not (Get-NetTCPConnection -State Listen -LocalPort 80 -ErrorAction SilentlyContinue) } 30
+    Write-Host 'the web server of the machine (IIS) was stopped, to listen on port 80'
+  }
   $node = (Get-Command node).Source
   $script:port80 = Start-Process $node -ArgumentList @("`"$PSScriptRoot\port80.mjs`"", "`"$port80Dir`"") -PassThru -WindowStyle Hidden -RedirectStandardOutput "$watchDir\port80-stdout.txt" -RedirectStandardError "$watchDir\port80-stderr.txt"
   $null = $script:port80.Handle
