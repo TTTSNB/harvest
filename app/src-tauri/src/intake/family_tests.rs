@@ -27,6 +27,24 @@ fn text(v: &Value) -> &str {
     v.as_str().expect("text")
 }
 
+/// The rows of Needs review in the order and sections of the page (`questionsOf` of `books.tsx`): (section, code, name of the row).
+fn page_rows(todo: &Value, past: bool) -> Vec<(u8, String, String)> {
+    let first = todo["first"].as_array().expect("first");
+    let items = |f: &dyn Fn(&str) -> bool| first.iter().filter(|i| f(text(&i["code"]))).cloned().collect::<Vec<_>>();
+    let one = |section: u8, i: &Value| (section, text(&i["code"]).to_owned(), i["charges"][0]["text"].as_str().unwrap_or("").to_owned());
+    let mut rows = vec![];
+    if !items(&|c| c == "whose_account" || c == "whose_card").is_empty() {
+        rows.push((1, "whose_account".to_owned(), "Your accounts and cards".to_owned()));
+    }
+    rows.extend(items(&|c| c == "own_return").iter().map(|_| (1, "own_return".to_owned(), "Your rental and its tax return".to_owned())));
+    if past {
+        rows.push((1, "past_books".to_owned(), "Your past workbooks".to_owned()));
+    }
+    rows.extend(items(&|c| !["whose_account", "whose_card", "own_return", "route"].contains(&c)).iter().map(|i| one(2, i)));
+    rows.extend(items(&|c| c == "route").iter().map(|i| one(2, i)));
+    rows
+}
+
 /// The family as the shop list of Needs review shows it: its names, and the ids of the payments of each.
 fn groups(todo: &Value) -> Vec<(String, Vec<String>)> {
     todo["groups"].as_array().expect("groups").iter().chain(todo["suggested"].as_array().expect("suggested"))
@@ -54,16 +72,22 @@ fn the_family_is_sorted_as_a_person_sorts_it() {
     let refused: Vec<&str> = docs.iter().filter(|(_, s)| matches!(s, harvest_core::model::State::Refused { .. })).map(|(n, _)| n.as_str()).collect();
     assert_eq!(refused, ["card august (1).pdf", "costs 2024.xlsx"], "the cut paper and the past workbook wait for him");
 
-    // Needs review, the first section: whose accounts, the rental's return, and money between his accounts.
+    // Needs review as the page lays it out: section 1, "Your accounts", then section 2, "Payments that belong together", where the
+    // payments of the card and the top-ups of the app stand under the words of the payment, each with its own pane and "Yes, always".
     let t = todo(&intake);
+    let rows = page_rows(&t, true);
+    let in_section = |n: u8| rows.iter().filter(|r| r.0 == n).map(|r| r.1.as_str()).collect::<Vec<_>>();
+    assert_eq!(in_section(1), ["whose_account", "own_return", "past_books"], "{rows:?}");
+    let mut routes: Vec<&str> = rows.iter().filter(|r| r.1 == "route").map(|r| r.2.as_str()).collect();
+    routes.sort_unstable();
+    assert_eq!(routes, ["LAKEVIEW CARD PAYMENT", "PAYAPP TOP UP"], "{rows:?}");
+    assert_eq!(in_section(2), ["route", "route"]);
     let first = t["first"].as_array().expect("first").clone();
-    let codes: Vec<&str> = first.iter().map(|f| text(&f["code"])).collect();
-    assert_eq!(codes.iter().filter(|c| **c == "whose_account").count(), 3, "{codes:?}");
-    assert_eq!(codes.iter().filter(|c| **c == "route").count(), 2, "the top-ups of the app and the payments of the card: {codes:?}");
     let mut owned = vec![];
     for f in first.iter().filter(|f| f["code"] == "whose_account") {
         owned.push(json!({ "account": f["account"], "choice": "both" }));
     }
+    assert_eq!(owned.len(), 3);
     call(&intake, json!({ "cmd": "own", "args": { "accounts": owned, "on": on() } }));
     call(&intake, json!({ "cmd": "own_return", "args": { "says": false, "on": on() } }));
     for f in first.iter().filter(|f| f["code"] == "route") {
@@ -73,7 +97,7 @@ fn the_family_is_sorted_as_a_person_sorts_it() {
     work(&home, &intake);
     let t = todo(&intake);
     let still: Vec<&str> = t["first"].as_array().unwrap().iter().map(|f| text(&f["code"])).collect();
-    assert!(still.iter().all(|c| *c == "past_books"), "only the workbook is left of the first section: {still:?}");
+    assert!(still.is_empty(), "nothing of the first sections is left but the workbook, which the page counts itself: {still:?}");
     let names: Vec<String> = groups(&t).into_iter().map(|g| g.0).collect();
     for word in ["ONLINE PAYMENT THANK YOU", "LAKEVIEW CARD PAYMENT", "PAYAPP TOP UP", "PAYAPP TRANSFER"] {
         assert!(!names.iter().any(|n| n == word), "{word} is a shop of his: {names:?}");
@@ -128,6 +152,30 @@ fn the_family_is_sorted_as_a_person_sorts_it() {
         done.push(shop);
         work(&home, &intake);
     }
+    // His past workbook: the year it proposes from its name, then what each heading means today (the page's two forms).
+    let past = intake.look_up(Look::Past {});
+    let books: Vec<Value> = past["books"].as_array().unwrap().iter().map(|b| json!({ "document": b["document"], "year": b["proposed"] })).collect();
+    call(&intake, json!({ "cmd": "choose_books", "args": { "books": books, "last": [] } }));
+    work(&home, &intake);
+    let past = intake.look_up(Look::Past {});
+    let cats = year(&intake)["categories"].clone();
+    let by_name = |name: &str| cats.as_array().unwrap().iter().find(|c| text(&c["name"]).eq_ignore_ascii_case(name)).map(|c| text(&c["id"]).to_owned());
+    let headings: Vec<Value> = past["headings"].as_array().unwrap().iter().map(|h| {
+        let name = text(&h["heading"]);
+        // A heading that the page can only answer by pairing two (`as`) is answered with the category of its own name.
+        let to = match (h["proposed"].get("new"), by_name(text(&h["name"]))) {
+            (_, Some(id)) => json!({ "category": id }),
+            (Some(new), None) => json!({ "new": new }),
+            (None, None) => json!({ "new": h["name"] }),
+        };
+        json!({ "heading": name, "to": to })
+    }).collect();
+    assert!(!headings.is_empty());
+    call(&intake, json!({ "cmd": "set_headings", "args": { "headings": headings } }));
+    work(&home, &intake);
+    let past = intake.look_up(Look::Past {});
+    assert!(past["headings"].as_array().unwrap().iter().all(|h| h.get("said").is_some()), "{past}");
+    assert!(todo(&intake)["first"].as_array().unwrap().is_empty(), "nothing is left of the first sections");
     let y = year(&intake);
     // What the pictures show: money in and out, nothing negative, no word of a bank as a shop, and what is left to answer.
     let money = |k: &str| text(&y[k]).parse::<f64>().unwrap();
@@ -138,6 +186,7 @@ fn the_family_is_sorted_as_a_person_sorts_it() {
     assert!(left.contains(&"FIELDWAY MARKET".to_owned()), "the shop of the review picture is open: {left:?}");
     assert!(todo(&intake)["first"].as_array().unwrap().iter().all(|f| f["code"] == "past_books"));
     assert!((70.0..=85.0).contains(&share(&y)), "share {}", y["share"]);
+    std::fs::write("/private/tmp/claude-501/s/930162157816/scratchpad/past.json", serde_json::to_string_pretty(&intake.look_up(Look::Past {})).unwrap()).unwrap();
     // For the stand-in of the pictures: what the page would be told (`FAMILY_DUMP=<folder>`).
     if let Ok(folder) = std::env::var("FAMILY_DUMP") {
         let one = |name: &str, v: Value| std::fs::write(format!("{folder}/{name}.json"), serde_json::to_string(&v).unwrap()).unwrap();

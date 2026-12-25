@@ -178,7 +178,7 @@ async function firstQuestions(page) {
     let found = null;
     for (let i = 1; i < count && !found; i += 1) {
       const name = (await rows.nth(i).getByRole('rowheader').innerText()).trim();
-      if (['Your accounts and cards', 'Your rental and its tax return', 'Money between your accounts?'].includes(name)) found = { i, name };
+      if (['Your accounts and cards', 'Your rental and its tax return'].includes(name)) found = { i, name };
     }
     if (!found) return;
     await rows.nth(found.i).click();
@@ -191,12 +191,60 @@ async function firstQuestions(page) {
       await pane(page).getByRole('button', { name: 'Save', exact: true }).click();
     } else if (found.name === 'Your rental and its tax return') {
       await button(pane(page), 'It goes on my own tax return').click();
-    } else {
-      await button(pane(page), 'Yes, always').click();
     }
     await until(`the question "${found.name}" to go`, async () => (await first.getByRole('row').count()) < count, 60);
   }
   throw new Error('the section "Your accounts" still has questions of the same kind after 12 answers');
+}
+
+/** Needs review, the section "Payments that belong together": the top-ups of the app and the payments of the card stand there under
+    the words of the payment, and the pane of each asks "Do they pay ...?": he says yes, always (as `Route` of `Belong.tsx` has it). */
+const belong = (page) => queue(page).locator('tbody', { hasText: 'Payments that belong together' });
+async function routes(page) {
+  await go(page, 'Needs review');
+  for (let turn = 0; turn < 8; turn += 1) {
+    const group = belong(page);
+    if (!(await group.count())) return;
+    const rows = group.getByRole('row');
+    const count = await rows.count();
+    if (count < 2) return;
+    await rows.nth(1).click();
+    await pane(page).getByRole('heading', { level: 2 }).waitFor();
+    await settle();
+    await button(pane(page), 'Yes, always').click();
+    await until('the question about the payments to go', async () => !(await group.count()) || (await group.getByRole('row').count()) < count, 60);
+  }
+  throw new Error('the section "Payments that belong together" still has questions after 8 answers');
+}
+
+/** His past workbook: the year it proposes, then what each of its headings means today (the form of `Headings.tsx`: a heading that
+    HARVEST could only pair with another is answered with the category of its own name, or a new one of that name). */
+async function pastWorkbooks(page) {
+  await go(page, 'Needs review');
+  const first = queue(page).locator('tbody').first();
+  await first.getByRole('rowheader', { name: 'Your past workbooks' }).click();
+  await pane(page).getByRole('heading', { level: 2, name: 'Your past workbooks' }).waitFor();
+  await settle();
+  await button(pane(page), 'Look at your workbooks').click();
+  await heading(page, 'Your past workbooks');
+  await settle();
+  await page.getByRole('button', { name: /^Save \d+ years?$/ }).click();
+  const means = page.locator('select[aria-label$=", today this is"]');
+  await means.first().waitFor();
+  await settle();
+  for (let i = 0; i < (await means.count()); i += 1) {
+    const one = means.nth(i);
+    if ((await one.inputValue()) !== '') continue;
+    const name = (await one.getAttribute('aria-label')).replace(', today this is', '');
+    const own = one.locator('option', { hasText: new RegExp(`^${name}$`, 'i') });
+    await one.selectOption({ label: (await own.count()) ? (await own.first().innerText()).trim() : `A new category: ${name}` });
+  }
+  await settle();
+  await page.getByRole('button', { name: /^Save \d+ (of \d+ )?categor(y|ies)$/ }).click();
+  await page.getByText(/^What \d+ headings? (means|mean) stored\./).first().waitFor();
+  await page.getByRole('button', { name: /^Back to / }).click();
+  await heading(page, 'Needs review');
+  await until('the row of the past workbooks to go', async () => !(await first.getByRole('rowheader', { name: 'Your past workbooks' }).count()), 60);
 }
 
 const names = async (page) => (await shops(page).getByRole('rowheader').allInnerTexts()).map((t) => t.trim()).filter((t) => t && t !== SECTION);
@@ -385,7 +433,9 @@ async function main() {
     if ((await box.inputValue()) !== YEAR) await box.selectOption(YEAR);
     await acceptTheList(page);
     await firstQuestions(page);
+    await routes(page);
     const sorted = await sort(page);
+    await pastWorkbooks(page);
     step(`${sorted.answered.length} shops answered, ${sorted.share} percent of the money sorted`);
     await openSettings(page);
     // The system's own window takes only a folder that is there.
@@ -406,12 +456,12 @@ async function main() {
     }
   } catch (error) {
     let text = String(error?.stack ?? error);
-    for (const word of secrets) text = text.replace(new RegExp(word, 'gi'), '***');
+    for (const word of secrets) text = text.replace(new RegExp(`\\b${word}\\b`, 'gi'), '***');
     console.error(text);
     // What stood on the screen, in words: the family is invented, and nothing of set-up is told, where the recovery words stand.
     const open = app?.page && await app.page.getByRole('navigation', { name: 'Main' }).count().catch(() => 0);
     let screen = open ? await app.page.locator('main').innerText({ timeout: 5000 }).catch(() => '') : '';
-    for (const word of secrets) screen = screen.replace(new RegExp(word, 'gi'), '***');
+    for (const word of secrets) screen = screen.replace(new RegExp(`\\b${word}\\b`, 'gi'), '***');
     console.error(`--- the screen then:\n${screen.slice(0, 3000)}`);
     // And as a picture, but only once Overview has shown: nothing of set-up is ever taken.
     if (open && camera?.seen) {
