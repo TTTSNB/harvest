@@ -30,6 +30,13 @@ const MADE = [
   ['site/detail.png', 'docs/guide/pictures/line.png', [516, 1108, 1540, 1232], GUIDE],
 ];
 
+// The run that took them says what is wrong with them (a day or a name, a shortened word, a cut row): then none is made.
+const { faults } = JSON.parse(readFileSync(join(FROM, 'pictures.json'), 'utf8'));
+if (!Array.isArray(faults) || faults.length) {
+  console.error(`FAULT the pictures in ${FROM} have faults:\n${(faults ?? ['no list of faults']).join('\n')}`);
+  process.exit(1);
+}
+
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
   const page = await browser.newPage();
