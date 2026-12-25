@@ -6,16 +6,16 @@
 //! `personal`, description, and the tax category of a business charge. The last may be blank or left out;
 //! further columns are ignored.
 //!
-//! One file is one account. The command cannot tell accounts apart: with two in a file, their shops would share
-//! answers.
+//! One file is one account. The command cannot tell accounts apart: with two in a file, shops of
+//! the same name would share their answers.
 //!
 //! The file must leave out what the app will leave out too: checks, transfers, refunds, money coming in and
 //! split charges. The command cannot tell them from other charges, and would count them.
 //!
 //! Each year is replayed with every label of the earlier years learned, also of charges that were filed without
 //! asking him or filed wrongly. So the figures are those of a business whose books are completed every year.
-//! The app does not learn from a charge it filed itself, unless he corrects it, so its own figures can be better or
-//! worse than these.
+//! The app learns from a charge it filed itself only once he has corrected it or said to keep it, so its own figures
+//! can be better or worse than these.
 use harvest_core::{
     money::Money,
     suggest::{merchant_key, Categories, FilingRule, Given, Past, PastCategory, Side, Source, Suggester, LEAST_CATEGORY_HISTORY, LEAST_HISTORY},
