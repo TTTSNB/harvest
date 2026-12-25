@@ -4,3 +4,5 @@ pub mod effort;
 pub mod export;
 #[cfg(target_os = "macos")]
 pub mod past_check;
+#[cfg(target_os = "macos")]
+pub mod accept;

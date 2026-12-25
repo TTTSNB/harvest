@@ -20,9 +20,11 @@
     "targets": ["nsis", "app"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "createUpdaterArtifacts": false,
+    "publisher": "TTTSNB",
+    "copyright": "Copyright (C) 2026. All rights reserved.",
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },
-      "nsis": { "installMode": "currentUser" },
+      "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico", "uninstallerIcon": "icons/icon.ico" },
       "allowDowngrades": true
     },
     "macOS": { "signingIdentity": "-" }

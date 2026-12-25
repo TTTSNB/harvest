@@ -1,4 +1,4 @@
-// E1 to E15 against the installed app, through the web view's debugging port.
+// E1 to E15 and B0 to B9 against the installed app, through the web view's debugging port.
 // The recovery words are read from the page, typed back and never printed. E1 to E5 take no picture; a
 // failed step of E6 to E10 saves one (all that is on those screens is invented) to $SMOKE_PICTURES.
 import assert from 'node:assert/strict';
@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { closeDialog, dayNames, inThePacket, look as exportLook, namesOf, openExport, openFolder, runExport, stopIt, stoppedWords, until as waitFor, workbookTotals, YEAR as EXPORT_YEAR, zipEntries } from './export.mjs';
+import { backupSteps } from './backup.mjs';
 import { overflowing, sizes } from './fit.mjs';
 import { inboxFolder } from './places.mjs';
 import { houseScript, HOUSE, measureRegister, within } from './register.mjs';
@@ -865,12 +866,27 @@ async function exporting() {
   });
 }
 
+// B0 to B9: backup, the Recycle Bin and a restore as on a new PC (backup.mjs). They run after the export, which
+// leaves the app closed, and give the records and the key back as they were, for E3 and for the count of E5.
+// What the plan allows the job to grow by for them, and for the export, is three minutes each.
+const BACKUP_SECONDS = 180;
+
+async function backingUp(run) {
+  await backupSteps({
+    launch, close, killApp, soft, powershell, script, credentials, startSorting, figures,
+    type, words: run.words, target: run.target, seconds: BACKUP_SECONDS,
+    app: () => app,
+    deleteKey: (target) => execFileSync('cmdkey', [`/delete:${target}`]),
+  });
+}
+
 try {
   const run = await firstRun();
   await secondStart();
   await intake();
   await sorting();
   await exporting();
+  await backingUp(run);
   await lostKey(run);
   if (faults.length) {
     console.error(`${faults.length} fault(s) of the screens, found by E10:\n${faults.map((f) => `  ${f}`).join('\n')}`);

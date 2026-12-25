@@ -5,7 +5,7 @@
 //! figures of the screen. Counts leave on the screen and nothing else: no shop, amount, account, file
 //! name or path, also not in an error.
 use harvest_core::{
-    export::{plan, prove, workbook, Asked, ExportError, Layout, Mark},
+    export::{plan, prove, workbook, Asked, ExportError, ExportRows, Layout, Mark, Plan},
     file::ledger::Books,
     journal,
     model::{ids::DocumentId, lit::Time, numbers_change, Context, Mint},
@@ -193,12 +193,12 @@ pub fn said(why: ExportError) -> String {
     format!("the export was refused: {}", why.code())
 }
 
-/// The workbook of a year, made from records that hold the papers, read back and proved. The papers are
-/// given their numbers first, as the app does, then the rows are read once.
+/// The plan of the workbook of a year, with the rows it is made from. The papers are given their
+/// numbers first, as the app does, then the rows are read once.
 ///
 /// # Errors
-/// The records cannot be read, or the plan or the file is refused: fixed words, never a name or amount.
-pub fn make(books: &mut Books, year: i32, now: Time, today: Date, mint: &mut dyn Mint) -> Result<Made, String> {
+/// The records cannot be read, or the plan is refused: fixed words, never a name or amount.
+pub fn planned(books: &mut Books, year: i32, now: Time, today: Date, mint: &mut dyn Mint) -> Result<(ExportRows, Plan), String> {
     let unread = |_| "the records could not be read".to_owned();
     let rows = books.export_rows(year).map_err(unread)?;
     let todo: Vec<DocumentId> = rows.papers.iter().filter(|p| p.number.is_none()).map(|p| p.document.clone()).collect();
@@ -211,8 +211,26 @@ pub fn make(books: &mut Books, year: i32, now: Time, today: Date, mint: &mut dyn
     let rows = books.export_rows(year).map_err(unread)?;
     let asked = Asked { year, now, today, only_sums: false, mark: mark(year, rows.last.as_ref().map_or(1, |l| l.number + 1)), gone: BTreeSet::new() };
     let made = plan(&rows, &Layout::Own, &asked).map_err(said)?;
-    let bytes = workbook(&made).map_err(said)?;
-    prove(&made, &bytes).map_err(said)?;
+    Ok((rows, made))
+}
+
+/// The file of a plan, read back against it.
+///
+/// # Errors
+/// The plan or the file is refused: fixed words.
+pub fn proved(made: &Plan) -> Result<Vec<u8>, String> {
+    let bytes = workbook(made).map_err(said)?;
+    prove(made, &bytes).map_err(said)?;
+    Ok(bytes)
+}
+
+/// The workbook of a year, made from records that hold the papers, read back and proved.
+///
+/// # Errors
+/// The records cannot be read, or the plan or the file is refused: fixed words, never a name or amount.
+pub fn make(books: &mut Books, year: i32, now: Time, today: Date, mint: &mut dyn Mint) -> Result<Made, String> {
+    let (rows, made) = planned(books, year, now, today, mint)?;
+    let bytes = proved(&made)?;
     Ok(Made {
         bytes,
         sheets: made.sheets.len(),

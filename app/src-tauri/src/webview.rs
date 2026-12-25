@@ -5,7 +5,7 @@ use std::path::Path;
 
 /// Fixed wording: no error text and no path.
 #[cfg(any(windows, test))]
-pub const COULD_NOT_START: &str = "HARVEST could not start. Restart the computer and try again. Nothing has been deleted.";
+pub const COULD_NOT_START: &str = "HARVEST could not start. Restart the computer and try again. If this comes back, call the person who looks after HARVEST. Nothing has been deleted.";
 
 /// Removes the dumps the web view has kept in its data folder. They are not sent, and not wanted.
 #[cfg(any(windows, test))]
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn the_start_message_names_no_error_and_no_path() {
-        assert_eq!(COULD_NOT_START, "HARVEST could not start. Restart the computer and try again. Nothing has been deleted.");
+        assert_eq!(COULD_NOT_START, "HARVEST could not start. Restart the computer and try again. If this comes back, call the person who looks after HARVEST. Nothing has been deleted.");
         assert!(!COULD_NOT_START.contains(['/', '\\', '{', ':']));
     }
 
