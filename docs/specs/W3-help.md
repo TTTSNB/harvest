@@ -63,7 +63,7 @@ Not in it: the layout of a statement (it can say which bank), a day, the ending 
 | Settings, block "Help" | "If something is wrong or unclear, you can write to the person who looks after HARVEST. You see the whole email first." | **Report a problem** / How it works |
 | Dialog "Report a problem" | "This is the whole email. Change it as you like. Your email program or email website gets this text when it opens. It goes to the person who looks after HARVEST only when you press Send there." *To*, *Subject*, the field. "Please do not add recovery words or whole account numbers. An email can be read by others on its way." "If no email window opens, press Copy the text, and paste it into an email to {address}." | **Open my email program** / Copy the text / Close |
 | The same, a build without an address | "This is the whole report. This copy of HARVEST has no address to send it to. Copy it and give it to the person who looks after HARVEST." | **Copy the text** / Close |
-| Opened | "Your email program should be open now. Look at the email there and press Send." | the same |
+| Opened | "Your email program should be open now. Look at the email there and press Send. If nothing opened, press Copy the text and paste it into an email." | the same |
 | `report_no_program` | "Windows found no email program. Press Copy the text, and paste it into an email to {address}." | the same |
 | `report_long` | "This is too long to open that way. Press Copy the text, and paste it into an email to {address}." | the same |
 | Copied; could not copy | "Copied." / the text is selected, and "Press Ctrl+C to copy it." | the same |

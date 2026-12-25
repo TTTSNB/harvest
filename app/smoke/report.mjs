@@ -139,13 +139,20 @@ export async function helpSteps(env) {
     for (const name of readdirSync(folder)) rmSync(join(folder, name), { force: true });
     try {
       await dialogOf(page).getByRole('button', { name: 'Open my email program', exact: true }).click();
-      const file = await until('the stand-in to get the link', taken, probed ? 60 : 20).catch(async (error) => {
+      if (!probed) {
+        // This Windows starts no registered program for a mailto: link before a person has chosen one in its settings,
+        // and that choice is not forged. So nothing is said of the link here: it is tried by hand (W4-release section 5),
+        // and its text is held by the tests of report.rs. What is still tried: the click is answered in the dialog.
+        await dialogOf(page).getByText(/Your email program should be open now\.|Windows found no email program/).waitFor({ timeout: 10_000 });
+        return 'NOT TESTED HERE: what reaches a mail program (this Windows did not hand over a link that the test opened by itself). Tested: none of the family is in the text, the address is right, and the dialog answers the click';
+      }
+      const file = await until('the stand-in to get the link', taken, 60).catch(async (error) => {
         // Three things are told: what the page said (it says "opened" when Windows took the link, "no email program" when
         // it did not), whether the registration stood without HARVEST, and which windows of Windows are open
         // (the "how do you want to open this" window has no title of its own). No page content is in any of it.
         const page_said = (await dialogOf(page).locator('.report-said').innerText().catch(() => '')).trim() || '(nothing)';
         const windows = powershell("(Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.ProcessName + ': ' + $_.MainWindowTitle }) -join '; '");
-        throw new Error(`${error.message}; the page said "${page_said}"; the stand-in ${probed ? 'did get' : 'did NOT get'} a link that this test opened by itself (so the fault is ${probed ? "HARVEST's or the link's" : "the registration's"}); registered: ${registered}; windows open: ${windows}`);
+        throw new Error(`${error.message}; the page said "${page_said}"; the stand-in did get a link that this test opened by itself (so the fault is HARVEST's or the link's); registered: ${registered}; windows open: ${windows}`);
       });
       const link = readLink(readFileSync(join(folder, file), 'utf8'));
       assert.equal(link.address, address, 'the link goes to another address than the dialog names');
