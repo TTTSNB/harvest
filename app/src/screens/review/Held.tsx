@@ -8,6 +8,7 @@ import { correct, detail, type DetailView } from '../../detailIpc';
 import { cents, money } from '../../format';
 import type { Code } from '../../ipc';
 import { CODES, TEXT } from '../../messages';
+import { ReportLink } from '../help/Report';
 import { useUnsaved } from './draft';
 import { FileOne } from './One';
 import { accountName, read } from './order';
@@ -130,6 +131,7 @@ function TwoAmounts(props: Props) {
             <DecideLater tools={tools} />
           </div>
         )}
+        {files.code && <ReportLink code={files.code} />}
       </div>
     </>
   );

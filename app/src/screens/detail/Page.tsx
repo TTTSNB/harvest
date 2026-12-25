@@ -7,6 +7,7 @@ import type { DetailView, OnFile } from '../../detailIpc';
 import { dateOf } from '../../format';
 import { CODES, TEXT } from '../../messages';
 import type { Picture } from '../../pageIpc';
+import { ReportLink } from '../help/Report';
 import { paint } from './paint';
 import { Pictures } from './pictures';
 import { rowOf, Sheet } from './Sheet';
@@ -146,7 +147,8 @@ function Pages({ pictures, file, page, zoom, said }: PagesProps) {
           {DW.pageFailed}{' '}
           <button type="button" className="button small" onClick={() => setAgain((n) => n + 1)}>
             {DW.tryAgain}
-          </button>
+          </button>{' '}
+          <ReportLink />
         </div>
       )}
     </>

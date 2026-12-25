@@ -7,6 +7,7 @@ import { useBook, useBooks, type Book } from '../../books';
 import * as ipc from '../../ipc';
 import type { YearView } from '../../ipc';
 import { TEXT } from '../../messages';
+import { ReportLink } from '../help/Report';
 import { SET } from './words';
 
 type BlockProps = {
@@ -39,12 +40,15 @@ export function Ready({ of, children }: { of: Book<unknown>[]; children: () => R
   if (failed) {
     if (failed.code === 'empty_year') return <p role="status">{SET.nothingYet(year)}</p>;
     return (
-      <div className="look-failed" role="alert">
-        <p>{TEXT.click.lookFailed}</p>
-        <button type="button" className="button small" onClick={() => of.forEach((book) => book.code && book.again())}>
-          {TEXT.tryAgain}
-        </button>
-      </div>
+      <>
+        <div className="look-failed" role="alert">
+          <p>{TEXT.click.lookFailed}</p>
+          <button type="button" className="button small" onClick={() => of.forEach((book) => book.code && book.again())}>
+            {TEXT.tryAgain}
+          </button>
+        </div>
+        <ReportLink code={failed.code ?? undefined} />
+      </>
     );
   }
   if (of.some((book) => !book.data)) return <p role="status">{SET.reading}</p>;

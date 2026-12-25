@@ -2,6 +2,7 @@
 //! from them. [`open`] is the only door to the file.
 //!
 //! No type here shows a text, a name or an amount in its `Debug`: counts and places only.
+pub mod mark;
 pub mod open;
 mod shape;
 mod sums;
@@ -48,6 +49,8 @@ pub enum BookError {
     TooLarge,
     #[error("an export saved as a workbook")]
     Resaved,
+    #[error("a workbook HARVEST made")]
+    Own,
 }
 
 /// The rows of a past workbook, as far as its own sums prove them (section 4).
@@ -63,7 +66,13 @@ pub fn read(bytes: &[u8]) -> Result<Book, BookError> {
 /// # Errors
 /// Why there is no book.
 pub fn read_counted(bytes: &[u8], work: &mut Work) -> Result<Book, BookError> {
-    shape::book(&open(bytes, work)?, work)
+    let grids = open(bytes, work)?;
+    // Before anything is read from the sheets: an export is never a past workbook, so nothing in it is
+    // read for rows, names or layout, however it has been saved again.
+    if mark::mark(&grids).is_some() {
+        return Err(BookError::Own);
+    }
+    shape::book(&grids, work)
 }
 
 /// What one cell holds. `number` is the stored fraction, for the two factors of a product only.

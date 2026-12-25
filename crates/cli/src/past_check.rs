@@ -195,6 +195,8 @@ impl Run<'_> {
                     BookError::Damaged => "workbooks-damaged",
                     BookError::TooLarge => "workbooks-too-large",
                     BookError::Resaved => "workbooks-resaved",
+                    // A file HARVEST made itself is no past workbook: counted with the others that are not, never read.
+                    BookError::Own => "workbooks-other",
                 }),
                 Opened::Book(Ok(book)) => {
                     add(match book.outcome {

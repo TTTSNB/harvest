@@ -5,6 +5,7 @@ import type { OnFile, Spot } from '../../detailIpc';
 import type { Refusal } from '../../ipc';
 import { tableRows, type TableRows } from '../../pageIpc';
 import { TEXT } from '../../messages';
+import { ReportLink } from '../help/Report';
 import { DW } from './words';
 
 const at = (spot: Spot | undefined) => (spot && 'row' in spot ? spot : null);
@@ -39,6 +40,7 @@ export function Sheet({ file, row }: { file: OnFile; row: number }) {
         <button type="button" className="button small" onClick={() => setAttempt((n) => n + 1)}>
           {DW.tryAgain}
         </button>
+        <ReportLink code={got.code} />
       </div>
     );
   }

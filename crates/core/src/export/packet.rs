@@ -19,7 +19,7 @@ use zip::{result::ZipError, write::SimpleFileOptions, CompressionMethod, DateTim
 /// Papers are written, and Stop is looked at, in pieces of this size.
 const PIECE: usize = 1 << 20;
 /// The first entry: the mark of section 6.3, and nothing else.
-const MARK_NAME: &str = "harvest-export.txt";
+pub(crate) const MARK_NAME: &str = "harvest-export.txt";
 /// The last entry: what really went in.
 const INDEX_NAME: &str = "Index of papers.txt";
 /// What Windows can unpack: the part of a name before its ending, a folder, the whole path.

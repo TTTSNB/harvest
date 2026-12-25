@@ -5,7 +5,7 @@ use common::*;
 use harvest_core::{
     file::ledger::{Books, Changed, Complete, Note, Place, What, Year},
     model::{ids::*, *},
-    read::{book::Outcome, read_table, Kind, Reading},
+    read::{book::Outcome, read_table, Kind, Reading, Refusal},
 };
 use harvest_synth::household::{self as house, household, Household, Type};
 use std::collections::{BTreeMap, BTreeSet};
@@ -459,4 +459,32 @@ fn a_known_workbook_is_no_gap() {
     assert_eq!(open_papers(&w), [1, 1, 1], "an unknown spreadsheet may hold payments");
     store(&mut w, 103, Refused::Book(Outcome::Old));
     assert_eq!(open_papers(&w), [2, 2, 2], "so may one that must be saved again");
+}
+
+/// A10: an export of HARVEST that came back is known, holds no payment, and is no gap in any year.
+#[test]
+fn an_export_that_came_back_is_no_gap() {
+    let Home { mut w, .. } = home(11);
+    let open_papers = |w: &World| {
+        let model = Model::open(records(w.path())).expect("opens");
+        let books = Books::open(model, date(TODAY)).expect("opens");
+        YEARS.iter().map(|&y| books.ledger().complete(y).open.iter().filter(|o| matches!(o, harvest_core::file::ledger::Open::Document(_))).count()).collect::<Vec<_>>()
+    };
+    let store = |w: &mut World, n: u8, media_type: &'static str, why: Refused| {
+        let name = format!("kept-{n}");
+        let f = File { media_type, ..file(n, &name) };
+        let built = refused_change(&w.model, &f, why, &mut Context { now: NOW, mint: &mut w.mint }).expect("builds").expect("new");
+        w.commit(built);
+    };
+    let base = open_papers(&w);
+    assert_eq!(base, [0, 0, 0], "nothing waits");
+    // The same name is stored for a workbook and for a table of one tab, and neither is a gap.
+    let book = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    store(&mut w, 110, book, Refused::Reader(Refusal::OwnExport));
+    store(&mut w, 111, "text/csv", Refused::Reader(Refusal::OwnExport));
+    assert_eq!(open_papers(&w), base, "an export that came back leaves every year as it was");
+    assert!(matches!(w.model.document(&doc(110)), Ok(State::Refused { name, .. }) if name == "own-export"));
+    // Control: a refusal of the same kind that is not known still keeps a year open.
+    store(&mut w, 112, book, Refused::Reader(Refusal::Resaved));
+    assert_eq!(open_papers(&w), [1, 1, 1]);
 }

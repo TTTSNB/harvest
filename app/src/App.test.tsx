@@ -11,11 +11,11 @@ import { STATES, WORDS, backend, opened, start, state, type Call } from './testi
 const RAIL = [
   ['RECORDS', ['Overview', 'Documents', 'Needs review', 'Transactions']],
   ['YEAR END', ['Tax forms', 'Reports', 'Export for accountant']],
-  ['APPLICATION', ['Settings']],
+  ['APPLICATION', ['Settings', 'How it works']],
 ] as const;
 const SEASONS: Record<string, string> = {
   Overview: 'Autumn', Documents: 'Spring', 'Needs review': 'Summer', Transactions: 'Summer',
-  'Tax forms': 'Winter', Reports: 'Winter', 'Export for accountant': 'Autumn', Settings: 'Winter',
+  'Tax forms': 'Winter', Reports: 'Winter', 'Export for accountant': 'Autumn', Settings: 'Winter', 'How it works': 'Winter',
 };
 const CODE_TEXT: Partial<Record<Code, RegExp>> = {
   missing: /Windows no longer has the key to these records\. Your recovery sheet will open them\./,
@@ -92,7 +92,7 @@ describe('U1: each state shows its screen', () => {
       expect(title).toHaveFocus();
       expect(within(rail).getByRole('button', { name })).toHaveAttribute('aria-current', 'page');
       expect(screen.getByRole('img', { name: `${SEASONS[name]}, from The Seasons by Alphonse Mucha, 1896` })).toBeInTheDocument();
-      const ready = ['Overview', 'Documents', 'Needs review', 'Settings', 'Transactions', 'Export for accountant'].includes(name);
+      const ready = ['Overview', 'Documents', 'Needs review', 'Settings', 'How it works', 'Transactions', 'Export for accountant'].includes(name);
       expect(within(screen.getByRole('main')).queryByText('This screen is not ready yet.') !== null).toBe(!ready);
     }
   });

@@ -46,6 +46,7 @@ export const CODES: Record<Code, string> = {
   too_big: 'This file is too large to add.',
   program: 'This is a program, not a document.',
   archive: 'This is a zip file. Open it and add the files inside.',
+  own_packet: 'This is a packet HARVEST made. Its papers are here already. Nothing was taken in.',
   shortcut: 'This is a shortcut, not a file. Add the file it points to.',
   google_link: 'This is a link to a Google file. Open it, choose File, Download, and add the download.',
   in_use: 'Another program is still using this file. HARVEST will add it afterwards.',
@@ -99,6 +100,7 @@ export const CODES: Record<Code, string> = {
   other_spreadsheet: 'HARVEST does not know this kind of spreadsheet. The file is kept.',
   old_workbook: 'This is an old Office file or one with a password. If it is a spreadsheet: open it in Excel, choose Save As, "Excel Workbook (.xlsx)", without a password, and add that file.',
   workbook_too_large: 'This spreadsheet is too large to be read safely. The file is kept.',
+  own_export: 'This is a file HARVEST made. It is kept. Nothing in it is counted or learned.',
 
   backup_none: 'No backup yet. Choose a place in Settings.',
   backup_good: 'Last backup {when}.',
@@ -631,6 +633,7 @@ export const TEXT = {
     reports: 'Reports',
     export: 'Export for accountant',
     settings: 'Settings',
+    help: 'How it works',
   },
   status: {
     encrypted: 'Records encrypted on this PC',
@@ -821,7 +824,7 @@ export const TEXT = {
       resaved: 'Not counted', cut_short: 'Not counted', bad_row: 'Not counted', unknown_word: 'Not counted', table_sum: 'Not counted',
       no_rows: 'Stored', table_too_large: 'Not counted', not_proven: 'Needs an answer',
       past_workbook: 'Learned from', blank_workbook: 'No amounts', other_spreadsheet: 'Stored', old_workbook: 'Save it again',
-      workbook_too_large: 'Stored',
+      workbook_too_large: 'Stored', own_export: 'Made by HARVEST',
     } as Record<string, string>,
     todo: {
       export: 'Nothing. The file is kept.',
@@ -837,6 +840,7 @@ export const TEXT = {
       other_spreadsheet: 'Nothing. The file is kept.',
       old_workbook: 'Open it in Excel, choose Save As, "Excel Workbook (.xlsx)", without a password, and add that file.',
       workbook_too_large: 'Nothing. The file is kept.',
+      own_export: 'Nothing. It is kept, and it is never counted again.',
       filed: 'Nothing. If this file should not be in your records, choose Stop counting. HARVEST keeps the stored copy.',
       to_read: 'Nothing. HARVEST reads it by itself.',
       not_readable: 'Nothing. If it should have been a statement, download it again from your bank and add that.',

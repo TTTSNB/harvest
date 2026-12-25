@@ -1,0 +1,96 @@
+{
+  "questions": [
+    {
+      "id": "online",
+      "question": "Is HARVEST a chatbot?",
+      "answer": "No. It does not send your records to ChatGPT or any other online AI. Reading, sorting and adding up all happen on your own PC, in fixed steps that can be checked."
+    },
+    {
+      "id": "reads",
+      "question": "What does it read?",
+      "answer": "Credit card statements as PDF, and a card's report for a whole year. Also lists of payments downloaded as CSV from a bank, a card or a payment app. HARVEST reads only the layouts it knows."
+    },
+    {
+      "id": "books",
+      "question": "What does it do with my workbooks of past years?",
+      "answer": "It reads them as .xlsx files and learns from them which shops you filed, and where. No amount in them is counted. An old .xls file has to be saved again in Excel first."
+    },
+    {
+      "id": "not_yet",
+      "question": "What can it not read?",
+      "answer": "Not yet: bank statements as PDF, photos and paper receipts, invoices, and tax forms. HARVEST stores them safely and does not read them."
+    },
+    {
+      "id": "checks",
+      "question": "How does it know it read a statement right?",
+      "answer": "It adds up the lines and compares the result with the totals or balances printed on the statement. If they differ, nothing of that statement is counted, and Documents says so. Some lists print no total. HARVEST counts those only after you say the list is complete."
+    },
+    {
+      "id": "files",
+      "question": "What does it sort by itself?",
+      "answer": "HARVEST files a payment by itself only in these cases, from the top down."
+    },
+    {
+      "id": "suggests",
+      "question": "Does it make suggestions?",
+      "answer": "For a shop you filed before, here or in a past workbook, HARVEST can suggest the same again. It looks in your own past, not at what a shop sells. A suggestion counts only when you accept it."
+    },
+    {
+      "id": "never",
+      "question": "What does it never do?",
+      "answer": "It never counts a statement that does not add up. It never pays or moves money. It never sends anything to your accountant. It never changes or deletes files in your Google Drive folder. It gives no tax advice."
+    },
+    {
+      "id": "inbox",
+      "question": "Does it delete my files?",
+      "answer": "Only if you ticked it in Settings: files from your inbox folder go to the Recycle Bin once they are read and backed up."
+    },
+    {
+      "id": "check",
+      "question": "Can I check its work?",
+      "answer": "Yes. Every payment shows the page or row it came from. The original is kept. You can take back any answer you gave."
+    },
+    {
+      "id": "export",
+      "question": "What does my accountant get?",
+      "answer": "A workbook and the papers behind it. HARVEST saves both in a folder on this PC, and you send them yourself. What is not sorted yet stands there as not sorted."
+    },
+    {
+      "id": "where",
+      "question": "Where are my records?",
+      "answer": "On this PC, locked with a key that Windows keeps for you, and in the backup place you chose. Your recovery sheet opens the backup if this PC is lost. If that place is a Google Drive folder, Google's own app uploads the locked backup."
+    },
+    {
+      "id": "network",
+      "question": "What goes over the internet?",
+      "answer": "HARVEST asks GitHub when it starts, and once a day, whether there is a new version. GitHub sees your internet address, as with any website. Nothing about you or your records is sent. The Microsoft component that draws HARVEST's window may send Microsoft basic diagnostic data. HARVEST keeps its own crash reports on this PC and turns off what it can. Google Drive is handled by Google's own app. If you report a problem, you send that email yourself."
+    },
+    {
+      "id": "ai",
+      "question": "Is there any AI in it?",
+      "answer": "No. HARVEST follows fixed rules and counts what you did before. There is no AI model in it."
+    }
+  ],
+  "sorting": [
+    {
+      "key": "moved",
+      "says": "Money that only moved between your own accounts is set apart when the statements show it, or when a rule of yours says so. Payments that are not final yet, or wait for another statement, are kept out of the totals."
+    },
+    {
+      "key": "filed",
+      "says": "What you file stays as you filed it."
+    },
+    {
+      "key": "account",
+      "says": "Payments of an account or card you said is only personal are personal, unless you or your past workbooks filed that shop as a cost. Then HARVEST asks."
+    },
+    {
+      "key": "always",
+      "says": "Otherwise, a shop you said \"always\" for is filed that way, also next time."
+    },
+    {
+      "key": "nothing",
+      "says": "Everything else waits for you in Needs review."
+    }
+  ]
+}

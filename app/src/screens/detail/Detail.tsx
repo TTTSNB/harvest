@@ -16,6 +16,7 @@ import { Money } from '../transactions/Money';
 import { namesOf, rowsOf, shortDay } from '../transactions/rows';
 import { filingName, otherText } from './filing';
 import { History, describe } from './History';
+import { ReportLink } from '../help/Report';
 import { Mend, mendKey } from './Mend';
 import { Page } from './Page';
 import { useDetail } from './read';
@@ -137,12 +138,15 @@ function One({ charge, from, back, open, go, system }: Props) {
       )}
       {!view && code === 'not_there' && <p className="notice">{DW.gone}</p>}
       {code && code !== 'not_there' && (
-        <p className="error" role="alert">
-          {DW.cannot}{' '}
-          <button type="button" className="button small" onClick={again}>
-            {DW.tryAgain}
-          </button>
-        </p>
+        <>
+          <p className="error" role="alert">
+            {DW.cannot}{' '}
+            <button type="button" className="button small" onClick={again}>
+              {DW.tryAgain}
+            </button>
+          </p>
+          <ReportLink code={code} />
+        </>
       )}
       {view && row && (
         <div className="detail-grid">

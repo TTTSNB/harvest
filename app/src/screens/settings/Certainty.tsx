@@ -5,6 +5,7 @@ import { Outcome, StoreButton, useClick, useForm, useStored } from '../../Click'
 import { TEXT } from '../../messages';
 import type { Code } from '../../ipc';
 import { useAsk } from '../../poll';
+import { ReportLink } from '../help/Report';
 import { useDraft } from '../review/draft';
 import { certainty, setCertainty, type AtLeast, type Certainty as Setting } from '../../settingsIpc';
 import { Block } from './Block';
@@ -58,6 +59,7 @@ export function Certainty() {
           </button>
         </div>
       )}
+      {failed && <ReportLink />}
       {read && !set && !failed && <p role="status">{SET.reading}</p>}
       {set && (
         <>

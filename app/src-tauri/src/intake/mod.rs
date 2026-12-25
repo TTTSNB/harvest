@@ -23,6 +23,8 @@ mod kept_tests;
 #[cfg(test)]
 mod keeper_tests;
 #[cfg(test)]
+mod back_tests;
+#[cfg(test)]
 mod book_tests;
 #[cfg(test)]
 mod past_tests;
@@ -59,6 +61,8 @@ use std::{collections::{BTreeSet, HashSet}, panic::{catch_unwind, AssertUnwindSa
 #[serde(rename_all = "snake_case")]
 pub enum Code {
     Empty, TooBig, Program, Archive, Shortcut, GoogleLink,
+    /// A packet of HARVEST's own (`read::book::mark`): not taken, and said so.
+    OwnPacket,
     InUse, DiskFull, FolderMissing, TooManyFiles, PlaceOverlap, PlaceUnusable, SettingsLost,
     ReaderStuck, Io,
     BadName,
@@ -69,6 +73,8 @@ pub enum Code {
     WhichAccount, MayRepeat, ReportDisagrees, Replaces, Overlaps, Out,
     /// What a spreadsheet turned out to be (`damaged_file` and `resaved` serve it too).
     PastWorkbook, BlankWorkbook, OtherSpreadsheet, OldWorkbook, WorkbookTooLarge,
+    /// A file with the mark of an export of HARVEST: kept, nothing counted or learned.
+    OwnExport,
     /// The backup.
     BackupNone, BackupGood, BackupRunning, BackupLate, BackupPlaceMissing, BackupFull, BackupNoSheet, BackupFailed,
     RecordsFault, DocumentsMissing,

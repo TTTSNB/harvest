@@ -5,6 +5,7 @@ import * as ipc from '../ipc';
 import type { AppState, Refusal } from '../ipc';
 import { TEXT, codeText } from '../messages';
 import { Frame, Heading } from '../shell/Frame';
+import { ReportLink } from './help/Report';
 import { QUIET } from './quiet';
 import { UpdateBlock } from './Updates';
 
@@ -61,6 +62,7 @@ export function Recover({ state, apply, lost }: { state: AppState; apply: Apply;
         </p>
         <div className="actions end">{again ? [retry, submit] : [retry, submit].reverse()}</div>
       </form>
+      {refusal && <ReportLink code={refusal.code} />}
       <UpdateBlock />
     </Frame>
   );
