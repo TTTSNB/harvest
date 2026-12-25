@@ -40,33 +40,29 @@ const MAX_BYTES: u64 = 200 * 1024 * 1024;
 /// A larger table is refused by the reader, so it is not taken into memory either.
 const MAX_TABLE_BYTES: u64 = 20_000_000;
 
+/// The figures of a command on the one stream, or why there are none on the other.
+fn told(done: Result<String, String>) -> ExitCode {
+    match done {
+        Ok(figures) => {
+            print!("{figures}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("{why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     // A panic message may carry text from a document.
     std::panic::set_hook(Box::new(|_| {}));
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "effort") {
-        return match effort_run(&args[1..]) {
-            Ok(figures) => {
-                print!("{figures}");
-                ExitCode::SUCCESS
-            }
-            Err(why) => {
-                eprintln!("{why}");
-                ExitCode::from(2)
-            }
-        };
+        return told(effort_run(&args[1..]));
     }
     if args.first().is_some_and(|a| a == "past-check") {
-        return match past_check_run(&args[1..]) {
-            Ok(counts) => {
-                print!("{counts}");
-                ExitCode::SUCCESS
-            }
-            Err(why) => {
-                eprintln!("{why}");
-                ExitCode::from(2)
-            }
-        };
+        return told(past_check_run(&args[1..]));
     }
     match run(&args) {
         Ok(tally) => {
