@@ -756,6 +756,48 @@ pub fn answer_change(m: &Model, answers: &[Answer], cx: &mut Context) -> Result<
     Ok(work.finish())
 }
 
+/// What his word about a heading is, for `headings_change`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadingTo {
+    Existing(CategoryId),
+    /// A category of this name, made in the same change.
+    New(String),
+    /// No cost of the business.
+    NoCost,
+}
+
+/// One screen's answers about headings, with the categories they make: all, or none.
+///
+/// # Errors
+/// The list is empty or names a heading twice; a new name is blank or taken; a category is not there.
+pub fn headings_change(m: &Model, list: &[(String, HeadingTo)], cx: &mut Context) -> Result<Built, BuildError> {
+    let mut work = Work::new(m)?;
+    if list.is_empty() {
+        return Err(BuildError::Empty);
+    }
+    let plain = |s: &str| s.trim().to_lowercase();
+    // Two headings that name one new category share it.
+    let mut made: Vec<(String, CategoryId)> = Vec::new();
+    let mut answers = Vec::new();
+    for (text, to) in list {
+        let category = match to {
+            HeadingTo::Existing(category) => Some(category.clone()),
+            HeadingTo::NoCost => None,
+            HeadingTo::New(name) => match made.iter().find(|(n, _)| *n == plain(name)) {
+                Some((_, id)) => Some(id.clone()),
+                None => {
+                    let id = add_category(&mut work, cx, name, CategoryKind::Expense)?;
+                    made.push((plain(name), id.clone()));
+                    Some(id)
+                }
+            },
+        };
+        answers.push(Answer { decision: Decision::Heading(text.clone(), category), reason: None });
+    }
+    answer::answers(&mut work, cx, &answers)?;
+    Ok(work.finish())
+}
+
 /// Takes answers back; undoing an undo brings them back.
 ///
 /// # Errors

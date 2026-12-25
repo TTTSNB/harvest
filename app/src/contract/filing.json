@@ -413,10 +413,156 @@
     {
       "charge": "urn:harvest:txn/1",
       "code": "split_zero"
+    },
+    {
+      "code": "two_of_a_year",
+      "only_in": [
+        {
+          "document": "urn:harvest:document/02",
+          "rows": 0
+        },
+        {
+          "document": "urn:harvest:document/03",
+          "rows": 17
+        }
+      ]
     }
   ],
   "empty": {
     "code": "empty_year"
+  },
+  "past": {
+    "again": [
+      {
+        "changes": [
+          {
+            "after": {
+              "amount": "1250.00",
+              "count": 4
+            },
+            "before": {
+              "amount": "1210.00",
+              "count": 3
+            },
+            "place": {
+              "id": "urn:harvest:category/1",
+              "kind": "business",
+              "name": "Supplies"
+            },
+            "year": 2024
+          }
+        ],
+        "charges": [
+          "urn:harvest:txn/1",
+          "urn:harvest:txn/2"
+        ],
+        "seen": "0123456789abcdef",
+        "year": 2024
+      }
+    ],
+    "books": [
+      {
+        "added": 172800,
+        "dates_say": 2020,
+        "document": "urn:harvest:document/02",
+        "in_use": false,
+        "name": "costs 2021.xlsx",
+        "not_mine": false,
+        "not_used": [
+          {
+            "sheet": "Overview",
+            "why": "summary"
+          },
+          {
+            "sheet": "Totals",
+            "why": "no_totals"
+          },
+          {
+            "sheet": "Blank",
+            "why": "no_amounts"
+          },
+          {
+            "sheet": "Old",
+            "why": "hidden"
+          }
+        ],
+        "proposed": 2021,
+        "rows": 300
+      },
+      {
+        "added": 259200,
+        "document": "urn:harvest:document/03",
+        "in_use": true,
+        "name": "costs 2020.xlsx",
+        "not_mine": false,
+        "not_used": [],
+        "rows": 0,
+        "year": 2020
+      },
+      {
+        "added": 345600,
+        "document": "urn:harvest:document/04",
+        "in_use": false,
+        "name": "notes.xlsx",
+        "not_mine": true,
+        "not_used": [],
+        "rows": 0
+      }
+    ],
+    "headings": [
+      {
+        "heading": "POTTERY",
+        "name": "Pottery",
+        "proposed": {
+          "category": "urn:harvest:category/1"
+        },
+        "rows": 300,
+        "shops": [
+          "Cedar Clay Supply",
+          "Moon Tea"
+        ],
+        "years": [
+          2020,
+          2021
+        ]
+      },
+      {
+        "heading": "MATERIALS",
+        "name": "Materials",
+        "proposed": {
+          "as": "POTTERY"
+        },
+        "rows": 40,
+        "shops": [],
+        "years": [
+          2020
+        ]
+      },
+      {
+        "heading": "STUDIORENT",
+        "name": "Studio rent",
+        "proposed": {
+          "new": "Studio rent"
+        },
+        "rows": 12,
+        "shops": [
+          "Old Landlord"
+        ],
+        "years": [
+          2021
+        ]
+      },
+      {
+        "heading": "KILNFEES",
+        "name": "Kiln fees",
+        "rows": 3,
+        "shops": [],
+        "years": [
+          2021
+        ]
+      }
+    ],
+    "reading": 1
   },
   "refused": [
     {
@@ -481,6 +627,9 @@
     },
     {
       "code": "suggestion_changed"
+    },
+    {
+      "code": "year_out_of_range"
     },
     {
       "code": "not_possible"
@@ -567,6 +716,34 @@
         "code": "also_changed",
         "document": "urn:harvest:document/01",
         "why": "file"
+      },
+      {
+        "changes": [
+          {
+            "after": {
+              "amount": "1250.00",
+              "count": 4
+            },
+            "before": {
+              "amount": "1210.00",
+              "count": 3
+            },
+            "place": {
+              "id": "urn:harvest:category/1",
+              "kind": "business",
+              "name": "Supplies"
+            },
+            "year": 2022
+          }
+        ],
+        "click": "urn:harvest:click/2",
+        "code": "also_changed",
+        "document": "urn:harvest:document/02",
+        "moved": {
+          "count": 4,
+          "year": 2022
+        },
+        "why": "workbook"
       },
       {
         "because": {

@@ -8,7 +8,7 @@ import { CODES, TEXT, codeText, say } from './messages';
 const variants = (file: string) => {
   const source = readFileSync(join(__dirname, '..', 'src-tauri', 'src', file), 'utf8');
   const body = source.match(/pub enum Code \{([\s\S]*?)\n\}/)![1].replace(/\/\/.*$/gm, '');
-  return [...body.matchAll(/\b[A-Z][A-Za-z]*\b/g)].map(([name]) => name.replace(/(?<=[a-z])[A-Z]/g, '_$&').toLowerCase());
+  return [...body.matchAll(/\b[A-Z][A-Za-z]*\b/g)].map(([name]) => name.replace(/(?<=.)[A-Z]/g, '_$&').toLowerCase());
 };
 
 const strings = (value: unknown): string[] =>
@@ -43,6 +43,19 @@ describe('the wording', () => {
     expect(codeText('which_account', 'windows')).toBe('HARVEST cannot tell which account this statement is for. Is it one of these?');
     expect(codeText('replaces', 'windows', { name: 'b.pdf', other: 'a.pdf' })).toBe('b.pdf looks like a newer copy of a.pdf. Only one of them can count.');
     expect(codeText('overlaps', 'windows')).toBe('This file covers some of the same days as another file. Only one of them can count.');
+  });
+
+  it('asks about two workbooks of one year, and tells what his workbooks moved', () => {
+    expect(codeText('two_of_a_year', 'windows', { year: 2021 })).toBe('You have two workbooks for 2021. Which is the last one? Nothing was changed.');
+    expect(codeText('year_out_of_range', 'windows')).toBe('That year is not possible. Please use a year from 1990 to 2999.');
+    const W = TEXT.workbooks;
+    expect(W.moved(4, 2022)).toBe('4 payments of 2022 are now under “To sort”: your workbooks list them as costs, and the card is only personal.');
+    expect(W.moved(1, 2022)).toBe('1 payment of 2022 is now under “To sort”: your workbooks list it as a cost, and the card is only personal.');
+    expect(W.asked(4, 2024)).toBe('Your workbooks list 4 payments of 2024 as costs, on a card you said is only personal.');
+    expect(W.datesSay(2021, 2020)).toBe('The name says 2021, most dates in it are from 2020.');
+    expect(W.notUsedFor(2021)).toBe('Not used: another workbook of 2021 is');
+    expect(Object.keys(W.notUsed)).toEqual(['no_totals', 'summary', 'no_amounts', 'hidden']);
+    expect(TEXT.status.workbooks).toBe('Reading your workbooks');
   });
 
   it('speaks of the Trash on a Mac', () => {

@@ -27,7 +27,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     assert_eq!(drive, "My Drive \u{203a} HARVEST");
     let place = |label: &str, state, waiting| Place { label: label.to_owned(), state, waiting };
     let quiet = Status {
-        found: 0, stored: 0, to_read: 0, read: 0, repeated: 0, adding: false, now: None, not_taken: vec![], questions: 0,
+        found: 0, stored: 0, to_read: 0, read: 0, repeated: 0, adding: false, now: None, not_taken: vec![], questions: 0, workbooks: 0,
         inbox: place("Documents \u{203a} HARVEST Inbox", Code::Watching, 0), watched: None,
         backup: BackupState { label: None, code: Code::BackupNone, at: None, late: false, missing: 0 }, pause: None,
     };
@@ -41,7 +41,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     let busy = Status {
         found: 400, stored: 390, to_read: 353, read: 37, repeated: 2, adding: true, now: Some("invented statement.pdf".to_owned()),
         not_taken,
-        questions: 3, inbox: place("Documents \u{203a} HARVEST Inbox", Code::Watching, 1),
+        questions: 3, workbooks: 2, inbox: place("Documents \u{203a} HARVEST Inbox", Code::Watching, 1),
         watched: Some(place(&drive, Code::DriveWaiting, 2)),
         backup: BackupState { label: Some("Backups \u{203a} Stick".to_owned()), code: Code::BackupGood, at: Some(1_900_000_000), late: false, missing: 1 },
         pause: None,
@@ -82,6 +82,12 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     rows.extend(tables.iter().enumerate().map(|(n, c)| DocumentRow {
         name: format!("invented {n}.csv"), row: matches!(c, Code::BadRow | Code::UnknownWord | Code::TableSum).then_some(14),
         ..row(n as u8 + 20, *c, "text/csv")
+    }));
+    // A spreadsheet is a workbook of the new kind or the old; what it turned out to be has its words.
+    let books = [Code::PastWorkbook, Code::BlankWorkbook, Code::OtherSpreadsheet, Code::OldWorkbook, Code::WorkbookTooLarge, Code::ToRead];
+    rows.extend(books.iter().enumerate().map(|(n, c)| DocumentRow {
+        name: format!("invented {n}.xlsx"),
+        ..row(n as u8 + 40, *c, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     }));
     contract("documents.json", rows);
 

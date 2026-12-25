@@ -93,6 +93,11 @@ export const CODES: Record<Code, string> = {
   replaces: '{name} looks like a newer copy of {other}. Only one of them can count.',
   overlaps: '{name} covers some of the same days as {other}. Only one of them can count.',
   out: 'Left out. Nothing in it is counted.',
+  past_workbook: 'A workbook of a past year. HARVEST learns from it which shops you filed. No amount in it is counted.',
+  blank_workbook: 'This workbook has no amounts in it yet.',
+  other_spreadsheet: 'HARVEST does not know this kind of spreadsheet. The file is kept.',
+  old_workbook: 'This is an old Office file or one with a password. If it is a spreadsheet: open it in Excel, choose Save As, "Excel Workbook (.xlsx)", without a password, and add that file.',
+  workbook_too_large: 'This spreadsheet is too large to be read safely. The file is kept.',
 
   backup_none: 'No backup yet. Choose a place in Settings.',
   backup_good: 'Last backup {when}.',
@@ -157,6 +162,8 @@ export const CODES: Record<Code, string> = {
   file_question: 'A question about this file is open under Documents. HARVEST counts the payment once you have answered it.',
   waiting_answer: 'This waits for a question of {year}. HARVEST asks it there.',
   updating: 'HARVEST is being updated. Nothing was changed. It opens again by itself in a moment.',
+  two_of_a_year: 'You have two workbooks for {year}. Which is the last one? Nothing was changed.',
+  year_out_of_range: 'That year is not possible. Please use a year from 1990 to 2999.',
 };
 
 /** What stands in a filing question where the answer brought no name. */
@@ -168,7 +175,7 @@ const UNNAMED = {
 const NAMED = new Set<Code>([
   'other_party_perhaps', 'waiting_answer',
   'whose_card', 'which_source', 'route', 'which_payment', 'filed_twice', 'filed_but_moved', 'not_shown', 'waiting_paper', 'split_zero',
-  'app_name', 'list_ends', 'also_changes', 'also_changed', 'empty_year',
+  'app_name', 'list_ends', 'also_changes', 'also_changed', 'empty_year', 'two_of_a_year',
 ]);
 /** The two questions that read otherwise without a number. */
 const NO_ENDING: Partial<Record<Code, string>> = {
@@ -575,6 +582,22 @@ export const TEXT = {
   /** The note of a click that changed years he has not begun: they are told, not asked. */
   alsoSet: (years: number[]) => `This also set ${joined(years)}.`,
   seeChanged: 'See what changed',
+  /** What he is asked and told about his past workbooks. */
+  workbooks: {
+    /** Why a sheet of a workbook is left out. */
+    notUsed: { no_totals: 'no totals that fit', summary: 'a summary of other sheets', no_amounts: 'no amounts', hidden: 'hidden' } as Record<string, string>,
+    /** The name says one year and most of the days in it another. */
+    datesSay: (name: number, days: number) => `The name says ${name}, most dates in it are from ${days}.`,
+    /** Of two workbooks of one year, the one that does not count. */
+    notUsedFor: (year: number) => `Not used: another workbook of ${year} is`,
+    /** What the workbooks put under "To sort" by themselves, in a year he has not begun. */
+    moved: (n: number, year: number) =>
+      `${many(n, 'payment')} of ${year} ${n === 1 ? 'is' : 'are'} now under “To sort”: your workbooks list ${n === 1 ? 'it as a cost' : 'them as costs'}, and the card is only personal.`,
+    /** What he is asked in a year he has begun. */
+    asked: (n: number, year: number) => `Your workbooks list ${many(n, 'payment')} of ${year} as ${n === 1 ? 'a cost' : 'costs'}, on a card you said is only personal.`,
+    put: 'Put them under “To sort”',
+    personal: 'They are personal',
+  },
   /** How many a question may free: never a promise of so many. */
   upTo: (n: number) => (n === 1 ? 'Up to 1 payment' : `Up to ${n} payments`),
   /** A click of his that a full disk refused: it is not taken up again by itself. */
@@ -629,6 +652,7 @@ export const TEXT = {
     label: 'Status',
     adding: (stored: number, found: number) => `Adding ${stored} of ${found}`,
     reading: (read: number, total: number) => `Reading ${read} of ${total}`,
+    workbooks: 'Reading your workbooks',
     diskFull: 'Stopped: the disk is full',
     stuck: 'Stuck on one file',
     version: (v: string) => `Version ${v}`,
@@ -722,7 +746,6 @@ export const TEXT = {
     dismissOf: (name: string) => `Dismiss ${name}`,
     comes: {
       photo: 'Nothing for now. A later update will read photos and receipts.',
-      sheet: 'Nothing for now. A later update will read workbooks.',
       other: 'Nothing for now. HARVEST keeps it safely and cannot read this kind yet.',
     },
     answered: 'Your answer is saved.',
@@ -792,6 +815,8 @@ export const TEXT = {
       report_disagrees: 'Needs an answer', replaces: 'Needs an answer', overlaps: 'Needs an answer', out: 'Left out',
       resaved: 'Not counted', cut_short: 'Not counted', bad_row: 'Not counted', unknown_word: 'Not counted', table_sum: 'Not counted',
       no_rows: 'Stored', table_too_large: 'Not counted', not_proven: 'Needs an answer',
+      past_workbook: 'Learned from', blank_workbook: 'No amounts', other_spreadsheet: 'Stored', old_workbook: 'Save it again',
+      workbook_too_large: 'Stored',
     } as Record<string, string>,
     todo: {
       export: 'Nothing. The file is kept.',
@@ -802,6 +827,11 @@ export const TEXT = {
       table_sum: 'Download it again and add the new copy.',
       no_rows: 'Nothing. It is kept.',
       table_too_large: 'Download a shorter time and add that file.',
+      past_workbook: 'Nothing. HARVEST reads it again each time it starts.',
+      blank_workbook: 'Nothing. It is kept.',
+      other_spreadsheet: 'Nothing. The file is kept.',
+      old_workbook: 'Open it in Excel, choose Save As, "Excel Workbook (.xlsx)", without a password, and add that file.',
+      workbook_too_large: 'Nothing. The file is kept.',
       filed: 'Nothing. If this file should not be in your records, choose Stop counting. HARVEST keeps the stored copy.',
       to_read: 'Nothing. HARVEST reads it by itself.',
       not_readable: 'Nothing. If it should have been a statement, download it again from your bank and add that.',

@@ -23,6 +23,10 @@ mod kept_tests;
 #[cfg(test)]
 mod keeper_tests;
 #[cfg(test)]
+mod book_tests;
+#[cfg(test)]
+mod past_tests;
+#[cfg(test)]
 #[path = "../../../../crates/core/tests/common/mod.rs"]
 pub(crate) mod common;
 mod backups;
@@ -42,13 +46,13 @@ mod take;
 
 use harvest_core::{
     docs::{DocError, Docs, Small},
-    file::ledger,
+    file::ledger, journal,
     model::{self, ids::{ClickId, DocumentId}, BuildError, Built, Context, Model, Rule, WriteError},
 };
 use crate::filing;
 use serde::{Deserialize, Serialize};
 use settings::Seen;
-use std::{collections::HashSet, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex, MutexGuard, PoisonError}, time::Duration};
+use std::{collections::HashSet, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering}, mpsc, Arc, Mutex, MutexGuard, PoisonError}, time::Duration};
 
 /// What the page shows for a file or a folder. It holds the wording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +67,8 @@ pub enum Code {
     /// A stored file's row.
     Filed, ToRead, Later, Export, NotReadable, DoesNotAddUp, Rule, Locked, DamagedFile, ReaderStopped, DocumentMissing,
     WhichAccount, MayRepeat, ReportDisagrees, Replaces, Overlaps, Out,
+    /// What a spreadsheet turned out to be (`damaged_file` and `resaved` serve it too).
+    PastWorkbook, BlankWorkbook, OtherSpreadsheet, OldWorkbook, WorkbookTooLarge,
     /// The backup.
     BackupNone, BackupGood, BackupRunning, BackupLate, BackupPlaceMissing, BackupFull, BackupNoSheet, BackupFailed,
     RecordsFault, DocumentsMissing,
@@ -166,6 +172,15 @@ pub struct Shared {
     pub commit: Commit,
     /// What moved without a click of his, for him to be told. Kept until the app closes.
     pub told: Mutex<Vec<filing::Told>>,
+    /// Past workbooks still to be read, the one in hand too: "Reading your workbooks".
+    pub books_left: AtomicU32,
+    /// The year at the top of the page, the last he asked of (0: none yet): a year he looks at is
+    /// asked about before his workbooks move anything of it.
+    pub top: AtomicI32,
+    /// What the records and the labels came to when his workbooks were last asked, and the year at the top.
+    pub due: Mutex<Option<(u64, Option<i32>)>>,
+    /// The records, the labels or the year at the top moved since: his workbooks are asked again once nothing is left to read.
+    pub due_again: AtomicBool,
     /// The page's text on its way to the disk.
     pub page: keeper::PageBox,
 }
@@ -180,7 +195,7 @@ impl Shared {
         let write = move |text: &str| theirs.keep(Small::Page, text.as_bytes()).is_ok();
         let page = keeper::PageBox::new(write, AGAIN);
         let (seen, seen_unread, seen_lost) = (Mutex::new(seen), AtomicBool::new(unread), AtomicBool::new(lost));
-        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit, told: Mutex::default(), page }
+        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit, told: Mutex::default(), books_left: AtomicU32::new(0), top: AtomicI32::new(0), due: Mutex::default(), due_again: AtomicBool::new(true), page }
     }
     pub fn now(&self) -> i64 { (self.clock)() }
     /// Notes what moved in the background, to be told after: what a paper changed of the years it
@@ -188,8 +203,8 @@ impl Shared {
     pub fn tell(&self, told: Option<filing::Told>) {
         if let Some(told) = told {
             let mut all = locked(&self.told);
-            // One line for each paper, and one for each two accounts.
-            let of = |t: &filing::Told| (t.document.clone(), t.because.as_ref().map(|b| (b.account.clone(), b.other.clone())));
+            // One line for each paper, one for each two accounts, and one for each year a workbook moved.
+            let of = |t: &filing::Told| (t.document.clone(), t.because.as_ref().map(|b| (b.account.clone(), b.other.clone())), t.moved.as_ref().map(|m| m.year));
             all.retain(|t| of(t) != of(&told));
             all.push(told);
         }
@@ -294,6 +309,8 @@ pub enum Failure {
     /// It does not pass a check.
     Rejected(&'static str),
     Full,
+    /// More than the records take in one change. Nothing was written and they have no fault.
+    TooLarge,
     /// Closed for an update: nothing was run.
     Shut,
     /// The records can no longer be written or shown: intake stops.
@@ -315,7 +332,7 @@ pub(crate) fn other_years(books: &ledger::Books, document: &DocumentId, click: O
     let mut changes = filing::figures(books.last_changed(), &names);
     changes.retain(|c| c.year < from.year || c.year > to.year);
     let click = click.map(|c| c.as_str().to_owned());
-    (!changes.is_empty()).then(|| filing::Told { code: filing::Code::AlsoChanged, why: filing::Cause::File, document: Some(document.as_str().to_owned()), click, changes, because: None })
+    (!changes.is_empty()).then(|| filing::Told { code: filing::Code::AlsoChanged, why: filing::Cause::File, document: Some(document.as_str().to_owned()), click, changes, because: None, moved: None })
 }
 
 /// Builds one change and commits it; `None`: there was nothing new. Else the click to undo, if the
@@ -349,6 +366,7 @@ pub fn write(
                 })));
             }
             Err(WriteError::Journal(e)) if e.is_full() => return Err(Failure::Full),
+            Err(WriteError::Journal(journal::Error::TooBig)) => return Err(Failure::TooLarge),
             Err(_) => return Err(Failure::Broken),
         }
     }

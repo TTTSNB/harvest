@@ -9,7 +9,8 @@ export type FilingCode =
   | 'counted_elsewhere' | 'zero_amount' | 'turned' | 'day_not_possible'
   | 'rule_there' | 'empty_year' | 'not_stored' | 'name_blank' | 'name_long' | 'payee_long' | 'reason_long' | 'not_one_payment'
   | 'suggestion_changed' | 'not_possible' | 'fault' | 'app_name' | 'no_name' | 'other_party_perhaps'
-  | 'file_question' | 'waiting_answer' | 'updating';
+  | 'file_question' | 'waiting_answer' | 'updating'
+  | 'two_of_a_year' | 'year_out_of_range';
 export type Code =
   | FilingCode
   // Tables that were not read, and what is asked about exports.
@@ -30,6 +31,8 @@ export type Code =
   // A stored file.
   | 'filed' | 'to_read' | 'later' | 'export' | 'not_readable' | 'does_not_add_up' | 'rule' | 'locked' | 'damaged_file'
   | 'reader_stopped' | 'document_missing' | 'which_account' | 'may_repeat' | 'report_disagrees' | 'replaces' | 'overlaps' | 'out'
+  // What a spreadsheet turned out to be.
+  | 'past_workbook' | 'blank_workbook' | 'other_spreadsheet' | 'old_workbook' | 'workbook_too_large'
   // The backup.
   | 'backup_none' | 'backup_good' | 'backup_running' | 'backup_late' | 'backup_full' | 'backup_no_sheet' | 'backup_failed'
   | 'documents_missing';
@@ -76,6 +79,8 @@ export type Status = {
   /** `dismiss`: what "Dismiss" sends back, where the line can be dismissed. */
   not_taken: { name: string; code: Code; dismiss?: string; folder?: string }[];
   questions: number;
+  /** Past workbooks still to be read. */
+  workbooks: number;
   inbox: Place;
   watched: Place | null;
   backup: BackupState;
@@ -269,8 +274,10 @@ export type Change = { year: number; place: PlaceRef; before: Sum; after: Sum };
 /** Figures that moved without a click of his. `document` is there for `file`, `because` for
     `account`: the two accounts he is asked about, and how many payments wait. */
 export type Told = {
-  code: 'also_changed'; why: 'file' | 'account'; document?: string; click: string | null; changes: Change[];
+  code: 'also_changed'; why: 'file' | 'account' | 'workbook'; document?: string; click: string | null; changes: Change[];
   because?: { account: string; other: string; count: number };
+  /** Of `workbook`: how many payments of a year his workbooks put under "To sort". `document` is the workbook that gave most of them. */
+  moved?: { year: number; count: number };
 };
 /** `frees`: at most so many; a payment near the end of the papers waits for the next one. */
 export type AppName = { code: 'app_name'; app: string; account: string; carrier: string; example: Shown[]; pairs: Shown[][]; frees: number };
@@ -314,8 +321,27 @@ export type Would = { years: YearSum[]; offered: boolean; same_shop: Item[]; rep
 export type Filed =
   | { click: string | null; changed: Change[]; id?: string }
   | { code: 'also_changes'; changes: Change[]; seen: string }
+  /** Two workbooks of one year and no word which is the last: `only_in` is how many rows each alone has. */
+  | { code: 'two_of_a_year'; only_in: { document: string; rows: number }[] }
   | { code: Code; charge?: string };
 export type Read<T> = T | { code: Code };
+/** A workbook of a past year. `year` is his word; `proposed` is what HARVEST suggests where he has given none, and
+    `dates_say` the year most of its days are in where the name says another. `why` of `not_used`: `no_totals`, `summary`, `no_amounts` or `hidden`. */
+export type BookLine = {
+  document: string; name: string; added: number; year?: number; proposed?: number; dates_say?: number; rows: number;
+  not_used: { sheet: string; why: 'no_totals' | 'summary' | 'no_amounts' | 'hidden' }[]; in_use: boolean; not_mine: boolean;
+};
+/** `heading` is what `set_headings` sends back. `as` is another heading on the same screen. */
+export type HeadingLine = {
+  heading: string; name: string; years: number[]; rows: number; shops: string[];
+  proposed?: { category: string } | { as: string } | { new: string };
+};
+/** Payments his workbooks list as costs, on a card he said is only personal, in a year he has begun or is looking at. */
+export type Again = { year: number; charges: string[]; changes: Change[]; seen: string };
+/** `reading`: workbooks still to be read; nothing is asked about payments while there are any. */
+export type PastView = { reading: number; books: BookLine[]; headings: HeadingLine[]; again: Again[] };
+/** What a heading is said to mean: one of his categories, a new one, or (`null`) no cost of the business. */
+export type Meaning = { category: string } | { new: string } | null;
 /** The year he is sorting, and the other years' figures he has read. */
 export type Sorting = { year: number; seen?: string };
 export type Owns = { account: string; card?: string; choice: 'business' | 'personal' | 'both' | 'other'; name?: string };
@@ -364,6 +390,15 @@ export const rename = (id: string, name: string, on: Sorting) => invoke<Filed>('
 export const category = (name: string, kind: CategoryKind, on: Sorting) => invoke<Filed>('category', { name, kind, on });
 export const answers = () => invoke<Read<Said[]>>('answers');
 export const years = () => invoke<number[] | { code: Code }>('years');
+export const past = () => invoke<Read<PastView>>('past');
+/** `year: null` is "not a workbook of mine". `last`: the one he picked of each year that has two; without it a year of two is refused. */
+export const chooseBooks = (books: { document: string; year: number | null }[], last: string[]) =>
+  invoke<Filed>('choose_books', { books, last });
+/** All or none: the new categories are made with the answers. */
+export const setHeadings = (headings: { heading: string; to: Meaning }[]) => invoke<Filed>('set_headings', { headings });
+/** `ask`: put them under "To sort" (needs the `seen` of what he read), or say they are personal. */
+export const sayAgain = (year: number, charges: string[], ask: boolean, seen?: string) =>
+  invoke<Filed>('say_again', { year, charges, ask, seen });
 /** Takes back answers by their own ids, also ones given long ago. */
 export const takeBack = (answers: string[], on: Sorting) => invoke<Filed>('take_back', { answers, on });
 /** A row that only one of two joined lists shows is the payment `with`. */

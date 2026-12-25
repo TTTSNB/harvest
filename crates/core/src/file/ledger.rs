@@ -1392,6 +1392,25 @@ impl Ledger {
         &self.labels
     }
 
+    /// The workbooks read so far, by document, whether or not he has said they are his.
+    pub fn books_read(&self) -> &BTreeMap<DocumentId, Arc<Book>> {
+        &self.input.books
+    }
+
+    /// The workbook in use that taught most of what these charges' shops are filed as.
+    pub fn workbook_of(&self, charges: &[TransactionId]) -> Option<DocumentId> {
+        let merchants: BTreeSet<u32> = charges.iter().filter_map(|t| self.merchants.get(t).copied()).collect();
+        let mut years: BTreeMap<i32, u32> = BTreeMap::new();
+        for m in merchants {
+            for label in self.labels.of(m, &|_| false) {
+                *years.entry(label.year).or_default() += 1;
+            }
+        }
+        // The most labels; of years as rich, the later one.
+        let (&year, _) = years.iter().max_by_key(|(year, n)| (**n, **year))?;
+        self.input.answers.books_in_use().into_iter().find(|b| b.year == Some(year)).map(|b| b.document.clone())
+    }
+
     /// The pieces of a year that the learned rule filed.
     pub fn learned(&self, y: i32) -> Vec<(TransactionId, Money)> {
         let mut out = Vec::new();
@@ -1802,6 +1821,8 @@ pub struct Books {
     model: Model,
     ledger: Ledger,
     changed: Vec<Changed>,
+    /// Counts what rebuilt the ledger, so that a caller can tell that nothing has changed since it looked.
+    stamp: u64,
 }
 
 /// Every reading of the records. Writing needs `Model::commit`, which takes `&mut`: with no
@@ -1830,11 +1851,16 @@ impl Books {
     /// The records are damaged, or a total is too large.
     pub fn open(m: Model, today: Date) -> Result<Books, QueryError> {
         let ledger = Ledger::new(m.ledger_input()?, today)?;
-        Ok(Books { model: m, ledger, changed: Vec::new() })
+        Ok(Books { model: m, ledger, changed: Vec::new(), stamp: 0 })
     }
 
     pub fn model(&self) -> &Model {
         &self.model
+    }
+
+    /// A number that is another one each time the records or the workbooks read have changed.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
     }
 
     pub fn ledger(&self) -> &Ledger {
@@ -1866,6 +1892,7 @@ impl Books {
         let next = Ledger::new(input, self.ledger.today).map_err(|_| WriteError::Broken)?;
         let changed = changes(&self.ledger, &next);
         self.ledger = next;
+        self.stamp += 1;
         self.changed.clone_from(&changed);
         Ok((number, changed))
     }
@@ -1887,6 +1914,7 @@ impl Books {
         let next = Ledger::new(input, today)?;
         let changed = changes(&self.ledger, &next);
         self.ledger = next;
+        self.stamp += 1;
         Ok(changed)
     }
 
