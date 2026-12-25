@@ -447,3 +447,93 @@ fn the_check_gets_the_rows_with_their_joins() {
     let texts: Vec<String> = s.books.shop_texts().into_values().collect();
     assert!(texts.iter().any(|t| t == CLAY) && texts.iter().any(|t| t == "RIVER HARDWARE #0412 DOVER NH"), "{texts:?}");
 }
+
+/// The stamp tells a caller that nothing has changed since it looked: a commit and a workbook read
+/// move it, a look does not.
+#[test]
+fn the_stamp_moves_with_the_records_and_the_workbooks_only() {
+    let mut s = shelf(true);
+    let first = s.books.stamp();
+    let _ = s.books.past_due(&BTreeSet::new()).expect("reads");
+    let _ = s.books.ledger().labels();
+    assert_eq!(s.books.stamp(), first, "a look changes nothing");
+    s.books.set_book(doc(2), Some(book(vec![line(1, CLAY, 2_000, "Pottery", None)]))).expect("set");
+    let read = s.books.stamp();
+    assert_ne!(read, first, "a workbook read");
+    s.say(Decision::PastBook(doc(2), Some(2024)));
+    assert_ne!(s.books.stamp(), read, "a commit");
+}
+
+#[test]
+fn the_workbook_that_taught_most_is_named() {
+    let mut s = shelf(true);
+    let pottery = s.pottery.clone();
+    // 2023 says Pottery once, 2024 twice: for the clay shop the workbook of 2024 taught most.
+    s.workbook(1, 2023, vec![line(1, CLAY, 2_000, "Pottery", None)]);
+    s.workbook(2, 2024, vec![line(1, CLAY, 2_000, "Pottery", None), line(2, CLAY, 2_100, "Pottery", None)]);
+    s.heading("Pottery", Some(&pottery));
+    let [one, two] = s.clay.clone();
+    assert_eq!(s.books.ledger().workbook_of(&[one.clone(), two]), Some(doc(2)));
+    assert_eq!(s.books.ledger().workbook_of(&[]), None);
+    // A shop no workbook says anything of has no workbook.
+    let other = s.all.iter().find(|t| s.books.ledger().row(t).is_some_and(|r| r.amount.cents() == 4_000)).cloned().expect("the gas charge");
+    assert_eq!(s.books.ledger().workbook_of(&[other]), None);
+    assert_eq!(s.books.ledger().books_read().len(), 2);
+}
+
+fn heading_answers(s: &Shelf) -> Vec<(String, Option<CategoryId>)> {
+    let mut out: Vec<_> = s.books.ledger().answers().headings.iter().map(|h| (h.text.clone(), h.category.clone())).collect();
+    out.sort();
+    out
+}
+
+/// One screen's click stores every answer and every new category, or none of them.
+#[test]
+fn a_screen_of_headings_is_stored_whole_or_not_at_all() {
+    let mut s = shelf(false);
+    let pottery = s.pottery.clone();
+    let heads = |s: &mut Shelf, list: &[(String, HeadingTo)]| headings_change(s.books.model(), list, &mut Context { now: NOW, mint: &mut s.mint });
+    let categories = |s: &Shelf| s.books.model().categories().expect("reads").len();
+    let before = categories(&s);
+    let list = vec![
+        (compared("Pottery"), HeadingTo::Existing(pottery.clone())),
+        (compared("Studio rent"), HeadingTo::New("Studio rent".into())),
+        (compared("Glaze"), HeadingTo::New("studio RENT".into())),
+        (compared("Fares"), HeadingTo::NoCost),
+    ];
+    let built = heads(&mut s, &list).expect("builds");
+    s.books.commit(built).expect("commits");
+    // Two headings of one new name share the category it makes, and nothing else is made.
+    assert_eq!(categories(&s), before + 1);
+    let rent = s.books.model().categories().expect("reads").into_iter().find(|c| c.1 == "Studio rent").expect("made");
+    assert_eq!(rent.2, CategoryKind::Expense);
+    let said = heading_answers(&s);
+    let want = [("FARES", None), ("GLAZE", Some(rent.0.clone())), ("POTTERY", Some(pottery.clone())), ("STUDIORENT", Some(rent.0.clone()))];
+    assert_eq!(said, want.map(|(t, c)| (t.to_owned(), c)));
+
+    // A name that is taken refuses the whole screen: no answer, and no category left behind.
+    let again = vec![(compared("Kiln"), HeadingTo::New("Candles".into())), (compared("Clay"), HeadingTo::New("Wax".into()))];
+    let refused = heads(&mut s, &again).err();
+    assert_eq!(refused, Some(BuildError::LabelTaken));
+    assert_eq!((categories(&s), heading_answers(&s).len()), (before + 1, 4));
+    // A category that is not there, an empty screen and one heading twice refuse too.
+    let gone = vec![(compared("Kiln"), HeadingTo::Existing(CategoryId::parse(&format!("{}c/{:032x}", vocab::ID, 9)).expect("an id")))];
+    assert!(heads(&mut s, &gone).is_err());
+    assert_eq!(heads(&mut s, &[]).err(), Some(BuildError::Empty));
+    let twice = vec![(compared("Kiln"), HeadingTo::NoCost), (compared("KILN"), HeadingTo::Existing(pottery))];
+    assert_eq!(heads(&mut s, &twice).err(), Some(BuildError::SameFactTwice));
+}
+
+/// Answers of one click share a number, so of two workbooks of one year given in one click the one
+/// whose answer was minted last is the one in use, whatever the order of the documents.
+#[test]
+fn of_two_workbooks_of_one_click_the_later_answer_is_used() {
+    for order in [[1, 2], [2, 1]] {
+        let mut s = shelf(false);
+        let said: Vec<Answer> = order.iter().map(|n| Answer { decision: Decision::PastBook(doc(*n), Some(2024)), reason: None }).collect();
+        let built = answer_change(s.books.model(), &said, &mut Context { now: NOW, mint: &mut s.mint }).expect("answers");
+        s.books.commit(built).expect("commits");
+        let in_use: Vec<_> = s.books.ledger().answers().books_in_use().iter().map(|b| b.document.clone()).collect();
+        assert_eq!(in_use, [doc(order[1])], "the answer minted last wins: {order:?}");
+    }
+}

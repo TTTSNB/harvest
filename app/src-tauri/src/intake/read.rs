@@ -110,9 +110,15 @@ pub struct Reader {
     passed: HashSet<[u8; 32]>,
     /// Documents whose sealed file could not be read, and when to try again.
     later: HashMap<[u8; 32], i64>,
+    /// Which of the documents the queue was last filled from are workbooks.
+    books: HashSet<[u8; 32]>,
+    /// The last look found nothing left to read: every workbook has been read, or has failed in this run.
+    settled: bool,
 }
 impl Default for Reader {
-    fn default() -> Self { Reader { version: read::VERSION, queue: VecDeque::new(), passed: HashSet::new(), later: HashMap::new() } }
+    fn default() -> Self {
+        Reader { version: read::VERSION, queue: VecDeque::new(), passed: HashSet::new(), later: HashMap::new(), books: HashSet::new(), settled: false }
+    }
 }
 impl Reader {
     /// One that counts readings by this version as done.
@@ -280,17 +286,23 @@ fn record(shared: &Shared, stored: Stored, end: End, count: Option<u32>) -> Resu
 impl Reader {
     /// How many are still queued.
     pub fn pending(&self) -> usize { self.queue.len() }
+    /// How many of them are workbooks.
+    pub fn books_waiting(&self) -> usize { self.queue.iter().filter(|d| self.books.contains(*d)).count() }
+    /// Nothing is left to read, and no workbook waits to be tried again.
+    pub fn settled(&self) -> bool { self.settled && self.queue.is_empty() }
 
     /// The next document of the queue, filling it first if it has run out.
     fn next(&mut self, shared: &Shared) -> Option<[u8; 32]> {
         if self.queue.is_empty() {
             let version = self.version;
             // The workbooks of past years first: their rows are what the unread papers are then sorted by.
-            let mut found = shared.desk.ask(move |m| {
+            let (mut found, books) = shared.desk.ask(move |m| {
                 let mut found = books_to_load(m, version);
                 found.extend(unread(m, version));
-                found
+                let books = m.queue().iter().filter(|d| reader_for(&d.media_type) == Some(With::Book)).map(|d| d.id.sha256()).collect();
+                (found, books)
             })?;
+            self.books = books;
             let now = shared.now();
             found.retain(|d| !self.passed.contains(d) && !locked(&shared.missing).contains(d) && self.later.get(d).is_none_or(|at| *at <= now));
             // A round without him: something has changed since the questions were asked.
@@ -299,16 +311,24 @@ impl Reader {
                 found.retain(|d| !locked(&shared.missing).contains(d));
             }
             self.queue = found.into();
+            self.settled = self.queue.is_empty();
         }
         self.queue.pop_front()
     }
 
     /// Reads the next document. `false`: there is nothing to do, or nothing can be written.
     pub fn step(&mut self, shared: &Shared, pages: &dyn Pages) -> bool {
+        self.settled = false;
         if shared.trouble().is_some() {
             return false;
         }
-        let Some(document) = self.next(shared) else { return false };
+        let Some(document) = self.next(shared) else {
+            shared.books_left.store(0, Ordering::Relaxed);
+            return false;
+        };
+        // The one in hand is still to be read until it has been.
+        let in_hand = u32::from(self.books.contains(&document));
+        shared.books_left.store(u32::try_from(self.books_waiting()).unwrap_or(u32::MAX) + in_hand, Ordering::Relaxed);
         // Outside the worker: opening a document takes as long as it is large.
         let sealed = match shared.docs.get(&document) {
             Ok(sealed) => sealed,
@@ -355,6 +375,7 @@ impl Reader {
         let done = record(shared, stored, end, count);
         *locked(&shared.in_hand) = None;
         *locked(&shared.reading) = None;
+        shared.books_left.store(u32::try_from(self.books_waiting()).unwrap_or(u32::MAX), Ordering::Relaxed);
         // There is an outcome, so the start does not count, whether it could be written or not.
         let _ = set_mark(shared, None);
         match done {

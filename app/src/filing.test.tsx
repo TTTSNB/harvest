@@ -2,13 +2,13 @@
 // answers, and no answer carries a whole account number.
 import { describe, expect, it } from 'vitest';
 import filing from './contract/filing.json';
-import type { Coverage, RuleView, Said, TodoView, TxView, Would, YearView } from './ipc';
+import type { Coverage, PastView, RuleView, Said, TodoView, TxView, Would, YearView } from './ipc';
 import { CODES, TEXT, codeText, refusalText } from './messages';
 
 /** A type with its words widened, as an imported file has them. */
 type Loose<T> = T extends string ? string : T extends (infer U)[] ? Loose<U>[] : T extends object ? { [K in keyof T]: Loose<T[K]> } : T;
 /** `npm run check` proves that what the app writes has the fields the page reads. */
-const read: Loose<{ year: YearView; todo: TodoView; transactions: TxView[]; coverage: Coverage; rules: RuleView[]; would: Would; answers: Said[] }> = filing;
+const read: Loose<{ year: YearView; todo: TodoView; transactions: TxView[]; coverage: Coverage; rules: RuleView[]; would: Would; answers: Said[]; past: PastView }> = filing;
 
 /** Every `code` in the contract, as often as it stands there. */
 const codes = (value: unknown): string[] =>
@@ -31,7 +31,7 @@ describe('the filing answers', () => {
 
   it('hold each code of the table once', () => {
     // A line of what also changed is there once for each cause the app sends.
-    for (const code of TABLE) expect(found.filter((c) => c === code), code).toHaveLength(code === 'also_changed' ? 2 : 1);
+    for (const code of TABLE) expect(found.filter((c) => c === code), code).toHaveLength(code === 'also_changed' ? 3 : 1);
   });
 
   it('have words for every code they hold', () => {

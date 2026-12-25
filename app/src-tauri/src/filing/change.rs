@@ -10,7 +10,7 @@ use harvest_core::{
     },
     model::{
         self, ids::{AnswerId, ClickId, DocumentId, PartyId, TransactionId}, AlwaysUse, Answer, BuildError, Built, CategoryKind,
-        Context, Decision, Filing, Owner, PaidFrom, Role, Undo, Use, UsedFor, Whose, WriteError,
+        Context, Decision, Filing, HeadingTo, Owner, PaidFrom, Role, Undo, Use, UsedFor, Whose, WriteError,
     },
 };
 use serde::Deserialize;
@@ -80,6 +80,12 @@ pub enum Ask {
     Remove { document: String },
     /// "This is that payment": a row only one of two joined lists shows.
     ThatPayment { charge: String, with: String },
+    /// Which year each past workbook is; `last`: the one he picked of each year that has two.
+    ChooseBooks { books: Vec<BookChoice>, last: Vec<String> },
+    /// What the headings of his workbooks mean, with the categories they make: all, or none.
+    SetHeadings { headings: Vec<HeadingChoice> },
+    /// What to do with payments his workbooks list as costs, on a card he said is only personal.
+    SayAgain { year: i32, charges: Vec<String>, ask: bool },
     /// Takes back answers by their own ids, in a later session too.
     TakeBack { answers: Vec<String> },
 }
@@ -109,6 +115,10 @@ fn lengths(ask: &Ask) -> Result<(), Code> {
             payee.as_deref().map_or(Ok(()), |p| text_fits(p, PAYEE, Code::Payee, Code::PayeeLong))
         }
         Ask::Correct { reason, .. } => text_fits(reason, REASON, Code::ReasonNeeded, Code::ReasonLong),
+        Ask::SetHeadings { headings } => headings.iter().try_for_each(|h| match &h.to {
+            Some(Meaning::New(n)) => name(n),
+            _ => Ok(()),
+        }),
         _ => Ok(()),
     }
 }
@@ -126,6 +136,9 @@ pub enum Done {
     },
     /// Nothing is stored; sent again with `seen`, it is.
     Also { code: Code, changes: Vec<Change>, seen: String },
+    /// Nothing is stored: two past workbooks of one year, and no word which is the last. `only_in`:
+    /// how many rows each alone has.
+    Two { code: Code, only_in: Vec<OnlyIn> },
     Refused {
         code: Code,
         /// The charge that stands in the way.
@@ -173,6 +186,7 @@ fn built_code(e: &BuildError) -> Code {
         E::PayeeNeeded => Code::Payee,
         E::RuleThere => Code::RuleThere,
         E::TooLarge => Code::OutOfRange,
+        E::YearOutOfRange => Code::YearOutOfRange,
         E::NothingToUndo => Code::WrongState,
         _ => Code::NotPossible,
     }
@@ -542,6 +556,8 @@ fn build(books: &mut Books, ask: &Ask, year: Option<i32>, cx: &mut Context) -> R
         }
         Ask::Correct { .. } => mended(books, ask, cx.now.0)?,
         Ask::ThatPayment { charge, with } => that_payment(books, charge, with)?,
+        // Carried out before this, by `carry_out`.
+        Ask::ChooseBooks { .. } | Ask::SetHeadings { .. } | Ask::SayAgain { .. } => return Err(refused(Code::NotPossible)),
         Ask::TakeBack { answers } => {
             let answer = |a: &String| AnswerId::parse(a).ok_or_else(|| refused(Code::NotThere));
             let found: Vec<AnswerId> = answers.iter().map(answer).collect::<Result<_, _>>()?;
@@ -588,17 +604,140 @@ fn asks_of(books: &Books, built: &Built, moved: &[Change], year: Option<i32>, se
     Ok(ask.then_some(Done::Also { code: Code::AlsoChanges, changes: other, seen: shown }))
 }
 
-fn carry_out(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>, cx: &mut Context) -> Result<Done, Done> {
-    lengths(ask).map_err(refused)?;
-    let (built, id) = build(books, ask, year, cx)?;
+/// Stores what was built, and says what moved in every year.
+fn store(books: &mut Books, built: Built, moved: Vec<Change>, id: Option<String>) -> Result<Done, Done> {
     let click = built.click().map(|c| c.as_str().to_owned());
-    let moved = moved_by_kind(books, ask)?;
-    if let Some(asks) = asks_of(books, &built, &moved, year, seen)? {
-        return Ok(asks);
-    }
     let (_, changed) = books.commit(built).map_err(|e| refused(write_code(&e)))?;
     let names = Names::of(books).map_err(refused)?;
     let mut changed = figures(&changed, &names);
     changed.extend(moved);
     Ok(Done::Stored { click, changed, id })
+}
+
+/// Ids that rise one by one from a random start, for the answers of one click that must keep their order.
+struct Rising(Option<u128>);
+
+impl model::Mint for Rising {
+    fn id(&mut self) -> Result<[u8; 16], harvest_core::journal::Error> {
+        let next = match self.0 {
+            Some(last) => last + 1,
+            // Room above the start for any click.
+            None => u128::from_be_bytes(model::Random.id()?) >> 1,
+        };
+        self.0 = Some(next);
+        Ok(next.to_be_bytes())
+    }
+}
+
+/// The year each workbook is. Two workbooks of one year are asked about, and stored only once he has
+/// said which is the last: its answer is the last of the click, with ids that rise, so that it is the
+/// one in use.
+fn choose_books(books: &mut Books, choices: &[BookChoice], last: &[String], now: model::lit::Time) -> Result<Done, Done> {
+    let mut wanted: Vec<(DocumentId, Option<i32>)> = Vec::new();
+    for choice in choices {
+        let document = DocumentId::parse(&choice.document).filter(|d| is_a_workbook(books, d)).ok_or_else(|| refused(Code::NotThere))?;
+        wanted.push((document, choice.year));
+    }
+    let last: Vec<DocumentId> = last.iter().map(|d| DocumentId::parse(d).ok_or_else(|| refused(Code::NotThere))).collect::<Result<_, _>>()?;
+    let said = said_of(books);
+    let (mut asked, mut lasts): (Vec<DocumentId>, Vec<(DocumentId, i32)>) = (Vec::new(), Vec::new());
+    let years: BTreeSet<i32> = wanted.iter().filter_map(|w| w.1).collect();
+    for year in years {
+        // The other workbooks his earlier word gives this year.
+        let mut of_year: Vec<DocumentId> = wanted.iter().filter(|w| w.1 == Some(year)).map(|w| w.0.clone()).collect();
+        let before = said.iter().filter(|(d, y)| **y == Some(year) && !wanted.iter().any(|w| w.0 == **d) && is_a_workbook(books, d));
+        of_year.extend(before.map(|(d, _)| d.clone()));
+        if of_year.len() < 2 {
+            continue;
+        }
+        let picked: Vec<&DocumentId> = of_year.iter().filter(|d| last.contains(d)).collect();
+        match picked.as_slice() {
+            [one] => lasts.push(((*one).clone(), year)),
+            _ => asked.extend(of_year),
+        }
+    }
+    if !asked.is_empty() {
+        return Err(Done::Two { code: Code::TwoOfAYear, only_in: only_in(books, &asked) });
+    }
+    let said = |decision| Answer { decision, reason: None };
+    let mut answers: Vec<Answer> = wanted.iter().filter(|w| !lasts.iter().any(|l| l.0 == w.0)).map(|w| said(Decision::PastBook(w.0.clone(), w.1))).collect();
+    answers.extend(lasts.iter().map(|(d, y)| said(Decision::PastBook(d.clone(), Some(*y)))));
+    let mut mint = Rising(None);
+    let mut cx = Context { now, mint: &mut mint };
+    let built = model::answer_change(books, &answers, &mut cx).map_err(|e| refused(built_code(&e)))?;
+    store(books, built, Vec::new(), None)
+}
+
+/// What each heading of the screen means, and the new categories that makes, in one change.
+fn set_headings(books: &mut Books, headings: &[HeadingChoice], cx: &mut Context) -> Result<Done, Done> {
+    let mut list = Vec::new();
+    for h in headings {
+        let key = heading_by_key(books, &h.heading).ok_or_else(|| refused(Code::NotThere))?;
+        let to = match &h.to {
+            None => HeadingTo::NoCost,
+            Some(Meaning::New(name)) => HeadingTo::New(name.clone()),
+            Some(Meaning::Category(id)) => HeadingTo::Existing(CategoryId::parse(id).ok_or_else(|| refused(Code::NotThere))?),
+        };
+        list.push((key, to));
+    }
+    let built = model::headings_change(books, &list, cx).map_err(|e| refused(built_code(&e)))?;
+    store(books, built, Vec::new(), None)
+}
+
+/// The figures that putting these charges under "To sort" moves in the years that matter: those he
+/// has begun, and `year`, which he is looking at. With what stands for them.
+pub(super) fn again_changes(books: &Books, year: i32, charges: &[(TransactionId, CategoryId)]) -> Result<(Vec<Change>, String), Done> {
+    let mut mint = model::Random;
+    let mut cx = Context { now: model::lit::Time(0), mint: &mut mint };
+    let answers: Vec<Answer> = charges.iter().map(|(t, c)| Answer { decision: Decision::AskAgain(t.clone(), Some(c.clone())), reason: None }).collect();
+    let built = model::answer_change(books, &answers, &mut cx).map_err(|e| refused(built_code(&e)))?;
+    let would = books.preview(&built).map_err(|e| refused(preview_code(&e)))?;
+    let names = Names::of(books).map_err(refused)?;
+    let mut changes = figures(&would, &names);
+    changes.retain(|c| c.year == year || books.ledger().begun(c.year));
+    let seen = token(&changes);
+    Ok((changes, seen))
+}
+
+/// "Put them under To sort", or "They are personal". The first moves figures of a year he has
+/// begun or is looking at, so it is stored only once `seen` says he has read exactly these.
+fn say_again(books: &mut Books, year: i32, charges: &[String], ask: bool, seen: Option<&str>, cx: &mut Context) -> Result<Done, Done> {
+    let ids = charges_of(charges).filter(|c| !c.is_empty()).ok_or_else(|| refused(Code::NotThere))?;
+    let due = books.past_due(&BTreeSet::new()).map_err(|_| refused(Code::Io))?;
+    let due = due.into_iter().find(|d| d.year == year).ok_or_else(|| refused(Code::SuggestionChanged))?;
+    let mut chosen = Vec::new();
+    for id in &ids {
+        // What is asked about is what is due: another year's, or one already asked, is not.
+        chosen.push(due.charges.iter().find(|c| c.0 == *id).cloned().ok_or_else(|| refused(Code::SuggestionChanged))?);
+    }
+    let answers = |category: fn(CategoryId) -> Option<CategoryId>| -> Vec<Answer> {
+        chosen.iter().map(|(t, c)| Answer { decision: Decision::AskAgain(t.clone(), category(c.clone())), reason: None }).collect()
+    };
+    if !ask {
+        let built = model::answer_change(books, &answers(|_| None), cx).map_err(|e| refused(built_code(&e)))?;
+        return store(books, built, Vec::new(), None);
+    }
+    let (changes, shown) = again_changes(books, year, &chosen)?;
+    if seen != Some(shown.as_str()) {
+        return Ok(Done::Also { code: Code::AlsoChanges, changes, seen: shown });
+    }
+    let built = model::answer_change(books, &answers(Some), cx).map_err(|e| refused(built_code(&e)))?;
+    store(books, built, Vec::new(), None)
+}
+
+fn carry_out(books: &mut Books, ask: &Ask, year: Option<i32>, seen: Option<&str>, cx: &mut Context) -> Result<Done, Done> {
+    lengths(ask).map_err(refused)?;
+    // These move no figure of a year he sorts, and ask nothing of another year first.
+    match ask {
+        Ask::ChooseBooks { books: choices, last } => return choose_books(books, choices, last, cx.now),
+        Ask::SetHeadings { headings } => return set_headings(books, headings, cx),
+        Ask::SayAgain { year, charges, ask } => return say_again(books, *year, charges, *ask, seen, cx),
+        _ => {}
+    }
+    let (built, id) = build(books, ask, year, cx)?;
+    let moved = moved_by_kind(books, ask)?;
+    if let Some(asks) = asks_of(books, &built, &moved, year, seen)? {
+        return Ok(asks);
+    }
+    store(books, built, moved, id)
 }

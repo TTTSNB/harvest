@@ -83,6 +83,8 @@ pub struct Status {
     pub now: Option<String>,
     pub not_taken: Vec<NotTaken>,
     pub questions: u32,
+    /// Past workbooks still to be read: "Reading your workbooks".
+    pub workbooks: u32,
     pub inbox: Place,
     pub watched: Option<Place>,
     pub backup: BackupState,
@@ -615,6 +617,7 @@ impl Intake {
         let mut reader = locked(&self.reader);
         let read = reader.step(&self.shared, &*self.pages);
         let pending = u32::try_from(reader.pending()).unwrap_or(u32::MAX);
+        let settled = reader.settled();
         drop(reader);
         {
             let mut counts = locked(&self.counts);
@@ -623,10 +626,12 @@ impl Intake {
         }
         if read {
             self.questions.compare.store(true, Ordering::SeqCst);
+            // A workbook read gives other labels; a paper read, other payments.
+            self.shared.due_again.store(true, Ordering::SeqCst);
             self.recount();
         }
-        // The accounts are compared when the queue is empty.
-        read || (pending == 0 && self.may_work() && self.compare_step())
+        // The accounts are compared when the queue is empty; his workbooks are asked when nothing is left to read.
+        read || (pending == 0 && self.may_work() && (self.compare_step() || (settled && self.past_step())))
     }
 
     /// What passes with time: a read that lasts too long is marked.
@@ -670,6 +675,7 @@ impl Intake {
             now: locked(&self.shared.in_hand).clone(),
             not_taken,
             questions: counts.questions,
+            workbooks: self.shared.books_left.load(Ordering::Relaxed),
             inbox: Place {
                 label: settings.inbox.as_deref().map(label).unwrap_or_default(),
                 state: match counts.inbox_state {

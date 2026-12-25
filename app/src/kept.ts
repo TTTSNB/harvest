@@ -32,11 +32,12 @@ const stable = (value: unknown) =>
   JSON.stringify(value, (_, v: unknown) => (isObject(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
 
 /** One line for each paper, and one for each two accounts, as the app holds them. */
-const lineOf = (t: Told) => JSON.stringify([t.document, t.because?.account, t.because?.other]);
+const lineOf = (t: Told) => JSON.stringify([t.document, t.because?.account, t.because?.other, t.moved?.year]);
 /** What must change for a dismissed line to return. A category's new name is not a new figure. */
 const figures = (t: Told) =>
   JSON.stringify([
     t.because?.count,
+    t.moved?.count,
     ...t.changes.map((c) => JSON.stringify([c.year, c.place.kind, c.place.id, c.before.count, c.before.amount, c.after.count, c.after.amount])).sort(),
   ]);
 
@@ -55,10 +56,11 @@ const isChange = (v: unknown): v is Told['changes'][number] => isObject(v) && is
 const isTold = (v: unknown): v is Told =>
   isObject(v) &&
   v.code === 'also_changed' &&
-  (v.why === 'file' || v.why === 'account') &&
+  (v.why === 'file' || v.why === 'account' || v.why === 'workbook') &&
   (v.click === null || isText(v.click)) &&
   (v.document === undefined || isText(v.document)) &&
   (v.because === undefined || (isObject(v.because) && isText(v.because.account) && isText(v.because.other) && isNumber(v.because.count))) &&
+  (v.moved === undefined || (isObject(v.moved) && isNumber(v.moved.year) && isNumber(v.moved.count))) &&
   Array.isArray(v.changes) &&
   v.changes.every(isChange);
 const isClick = (v: unknown): v is Kept['clicks'][number] => isObject(v) && isText(v.id) && isNumber(v.at) && isText(v.line);

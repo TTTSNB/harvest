@@ -387,5 +387,72 @@
         "seen": "0123456789abcdef"
       }
     }
+  },
+  {
+    "cmd": "past",
+    "args": {}
+  },
+  {
+    "cmd": "choose_books",
+    "args": {
+      "books": [
+        {
+          "document": "urn:harvest:document/1",
+          "year": 2021
+        },
+        {
+          "document": "urn:harvest:document/2",
+          "year": null
+        }
+      ],
+      "last": [
+        "urn:harvest:document/1"
+      ]
+    }
+  },
+  {
+    "cmd": "set_headings",
+    "args": {
+      "headings": [
+        {
+          "heading": "POTTERY",
+          "to": {
+            "category": "urn:harvest:category/1"
+          }
+        },
+        {
+          "heading": "STUDIORENT",
+          "to": {
+            "new": "Studio rent"
+          }
+        },
+        {
+          "heading": "FARES",
+          "to": null
+        }
+      ]
+    }
+  },
+  {
+    "cmd": "say_again",
+    "args": {
+      "year": 2025,
+      "charges": [
+        "urn:harvest:txn/1",
+        "urn:harvest:txn/2"
+      ],
+      "ask": true,
+      "seen": "0123456789abcdef"
+    }
+  },
+  {
+    "cmd": "say_again",
+    "args": {
+      "year": 2025,
+      "charges": [
+        "urn:harvest:txn/1"
+      ],
+      "ask": false
+    }
   }
 ]

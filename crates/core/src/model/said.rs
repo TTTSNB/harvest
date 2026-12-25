@@ -707,7 +707,8 @@ pub(super) fn answers_of(v: View<'_>) -> Result<Answers, QueryError> {
         books.insert(document.clone(), PastBook { id: id(&a.node, AnswerId::parse)?, number: a.number, document, year });
     }
     out.past_books = books.into_values().collect();
-    out.past_books.sort_by_key(|b| b.number);
+    // Answers of one click share a number: the one minted last stands later.
+    out.past_books.sort_by(|a, b| (a.number, &a.id).cmp(&(b.number, &b.id)));
     let mut headings = BTreeMap::new();
     for a in live(class::HEADING)? {
         let text = need(a.says().text(&a.node, vocab::TEXT)?)?;

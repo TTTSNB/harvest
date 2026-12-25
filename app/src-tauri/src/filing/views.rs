@@ -424,7 +424,7 @@ pub struct Change { pub year: i32, pub place: PlaceRef, pub before: Sum, pub aft
 /// does not rest on the day, only which statements count as missing does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Cause { File, Account }
+pub enum Cause { File, Account, Workbook }
 
 /// The two accounts asked about, and how many of their payments wait for his answer.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -434,8 +434,19 @@ pub struct Because {
     pub count: u32,
 }
 
+/// Payments his workbooks list as costs, put under "To sort" in a year he has not begun.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Moved {
+    pub year: i32,
+    pub count: u32,
+    /// The payments, so that an undo can be told from what still stands. Never sent.
+    #[serde(skip)]
+    pub charges: Vec<String>,
+}
+
 /// Figures that moved without a click of his: a paper filed in the background changed a year it is
-/// not of, or HARVEST came to ask whether two accounts are the same.
+/// not of, HARVEST came to ask whether two accounts are the same, or his workbooks said that
+/// payments of a year he has not begun are costs.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Told {
     pub code: Code,
@@ -449,6 +460,9 @@ pub struct Told {
     /// For `account`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub because: Option<Because>,
+    /// For `workbook`: the paper is the workbook that gave most of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved: Option<Moved>,
 }
 
 /// "Is this how payments from {app} are called at {account}?", asked once for each app, bank
@@ -936,7 +950,15 @@ pub(super) fn all_left_over(ledger: &Ledger, year: i32) -> Vec<Item> {
 pub fn with_told(books: &Books, mut view: TodoView, told: Vec<Told>) -> TodoView {
     let counted = |t: &Told| {
         let counts = |d: &String| DocumentId::parse(d).is_some_and(|d| matches!(books.document(&d), Ok(State::In(_))));
-        t.document.as_ref().is_none_or(counts)
+        // What a workbook moved stands while one of its payments is still asked about by it: an Undo takes them back.
+        let stands = |m: &Moved| {
+            let asked = &books.ledger().answers().ask_again;
+            m.charges.iter().any(|c| asked.iter().any(|a| a.by_workbook && a.category.is_some() && a.charge.as_str() == c))
+        };
+        match &t.moved {
+            Some(moved) => stands(moved),
+            None => t.document.as_ref().is_none_or(counts),
+        }
     };
     view.also_changed = told.into_iter().filter(counted).collect();
     view

@@ -279,6 +279,36 @@ describe('a line of what changed without a click', () => {
   });
 });
 
+describe('a line of what his workbooks moved', () => {
+  const WORKBOOK: Told = { ...LINE, why: 'workbook', document: 'urn:harvest:document/02', click: 'urn:harvest:click/2', moved: { year: 2022, count: 4 } };
+
+  it('is kept, one for each year, and comes back after a restart', async () => {
+    let keeper = await open();
+    const next = { ...WORKBOOK, moved: { year: 2023, count: 1 } };
+    keeper.heard([WORKBOOK, next]);
+    keeper = await restart(keeper);
+    expect(keeper.get().lines).toEqual([WORKBOOK, next]);
+  });
+
+  it('stays away once dismissed, and returns when more payments were moved', async () => {
+    let keeper = await open();
+    keeper.heard([WORKBOOK]);
+    keeper.dismiss(WORKBOOK);
+    keeper = await restart(keeper);
+    keeper.heard([WORKBOOK]);
+    expect(keeper.get().lines).toEqual([]);
+    const more = { ...WORKBOOK, moved: { year: 2022, count: 5 } };
+    keeper.heard([more]);
+    expect(keeper.get().lines).toEqual([more]);
+  });
+
+  it('is dropped by what is read back if it is not in the form the app sends', async () => {
+    const bad = { ...WORKBOOK, moved: { year: '2022', count: 4 } };
+    const keeper = await open(JSON.stringify({ ...CONTRACT, lines: [WORKBOOK, bad] }));
+    expect(keeper.get().lines).toEqual([WORKBOOK]);
+  });
+});
+
 describe('the bounds', () => {
   it('keeps the last 100 clicks, newest first', async () => {
     let keeper = await open();

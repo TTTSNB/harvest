@@ -35,6 +35,7 @@ describe('the status bar', () => {
 
   it.each([
     ['all stored, some still to read', quiet({ found: 400, stored: 400, read: 37, to_read: 363 }), 'Reading 37 of 400'],
+    ['workbooks being read', quiet({ found: 400, stored: 400, read: 37, to_read: 363, workbooks: 2 }), 'Reading your workbooks'],
     ['a paused Drive folder', quiet({ watched: { label: 'My Drive › HARVEST', state: 'paused', waiting: 0 } }), 'Google Drive: paused'],
     ['a lost inbox', quiet({ inbox: { label: 'a › b', state: 'folder_missing', waiting: 0 } }), 'Inbox folder: a › b, not found'],
     ['a drive that is not there', quiet({ backup: { ...STATUS[0].backup, label: 'x', code: 'backup_place_missing' } }), 'Backup drive not connected'],

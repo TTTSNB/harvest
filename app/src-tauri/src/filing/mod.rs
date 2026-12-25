@@ -1,6 +1,7 @@
 //! The bridge from the page to the ledger (`docs/specs/W2-filing.md`, part D): what the reading
 //! and the changing commands answer. The page holds the wording. No text of a charge goes into a
 //! log or an error.
+mod books;
 mod call;
 mod change;
 mod detail;
@@ -22,7 +23,10 @@ mod speed_tests;
 mod detail_tests;
 #[cfg(test)]
 mod certainty_tests;
+#[cfg(test)]
+mod books_tests;
 
+pub use books::*;
 pub use call::*;
 pub use change::*;
 pub use detail::*;
@@ -46,6 +50,10 @@ pub enum Code {
     CountedElsewhere, ZeroAmount, Turned, DayNotPossible,
     NotThere, NameTaken, NotEqual, SameOne, TwoPayments, DaysReversed, ReasonNeeded, SplitSum, OutOfRange, NotOffered,
     RuleThere, EmptyYear, NotStored,
+    /// Two past workbooks of one year, and no word which is the last.
+    TwoOfAYear,
+    /// A year of a workbook that no year can be.
+    YearOutOfRange,
     NameBlank, NameLong, PayeeLong, ReasonLong, NotOnePayment, SuggestionChanged, NotPossible,
     /// A part of HARVEST stopped on the way: the one step is refused.
     Fault,

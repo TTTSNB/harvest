@@ -44,6 +44,7 @@ export function progress(s: Status): string | null {
   if (s.pause === 'reader_stuck') return T.stuck;
   if (s.pause === 'part_stopped') return T.partStopped;
   if (s.adding) return T.adding(s.stored, s.found);
+  if (s.workbooks > 0) return T.workbooks;
   return s.to_read > 0 ? T.reading(s.read, s.read + s.to_read) : null;
 }
 
