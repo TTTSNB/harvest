@@ -4,8 +4,8 @@
 //! and the card's own list of every charge.
 #![cfg(target_os = "macos")]
 use harvest_cli::accept::{
-    chain, folder, hex, numbers, overlap, papers, parse, places, repeat, screen, signed, trace, BadLine, Check, Class, Finding, Judged, Look, Seen, Side,
-    Sign, Signed, Stub, Traced, Twice, USAGE, YEARS,
+    chain, folder, hex, numbers, overlap, overlap_with, printed_as_read, papers, parse, places, repeat, screen, signed, trace, BadLine, Check, Class, Finding, Judged, Look, Seen, Side,
+    signed_with, Sign, Signed, Stub, Traced, Twice, USAGE, YEARS,
 };
 use harvest_core::{
     export::{Area, At, Cell, CellAt, From as Src, Plan, PlanCell, PlanSheet},
@@ -69,6 +69,9 @@ fn laid(root: &Path) -> PathBuf {
     private(&dir.join("papers"));
     private(&dir.join("out"));
     std::fs::write(dir.join("signed.tsv"), "").unwrap();
+    // His workbooks and his targets are read by the run: none, and none, until a test says otherwise.
+    std::fs::write(dir.join("books.tsv"), "").unwrap();
+    std::fs::write(dir.join("targets.txt"), "").unwrap();
     dir
 }
 
@@ -129,7 +132,7 @@ fn the_signed_file_is_read_line_by_line() {
 // ---- the checks of the papers ----
 
 fn judged(n: u8, list: bool, class: Class, filed: bool) -> Judged {
-    Judged { sha: [n; 32], path: format!("p{n}"), list, class, filed }
+    Judged { sha: [n; 32], path: format!("p{n}"), list, class, filed, why: "" }
 }
 
 fn good() -> Vec<Judged> {
@@ -244,7 +247,7 @@ fn stub(n: u8, account: &str, month: u8, previous: i64, new: i64) -> Stub {
 #[test]
 fn balances_that_follow_each_other_chain() {
     let (check, breaks) = chain(&[stub(2, "A", 2, 500, 900), stub(1, "A", 1, 100, 500), stub(3, "A", 3, 900, 0), stub(4, "B", 1, 7, 8)], &Signed::default());
-    assert_eq!(check.line(), "chain statements 4 accounts 2 pairs 2 broken 0 signed 0 open 0 yes");
+    assert_eq!(check.line(), "chain statements 4 accounts 2 pairs 2 again 0 broken 0 signed 0 open 0 yes");
     assert!(breaks.is_empty());
     assert_eq!(check.table.lines().count(), 1);
 }
@@ -254,22 +257,76 @@ fn a_statement_that_is_missing_breaks_the_chain_and_the_break_is_signed_by_the_n
     // The statement of February is gone: March opens with 900, and January closed with 500.
     let stubs = [stub(1, "A", 1, 100, 500), stub(3, "A", 3, 900, 0)];
     let (check, breaks) = chain(&stubs, &Signed::default());
-    assert_eq!(check.line(), "chain statements 2 accounts 1 pairs 1 broken 1 signed 0 open 1 no");
+    assert_eq!(check.line(), "chain statements 2 accounts 1 pairs 1 again 0 broken 1 signed 0 open 1 no");
     assert_eq!(breaks, BTreeSet::from([[3u8; 32]]));
     let row: Vec<&str> = check.table.lines().nth(1).unwrap().split('\t').collect();
     assert_eq!(row, ["s3", "1", "5.00", "9.00", "2024-03-20", "s1", &hex(&[3; 32]), "no"]);
     let line = format!("chain\t{}\tthe statement of February is lost\n", hex(&[3; 32]));
     let (check, _) = chain(&stubs, &Signed::read(&line).unwrap());
-    assert_eq!(check.line(), "chain statements 2 accounts 1 pairs 1 broken 1 signed 1 open 0 yes");
+    assert_eq!(check.line(), "chain statements 2 accounts 1 pairs 1 again 0 broken 1 signed 1 open 0 yes");
     // A paper's signature is no signature of a break.
     let line = format!("paper\t{}\tthe statement of February is lost\n", hex(&[3; 32]));
     assert!(!chain(&stubs, &Signed::read(&line).unwrap()).0.yes);
 }
 
 #[test]
+fn the_same_statement_saved_twice_is_counted_and_the_chain_goes_on() {
+    // January twice, in two files, with the same balances; February opens with what January closed with.
+    let twice = [stub(1, "A", 1, 100, 500), stub(7, "A", 1, 100, 500), stub(2, "A", 2, 500, 900)];
+    let (check, breaks) = chain(&twice, &Signed::default());
+    assert_eq!(check.line(), "chain statements 3 accounts 1 pairs 1 again 1 broken 0 signed 0 open 0 yes");
+    assert!(breaks.is_empty());
+    // Two statements of one closing day with other balances stay a break.
+    let other = [stub(1, "A", 1, 100, 500), stub(7, "A", 1, 100, 600), stub(2, "A", 2, 500, 900)];
+    let (check, _) = chain(&other, &Signed::default());
+    assert_eq!(check.counts.iter().find(|c| c.0 == "again").map(|c| c.1), Some(0));
+    assert!(!check.yes && check.counts.iter().find(|c| c.0 == "broken").map(|c| c.1) >= Some(1), "{}", check.line());
+    // A copy that is the last of its account is no pair of its own.
+    let (check, _) = chain(&[stub(1, "A", 1, 100, 500), stub(2, "A", 1, 100, 500)], &Signed::default());
+    assert_eq!(check.line(), "chain statements 2 accounts 1 pairs 0 again 1 broken 0 signed 0 open 0 nothing 1 no");
+}
+
+#[test]
+fn a_paper_the_records_do_not_take_says_what_they_answered() {
+    let mut asks = judged(1, false, Class::Proved, false);
+    asks.why = "asks-which-account";
+    let mut other = judged(2, true, Class::Proved, false);
+    other.why = "asks-something-else";
+    let mut refused = judged(3, false, Class::Proved, false);
+    refused.why = "refused";
+    let all = [asks, other, refused, judged(4, false, Class::Proved, false), judged(5, false, Class::Proved, true)];
+    let [_, _, _, filing] = papers(&all, &Signed::default());
+    let problems: Vec<String> = filing.table.lines().skip(1).map(|l| l.split('\t').nth(2).unwrap().to_owned()).collect();
+    assert_eq!(problems, ["asks-which-account", "asks-something-else", "refused", "not-filed"]);
+}
+
+#[test]
+fn nothing_to_overlap_is_a_yes_only_while_it_is_signed_and_nothing_is_there() {
+    let none = side(&[], &[]);
+    let said = Signed::read("nothing\toverlap\tno month has both\n").unwrap();
+    assert_eq!(said.0.len(), 1);
+    assert_eq!(overlap_with(&none, &none, &none, &|_| String::new(), &Signed::default()).line(), "overlap accounts 0 months 0 both 0 differ 0 nothing 1 no");
+    assert_eq!(overlap_with(&none, &none, &none, &|_| String::new(), &said).line(), "overlap accounts 0 months 0 both 0 differ 0 nothing 1 yes");
+    // With a month both cover, the check is what it finds, and the signed line is stale.
+    let (s, l) = (side(&[(2024, 1, 3, 500)], &WHOLE), side(&[(2024, 1, 3, 500)], &WHOLE));
+    let both = side(&[(2024, 1, 3, 500)], &WHOLE);
+    assert_eq!(overlap_with(&s, &l, &both, &|_| String::new(), &said).line(), "overlap accounts 1 months 1 both 1 differ 0 yes");
+    let wrong = side(&[(2024, 1, 3, 501)], &WHOLE);
+    assert!(!overlap_with(&s, &wrong, &both, &|_| String::new(), &said).yes);
+    let marks = BTreeSet::new();
+    assert_eq!(signed_with(&[], &said, &BTreeSet::new(), &marks).line(), "signed lines 1 fit 0 stale 1 no");
+    let marks = BTreeSet::from([(Sign::Nothing, [0u8; 32])]);
+    assert_eq!(signed_with(&[], &said, &BTreeSet::new(), &marks).line(), "signed lines 1 fit 1 stale 0 yes");
+    // For no other check, and once.
+    for bad in ["nothing\tchain\tr", "nothing\toverlap\t ", "nothing\toverlap", "nothing\toverlap\tr\nnothing\toverlap\tagain"] {
+        assert!(Signed::read(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn balances_with_nothing_to_follow_are_no() {
     let (check, _) = chain(&[stub(1, "A", 1, 1, 2), stub(2, "B", 2, 5, 6)], &Signed::default());
-    assert_eq!(check.line(), "chain statements 2 accounts 2 pairs 0 broken 0 signed 0 open 0 nothing 1 no");
+    assert_eq!(check.line(), "chain statements 2 accounts 2 pairs 0 again 0 broken 0 signed 0 open 0 nothing 1 no");
     assert!(!chain(&[], &Signed::default()).0.yes);
 }
 
@@ -357,6 +414,31 @@ impl Covers for Side {
 
 fn look(text: Seen, expected: i64) -> Look {
     Look { file: "f".into(), at: "page 1".into(), expected: money(expected), seen: text }
+}
+
+#[test]
+fn a_bank_list_amount_with_sign_space_dollar_and_thousands_reads_as_the_number() {
+    let printed = |t: &str| Seen::Printed(t.to_owned());
+    let good = [look(printed("- $500.00"), 50_000), look(printed("- $1,005.30"), 100_530), look(printed("+ $1,005.30"), -100_530)];
+    assert_eq!(places(2024, &good), vec![]);
+    // A truly other amount in the same form is still found, with what is printed.
+    let bad = places(2024, &[look(printed("- $1,005.31"), 100_530)]);
+    assert_eq!((bad.len(), bad[0].found.as_str()), (1, "-1005.31"));
+}
+
+#[test]
+fn an_amount_a_list_prints_in_the_form_of_its_layout_is_read_as_the_reader_reads_it() {
+    // The bank's list may print no decimals, or one: the reader takes them, and so does the check.
+    for (text, read) in [("- $500", "-500.00"), ("$5.5", "5.50"), ("- $1,005.30", "-1005.30"), ("- $500.00", "-500.00")] {
+        assert_eq!(printed_as_read(Some("bank-list"), text), read, "{text}");
+    }
+    let printed = |t: &str| Seen::Printed(printed_as_read(Some("bank-list"), t));
+    assert_eq!(places(2024, &[look(printed("- $500"), 50_000), look(printed("$5.5"), 550)]), vec![]);
+    // A truly other amount in the same form is still found, and so is a text that is no amount to the reader.
+    let found = places(2024, &[look(printed("- $501"), 50_000), look(printed("about $500"), 50_000)]);
+    assert_eq!(found.iter().map(|f| f.found.as_str()).collect::<Vec<_>>(), ["-501.00", "no amount"]);
+    // Where the layout is not known the text is told as it is.
+    assert_eq!(printed_as_read(None, "- $500"), "- $500");
 }
 
 #[test]
@@ -656,10 +738,14 @@ fn lines(out: &str) -> BTreeMap<String, (BTreeMap<String, u64>, String)> {
     found
 }
 
-const CHECKS: [&str; 9] = ["statements", "exports", "layouts", "filing", "chain", "overlap", "trace", "repeat", "signed"];
+/// The lines of the screen in their order: the papers (T6), his workbooks (T7), and what is signed.
+const CHECKS: [&str; 13] = ["statements", "exports", "layouts", "filing", "chain", "overlap", "trace", "repeat", "workbooks", "lines", "totals", "effort", "signed"];
+/// The lines that ask for his workbooks: with no books.tsv to speak of they have nothing to look at.
+const BOOKS: [&str; 4] = ["workbooks", "lines", "totals", "effort"];
 
+/// The lines about the papers that say no. A card of papers alone has no workbooks, so that the others do.
 fn no(run: &Run) -> Vec<String> {
-    lines(&run.out).into_iter().filter(|(_, l)| l.1 != "yes").map(|l| l.0).collect()
+    lines(&run.out).into_iter().filter(|(name, l)| l.1 != "yes" && !BOOKS.contains(&name.as_str())).map(|l| l.0).collect()
 }
 
 fn table(dir: &Path, name: &str) -> Vec<Vec<String>> {
@@ -684,9 +770,13 @@ fn a_good_card_of_three_years_is_yes_in_every_line_and_nothing_private_is_said()
     let card = card(|_, _| {});
     let dir = lay(root.path(), &card, "", &[]);
     let run = accept(&dir, &home);
-    assert_eq!((run.code, no(&run)), (Some(0), Vec::<String>::new()), "{}{}", run.out, run.err);
-    assert_eq!(run.out.lines().count(), 10);
-    assert!(run.out.ends_with("result yes\n"));
+    // Every line about the papers says yes; his workbooks are none, so that the others say so, and it is a no.
+    assert_eq!((run.code, no(&run)), (Some(1), Vec::<String>::new()), "{}{}", run.out, run.err);
+    assert_eq!(run.out.lines().count(), 14);
+    assert!(run.out.ends_with("result no\n"));
+    for name in BOOKS {
+        assert!(run.out.lines().any(|l| l.starts_with(&format!("{name} ")) && l.ends_with("nothing 1 no")), "{name}: {}", run.out);
+    }
     assert_eq!(run.out.lines().map(|l| l.split(' ').next().unwrap()).collect::<Vec<_>>(), [&CHECKS[..], &["result"]].concat());
     let got = lines(&run.out);
     assert_eq!(got["statements"].0["files"], STATEMENTS as u64);
@@ -701,11 +791,12 @@ fn a_good_card_of_three_years_is_yes_in_every_line_and_nothing_private_is_said()
     assert!(run.err.lines().all(|l| l.split(' ').count() == 4 && l.split(' ').nth(2) == Some("of")), "{}", run.err);
     assert!(run.err.contains("reading 36 of 36") && run.err.contains("exporting 3 of 3"), "{}", run.err);
     nothing_private(&run, &private_words(&card), root.path());
-    // A table for each check, and nothing in any of them.
-    for name in CHECKS {
+    // A table for each check, and nothing in any of those of the papers; and the table of the places.
+    for name in CHECKS.iter().filter(|n| !BOOKS.contains(*n)) {
         assert_eq!(table(&dir, name), Vec::<Vec<String>>::new(), "{name}");
     }
-    assert_eq!(std::fs::read_dir(dir.join("out")).unwrap().count(), CHECKS.len());
+    assert_eq!(std::fs::read_dir(dir.join("out")).unwrap().count(), CHECKS.len() + 1);
+    assert!(dir.join("out/spots.tsv").is_file());
     // The folder of the papers is as it was, and the records of the run are gone.
     assert_eq!(std::fs::read_dir(dir.join("papers/Maple Folder")).unwrap().count(), STATEMENTS + 1);
     assert!(std::fs::read_dir(std::env::temp_dir()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(&format!("harvest-accept-{}", std::process::id()))));
@@ -792,7 +883,7 @@ fn an_unknown_layout_is_refused_until_it_is_signed() {
     let again = tempfile::tempdir().unwrap();
     let dir = lay(again.path(), &card, &signed, &[]);
     let run = accept(&dir, &home);
-    assert_eq!((run.code, no(&run)), (Some(0), Vec::<String>::new()), "{}{}", run.out, run.err);
+    assert_eq!((run.code, no(&run)), (Some(1), Vec::<String>::new()), "{}{}", run.out, run.err);
     assert_eq!((lines(&run.out)["layouts"].0["signed"], lines(&run.out)["signed"].0["fit"]), (1, 1));
 }
 
@@ -809,7 +900,7 @@ fn a_missing_statement_breaks_the_chain_until_the_break_is_signed() {
     let home = private(&root.path().join("home"));
     let dir = lay(root.path(), &card, &signed, &[14]);
     let run = accept(&dir, &home);
-    assert_eq!((run.code, no(&run)), (Some(0), Vec::<String>::new()), "{}{}", run.out, run.err);
+    assert_eq!((run.code, no(&run)), (Some(1), Vec::<String>::new()), "{}{}", run.out, run.err);
     assert_eq!((lines(&run.out)["chain"].0["signed"], lines(&run.out)["signed"].0["fit"]), (1, 1));
 }
 
@@ -889,6 +980,18 @@ fn a_broken_folder_is_told_in_fixed_words_and_nothing_is_written() {
     std::fs::write(dir.join("signed.tsv"), "# SECRET\npaper\tSECRET\treason\n").unwrap();
     let run = tried(&dir);
     words(&run, "line 2 of signed.tsv is not in its form");
+    // The books and the targets in no form, or not there: the number of the line, or fixed words.
+    std::fs::write(dir.join("signed.tsv"), "").unwrap();
+    std::fs::write(dir.join("books.tsv"), "# SECRET\nbook\tSECRET\n").unwrap();
+    words(&tried(&dir), "line 2 of the books file is not in its form");
+    std::fs::remove_file(dir.join("books.tsv")).unwrap();
+    words(&tried(&dir), "books.tsv cannot be read");
+    std::fs::write(dir.join("books.tsv"), "").unwrap();
+    std::fs::write(dir.join("targets.txt"), "# SECRET\ndecisions\tSECRET\t5\n").unwrap();
+    words(&tried(&dir), "line 2 of targets.txt is not in its form");
+    std::fs::remove_file(dir.join("targets.txt")).unwrap();
+    words(&tried(&dir), "targets.txt cannot be read");
+    std::fs::write(dir.join("targets.txt"), "").unwrap();
     // An output folder that is not empty is refused before the papers are opened.
     std::fs::write(dir.join("signed.tsv"), "").unwrap();
     std::fs::write(dir.join("out/SECRET"), "").unwrap();
@@ -927,4 +1030,125 @@ fn a_panic_is_told_in_fixed_words() {
     assert!(err.trim_end().ends_with("the check stopped"), "{err}");
     assert!(!err.contains(&word) && !err.contains(root.path().to_str().unwrap()), "{err}");
     assert!(!err.contains("panicked"));
+}
+
+/// The papers of the invented family as lists, his three workbooks and his targets, laid in `dir`; the
+/// headings in `no_cost` are said to be no cost of the business.
+fn lay_family(dir: &Path, no_cost: &[&str]) {
+    use harvest_synth::workbook::years;
+    let family = years(7, 2025);
+    for n in 0..family.papers.papers.len() {
+        let mut list = String::from("Transaction Date,Transaction Description,Amount\n");
+        for r in family.papers.rows.iter().filter(|r| r.paper == n) {
+            let (y, m, d) = r.day;
+            let sign = if r.cents > 0 { "- " } else { "" };
+            list += &format!("{y:04}-{m:02}-{d:02},{},{sign}${}.{:02}\n", r.text, r.cents.abs() / 100, r.cents.abs() % 100);
+        }
+        std::fs::write(dir.join(format!("papers/list-{n}.csv")), list).unwrap();
+    }
+    let mut books = String::new();
+    for (n, (year, made)) in family.books.iter().enumerate() {
+        std::fs::write(dir.join(format!("book-{n}.xlsx")), &made.bytes).unwrap();
+        // A path below the folder, as he writes it.
+        books += &format!("book\tbook-{n}.xlsx\t{year}\n");
+    }
+    for heading in ["Supplies", "Repairs", "Meals", "Office", "Office costs", "Travel", "Postage"] {
+        // A heading that is said to be no cost of the business has no category.
+        let category = if no_cost.contains(&heading) { String::new() } else { format!("Category {}", heading.split(' ').next().unwrap()) };
+        books += &format!("heading\t{heading}\t{category}\n");
+    }
+    std::fs::write(dir.join("books.tsv"), books).unwrap();
+    std::fs::write(dir.join("targets.txt"), "decisions\t2023\t1000\ndecisions\t2024\t1000\ndecisions\t2025\t1000\n").unwrap();
+}
+
+/// Nothing here can say that every line is yes (the papers are lists, with no statement to chain), but his
+/// workbooks are read, answered and set against the plan, and nothing of them is said.
+#[test]
+fn his_workbooks_are_read_answered_and_set_against_the_plan_and_nothing_private_is_said() {
+    let root = tempfile::tempdir().unwrap();
+    let home = private(&root.path().join("home"));
+    let dir = laid(root.path());
+    lay_family(&dir, &[]);
+    let run = accept(&dir, &home);
+    assert!(matches!(run.code, Some(0 | 1)), "{}{}", run.out, run.err);
+    assert_eq!(run.out.lines().map(|l| l.split(' ').next().unwrap()).collect::<Vec<_>>(), [&CHECKS[..], &["result"]].concat(), "{}", run.out);
+    let got = lines(&run.out);
+    // The figures are those of the family (seed 7) and each has its reason. Rows: 28 in 2023 (24 paid in
+    // cash and 4 names with a word in common with a shop: the oldest year has no paper), 110 in 2024 and
+    // 120 in 2025; 258 in all, none empty, every heading given, no sheet unused, every answer taken.
+    assert_eq!(
+        run.out.lines().filter(|l| l.starts_with("workbooks ")).collect::<Vec<_>>(),
+        ["workbooks years 3 without 0 lines 258 empty 0 outside 0 unsaid 0 unused 0 refused 0 unplanned 0 yes"]
+    );
+    // Every amount of the plans leads to a place whose text, as the reader of its layout reads it, is that
+    // amount: the lists print `- $1,005.30`, and none is found wrong.
+    assert_eq!(run.out.lines().filter(|l| l.starts_with("trace ")).collect::<Vec<_>>(), ["trace years 3 planned 3 numbers 442 places 207 wrong 0 yes"]);
+    // Joined 68. Carried 6: each of the two later workbooks was begun as a copy and keeps 3 rows. Open 7:
+    // rows of one price that two payments of the same day could be. Typed 0: the family writes none. The
+    // other 177 are not joined: 113 are missing (no payment of their amount is on any paper of the year, and
+    // the 28 of 2023, which has no paper, are among them) and 64 are unsure (a payment of their amount is on
+    // the papers and joined to no line: the bank writes the shop in a way that no word of his fits).
+    // Many of the missing have their payments on the 51 of 76 lists that the records do not take (`filing`,
+    // below), so that none of theirs is there. Nothing is signed, so 190 are left,
+    // and there are no payments HARVEST counts that his book lacks, for no answer files one that is not his.
+    assert_eq!(
+        run.out.lines().filter(|l| l.starts_with("lines ")).collect::<Vec<_>>(),
+        ["lines lines 258 joined 68 missing 113 unsure 64 carried 6 typed 0 open 7 payments 0 signed 0 left 190 no"]
+    );
+    assert_eq!(got["filing"].0["left"], 51, "{}", run.out);
+    assert_eq!(table(&dir, "filing").iter().filter(|r| r[2] == "asks-which-account").count(), 51);
+    // Each unsure line gives the payments it may be, each missing line none.
+    let unjoined: Vec<Vec<String>> = [2023, 2024, 2025].iter().flat_map(|y| table(&dir, &format!("lines-{y}"))).collect();
+    assert_eq!(unjoined.iter().filter(|r| r[0] == "unsure" && !r[13].is_empty()).count(), 64);
+    assert!(unjoined.iter().filter(|r| r[0] == "missing").all(|r| r[13].is_empty()));
+    assert_eq!(table(&dir, "lines-2023").len(), 28);
+    assert!(table(&dir, "lines-2023").iter().all(|r| r[0] == "missing"));
+    // 6 headings in 3 years. Postage has no line and no payment: equal. The others differ by exactly the
+    // lines that no payment is joined to (his figure less HARVEST's), and none is left over. 2023 has no
+    // payment at all, so HARVEST's figure there is 0.
+    assert_eq!(
+        run.out.lines().filter(|l| l.starts_with("totals ")).collect::<Vec<_>>(),
+        ["totals years 3 categories 18 equal 3 explained 15 wrong 0 yes"]
+    );
+    assert!(table(&dir, "totals").iter().filter(|r| r[0] == "2023").all(|r| r[3] == "0.00" && r[6] == "0.00"));
+    // 2023 has no paper, so nothing to sort; 2024 and 2025 take 6 and 7 answers; the targets are 1000.
+    assert_eq!(
+        run.out.lines().filter(|l| l.starts_with("effort ")).collect::<Vec<_>>(),
+        ["effort years 3 targets 3 decisions 13 over 0 yes"]
+    );
+    // A table for each year of what is not joined, and the places where something is not as it should be.
+    for name in ["lines-2023", "lines-2024", "lines-2025", "spots", "workbooks", "lines", "totals", "effort"] {
+        assert!(dir.join("out").join(format!("{name}.tsv")).is_file(), "{name}");
+    }
+    // What is not joined is listed with a mark to sign it by, and the mark is a hash.
+    let marks: Vec<String> = table(&dir, "lines-2023").into_iter().map(|r| r[11].clone()).collect();
+    assert!(!marks.is_empty() && marks.iter().all(|m| m.len() == 64 || m.is_empty()), "{marks:?}");
+    for word in ["CEDARBROOK", "KETTLE", "NORTHSTAR", "Cedar bread", "Category", "book-", "list-", "Supplies"] {
+        assert!(!run.out.contains(word) && !run.err.contains(word), "{word}");
+    }
+    nothing_private(&run, &[], root.path());
+    for line in run.out.lines().chain(run.err.lines()) {
+        assert!(line.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b' ' || b == b'-'), "{line}");
+    }
+    assert!(run.err.lines().all(|l| l.split(' ').count() == 4 && l.split(' ').nth(2) == Some("of")), "{}", run.err);
+}
+
+#[test]
+fn a_heading_that_is_no_cost_is_filed_as_personal_and_is_in_none_of_his_totals() {
+    let root = tempfile::tempdir().unwrap();
+    let home = private(&root.path().join("home"));
+    let dir = laid(root.path());
+    lay_family(&dir, &["Meals"]);
+    let run = accept(&dir, &home);
+    let screen = |name: &str| run.out.lines().find(|l| l.starts_with(&format!("{name} "))).unwrap().to_owned();
+    // Meals is no category now: 5 headings in 3 years, Postage equal; the lines and their classes are the same.
+    assert_eq!(screen("totals"), "totals years 3 categories 15 equal 3 explained 12 wrong 0 yes", "{}", run.out);
+    assert_eq!(screen("lines"), "lines lines 258 joined 68 missing 113 unsure 64 carried 6 typed 0 open 7 payments 0 signed 0 left 134 no", "{}", run.out);
+    // 134 is the 190 of the other run less the lines of Meals that no payment is joined to: 56 are listed as not needed.
+    let not_needed: usize = [2023, 2024, 2025].iter().map(|y| table(&dir, &format!("lines-{y}")).iter().filter(|r| r[12] == "not needed").count()).sum();
+    assert_eq!(not_needed, 56);
+    assert!(table(&dir, "totals").iter().all(|r| r[1] != "Category Meals"));
+    // His Meals lines that no payment is joined to are listed, and need no signature.
+    let meals: Vec<Vec<String>> = table(&dir, "lines-2023").into_iter().filter(|r| r[5] == "Meals").collect();
+    assert!(!meals.is_empty() && meals.iter().all(|r| r[6] == "no cost of the business" && r[12] == "not needed"), "{meals:?}");
 }
