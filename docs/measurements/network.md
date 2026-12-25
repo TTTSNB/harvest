@@ -70,6 +70,8 @@ Run 1: the first Windows run of the watcher (hosted runner, 188 samples, 18:34:5
 
 **The run of 2026-12-25 that stands (51836023674).** 471 samples from 19:38:16 to 19:41:51 UTC. `harvest.exe`: no connection and no UDP endpoint. The web view: one address outside the machine, 150.171.22.17:443, from 19:38:48 to 19:38:50, in the first start only and without a name. The reputation check was off, so that connection is not it; what it is for is not known. GitHub's machine has a web server of its own on port 80 (IIS), which the test stops there and nowhere else.
 
+**The first run over https (51841196201, 2026-12-25).** 13 connections to `::1:443`, each with the first message of a TLS handshake (1,733 to 1,829 bytes, the name `tauri.localhost`) and nothing after it; no connection and no byte on port 80; the 80 requests of the page in E1 all to `https://ipc.localhost` and `https://tauri.localhost`. That a request escapes was not seen in this run; that it could not be read is what the switch is for.
+
 ## What the web view is known to connect to, and what the app can turn off
 
 The sources describe Microsoft Edge and WebView2 in general; which of them this app's web view really does is what the table above is for. Sources: **[E]** Microsoft Learn, "Allowlist for Microsoft Edge endpoints" (learn.microsoft.com/en-us/deployedge/microsoft-edge-security-endpoints); **[P]** Microsoft Learn, "Data and privacy in WebView2" (learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy).
