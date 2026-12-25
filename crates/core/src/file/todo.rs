@@ -7,6 +7,7 @@ use super::{
 use crate::{
     model::{ids::*, Row},
     money::Money,
+    read::Date,
 };
 use std::{
     cmp::Reverse,
@@ -192,8 +193,9 @@ impl Ledger {
         let told: BTreeSet<_> = same.flat_map(|[a, b]| [key(a, b), key(b, a)]).flatten().collect();
         let not_same = self.input.answers.not_same.iter();
         let refused: Refused = not_same.flat_map(|[a, b]| [(a, b), (b, a)]).collect();
-        // For each: the pairs that could be asked, the likeliest first, and what an answer frees.
-        type Asked = (BTreeSet<(bool, i64, TransactionId, TransactionId)>, BTreeSet<TransactionId>);
+        // For each: the pairs that could be asked, the likeliest first and of equally likely ones the newest
+        // (ids are random and no order), and what an answer frees.
+        type Asked = (BTreeSet<(bool, i64, Reverse<Date>, TransactionId, TransactionId)>, BTreeSet<TransactionId>);
         let mut found: BTreeMap<(AccountId, AccountId, u32), Asked> = BTreeMap::new();
         for (t, stand) in self.stands.iter().filter(|s| s.1.year == y && s.1.speaks) {
             let asked = stand.pieces.iter().any(|p| p.0 == Place::Held(Why::WhichPayment));
@@ -204,7 +206,7 @@ impl Ledger {
                 let Some(other) = self.input.rows.get(o) else { continue };
                 let apart = (r.date.number() - other.date.number()).abs();
                 let entry = found.entry(k).or_default();
-                entry.0.insert((other.amount != r.amount, apart, t.clone(), o.clone()));
+                entry.0.insert((other.amount != r.amount, apart, Reverse(r.date), t.clone(), o.clone()));
                 entry.1.insert(t.clone());
                 // Held for another reason, it has a question of its own; with an app row of its own
                 // year, it is asked there.
@@ -221,10 +223,8 @@ impl Ledger {
             self.newest_first(&mut frees);
             // Where only unequal amounts are left, each payment is asked singly.
             let equal = pairs.iter().next().is_some_and(|p| !p.0);
-            let mut pairs: Vec<[TransactionId; 2]> = pairs.into_iter().map(|p| [p.2, p.3]).collect();
+            let pairs: Vec<[TransactionId; 2]> = pairs.into_iter().map(|p| [p.3, p.4]).collect();
             let Some(example) = pairs.first().cloned().filter(|_| equal && !frees.is_empty()) else { continue };
-            // The likeliest pair is the example; the list he reads stands newest first.
-            pairs.sort_by_key(|[a, b]| (Reverse(self.input.rows.get(a).map(|r| r.date)), a.clone(), b.clone()));
             covered.extend(frees.iter().cloned());
             out.push(AppText { example, pairs, frees });
         }
