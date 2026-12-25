@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { sizes } from './fit.mjs';
 import { closeDialog, dayName, look, namesOf, openExport, openFolder, runExport, standIn, status, stopInThePacket, stoppedWords, until, YEAR as EXPORT_YEAR } from './export.mjs';
+import { backupStandIn, standInSteps } from './backup.mjs';
 import { houseScript, measureRegister, within } from './register.mjs';
 import { serve } from './serve.mjs';
 
@@ -47,6 +48,8 @@ const script = `(() => {
     invoke: (command, args) => {
       // As the app sends it on Windows, for the one answer the invented house takes the place of.
       if (command === 'transactions') return fetch('http://ipc.localhost/transactions', { method: 'POST', body: JSON.stringify(args) }).then((r) => r.json());
+      // Settings: the place, the backup, the tick and the certainty (backup.mjs).
+      if (['settings', 'intake_status', 'backup_now', 'check_backup', 'set_empty_inbox', 'certainty', 'set_certainty'].includes(command) || (command === 'choose_place' && args?.which === 'backup')) return Promise.resolve(window.__backup(command, args));
       if (command.startsWith('export_') || command === 'choose_place') return Promise.resolve(window.__export(command, args));
       if (command in answers) return Promise.resolve(structuredClone(answers[command]));
       if (command.startsWith('plugin:')) return Promise.resolve(0);
@@ -124,6 +127,7 @@ try {
   page.on('console', (message) => message.type() === 'warning' && console.log(`page: ${message.text()}`));
   await page.addInitScript(script);
   await page.addInitScript(standIn());
+  await page.addInitScript(backupStandIn(answers.intake_status));
   await page.addInitScript(houseScript(12_000));
   await page.goto(`http://127.0.0.1:${server.port}/index.html`);
   await page.getByRole('navigation', { name: 'Main' }).waitFor();
@@ -137,6 +141,11 @@ try {
     await sizes(page, screen).then((line) => console.log(`ok  ${line}`), (error) => console.log(`FAULT ${screen}: ${error.message.split('\n')[0]}`));
   }
   await exportSteps(page);
+  // The page's part of B0 to B3 and B5; the folder window, the files, the Recycle Bin and the restore are the installed app's.
+  await standInSteps(page, (line) => console.log(`ok  ${line}`)).catch((error) => {
+    console.log(`FAULT B: ${error.message.split('\n')[0]}`);
+    process.exitCode = 1;
+  });
 } finally {
   await browser.close();
   server.close();
