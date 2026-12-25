@@ -99,8 +99,8 @@ written (2026-12-25, d14acd1); the name of the button or the first words find th
 | 8 | It is set to 90 percent. HARVEST does not file that way yet. It only suggests. | `app/src/screens/settings/words.ts:174`, `app/src/screens/settings/words.ts:170`, `crates/core/src/file/ledger.rs:54` |
 | 8 | Windows keeps the key for you. | `app/src/screens/help/how.json:61` |
 | 8 | When it starts, and once a day, HARVEST asks the website GitHub for a new version. GitHub sees your internet address. Nothing about you or your records is sent. | `app/src/screens/help/how.json:66` |
-| 8 | The Microsoft part that draws the window may send Microsoft basic diagnostic data. | `app/src/screens/help/how.json:66` |
-| 8 | If you use a Drive folder, Google’s own app handles it. If you report a problem, you send that email yourself. | `app/src/screens/help/how.json:66` |
+| 8 | The Microsoft part that draws the window contacts Microsoft by itself, about how it runs and for updates, never with your records. | `app/src/screens/help/how.json:66` |
+| 8 | Google’s own app handles a Drive folder. A problem report is an email you send. | `app/src/screens/help/how.json:66` |
 | 8 | nobody can read them without the key. Windows keeps the key for you. Your eight words can bring it back. | `app/src/screens/help/how.json:61`, `docs/specs/W1-intake.md:206` |
 | 8 | The files in your inbox and the two files of an export are ordinary files. | `docs/specs/W1-intake.md:400`, `app/src/screens/help/how.json:56` |
 | 9 | You can wait as long as you like. | `app/src/updateMessages.ts:38` |
