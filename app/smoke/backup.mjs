@@ -74,8 +74,8 @@ export async function tickBin(page) {
 export async function setCertainty(page, at) {
   const block = page.getByRole('region', { name: 'Filing by itself', exact: true });
   await block.getByRole('radio', { name: `${at}%`, exact: true }).check();
-  // The button takes no click for a moment after what it stores has changed (`StoreButton`).
-  await sleep(500);
+  // The button takes no click for a moment after what it stores has changed (`StoreWait`, 600 ms).
+  await sleep(900);
   await block.getByRole('button', { name: 'Save', exact: true }).click();
   await block.getByText(new RegExp(`^Saved: HARVEST must be at least ${at}% sure\\.`)).waitFor();
   return (await invoke(page, 'certainty')).at_least;
