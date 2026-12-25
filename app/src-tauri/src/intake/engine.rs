@@ -933,11 +933,13 @@ impl Intake {
 
 /// What an export asks of the settings (W3-export section 6.1), in one place.
 impl Intake {
-    /// The folder he chose for exports, and the one an export is being written into.
-    pub fn export_places(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+    /// The folder he chose for exports, and the folders an export may have left parts in.
+    pub fn export_places(&self) -> (Option<PathBuf>, Vec<PathBuf>) {
         let s = locked(&self.settings);
         (s.exports.clone(), s.exporting.clone())
     }
+    /// The folder that Google's app copies, if he has one: an export into it is asked about.
+    pub fn watched_folder(&self) -> Option<PathBuf> { locked(&self.settings).watched.clone() }
     /// A folder for exports with its links resolved, if it lies neither in nor around the records,
     /// the inbox, the watched folder or the backup. Asked at every export, the default one too.
     ///
@@ -949,15 +951,31 @@ impl Intake {
         others.extend([&s.inbox, &s.watched, &s.backup].into_iter().filter_map(|p| p.as_deref()));
         settings::place(base, &others)
     }
-    /// Notes the folder an export is written into, or that none is.
+    /// Notes a folder an export is written into: a start looks there until the note is taken back.
     ///
     /// # Errors
     /// `io` or `disk_full`: nothing was noted.
-    pub fn note_exporting(&self, folder: Option<PathBuf>) -> Result<(), Code> {
-        self.change(|s| s.exporting = folder).map(|_| ())
+    pub fn note_export_folder(&self, folder: &Path) -> Result<(), Code> {
+        self.change(|s| {
+            if !s.exporting.iter().any(|f| f == folder) {
+                s.exporting.push(folder.to_path_buf());
+            }
+        })
+        .map(|_| ())
+    }
+    /// Takes a note back: nothing it speaks of is left.
+    ///
+    /// # Errors
+    /// `io` or `disk_full`: the note stays, and the next start looks again.
+    pub fn forget_export_folder(&self, folder: &Path) -> Result<(), Code> {
+        self.change(|s| s.exporting.retain(|f| f != folder)).map(|_| ())
     }
     /// An export runs: an update is put off until it ends.
     pub fn set_exporting(&self, on: bool) { self.exporting.store(on, Ordering::SeqCst); }
+    /// Whether an export is at work, or a start is dealing with what one left.
+    pub fn is_exporting(&self) -> bool { self.exporting.load(Ordering::SeqCst) }
+    /// Whether an update has put intake to rest: nothing new begins.
+    pub fn is_resting(&self) -> bool { self.resting.load(Ordering::SeqCst) }
 }
 
 /// Time changed, in nanoseconds since 1970.

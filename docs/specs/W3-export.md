@@ -436,7 +436,7 @@ Hosted Windows runner, release build, 95th percentile, 12,000 payments in one ye
 | Memory above what the open app has | 250 MB for the workbook; the largest paper and 60 MB for the packet |
 
 ### Smoke test, on the installed Windows app (after E10)
-- **E11** The invented family: export 2025 with open items. Both files are in the folder under their names, and the dialog names the open ones.
+- **E11** The invented family: export 2025 with open items. Both files are in the folder under their names, and the dialog names the open ones. **Open folder** really opens that folder in Explorer, also where the folder's name holds a comma and a space (the path is given without `\\?\` and in quotes), and also with the folder on a stick that is then pulled during E15: the note stays, and the next start deals with the part.
 - **E12** `harvest-cli book-totals` on the runner: each category's total equals, to the cent, the figure Overview shows for it.
 - **E13** Export again: two more files, the first two unchanged, "No figure has changed". Sort one payment, export: the category is named with both figures.
 - **E14** Drop the workbook, the zip and the whole unpacked packet into the inbox: no figure moves, no new paper, each has its words of 6.3.

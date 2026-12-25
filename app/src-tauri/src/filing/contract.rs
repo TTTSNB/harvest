@@ -47,6 +47,7 @@ fn samples() -> serde_json::Value {
         open_sum: OutIn { count: 3, out: text("46.90"), into: text("3.10") },
         income: text("2400.00"),
         expenses: text("1210.00"),
+        exported: Some(text("2026-02-20")),
         own_only: OutIn { count: 1, out: text("8.00"), into: text("0.00") },
         share: Some(72),
         papers: false,

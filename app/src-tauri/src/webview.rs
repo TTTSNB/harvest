@@ -75,8 +75,13 @@ mod windows_only {
     /// The bytes this user may still write where `folder` is.
     pub fn free_space(folder: &Path) -> Option<u64> {
         let mut free = 0;
+        // A share is asked for with its last backslash.
+        let mut asked_for = folder.as_os_str().to_os_string();
+        if !asked_for.to_string_lossy().ends_with('\\') {
+            asked_for.push("\\");
+        }
         // SAFETY: the path lives until the call returns, and `free` is a valid place to write.
-        let asked = unsafe { GetDiskFreeSpaceExW(&HSTRING::from(folder), Some(&mut free), None, None) };
+        let asked = unsafe { GetDiskFreeSpaceExW(&HSTRING::from(asked_for), Some(&mut free), None, None) };
         asked.ok()?;
         Some(free)
     }

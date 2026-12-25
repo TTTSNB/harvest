@@ -8,6 +8,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::{mpsc, Arc},
     time::Duration,
 };
 
@@ -20,8 +21,6 @@ pub const ROOM: u64 = 50 * 1024 * 1024;
 pub trait System: Send + Sync {
     /// The bytes this user may still write where `folder` is; `None`: it cannot be told.
     fn free_space(&self, folder: &Path) -> Option<u64>;
-    /// The sum of the files below a folder: what the stored papers can come to at most.
-    fn tree_bytes(&self, folder: &Path) -> u64;
     fn resolve(&self, path: &Path) -> io::Result<PathBuf>;
     fn make_folder(&self, folder: &Path) -> io::Result<()>;
     /// A new file, read and write; it is an error if the name is taken.
@@ -39,6 +38,51 @@ pub trait System: Send + Sync {
     fn unique(&self) -> [u8; 8];
     /// Shows a folder in the file manager.
     fn show(&self, folder: &Path) -> io::Result<()>;
+    /// A folder that an environment variable names, such as `OneDrive`.
+    fn var(&self, _name: &str) -> Option<PathBuf> { None }
+}
+
+/// Whether a path is there, asked on a thread of its own: a drive that does not answer within `limit`
+/// counts as not there, and the thread is let go. Nothing on the records' thread asks a disk but the
+/// records' own, and this is how the rest asks.
+pub fn exists_within(sys: Arc<dyn System>, path: PathBuf, limit: Duration) -> bool {
+    let (answer, answered) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = answer.send(sys.exists(&path));
+    });
+    answered.recv_timeout(limit).unwrap_or(false)
+}
+
+/// The path as Explorer is given it: a resolved path begins with `\\?\` (`\\?\UNC\` for a share), which
+/// Explorer does not take.
+pub fn plain_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    text.strip_prefix(r"\\?\").map_or_else(|| path.to_path_buf(), PathBuf::from)
+}
+
+/// The one argument Explorer is given, whole and in quotes, so that a comma or a space in a name cannot
+/// break it.
+#[cfg_attr(not(windows), allow(dead_code))] // only Windows opens a folder with Explorer; every system tests the argument
+pub fn explorer_arg(path: &Path) -> String { format!("\"{}\"", plain_path(path).display()) }
+
+/// The variables that name a folder OneDrive copies.
+const ONEDRIVE: [&str; 3] = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"];
+
+/// Who copies a folder to the internet, if anyone: OneDrive (the folders its variables name, or one that is
+/// called so) or Google's app (the folder that holds his watched folder). Whole folders are compared, not
+/// the beginnings of their names.
+pub fn copied_by(sys: &dyn System, folder: &Path, watched: Option<&Path>) -> Option<&'static str> {
+    let resolved = |p: &Path| sys.resolve(p).unwrap_or_else(|_| p.to_path_buf());
+    let folder = resolved(folder);
+    let by_variable = ONEDRIVE.iter().filter_map(|name| sys.var(name)).any(|root| folder.starts_with(resolved(&root)));
+    if by_variable || folder.components().any(|c| c.as_os_str().eq_ignore_ascii_case("OneDrive")) {
+        return Some("OneDrive");
+    }
+    let drive = watched.map(resolved).and_then(|w| w.ancestors().find(|a| a.file_name().is_some_and(|n| n.eq_ignore_ascii_case("My Drive") || n.eq_ignore_ascii_case("Google Drive"))).map(Path::to_path_buf));
+    drive.filter(|root| folder.starts_with(root)).map(|_| "Google Drive")
 }
 
 /// This PC.
@@ -50,21 +94,15 @@ impl System for Pc {
     #[cfg(not(windows))]
     fn free_space(&self, _: &Path) -> Option<u64> { None }
 
-    fn tree_bytes(&self, folder: &Path) -> u64 {
-        let Ok(entries) = fs::read_dir(folder) else { return 0 };
-        entries
-            .flatten()
-            .map(|e| match e.metadata() {
-                Ok(m) if m.is_dir() => self.tree_bytes(&e.path()),
-                Ok(m) => m.len(),
-                Err(_) => 0,
-            })
-            .sum()
-    }
     fn resolve(&self, path: &Path) -> io::Result<PathBuf> { fs::canonicalize(path) }
     fn make_folder(&self, folder: &Path) -> io::Result<()> { fs::create_dir_all(folder) }
     fn create(&self, path: &Path) -> io::Result<File> {
-        OpenOptions::new().read(true).write(true).create_new(true).open(path)
+        let mut how = OpenOptions::new();
+        how.read(true).write(true).create_new(true);
+        // His papers are in it: nobody else of this Mac reads it.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
+        how.open(path)
     }
     fn rename_new(&self, from: &Path, to: &Path) -> io::Result<()> { rename_new(from, to) }
     fn remove(&self, path: &Path) -> io::Result<()> { fs::remove_file(path) }
@@ -84,6 +122,7 @@ impl System for Pc {
     fn open(&self, path: &Path) -> io::Result<File> { File::open(path) }
     fn pause(&self, how_long: Duration) { std::thread::sleep(how_long); }
     fn show(&self, folder: &Path) -> io::Result<()> { show(folder) }
+    fn var(&self, name: &str) -> Option<PathBuf> { std::env::var_os(name).map(PathBuf::from) }
     fn unique(&self) -> [u8; 8] {
         // Not secret and not an id: only a name that is not taken. The clock, this process and a
         // counter are enough, and `create` refuses a name that is.
@@ -100,11 +139,17 @@ impl System for Pc {
 }
 
 #[cfg(windows)]
-fn show(folder: &Path) -> io::Result<()> { std::process::Command::new("explorer.exe").arg(folder).spawn().map(|_| ()) }
-#[cfg(target_os = "macos")]
-fn show(folder: &Path) -> io::Result<()> { std::process::Command::new("open").arg(folder).spawn().map(|_| ()) }
-#[cfg(not(any(windows, target_os = "macos")))]
-fn show(folder: &Path) -> io::Result<()> { std::process::Command::new("xdg-open").arg(folder).spawn().map(|_| ()) }
+fn show(folder: &Path) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // One argument, in quotes, as `explorer_arg` makes it: `arg` would quote only for a space, and Explorer
+    // splits what it is given at a comma.
+    std::process::Command::new("explorer.exe").raw_arg(explorer_arg(folder)).spawn().map(|_| ())
+}
+#[cfg(not(windows))]
+fn show(folder: &Path) -> io::Result<()> {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(plain_path(folder)).spawn().map(|_| ())
+}
 
 /// Windows moves a file over another one unless it is told not to.
 #[cfg(windows)]
@@ -158,8 +203,8 @@ pub fn is_part(name: &str) -> bool {
 
 /// How a part ends up with its name: tried again a few times when a program holds it, which an
 /// antivirus does for a moment after a file is written.
-const TRIES: u32 = 5;
-const WAIT: Duration = Duration::from_millis(400);
+const TRIES: u32 = 10;
+const WAIT: Duration = Duration::from_secs(1);
 
 /// Gives `from` the name `to`, never over another file.
 ///
@@ -192,10 +237,6 @@ pub fn folder_name() -> &'static str {
     if cfg!(debug_assertions) { "HARVEST Exports (development)" } else { "HARVEST Exports" }
 }
 
-/// Whether a folder is copied to the internet by OneDrive: a name of its path says so.
-pub fn in_onedrive(path: &Path) -> bool {
-    path.components().any(|c| c.as_os_str().to_string_lossy().to_lowercase().starts_with("onedrive"))
-}
 
 /// Where exports go when he has chosen nothing: `HARVEST Exports` in Documents; if Documents lies in
 /// OneDrive, in his user folder, since the packet is complete and would be on the internet without a
@@ -203,7 +244,7 @@ pub fn in_onedrive(path: &Path) -> bool {
 pub fn default_base(sys: &dyn System, roots: &Roots) -> Option<PathBuf> {
     let documents = roots.documents.as_ref().map(|d| sys.resolve(d).unwrap_or_else(|_| d.clone()));
     match (documents, &roots.home) {
-        (Some(documents), _) if !in_onedrive(&documents) => Some(documents.join(folder_name())),
+        (Some(documents), _) if copied_by(sys, &documents, None).is_none() => Some(documents.join(folder_name())),
         (_, Some(home)) => Some(home.join(folder_name())),
         (Some(documents), None) => Some(documents.join(folder_name())),
         (None, None) => None,
@@ -422,12 +463,12 @@ mod tests {
     }
 
     #[test]
-    fn onedrive_is_known_by_a_name_of_the_path() {
-        for yes in ["C:/Users/a/OneDrive/Documents", "C:/Users/a/OneDrive - Acme/Documents", "/x/OneDriveConsumer/y", "/x/onedrivecommercial"] {
-            assert!(in_onedrive(Path::new(yes)), "{yes}");
+    fn onedrive_is_known_by_a_whole_folder_of_the_path() {
+        for yes in ["C:/Users/a/OneDrive/Documents", "/x/onedrive/y"] {
+            assert_eq!(copied_by(&Pc, Path::new(yes), None), Some("OneDrive"), "{yes}");
         }
-        for no in ["C:/Users/a/Documents", "/x/MyOne/Drive", "/x/Dropbox"] {
-            assert!(!in_onedrive(Path::new(no)), "{no}");
+        for no in ["C:/Users/a/Documents", "/x/MyOne/Drive", "/x/Dropbox", "/x/OneDriveConsumer/y", "/x/OneDrive - Acme/y"] {
+            assert_eq!(copied_by(&Pc, Path::new(no), None), None, "{no}: only the variables name the others");
         }
     }
 
@@ -490,13 +531,11 @@ mod tests {
     }
 
     #[test]
-    fn the_tree_is_summed_and_the_hash_is_of_the_whole_file() {
+    fn the_hash_is_of_the_whole_file() {
         let dir = tempfile::tempdir().expect("a folder");
         fs::create_dir(dir.path().join("sub")).expect("makes");
         fs::write(dir.path().join("a"), [1u8; 10]).expect("writes");
         fs::write(dir.path().join("sub/b"), [2u8; 5]).expect("writes");
-        assert_eq!(Pc.tree_bytes(dir.path()), 15);
-        assert_eq!(Pc.tree_bytes(&dir.path().join("nothing")), 0);
         let mut file = File::open(dir.path().join("a")).expect("opens");
         assert_eq!(hash_of(&mut file).expect("hashes"), <[u8; 32]>::from(Sha256::digest([1u8; 10])));
         assert_eq!(Pc.list(dir.path()).expect("lists"), vec!["a".to_owned()], "files, not folders");
@@ -631,7 +670,6 @@ mod tests {
     /// Would fail if a system's own errors were not kept to themselves.
     #[test]
     fn a_folder_that_cannot_be_read_is_nothing_to_sum() {
-        assert_eq!(Pc.tree_bytes(Path::new("/nowhere/at/all")), 0);
         assert_eq!(Pc.list(Path::new("/nowhere/at/all")).map_err(|e| e.kind()), Err(io::ErrorKind::NotFound));
     }
 }
