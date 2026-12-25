@@ -966,7 +966,7 @@ export const TEXT = {
     current: 'Current',
     where: 'Everything is read and stored on this PC. Records are encrypted and open with your Windows sign-in.',
     title: 'Print your recovery sheet',
-    text: 'If this PC breaks, a backup plus this sheet opens your records on a new one. Print it and keep it away from the PC. Nobody can replace it for you.',
+    text: 'If this PC breaks, a backup plus this sheet opens your records on a new one. Print it twice and keep both away from the PC, one of them in another building. Nobody can replace it, and HARVEST cannot print it again later.',
     made: (date: string) => `Recovery sheet for HARVEST, made ${date}`,
     number: (sheet: string) => `Sheet number ${sheet}`,
     only: 'Only this sheet will work. Destroy any earlier one. Do not save it as a file on this PC.',
@@ -991,7 +991,7 @@ export const TEXT = {
     process: 'Year-end process',
     notStarted: 'Not started',
     steps: [
-      { title: 'Add documents', now: 'No documents yet', note: 'Statements, receipts and tax forms', open: 'Open Documents', to: 'documents' },
+      { title: 'Add documents', now: 'No documents yet', note: 'Card statements, and the lists of your bank', open: 'Open Documents', to: 'documents' },
       { title: 'Review transactions', now: 'No transactions yet', note: 'Charges that wait for your answer', open: 'Open Needs review', to: 'review' },
       { title: 'Confirm tax forms', now: 'No tax forms yet', note: 'Add the forms under Documents. HARVEST keeps them.', open: 'Open Tax forms', to: 'taxForms' },
       { title: 'Export for accountant', now: 'No export made', note: 'Workbook and document packet', open: 'Open Export', to: 'export' },
