@@ -84,6 +84,8 @@ pub trait Around: Send + Sync {
     fn screen(&self) -> Option<(worker::Screen, Option<worker::Code>)>;
     /// Intake takes nothing new and finishes what is in hand. `false`: not quiet in time.
     fn rest(&self) -> bool;
+    /// An export is being written: an update waits for it, and so does "Go back".
+    fn exporting(&self) -> bool { false }
     /// `Backup::make`, which must answer good.
     fn backup(&self) -> Result<(), intake::Code>;
     /// Closes the records, keeps the lock, and copies them into the folder `to`.
@@ -739,6 +741,8 @@ impl Updater {
     fn back(&self) {
         let back = locked(&self.inner).state.pending.as_ref().map(|p| p.back.clone());
         let done = match back {
+            // An export that is being written is not cut off: it ends, or he stops it.
+            Some(_) if self.around.exporting() => Err(Code::StillBusy),
             Some(back) => {
                 // Unproved, so intake writes nothing; this only lets it finish what it holds.
                 let _ = self.around.rest();

@@ -66,6 +66,14 @@
     },
     {
       "code": "export_overlap"
+    },
+    {
+      "code": "export_place",
+      "folder": "Documents › HARVEST Exports"
+    },
+    {
+      "code": "export_full",
+      "mb": 640
     }
   ],
   "status": [

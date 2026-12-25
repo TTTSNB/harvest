@@ -31,9 +31,27 @@ pub struct Settings {
     pub empty_inbox: bool,
     /// Where exports go; none: the default (W3-export 6.1).
     pub exports: Option<PathBuf>,
-    /// An export is being written into this folder, from its first step to its last: a start that
-    /// finds it set looks there for parts to name or remove.
-    pub exporting: Option<PathBuf>,
+    /// The folders an export was written into and may have left parts in, each until nothing it speaks
+    /// of is left: a start, and the next export, look there. One folder that is away (a stick that is
+    /// not in) does not hold up another.
+    #[serde(deserialize_with = "notes")]
+    pub exporting: Vec<PathBuf>,
+}
+
+/// What was kept before there was a list: none, one folder, or the list.
+fn notes<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<PathBuf>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Kept {
+        None(()),
+        One(PathBuf),
+        Many(Vec<PathBuf>),
+    }
+    Ok(match Kept::deserialize(from)? {
+        Kept::None(()) => Vec::new(),
+        Kept::One(folder) => vec![folder],
+        Kept::Many(folders) => folders,
+    })
 }
 /// How a file that was looked at ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -222,7 +240,7 @@ mod tests {
         Settings {
             inbox: Some("in".into()), watched: Some("drive".into()), paused: true, backup: Some("stick".into()),
             good: Some(LastGood { at: 5, length: 3, head: [7; 32] }), next: "ab".into(), empty_inbox: false,
-            exports: Some("papers".into()), exporting: Some("papers/2025".into()),
+            exports: Some("papers".into()), exporting: vec!["papers/2025".into()],
         }
     }
 

@@ -32,8 +32,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
+    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 /// What the page reads of why there is no export or no answer (section 9).
@@ -146,11 +148,17 @@ pub struct Status {
 pub struct Started {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<Code>,
+    /// The last two names of the folder; only for `export_place`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// About so many megabytes; only for `export_full`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mb: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<&'static str>,
 }
 
-fn refused(code: Code) -> Started { Started { code: Some(code), service: None } }
+fn refused(code: Code) -> Started { Started { code: Some(code), ..Started::default() } }
 
 /// What the page sends to begin.
 #[derive(Debug, Clone, Deserialize)]
@@ -243,7 +251,7 @@ impl Live {
 }
 
 impl run::Records for Live {
-    fn note_folder(&self, folder: &Path) -> Result<(), Code> { self.0.note_exporting(Some(folder.to_path_buf())).map_err(settings_code) }
+    fn note_folder(&self, folder: &Path) -> Result<(), Code> { self.0.note_export_folder(folder).map_err(settings_code) }
     fn store_export(&self, kept: ExportKept) -> Result<Option<ClickId>, Code> {
         let (now, commit) = (self.0.shared.now(), self.0.shared.commit);
         self.job(move |books| {
@@ -256,13 +264,14 @@ impl run::Records for Live {
         let (now, commit, click) = (self.0.shared.now(), self.0.shared.commit, click.clone());
         self.job(move |books| write(books, now, commit, |m, cx| model::undo_change(m, Undo::Click(&click), cx).map(Some)).map(|_| ()).map_err(failure_code))
     }
-    fn clear_folder(&self) -> Result<(), Code> { self.0.note_exporting(None).map_err(settings_code) }
+    fn clear_folder(&self, folder: &Path) -> Result<(), Code> { self.0.forget_export_folder(folder).map_err(settings_code) }
 }
 
 // ---- the job on the records' thread (the order of an export, from the review of A4) ----
 
 /// What the job on the records' thread gives back: the rows and what the plan is asked, nothing worked out
 /// yet, so that the job a click of his waits behind is as short as it can be.
+#[derive(Clone)]
 pub struct Early {
     rows: ExportRows,
     asked: Asked,
@@ -465,30 +474,25 @@ fn sheet_lines(rows: &ExportRows) -> Vec<SheetLine> {
     lines
 }
 
-/// What the screen reads of a year. The numbers the papers will take are not given out: another
-/// export of another year could take them first.
+/// What the screen reads of a year, as far as the records alone tell it: the files of the earlier exports
+/// and the size of the packet are asked of the disk afterwards, off the records' thread, with the names
+/// and the papers this gives back. The numbers the papers will take are not given out: another export of
+/// another year could take them first.
 ///
 /// # Errors
 /// `export_fault`: the records cannot be read.
-pub fn look(books: &Books, year: i32, folder: &Path, sys: &dyn System, records: &Path, (reading, unnamed): (u32, u32)) -> Result<ExportView, Code> {
+pub fn look(books: &Books, year: i32, folder: &Path, (reading, unnamed): (u32, u32)) -> Result<Looked, Code> {
     let rows = books.export_rows(year).map_err(|_| Code::ExportFault)?;
-    let in_folder = |name: &str| sys.exists(&folder.join(name));
-    let earlier = books
-        .ledger()
-        .answers()
-        .exports
+    let exports: Vec<&harvest_core::model::ExportSaid> = books.ledger().answers().exports.iter().filter(|e| e.kept.year == year).collect();
+    let earlier = exports
         .iter()
-        .filter(|e| e.kept.year == year)
-        .map(|e| Earlier {
-            answer: e.id.as_str().to_owned(),
-            day: export::open::day_in_name(&e.kept.workbook_name).map(crate::filing::day_text),
-            files_there: in_folder(&e.kept.workbook_name) && in_folder(&e.kept.packet_name),
-            number: e.kept.number,
-        })
+        .map(|e| Earlier { answer: e.id.as_str().to_owned(), day: export::open::day_in_name(&e.kept.workbook_name).map(crate::filing::day_text), files_there: false, number: e.kept.number })
         .collect();
+    let names = exports.iter().map(|e| (e.kept.workbook_name.clone(), e.kept.packet_name.clone())).collect();
+    let in_packet = rows.papers.iter().filter(|p| p.left_out.is_none()).map(|p| p.document.clone()).collect();
     let open = rows.totals.open;
-    Ok(ExportView {
-        bytes: sys.tree_bytes(records),
+    let view = ExportView {
+        bytes: 0,
         changed: export::changed_since(&rows).unwrap_or_default(),
         earlier,
         folder: label(folder.parent().unwrap_or(folder)),
@@ -501,8 +505,26 @@ pub fn look(books: &Books, year: i32, folder: &Path, sys: &dyn System, records: 
         unnamed,
         unsorted: Unsorted { count: open.count, into: open.into.cents(), out: open.out.cents() },
         year,
-    })
+    };
+    Ok(Looked { view, in_packet, names })
 }
+
+/// What the job of a look gives back: the view without what the disk says, and what the disk is asked.
+pub struct Looked {
+    view: ExportView,
+    /// The papers that may go into the packet.
+    in_packet: Vec<DocumentId>,
+    /// The names of the two files of each earlier export.
+    names: Vec<(String, String)>,
+}
+
+/// What the stored papers come to on the disk: at most what their packet comes to.
+fn room_of(docs: &Docs, papers: &[DocumentId]) -> u64 {
+    papers.iter().filter_map(sha_of).filter_map(|sha| docs.stored_len(&sha)).sum()
+}
+
+/// How long a drive may take to say whether a file is there, before it counts as not there.
+const ANSWER: Duration = Duration::from_secs(3);
 
 // ---- the exporter ----
 
@@ -514,7 +536,6 @@ struct Run {
 /// The export in hand, and what the page may ask of it.
 pub struct Exporter {
     roots: Roots,
-    records: PathBuf,
     sys: Arc<dyn System>,
     progress: Arc<Progress>,
     stop: Arc<AtomicBool>,
@@ -526,7 +547,8 @@ pub struct Exporter {
     papers: Mutex<Option<Arc<dyn Papers + Send + Sync>>>,
 }
 
-/// Held while an export runs: when it is dropped the update may go on, and another export may begin.
+/// Held while an export runs, or while a start deals with what one left: when it is dropped the update
+/// may go on, and another export may begin.
 struct Busy {
     exporter: Arc<Exporter>,
     intake: Arc<Intake>,
@@ -540,37 +562,45 @@ impl Drop for Busy {
 }
 
 impl Exporter {
-    pub fn new(roots: Roots, records: PathBuf, sys: Arc<dyn System>) -> Exporter {
-        Exporter { roots, records, sys, progress: Arc::default(), stop: Arc::default(), run: Mutex::new(Run { running: false, result: None }), unnamed: Mutex::new(0), #[cfg(test)] papers: Mutex::new(None) }
+    pub fn new(roots: Roots, sys: Arc<dyn System>) -> Exporter {
+        Exporter { roots, sys, progress: Arc::default(), stop: Arc::default(), run: Mutex::new(Run { running: false, result: None }), unnamed: Mutex::new(0), #[cfg(test)] papers: Mutex::new(None) }
     }
 
-    /// The folder exports go to, and whether he chose it.
-    fn base(&self, intake: &Intake) -> Option<(PathBuf, bool)> {
-        match intake.export_places().0 {
-            Some(chosen) => Some((chosen, true)),
-            None => files::default_base(&*self.sys, &self.roots).map(|base| (base, false)),
-        }
+    /// The folder exports go to: the one he chose, or the default.
+    fn base(&self, intake: &Intake) -> Option<PathBuf> {
+        intake.export_places().0.or_else(|| files::default_base(&*self.sys, &self.roots))
     }
 
     /// The folder of the year, checked at every export, the default one too.
-    fn checked(&self, intake: &Intake, year: i32) -> Result<(PathBuf, bool), Code> {
-        let (base, chosen) = self.base(intake).ok_or(Code::ExportPlace)?;
-        self.sys.make_folder(&base).map_err(|_| Code::ExportPlace)?;
-        let base = intake.export_place_ok(&base).map_err(|code| match code {
-            crate::intake::Code::PlaceOverlap => Code::ExportOverlap,
-            _ => Code::ExportPlace,
+    fn checked(&self, intake: &Intake, year: i32) -> Result<PathBuf, Started> {
+        let base = self.base(intake).ok_or_else(|| refused(Code::ExportPlace))?;
+        let away = |base: &Path| Started { code: Some(Code::ExportPlace), folder: Some(label(base)), ..Started::default() };
+        self.sys.make_folder(&base).map_err(|_| away(&base))?;
+        let found = intake.export_place_ok(&base).map_err(|code| match code {
+            crate::intake::Code::PlaceOverlap => refused(Code::ExportOverlap),
+            _ => away(&base),
         })?;
-        Ok((base.join(year.to_string()), chosen))
+        Ok(found.join(year.to_string()))
     }
 
     /// What the screen reads. The folder is the one an export would go to now.
     pub fn look(&self, intake: &Arc<Intake>, year: i32) -> Reply<ExportView> {
-        let Some((base, _)) = self.base(intake) else { return Reply::Code { code: Code::ExportPlace } };
-        let (folder, sys, records) = (base.join(year.to_string()), Arc::clone(&self.sys), self.records.clone());
+        let Some(base) = self.base(intake) else { return Reply::Code { code: Code::ExportPlace } };
+        let folder = base.join(year.to_string());
         let (reading, unnamed) = (intake.status().to_read, self.unnamed());
-        let asked = intake.shared.desk.his(move |books| look(books, year, &folder, &*sys, &records, (reading, unnamed)));
+        let asked = intake.shared.desk.his({
+            let folder = folder.clone();
+            move |books| look(books, year, &folder, (reading, unnamed))
+        });
         match asked {
-            Some(Ok(view)) => Reply::Answer(view),
+            Some(Ok(Looked { mut view, in_packet, names })) => {
+                view.bytes = room_of(&intake.shared.docs, &in_packet);
+                for (earlier, (workbook, packet)) in view.earlier.iter_mut().zip(names) {
+                    let there = |name: String| files::exists_within(Arc::clone(&self.sys), folder.join(name), ANSWER);
+                    earlier.files_there = there(workbook) && there(packet);
+                }
+                Reply::Answer(view)
+            }
             Some(Err(code)) => Reply::Code { code },
             None if intake.shared.desk.shut() => Reply::Code { code: Code::Updating },
             None => Reply::Code { code: Code::Fault },
@@ -607,18 +637,22 @@ impl Exporter {
         self.stop.store(false, Ordering::SeqCst);
         intake.set_exporting(true);
         let busy = Busy { exporter: Arc::clone(self), intake: Arc::clone(intake) };
-        if intake.shared.desk.shut() {
-            return self.no(Code::Updating);
+        // An update that began before the flag was set has seen no export, and goes on.
+        if intake.is_resting() || intake.shared.desk.shut() {
+            return self.no(refused(Code::Updating));
         }
-        let (folder, chosen) = match self.checked(intake, ask.year) {
-            Ok(found) => found,
-            Err(code) => return self.no(code),
+        let folder = match self.checked(intake, ask.year) {
+            Ok(folder) => folder,
+            Err(refusal) => return self.no(refusal),
         };
-        // A folder he chose that is copied to the internet: he is asked first.
-        if chosen && !ask.open_ok && files::in_onedrive(&folder) {
-            self.progress.idle();
-            return Started { code: Some(Code::ExportSynced), service: Some("OneDrive") };
+        // A folder that is copied to the internet, the default one too: he is asked first.
+        if !ask.open_ok {
+            if let Some(service) = files::copied_by(&*self.sys, &folder, intake.watched_folder().as_deref()) {
+                return self.no(Started { code: Some(Code::ExportSynced), service: Some(service), ..Started::default() });
+            }
         }
+        // What an earlier export left, in the folders that were away: tried again before this one.
+        self.clean_notes(intake);
         let now = intake.shared.now();
         let prepare_for = Ask {
             year: ask.year,
@@ -630,21 +664,26 @@ impl Exporter {
             commit: intake.shared.commit,
         };
         let today = prepare_for.today;
-        let prepared = match intake.shared.desk.his(move |books| prepare(books, &prepare_for)) {
-            Some(Ok(early)) => match plan_it(early) {
-                Ok(prepared) => prepared,
-                Err(code) => return self.no(code),
-            },
-            Some(Err(code)) => return self.no(code),
-            None if intake.shared.desk.shut() => return self.no(Code::Updating),
-            None => return self.no(Code::Fault),
+        let early = match intake.shared.desk.his(move |books| prepare(books, &prepare_for)) {
+            Some(Ok(early)) => early,
+            Some(Err(code)) => return self.no(refused(code)),
+            None if intake.shared.desk.shut() => return self.no(refused(Code::Updating)),
+            None => return self.no(refused(Code::Fault)),
+        };
+        let prepared = match plan_it(early.clone()) {
+            Ok(prepared) => prepared,
+            Err(code) => return self.no(refused(code)),
         };
         self.progress.reset();
         let exporter = Arc::clone(self);
         let intake = Arc::clone(intake);
         std::thread::spawn(move || {
             let _busy = busy;
-            exporter.thread(&intake, &folder, today, prepared);
+            // A panic is a failure he can read, never a step that does not end.
+            if catch_unwind(AssertUnwindSafe(|| exporter.thread(&intake, &folder, today, early, prepared))).is_err() {
+                exporter.progress.set("failed");
+                locked(&exporter.run).result = Some(Outcome::Failed(Problem { code: Code::ExportFault, folder: None, mb: None }));
+            }
         });
         Started::default()
     }
@@ -661,26 +700,46 @@ impl Exporter {
     pub fn running(&self) -> bool { locked(&self.run).running }
 
     /// A start that did not begin: nothing is in hand.
-    fn no(&self, code: Code) -> Started {
+    fn no(&self, refusal: Started) -> Started {
         self.progress.idle();
-        refused(code)
+        refusal
     }
 
-    /// The steps, and what the page is told of how they ended.
-    fn thread(&self, intake: &Arc<Intake>, folder: &Path, today: Date, prepared: Prepared) {
+    /// The steps, and what the page is told of how they ended. A paper that cannot be opened when the
+    /// packet is written sends both parts away and the plan is made again with it told as not in the
+    /// packet, so that the workbook, the index and the dialog say the same; each paper can cause it once.
+    fn thread(&self, intake: &Arc<Intake>, folder: &Path, today: Date, early: Early, prepared: Prepared) {
         let year = prepared.plan.year;
         let names = files::free_names(&*self.sys, folder, None, year, today, &prepared.stored);
         let live = Live(Arc::clone(intake));
         let shelf = self.shelf(intake);
-        let job = run::Job { plan: &prepared.plan, folder, names: &names, only_sums: prepared.only_sums, figures: &prepared.figures, room: self.sys.tree_bytes(&self.records) };
         let nothing = |_: run::Step| {};
-        let tools = run::Tools { sys: &*self.sys, records: &live, papers: &*shelf, progress: &self.progress, stop: &self.stop, after: &nothing };
-        let outcome = run::run(&job, &tools);
+        let (mut early, mut prepared) = (early, prepared);
+        let outcome = loop {
+            let in_packet: Vec<DocumentId> = prepared.plan.papers.iter().filter(|p| matches!(p.entry, Entry::In(_))).map(|p| p.document.clone()).collect();
+            let job = run::Job { plan: &prepared.plan, folder, names: &names, only_sums: prepared.only_sums, figures: &prepared.figures, room: room_of(&intake.shared.docs, &in_packet) };
+            let tools = run::Tools { sys: &*self.sys, records: &live, papers: &*shelf, progress: &self.progress, stop: &self.stop, after: &nothing };
+            match run::run(&job, &tools) {
+                Err(run::Failed::Lost(lost)) => {
+                    for paper in lost {
+                        if let Some(sha) = sha_of(&paper) {
+                            locked(&intake.shared.missing).insert(sha);
+                        }
+                        early.asked.gone.insert(paper);
+                    }
+                    match plan_it(early.clone()) {
+                        Ok(again) => prepared = again,
+                        Err(code) => break Err(run::Failed::Code(code)),
+                    }
+                }
+                other => break other,
+            }
+        };
         let result = match outcome {
-            Ok(made) => {
+            Ok(()) => {
                 self.progress.set("done");
-                let missing: Vec<String> = prepared.plan.papers.iter().filter(|p| made.missing.contains(&p.document)).map(|p| p.name.clone()).collect();
-                let written = |p: &&export::PlanPaper| matches!(p.entry, Entry::In(_)) && !made.missing.contains(&p.document);
+                let missing: Vec<String> = prepared.plan.papers.iter().filter(|p| matches!(p.entry, Entry::Out { why: export::LeftOut::Gone, .. })).map(|p| p.name.clone()).collect();
+                let written = |p: &&export::PlanPaper| matches!(p.entry, Entry::In(_));
                 Some(Outcome::Done(ExportDone {
                     not_read: u32::try_from(prepared.plan.papers.iter().filter(written).filter(|p| prepared.not_read.contains(&p.document)).count()).unwrap_or(u32::MAX),
                     number: prepared.plan.mark.number,
@@ -701,10 +760,15 @@ impl Exporter {
                 self.progress.set("failed");
                 Some(Outcome::Failed(Problem { code: Code::ExportFull, folder: None, mb: Some(mb) }))
             }
+            // Papers that are lost are asked again above, so this is none; a plan that is refused is a code.
             Err(run::Failed::Code(code)) => {
                 self.progress.set("failed");
                 let folder = (code == Code::ExportPlace).then(|| label(folder));
                 Some(Outcome::Failed(Problem { code, folder, mb: None }))
+            }
+            Err(run::Failed::Lost(_)) => {
+                self.progress.set("failed");
+                Some(Outcome::Failed(Problem { code: Code::ExportFault, folder: None, mb: None }))
             }
         };
         locked(&self.run).result = result;
@@ -718,22 +782,47 @@ impl Exporter {
         if number == 0 {
             return Err(Code::WrongState);
         }
-        let (base, _) = self.base(intake).ok_or(Code::ExportGone)?;
+        let base = self.base(intake).ok_or(Code::ExportGone)?;
         let folder = base.join(year.to_string());
-        if !(1990..=2999).contains(&year) || !self.sys.exists(&folder) {
+        if !(1990..=2999).contains(&year) || !files::exists_within(Arc::clone(&self.sys), folder.clone(), ANSWER) {
             return Err(Code::ExportGone);
         }
         self.sys.show(&folder).map_err(|_| Code::Fault)
+    }
+
+    /// What a start does about the folders that notes name: a part whose hash is that of a stored export
+    /// gets its name, every other part goes, and a note is taken back only when nothing it speaks of is
+    /// left. A folder that cannot be looked into (the stick is not in) keeps its note, without a word,
+    /// and is tried again before the next export.
+    fn clean_notes(&self, intake: &Arc<Intake>) {
+        let folders = intake.export_places().1;
+        if folders.is_empty() {
+            return;
+        }
+        let stored = intake.shared.desk.ask(|books| books.ledger().answers().exports.iter().map(|e| e.kept.clone()).collect::<Vec<_>>());
+        // The records are not there: nothing is removed that an export might be waiting for.
+        let Some(stored) = stored else { return };
+        let mut unnamed = 0;
+        for folder in folders {
+            if let Some(failed) = name_parts(&*self.sys, &folder, &stored) {
+                unnamed += failed;
+                if failed == 0 {
+                    let _ = intake.forget_export_folder(&folder);
+                }
+            }
+        }
+        *locked(&self.unnamed) = unnamed;
     }
 }
 
 // ---- after a crash (section 6.1) ----
 
-/// What a start does about parts in the folder an export was writing into: a part whose hash is that
-/// of a stored export gets the name that export has, and every other part is removed. Never over
-/// another file. Returns how many names could not be given.
-pub fn name_parts(sys: &dyn System, folder: &Path, stored: &[ExportKept]) -> u32 {
-    let Ok(names) = sys.list(folder) else { return 0 };
+/// What a start does about parts in a folder an export was writing into: a part whose hash is that of a
+/// stored export gets the name that export has, and every other part is removed. Never over another file.
+/// How many names could not be given; `None`: the folder cannot be looked into, which is not "nothing to
+/// do".
+pub fn name_parts(sys: &dyn System, folder: &Path, stored: &[ExportKept]) -> Option<u32> {
+    let names = sys.list(folder).ok()?;
     let mut failed = 0;
     for name in names.iter().filter(|n| files::is_part(n)) {
         let part = folder.join(name);
@@ -752,7 +841,9 @@ pub fn name_parts(sys: &dyn System, folder: &Path, stored: &[ExportKept]) -> u32
         });
         match target {
             None => {
-                let _ = sys.remove(&part);
+                if sys.remove(&part).is_err() && sys.exists(&part) {
+                    failed += 1;
+                }
             }
             Some(target) => match files::name_it(sys, &part, &folder.join(target)) {
                 Ok(()) => {}
@@ -764,30 +855,32 @@ pub fn name_parts(sys: &dyn System, folder: &Path, stored: &[ExportKept]) -> u32
             },
         }
     }
-    failed
+    Some(failed)
 }
 
 fn same_file_hash(sys: &dyn System, path: &Path, hash: [u8; 32]) -> bool {
     sys.open(path).and_then(|mut f| files::hash_of(&mut f)).is_ok_and(|h| h == hash)
 }
 
-/// The recovery at a start: looks in the one folder the settings name, also if another has been chosen
-/// since, once the records can be asked. It says nothing unless a name could not be given.
+/// The recovery at a start, once the records can be asked. The clean-up and an export are never at work
+/// together: an export is told `wrong_state` and an update waits while this runs.
 pub fn recover(intake: &Arc<Intake>, exporter: &Arc<Exporter>) {
-    let Some(folder) = intake.export_places().1 else { return };
+    if intake.export_places().1.is_empty() {
+        return;
+    }
+    {
+        let mut run = locked(&exporter.run);
+        if run.running {
+            return;
+        }
+        run.running = true;
+    }
+    intake.set_exporting(true);
+    let _busy = Busy { exporter: Arc::clone(exporter), intake: Arc::clone(intake) };
     while !intake.shared.desk.ready() {
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(100));
     }
-    let stored = intake.shared.desk.ask(|books| books.ledger().answers().exports.iter().map(|e| e.kept.clone()).collect::<Vec<_>>());
-    // The records are not there: nothing is removed that an export might be waiting for.
-    let Some(stored) = stored else { return };
-    let failed = name_parts(&*exporter.sys, &folder, &stored);
-    *locked(&exporter.unnamed) = failed;
-    // A name that could not be given keeps the note, so that the next start looks again; a failure to
-    // clear it does the same.
-    if failed == 0 {
-        let _ = intake.note_exporting(None);
-    }
+    exporter.clean_notes(intake);
 }
 
 /// Starts the recovery on a thread of its own, which waits until the records are open, so that
@@ -799,6 +892,6 @@ pub fn recover_when_open(open: &crate::intake_commands::Open, exporter: &Arc<Exp
             recover(intake, &exporter);
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
     });
 }

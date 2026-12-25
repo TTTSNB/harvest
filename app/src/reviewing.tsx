@@ -23,7 +23,7 @@ export const todo = (more: Partial<TodoView> = {}): TodoView => ({
 });
 export const year = (more: Partial<YearView> = {}): YearView => ({
   year: 2031, places: [{ place: { kind: 'not_filed' }, count: 3, amount: '10.00' }], you_and_business: '0.00', on_the_way: '0.00',
-  open_sum: { count: 3, out: '46.90', into: '3.10' }, income: '0.00', expenses: '0.00', own_only: { count: 0, out: '0.00', into: '0.00' },
+  open_sum: { count: 3, out: '46.90', into: '3.10' }, income: '0.00', expenses: '0.00', exported: null, own_only: { count: 0, out: '0.00', into: '0.00' },
   share: 32, papers: true, sorted: false, open: [],
   categories: [
     { id: 'urn:harvest:category/1', name: 'Supplies', kind: 'expense' },

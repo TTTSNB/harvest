@@ -52,6 +52,7 @@ struct Seen {
     at_work: Option<bool>,
     yes: bool,
     free: Option<u64>,
+    exporting: bool,
     log: Vec<String>,
 }
 
@@ -63,7 +64,7 @@ impl Pc {
     fn new() -> Pc {
         Pc(Arc::new(Mutex::new(Seen {
             screen: Some((Screen::Open, None)), rest: true, backup: Ok(()), copy: None, starts: true, at_work: Some(false), yes: false,
-            free: None, log: Vec::new(),
+            free: None, log: Vec::new(), exporting: false,
         })))
     }
     fn set(&self, change: impl FnOnce(&mut Seen)) { change(&mut locked(&self.0)); }
@@ -81,6 +82,7 @@ impl Around for Pc {
         self.note("rest");
         locked(&self.0).rest
     }
+    fn exporting(&self) -> bool { locked(&self.0).exporting }
     fn backup(&self) -> Result<(), intake::Code> {
         self.note("backup");
         locked(&self.0).backup
@@ -553,6 +555,26 @@ fn the_button_goes_back_only_while_unproved() {
     rig.up.go_back().expect("still unproved");
     rig.turn();
     assert_eq!(rig.pc.log(), ["rest", "close", "start Go back to HARVEST 0.1.1.exe", "exit"]);
+}
+
+/// Would fail if "Go back" cut a running export off, or let intake go on as if nothing were asked.
+#[test]
+fn going_back_waits_for_an_export() {
+    let mut rig = Rig::new();
+    rig.ready();
+    rig.update(false);
+    rig.restart("0.1.2");
+    assert!(rig.up.at_start());
+    rig.pc.set(|s| s.exporting = true);
+    rig.up.go_back().expect("unproved");
+    rig.turn();
+    assert_eq!(rig.up.view().code, Some(Code::StillBusy));
+    assert!(!rig.installing.load(Ordering::SeqCst));
+    assert_eq!(rig.pc.log(), ["reopen"], "nothing was closed, started or left");
+    rig.pc.set(|s| s.exporting = false);
+    rig.up.go_back().expect("still unproved");
+    rig.turn();
+    assert!(rig.pc.log().iter().any(|l| l.starts_with("start ")), "and when the export is done it goes");
 }
 
 // ---- Checking ----

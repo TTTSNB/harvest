@@ -23,6 +23,7 @@ use harvest_core::{
 use std::{
     collections::BTreeSet,
     io::{self, Read, Write},
+    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -55,11 +56,11 @@ pub trait Records: Send + Sync {
     /// # Errors
     /// It stays stored.
     fn undo_export(&self, click: &ClickId) -> Result<(), Code>;
-    /// Step 6.
+    /// Step 6, and after a failure once nothing the note speaks of is left.
     ///
     /// # Errors
     /// The note stays; a start looks in the folder again and finds nothing to do.
-    fn clear_folder(&self) -> Result<(), Code>;
+    fn clear_folder(&self, folder: &Path) -> Result<(), Code>;
 }
 
 /// What the steps are given.
@@ -85,21 +86,21 @@ pub struct Tools<'a> {
     pub after: &'a dyn Fn(Step),
 }
 
-/// What was written, as it was read back from the disk: what the dialog is told is counted from this.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Made {
-    /// Papers that could not be opened and are not in the packet.
-    pub missing: Vec<DocumentId>,
-}
-
 /// Why there is no export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failed {
     Stopped,
     Code(Code),
     /// No room: about so many megabytes are needed.
     Full(u64),
+    /// Papers that could not be opened when the packet was written: both parts are gone, and the plan is
+    /// made again with them told as not in the packet.
+    Lost(Vec<DocumentId>),
 }
+
+/// A kill that a test makes, which nothing tidies after (a panic of any other kind is told and tidied).
+#[cfg(test)]
+pub(super) struct Killed;
 
 /// The files read back are not what was written.
 const NOT_RIGHT: Failed = Failed::Code(Code::ExportCheck);
@@ -123,23 +124,29 @@ pub(super) fn export_failed(e: ExportError, need: u64) -> Failed {
 }
 
 /// What is left to remove if the export ends before step 5 is whole.
-#[derive(Default)]
-struct Left {
+struct Left<'a> {
+    folder: &'a Path,
     parts: Vec<PathBuf>,
     /// Files that were given their names in step 5.
     named: Vec<PathBuf>,
     noted: bool,
+    /// The export stands without being whole (an undo that failed): nothing is removed, the note stays,
+    /// and the next start gives the parts their names.
+    keep: bool,
 }
 
-impl Left {
-    /// Takes away what this export made, and the note. A failure of it is not told: what is left is
-    /// a part, which the next start removes, and the error that led here is the one to give.
+impl Left<'_> {
+    /// Takes away what this export made. The note goes only when nothing it speaks of is left: a file
+    /// that could not be removed (a drive that went away) keeps it, so that a start looks again.
     fn clear(&self, tools: &Tools<'_>) {
+        let mut left_over = false;
         for path in self.named.iter().chain(&self.parts) {
-            let _ = tools.sys.remove(path);
+            if tools.sys.remove(path).is_err() && tools.sys.exists(path) {
+                left_over = true;
+            }
         }
-        if self.noted {
-            let _ = tools.records.clear_folder();
+        if self.noted && !left_over {
+            let _ = tools.records.clear_folder(self.folder);
         }
     }
 }
@@ -149,16 +156,26 @@ impl Left {
 /// # Errors
 /// [`Failed`]; in every case the parts are removed and the note cleared, and a file that was given
 /// its name is not left without its export.
-pub fn run(job: &Job<'_>, tools: &Tools<'_>) -> Result<Made, Failed> {
-    let mut left = Left::default();
-    let made = steps(job, tools, &mut left);
-    if made.is_err() {
+pub fn run(job: &Job<'_>, tools: &Tools<'_>) -> Result<(), Failed> {
+    let mut left = Left { folder: job.folder, parts: Vec::new(), named: Vec::new(), noted: false, keep: false };
+    // A panic is a failure he can read, tidied as any other, and never a step that does not end.
+    let made = match catch_unwind(AssertUnwindSafe(|| steps(job, tools, &mut left))) {
+        Ok(made) => made,
+        Err(_panic) => {
+            #[cfg(test)]
+            if _panic.is::<Killed>() {
+                std::panic::resume_unwind(_panic);
+            }
+            Err(Failed::Code(Code::ExportFault))
+        }
+    };
+    if made.is_err() && !left.keep {
         left.clear(tools);
     }
     made
 }
 
-fn steps(job: &Job<'_>, tools: &Tools<'_>, left: &mut Left) -> Result<Made, Failed> {
+fn steps(job: &Job<'_>, tools: &Tools<'_>, left: &mut Left<'_>) -> Result<(), Failed> {
     let (sys, plan) = (tools.sys, job.plan);
     let stopped = || tools.stop.load(Ordering::SeqCst);
     // The workbook is made in memory first: a plan that is too large is refused before any file is.
@@ -179,7 +196,7 @@ fn steps(job: &Job<'_>, tools: &Tools<'_>, left: &mut Left) -> Result<Made, Fail
     (tools.after)(Step::Noted);
 
     // 2. Both files as parts, flushed.
-    let part = |left: &mut Left| -> Result<(PathBuf, std::fs::File), Failed> {
+    let part = |left: &mut Left<'_>| -> Result<(PathBuf, std::fs::File), Failed> {
         let path = job.folder.join(part_name(sys.unique()));
         let file = sys.create(&path).map_err(|e| io_failed(&e, need))?;
         left.parts.push(path.clone());
@@ -195,6 +212,10 @@ fn steps(job: &Job<'_>, tools: &Tools<'_>, left: &mut Left) -> Result<Made, Fail
         !stopped()
     };
     let packet = export::packet::write(plan, &BTreeSet::new(), tools.papers, file, &step).map_err(|e| export_failed(e, need))?;
+    // A paper that could not be opened is told as such everywhere, the workbook too: the plan is made again.
+    if !packet.missing.is_empty() {
+        return Err(Failed::Lost(packet.missing));
+    }
     (tools.after)(Step::Written);
 
     // 3. Both read back from the disk, and proved against the plan.
@@ -237,9 +258,10 @@ fn steps(job: &Job<'_>, tools: &Tools<'_>, left: &mut Left) -> Result<Made, Fail
         name_it(sys, &packet_part, &packet_path)
     });
     if let Err(e) = named {
-        // The export stands only with both of its files.
-        if let Some(click) = &click {
-            let _ = tools.records.undo_export(click);
+        // The export stands only with both of its files. If it cannot be taken back, nothing is removed:
+        // both hashes are stored, and the next start gives the parts their names.
+        if !click.as_ref().is_some_and(|click| tools.records.undo_export(click).is_ok()) {
+            left.keep = true;
         }
         return Err(io_failed(&e, need));
     }
@@ -248,10 +270,10 @@ fn steps(job: &Job<'_>, tools: &Tools<'_>, left: &mut Left) -> Result<Made, Fail
     (tools.after)(Step::Named);
 
     // 6. Nothing is being written any more.
-    let _ = tools.records.clear_folder();
+    let _ = tools.records.clear_folder(job.folder);
     left.noted = false;
     (tools.after)(Step::Cleared);
-    Ok(Made { missing: packet.missing })
+    Ok(())
 }
 
 /// Hash of bytes.

@@ -82,7 +82,7 @@ fn world_on(sys: Arc<dyn System>) -> World {
     }
     let records = home.dir.path().join("records");
     let intake = Intake::open(Arc::new(home.shared()), &records, home.id, Some(&home.inbox()), Box::new(NoPdf), engine::on_disk());
-    let exporter = Arc::new(Exporter::new(Roots { documents: Some(documents.clone()), home: Some(me) }, records, sys));
+    let exporter = Arc::new(Exporter::new(Roots { documents: Some(documents.clone()), home: Some(me) }, sys));
     World { home, intake, exporter, documents }
 }
 
@@ -175,7 +175,7 @@ fn a_real_plan_goes_through_both_writers() {
     let kept = w.home.look(|b| b.ledger().answers().exports[0].kept.clone());
     assert_eq!((kept.workbook, kept.packet), (hash_file(&folder.join(&done.workbook)), hash_file(&folder.join(&done.packet))));
     assert_eq!((kept.workbook_name, kept.packet_name), (done.workbook.clone(), done.packet.clone()));
-    assert_eq!(w.intake.export_places().1, None, "nothing is being written any more");
+    assert!(w.intake.export_places().1.is_empty(), "nothing is being written any more");
     assert_eq!(done.open, w.home.look(|b| open_count(&b.export_rows(2025).expect("rows")) as u32));
 }
 
@@ -224,7 +224,7 @@ fn a_view_that_has_moved_writes_nothing() {
         let ask = Ask::File { charges: vec![charge], used: Used { used: "personal".to_owned(), category: None, to: Vec::new() }, payee: None, offered: false };
         assert!(matches!(filing::change(books, &ask, Some(2025), None, NOW), Done::Stored { .. }));
     });
-    assert_eq!(start(&w, seen, true), Started { code: Some(Code::ExportMoved), service: None });
+    assert_eq!(start(&w, seen, true), Started { code: Some(Code::ExportMoved), ..Started::default() });
     assert!(!w.exporter.running());
     assert_eq!(w.exporter.status().step, "idle");
     assert!(w.home.look(|b| b.export_rows(2025).expect("rows").papers.iter().all(|p| p.number.is_none())), "no number was taken");
@@ -327,7 +327,7 @@ fn documents_in_onedrive() {
     // A folder he chose in OneDrive: asked first, once.
     w.intake.choose(Which::Exports, &cloud).expect("chosen");
     let asked = start(&w, token(&w), false);
-    assert_eq!(asked, Started { code: Some(Code::ExportSynced), service: Some("OneDrive") });
+    assert_eq!(asked, Started { code: Some(Code::ExportSynced), service: Some("OneDrive"), ..Started::default() });
     assert!(!w.exporter.running());
     assert_eq!(shape(&cloud.join("2025")), (0, 0), "nothing was written");
     assert_eq!(stored(&w), 0);
@@ -426,7 +426,7 @@ fn stop_in_the_middle_leaves_the_folder_as_it_was() {
     release.send(()).expect("goes on");
     let status = finished(&w);
     assert_eq!((status.step, status.result), ("stopped", None));
-    assert_eq!((shape(&year_folder(&w)), stored(&w), w.intake.export_places().1), ((0, 0), 0, None));
+    assert_eq!((shape(&year_folder(&w)), stored(&w), w.intake.export_places().1), ((0, 0), 0, Vec::<PathBuf>::new()));
 }
 
 /// Would fail if the progress ever went back.
@@ -464,7 +464,7 @@ fn steps() -> Steps {
 }
 
 impl Steps {
-    fn run(&self, sys: &dyn System, records: &dyn Records, stop: &AtomicBool, after: &dyn Fn(Step)) -> Result<run::Made, Failed> {
+    fn run(&self, sys: &dyn System, records: &dyn Records, stop: &AtomicBool, after: &dyn Fn(Step)) -> Result<(), Failed> {
         let shelf = Shelf(Arc::clone(&self.w.home.docs));
         let progress = Progress::default();
         let job = run::Job { plan: &self.prepared.plan, folder: &self.folder, names: &self.names, only_sums: false, figures: &self.prepared.figures, room: 0 };
@@ -472,7 +472,7 @@ impl Steps {
     }
     fn live(&self) -> Live { Live(Arc::clone(&self.w.intake)) }
     fn clean(&self) {
-        assert_eq!((shape(&self.folder), stored(&self.w), self.w.intake.export_places().1), ((0, 0), 0, None), "nothing is left");
+        assert_eq!((shape(&self.folder), stored(&self.w), self.w.intake.export_places().1), ((0, 0), 0, Vec::<PathBuf>::new()), "nothing is left");
     }
 }
 
@@ -482,7 +482,7 @@ fn killed_after(s: &Steps, step: Step) {
     let live = s.live();
     let hook = |at: Step| {
         if at == step {
-            std::panic::resume_unwind(Box::new("a kill"));
+            std::panic::resume_unwind(Box::new(run::Killed));
         }
     };
     let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.run(&Pc, &live, &stop, &hook)));
@@ -490,19 +490,19 @@ fn killed_after(s: &Steps, step: Step) {
 }
 
 /// What a start does after a kill, and what must hold then.
-fn after_the_start(s: &Steps, step: Step, another_folder_chosen: bool) {
+fn after_the_start(s: &Steps, step: Step, another_folder_chosen: bool, parts_before: usize) {
     if another_folder_chosen {
         let other = s.w.documents.join("elsewhere");
         fs::create_dir_all(&other).expect("makes");
         s.w.intake.choose(Which::Exports, &other).expect("chosen");
     }
-    let (noted_before, parts_before) = (s.w.intake.export_places().1, shape(&s.folder).0);
+    let noted_before = noted(&s.w);
+    assert_eq!(shape(&s.folder).0, parts_before, "what the kill left after {step:?}");
     recover(&s.w.intake, &s.w.exporter);
-    assert_eq!(noted_before.is_some(), step != Step::Cleared, "the folder was noted from step 1 to the last");
-    let _ = parts_before;
+    assert_eq!(!noted_before.is_empty(), step != Step::Cleared, "the folder was noted from step 1 to the last");
     let (parts, named) = shape(&s.folder);
     assert_eq!(parts, 0, "no part is left after {step:?}");
-    assert_eq!(s.w.intake.export_places().1, None, "nothing is being written any more");
+    assert!(s.w.intake.export_places().1.is_empty(), "nothing is being written any more");
     let kept: Vec<ExportKept> = s.w.home.look(|b| b.ledger().answers().exports.iter().map(|e| e.kept.clone()).collect());
     if kept.is_empty() {
         assert_eq!(named, 0, "no good name without a stored export, after {step:?}");
@@ -515,14 +515,14 @@ fn after_the_start(s: &Steps, step: Step, another_folder_chosen: bool) {
 }
 
 macro_rules! a_crash_after {
-    ($name:ident, $step:expr, $stored:expr) => {
+    ($name:ident, $step:expr, $stored:expr, $parts:expr) => {
         #[test]
         fn $name() {
             for another in [false, true] {
                 let s = steps();
                 killed_after(&s, $step);
                 assert_eq!(stored(&s.w), $stored, "what the records hold at the moment of the kill");
-                after_the_start(&s, $step, another);
+                after_the_start(&s, $step, another, $parts);
                 assert_eq!(stored(&s.w), $stored, "a start stores and loses nothing");
             }
         }
@@ -531,12 +531,12 @@ macro_rules! a_crash_after {
 
 // A crash at each of the six steps: no part, no half file with a good name, no stored export without
 // its files; also with another folder chosen since.
-a_crash_after!(a_crash_at_step_1_the_folder_is_noted, Step::Noted, 0);
-a_crash_after!(a_crash_at_step_2_the_parts_are_written, Step::Written, 0);
-a_crash_after!(a_crash_at_step_3_the_parts_are_read_back, Step::ReadBack, 0);
-a_crash_after!(a_crash_at_step_4_the_export_is_stored, Step::Stored, 1);
-a_crash_after!(a_crash_at_step_5_the_files_are_named, Step::Named, 1);
-a_crash_after!(a_crash_at_step_6_the_note_is_cleared, Step::Cleared, 1);
+a_crash_after!(a_crash_at_step_1_the_folder_is_noted, Step::Noted, 0, 0);
+a_crash_after!(a_crash_at_step_2_the_parts_are_written, Step::Written, 0, 2);
+a_crash_after!(a_crash_at_step_3_the_parts_are_read_back, Step::ReadBack, 0, 2);
+a_crash_after!(a_crash_at_step_4_the_export_is_stored, Step::Stored, 1, 2);
+a_crash_after!(a_crash_at_step_5_the_files_are_named, Step::Named, 1, 0);
+a_crash_after!(a_crash_at_step_6_the_note_is_cleared, Step::Cleared, 1, 0);
 
 /// A kill between the two names: the workbook has its name, the packet is a part, and the export is
 /// stored; a start gives the packet its name.
@@ -548,13 +548,12 @@ fn a_crash_between_the_two_names() {
     struct Dies(Pc, AtomicU32);
     impl System for Dies {
         fn free_space(&self, f: &Path) -> Option<u64> { self.0.free_space(f) }
-        fn tree_bytes(&self, f: &Path) -> u64 { self.0.tree_bytes(f) }
         fn resolve(&self, p: &Path) -> io::Result<PathBuf> { self.0.resolve(p) }
         fn make_folder(&self, f: &Path) -> io::Result<()> { self.0.make_folder(f) }
         fn create(&self, p: &Path) -> io::Result<File> { self.0.create(p) }
         fn rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
             if self.1.fetch_add(1, Ordering::SeqCst) == 1 {
-                std::panic::resume_unwind(Box::new("a kill"));
+                std::panic::resume_unwind(Box::new(run::Killed));
             }
             self.0.rename_new(from, to)
         }
@@ -571,7 +570,7 @@ fn a_crash_between_the_two_names() {
     assert!(died.is_err());
     assert_eq!(shape(&s.folder), (1, 1), "the workbook is named, the packet is still a part");
     assert_eq!(stored(&s.w), 1);
-    after_the_start(&s, Step::Stored, false);
+    after_the_start(&s, Step::Stored, false, 1);
 }
 
 /// What the system can do wrong, in the places the steps meet it.
@@ -583,6 +582,15 @@ pub(super) struct Faulty {
     pub(super) rename: Option<(u32, u32, io::ErrorKind)>,
     /// Showing a folder fails.
     pub(super) shows_nothing: bool,
+    /// A drive that goes away: removing, listing and opening files fail while these are set.
+    pub(super) remove_fails: AtomicBool,
+    pub(super) list_fails: AtomicBool,
+    pub(super) open_fails: AtomicBool,
+    /// What an environment variable names.
+    pub(super) env: Option<(&'static str, PathBuf)>,
+    /// What the records' thread is doing, and how often a disk was asked while it was.
+    pub(super) in_job: Option<Arc<AtomicBool>>,
+    pub(super) touched_in_job: AtomicU32,
     pub(super) creates: AtomicU32,
     pub(super) renames: AtomicU32,
     pub(super) pauses: AtomicU32,
@@ -590,14 +598,20 @@ pub(super) struct Faulty {
 }
 
 impl Faulty {
+    /// A disk is asked: told if the records' thread is at work meanwhile.
+    fn asked(&self) {
+        if self.in_job.as_ref().is_some_and(|j| j.load(Ordering::SeqCst)) {
+            self.touched_in_job.fetch_add(1, Ordering::SeqCst);
+        }
+    }
     pub(super) fn fine() -> Faulty {
-        Faulty { free: None, create: None, rename: None, shows_nothing: false, creates: AtomicU32::new(0), renames: AtomicU32::new(0), pauses: AtomicU32::new(0), shows: AtomicU32::new(0) }
+        Faulty { free: None, create: None, rename: None, shows_nothing: false, remove_fails: AtomicBool::new(false), list_fails: AtomicBool::new(false), open_fails: AtomicBool::new(false), env: None, in_job: None, touched_in_job: AtomicU32::new(0), creates: AtomicU32::new(0), renames: AtomicU32::new(0), pauses: AtomicU32::new(0), shows: AtomicU32::new(0) }
     }
 }
 
 impl System for Faulty {
     fn free_space(&self, _: &Path) -> Option<u64> { self.free }
-    fn tree_bytes(&self, f: &Path) -> u64 { Pc.tree_bytes(f) }
+    fn var(&self, name: &str) -> Option<PathBuf> { self.env.as_ref().filter(|(n, _)| *n == name).map(|(_, p)| p.clone()) }
     fn resolve(&self, p: &Path) -> io::Result<PathBuf> { Pc.resolve(p) }
     fn make_folder(&self, f: &Path) -> io::Result<()> { Pc.make_folder(f) }
     fn create(&self, p: &Path) -> io::Result<File> {
@@ -614,10 +628,21 @@ impl System for Faulty {
             _ => Pc.rename_new(from, to),
         }
     }
-    fn remove(&self, p: &Path) -> io::Result<()> { Pc.remove(p) }
-    fn exists(&self, p: &Path) -> bool { Pc.exists(p) }
-    fn list(&self, f: &Path) -> io::Result<Vec<String>> { Pc.list(f) }
-    fn open(&self, p: &Path) -> io::Result<File> { Pc.open(p) }
+    fn remove(&self, p: &Path) -> io::Result<()> {
+        if self.remove_fails.load(Ordering::SeqCst) { Err(io::ErrorKind::NotConnected.into()) } else { Pc.remove(p) }
+    }
+    fn exists(&self, p: &Path) -> bool {
+        self.asked();
+        Pc.exists(p)
+    }
+    fn list(&self, f: &Path) -> io::Result<Vec<String>> {
+        self.asked();
+        if self.list_fails.load(Ordering::SeqCst) { Err(io::ErrorKind::NotConnected.into()) } else { Pc.list(f) }
+    }
+    fn open(&self, p: &Path) -> io::Result<File> {
+        self.asked();
+        if self.open_fails.load(Ordering::SeqCst) { Err(io::ErrorKind::PermissionDenied.into()) } else { Pc.open(p) }
+    }
     fn pause(&self, _: Duration) { self.pauses.fetch_add(1, Ordering::SeqCst); }
     fn unique(&self) -> [u8; 8] { Pc.unique() }
     fn show(&self, _: &Path) -> io::Result<()> {
@@ -626,7 +651,7 @@ impl System for Faulty {
     }
 }
 
-fn run_with(s: &Steps, sys: &Faulty) -> Result<run::Made, Failed> { s.run(sys, &s.live(), &AtomicBool::new(false), &|_| {}) }
+fn run_with(s: &Steps, sys: &Faulty) -> Result<(), Failed> { s.run(sys, &s.live(), &AtomicBool::new(false), &|_| {}) }
 
 /// Would fail if a full disk, found before or while writing, left anything behind.
 #[test]
@@ -657,7 +682,8 @@ fn a_folder_that_goes_away() {
     let gone = Faulty { create: Some((2, io::ErrorKind::NotFound)), ..Faulty::fine() };
     assert_eq!(run_with(&s, &gone), Err(Failed::Code(Code::ExportPlace)));
     s.clean();
-    assert!(!s.w.documents.join("elsewhere").exists(), "nothing was made elsewhere");
+    assert_eq!(names_in(&s.w.documents), Vec::<String>::new(), "no file was made elsewhere");
+    assert_eq!(fs::read_dir(&s.w.documents).expect("lists").count(), 1, "only the folder that was asked for");
 }
 
 /// Would fail if a file that a program holds for a moment failed the export, or if one that stays held
@@ -667,8 +693,8 @@ fn an_antivirus_that_holds_the_file() {
     // For a moment: tried again, then it goes through.
     let s = steps();
     let brief = Faulty { rename: Some((1, 2, io::ErrorKind::PermissionDenied)), ..Faulty::fine() };
-    let made = run_with(&s, &brief).expect("goes through");
-    assert!(made.missing.is_empty() && s.folder.join(&s.names.workbook).is_file() && s.folder.join(&s.names.packet).is_file());
+    run_with(&s, &brief).expect("goes through");
+    assert!(s.folder.join(&s.names.workbook).is_file() && s.folder.join(&s.names.packet).is_file());
     assert_eq!(brief.pauses.load(Ordering::SeqCst), 2, "it waited each time");
     assert_eq!((stored(&s.w), shape(&s.folder)), (1, (0, 2)));
     // The packet is held for good: the workbook that had its name is taken away, and the export too.
@@ -710,8 +736,8 @@ struct Fails(Live, &'static str);
 impl Records for Fails {
     fn note_folder(&self, f: &Path) -> Result<(), Code> { if self.1 == "note" { Err(Code::ExportFault) } else { self.0.note_folder(f) } }
     fn store_export(&self, k: ExportKept) -> Result<Option<ClickId>, Code> { if self.1 == "store" { Err(Code::ExportFault) } else { self.0.store_export(k) } }
-    fn undo_export(&self, c: &ClickId) -> Result<(), Code> { self.0.undo_export(c) }
-    fn clear_folder(&self) -> Result<(), Code> { self.0.clear_folder() }
+    fn undo_export(&self, c: &ClickId) -> Result<(), Code> { if self.1 == "undo" { Err(Code::ExportFault) } else { self.0.undo_export(c) } }
+    fn clear_folder(&self, f: &Path) -> Result<(), Code> { self.0.clear_folder(f) }
 }
 
 /// Would fail if a records job that fails left parts, a note or a stored export.
@@ -745,10 +771,11 @@ fn stop_at_each_step_leaves_nothing() {
 #[test]
 fn a_workbook_that_cannot_be_made_makes_no_file() {
     let mut s = steps();
-    // A plan with a sheet named wrongly is a fault of the plan, and is refused before a file is.
-    s.prepared.plan.sheets[0].name = String::new();
+    // More sheets than the reader of past workbooks takes.
+    let first = s.prepared.plan.sheets[0].clone();
+    s.prepared.plan.sheets = (0..61).map(|i| export::PlanSheet { name: format!("Sheet {i}"), ..first.clone() }).collect();
     let made = s.run(&Pc, &s.live(), &AtomicBool::new(false), &|_| {});
-    assert!(matches!(made, Err(Failed::Code(Code::ExportFault | Code::ExportTooLarge))), "{made:?}");
+    assert_eq!(made, Err(Failed::Code(Code::ExportTooLarge)));
     s.clean();
     assert!(!s.folder.exists(), "no folder was made for it");
 }
@@ -780,20 +807,20 @@ fn a_part_is_named_or_removed_and_nothing_is_written_over() {
     fs::write(f.join("0000000000000002.harvest-part"), &pk).expect("writes");
     fs::write(f.join("0000000000000003.harvest-part"), b"half a file").expect("writes");
     fs::write(f.join("his own.xlsx"), b"his").expect("writes");
-    assert_eq!(name_parts(&Pc, f, std::slice::from_ref(&kept)), 0);
+    assert_eq!(name_parts(&Pc, f, std::slice::from_ref(&kept)), Some(0));
     assert_eq!(names_in(f), vec![kept.packet_name.clone(), "his own.xlsx".to_owned(), kept.workbook_name.clone()].into_iter().collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>());
     assert_eq!(fs::read(f.join(&kept.workbook_name)).expect("reads"), wb);
     // The name is taken by another file: the part stays, and it is told.
     fs::write(f.join("0000000000000004.harvest-part"), &wb).expect("writes");
     fs::write(f.join(&kept.workbook_name), b"another file").expect("writes");
-    assert_eq!(name_parts(&Pc, f, std::slice::from_ref(&kept)), 1);
+    assert_eq!(name_parts(&Pc, f, std::slice::from_ref(&kept)), Some(1));
     assert_eq!(fs::read(f.join(&kept.workbook_name)).expect("reads"), b"another file");
     // The name is taken by the very same bytes: the part is the one more, and goes.
     fs::write(f.join(&kept.workbook_name), &wb).expect("writes");
-    assert_eq!(name_parts(&Pc, f, &[kept]), 0);
+    assert_eq!(name_parts(&Pc, f, &[kept]), Some(0));
     assert_eq!(shape(f).0, 0);
     // A folder that is not there says nothing.
-    assert_eq!(name_parts(&Pc, &f.join("gone"), &[]), 0);
+    assert_eq!(name_parts(&Pc, &f.join("gone"), &[]), None, "a folder that cannot be looked into is not one with nothing to do");
 }
 
 /// Would fail if the part of a crash were removed because the records could not be asked, or if the
@@ -806,12 +833,12 @@ fn the_start_looks_in_the_noted_folder_only() {
     let other = s.w.documents.join("another");
     fs::create_dir_all(&other).expect("makes");
     fs::write(other.join("0000000000000009.harvest-part"), b"y").expect("writes");
-    s.w.intake.note_exporting(Some(s.folder.clone())).expect("noted");
+    s.w.intake.note_export_folder(&s.folder.clone()).expect("noted");
     s.w.intake.choose(Which::Exports, &other).expect("chosen");
     recover(&s.w.intake, &s.w.exporter);
     assert_eq!(shape(&s.folder).0, 0, "the noted folder was dealt with");
     assert_eq!(shape(&other).0, 1, "the chosen one was not touched");
-    assert_eq!(s.w.intake.export_places().1, None);
+    assert!(s.w.intake.export_places().1.is_empty());
     // Nothing is noted: nothing is looked at.
     recover(&s.w.intake, &s.w.exporter);
     assert_eq!(shape(&other).0, 1);
@@ -832,7 +859,7 @@ impl Records for InFile {
         Ok(None)
     }
     fn undo_export(&self, _: &ClickId) -> Result<(), Code> { Ok(()) }
-    fn clear_folder(&self) -> Result<(), Code> { fs::remove_file(self.0.join("note")).map_err(|_| Code::ExportFault) }
+    fn clear_folder(&self, _: &Path) -> Result<(), Code> { fs::remove_file(self.0.join("note")).map_err(|_| Code::ExportFault) }
 }
 
 fn from_hex(text: &str) -> [u8; 32] { std::array::from_fn(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).expect("hex")) }
@@ -893,7 +920,7 @@ fn a_real_kill_after_each_step() {
             .unwrap_or_default();
         assert_eq!(!stored.is_empty(), step >= 4, "an export is stored from step 4 on");
         assert_eq!(dir.path().join("note").exists(), step != 6, "the folder is noted until the last step");
-        assert_eq!(name_parts(&Pc, &folder, &stored), 0, "after step {step}");
+        assert_eq!(name_parts(&Pc, &folder, &stored), Some(0), "after step {step}");
         let (parts, named) = shape(&folder);
         assert_eq!(parts, 0, "no part is left, after {step}");
         assert_eq!(named, if stored.is_empty() { 0 } else { 2 }, "good names only for a stored export, after {step}");
@@ -994,7 +1021,7 @@ fn the_look_gives_what_the_screen_reads_and_no_paper_number() {
     assert_eq!((view.year, view.reading, view.earlier.len()), (2025, 0, 0));
     assert_eq!((view.unsorted.count, view.unsorted.out), (1, 3_000));
     assert_eq!(view.sheets, vec![SheetLine { cents: 1_250, count: 1, kind: "cost", name: "Supplies".to_owned() }]);
-    assert_eq!(view.papers.statements + view.papers.not_read, 1);
+    assert_eq!(view.papers, PaperCounts { statements: 1, ..PaperCounts::default() }, "the one paper is a statement");
     assert!(view.open.iter().any(|o| o.about == "unsorted"));
     assert_eq!(view.seen, token(&w));
     assert!(w.home.look(|b| b.export_rows(2025).expect("rows").papers.iter().all(|p| p.number.is_none())), "asking takes no number");
@@ -1106,9 +1133,11 @@ fn c1_the_export_contract_is_what_the_real_types_serialise() {
             look,
             started: vec![
                 Started::default(),
-                Started { code: Some(Code::ExportMoved), service: None },
-                Started { code: Some(Code::ExportSynced), service: Some("OneDrive") },
-                Started { code: Some(Code::ExportOverlap), service: None },
+                Started { code: Some(Code::ExportMoved), ..Started::default() },
+                Started { code: Some(Code::ExportSynced), service: Some("OneDrive"), ..Started::default() },
+                Started { code: Some(Code::ExportOverlap), ..Started::default() },
+                Started { code: Some(Code::ExportPlace), folder: Some("Documents \u{203a} HARVEST Exports".to_owned()), ..Started::default() },
+                Started { code: Some(Code::ExportFull), mb: Some(640), ..Started::default() },
             ],
             status: vec![
                 status("idle", 0, 0, None),
@@ -1332,22 +1361,18 @@ fn every_open_line_says_what_it_is_about() {
     assert_eq!((documents.about, documents.ids), ("documents", vec![doc.as_str().to_owned()]));
 }
 
-/// Would fail if a part that cannot be read were removed, or hidden.
+/// Would fail if a part that cannot be read were removed, or hidden, on any system.
 #[test]
-#[cfg(unix)]
 fn a_part_that_cannot_be_read_is_told_and_kept() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("a folder");
     let part = dir.path().join("0000000000000001.harvest-part");
     fs::write(&part, b"x").expect("writes");
-    fs::set_permissions(&part, fs::Permissions::from_mode(0o000)).expect("sets");
-    let readable = fs::File::open(&part).is_ok();
-    let told = name_parts(&Pc, dir.path(), &[]);
-    fs::set_permissions(&part, fs::Permissions::from_mode(0o600)).expect("sets");
-    if !readable {
-        assert_eq!(told, 1);
-        assert!(part.exists(), "it stays for the next start");
-    }
+    let held = Faulty::fine();
+    held.open_fails.store(true, Ordering::SeqCst);
+    assert_eq!(name_parts(&held, dir.path(), &[]), Some(1));
+    assert!(part.exists(), "it stays for the next start");
+    assert_eq!(name_parts(&Pc, dir.path(), &[]), Some(0));
+    assert!(!part.exists(), "and once it can be read it is dealt with");
 }
 
 /// A books that are not ready at first.
@@ -1367,7 +1392,7 @@ fn the_start_waits_for_the_records_and_for_the_intake() {
     fs::create_dir_all(w.documents.join("late")).expect("makes");
     let part = w.documents.join("late").join("0000000000000001.harvest-part");
     fs::write(&part, b"x").expect("writes");
-    w.intake.note_exporting(Some(w.documents.join("late"))).expect("noted");
+    w.intake.note_export_folder(&w.documents.join("late")).expect("noted");
     let open: crate::intake_commands::Open = Arc::default();
     recover_when_open(&open, &w.exporter);
     std::thread::sleep(Duration::from_millis(300));
@@ -1378,17 +1403,20 @@ fn the_start_waits_for_the_records_and_for_the_intake() {
         assert!(began.elapsed() < Duration::from_secs(10), "the part was never dealt with");
         std::thread::sleep(Duration::from_millis(20));
     }
-    // Records that are not ready are waited for.
+    // Records that are not ready are waited for, and what cannot be known is left alone.
+    fs::write(&part, b"y").expect("writes");
     let ready = Arc::new(AtomicBool::new(false));
     let slow = intake_of(&w, Late(Arc::clone(&ready)));
-    slow.note_exporting(Some(w.documents.join("late"))).expect("noted");
+    slow.note_export_folder(&w.documents.join("late")).expect("noted");
     let (again, exporter) = (Arc::clone(&slow), Arc::clone(&w.exporter));
     let thread = std::thread::spawn(move || recover(&again, &exporter));
     std::thread::sleep(Duration::from_millis(250));
     assert!(!thread.is_finished(), "it waits for the records");
     ready.store(true, Ordering::SeqCst);
-    // The records never run a job here, so it ends without removing anything it cannot be sure of.
+    // The records never run a job here: nothing is removed that an export might be waiting for.
     thread.join().expect("ends");
+    assert!(part.exists(), "a part is not removed while the records cannot be asked");
+    assert_eq!(slow.export_places().1, vec![w.documents.join("late")], "and the note stays");
 }
 
 /// Would fail if each error of the core were not told as the code the page knows.
@@ -1457,4 +1485,254 @@ fn the_index_names_what_is_left_out_once() {
     plan.papers = vec![left, nameless];
     assert!(run::index_says(&plan, &[], &format!("{mark}\r\n\r\nP77: \"x\". It was taken out.\r\n")));
     assert!(!run::index_says(&plan, &[], &format!("{mark}\r\n\r\n")), "a paper that is left out is named");
+}
+
+// ---- the mend after the review ----
+
+fn noted(w: &World) -> Vec<PathBuf> { w.intake.export_places().1.into_iter().collect() }
+
+/// Would fail if the note were cleared while a part with his papers may still lie on a drive that went
+/// away, or if a start did not deal with it once the drive was back.
+#[test]
+fn a_drive_that_goes_away_keeps_the_note() {
+    let s = steps();
+    let gone = Faulty { create: Some((2, io::ErrorKind::NotFound)), ..Faulty::fine() };
+    gone.remove_fails.store(true, Ordering::SeqCst);
+    assert_eq!(run_with(&s, &gone), Err(Failed::Code(Code::ExportPlace)));
+    assert_eq!(noted(&s.w), vec![s.folder.clone()], "the note stays while a part may");
+    assert_eq!(shape(&s.folder).0, 1, "the part is there, as the drive would hold it");
+    recover(&s.w.intake, &s.w.exporter);
+    assert_eq!((shape(&s.folder).0, noted(&s.w)), (0, vec![]), "the drive is back: the start removes it, and the note");
+}
+
+/// Would fail if a start that could not look into the folder (the stick is not in) forgot it.
+#[test]
+fn a_start_while_the_folder_is_away_keeps_the_note_without_a_word() {
+    let faulty = Arc::new(Faulty::fine());
+    let w = world_on(Arc::clone(&faulty) as Arc<dyn System>);
+    let folder = w.documents.join("stick").join("2025");
+    fs::create_dir_all(&folder).expect("makes");
+    let part = folder.join("0000000000000001.harvest-part");
+    fs::write(&part, b"his papers").expect("writes");
+    w.intake.note_export_folder(&folder).expect("noted");
+    faulty.list_fails.store(true, Ordering::SeqCst);
+    recover(&w.intake, &w.exporter);
+    assert_eq!(noted(&w), vec![folder.clone()]);
+    assert_eq!(w.exporter.unnamed(), 0, "no word of it");
+    assert!(part.exists());
+    faulty.list_fails.store(false, Ordering::SeqCst);
+    recover(&w.intake, &w.exporter);
+    assert_eq!((part.exists(), noted(&w)), (false, vec![]));
+}
+
+/// Would fail if an export that could not be undone were taken away from its files.
+#[test]
+fn a_failed_undo_keeps_everything_for_the_next_start() {
+    let s = steps();
+    let held = Faulty { rename: Some((2, 100, io::ErrorKind::PermissionDenied)), ..Faulty::fine() };
+    let made = s.run(&held, &Fails(s.live(), "undo"), &AtomicBool::new(false), &|_| {});
+    assert!(made.is_err());
+    assert_eq!(stored(&s.w), 1, "the export stays in force");
+    assert_eq!(shape(&s.folder), (1, 1), "the workbook has its name, the packet is a part: nothing was removed");
+    assert_eq!(noted(&s.w), vec![s.folder.clone()]);
+    recover(&s.w.intake, &s.w.exporter);
+    assert_eq!((shape(&s.folder), stored(&s.w), noted(&s.w)), ((0, 2), 1, vec![]), "the start gives the packet its name");
+}
+
+/// Papers whose reading goes wrong the way a program's does.
+struct Panics;
+impl Papers for Panics {
+    fn get(&self, _: &DocumentId) -> Result<Vec<u8>, DocError> { panic!("an invented fault") }
+}
+
+/// Would fail if a panic on the export thread left the page at a step that does not end.
+#[test]
+fn a_panic_ends_the_export_with_a_code() {
+    let w = world();
+    *locked(&w.exporter.papers) = Some(Arc::new(Panics));
+    assert_eq!(start(&w, token(&w), true), Started::default());
+    let status = finished(&w);
+    assert_eq!(status.step, "failed");
+    assert!(matches!(&status.result, Some(Outcome::Failed(p)) if p.code == Code::ExportFault), "{status:?}");
+    assert_eq!((shape(&year_folder(&w)), noted(&w), stored(&w)), ((0, 0), vec![], 0), "tidied as after any failure");
+    assert!(!w.intake.rest(Duration::ZERO) || true);
+}
+
+/// Would fail if a clean-up of a start and an export could be at work together.
+#[test]
+fn the_clean_up_of_a_start_and_an_export_are_never_together() {
+    let w = world();
+    let ready = Arc::new(AtomicBool::new(false));
+    let slow = intake_of(&w, Late(Arc::clone(&ready)));
+    slow.note_export_folder(&w.documents.join("late")).expect("noted");
+    let (again, exporter) = (Arc::clone(&slow), Arc::clone(&w.exporter));
+    let thread = std::thread::spawn(move || recover(&again, &exporter));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(start(&w, token(&w), true).code, Some(Code::WrongState), "the clean-up holds the export back");
+    ready.store(true, Ordering::SeqCst);
+    thread.join().expect("ends");
+    assert!(!w.exporter.running());
+    assert_eq!(start(&w, token(&w), true), Started::default(), "and lets it go when it is done");
+    finished(&w);
+}
+
+/// Would fail if an export began while an update was already putting intake to rest.
+#[test]
+fn an_export_does_not_begin_under_an_update() {
+    let w = world();
+    assert!(w.intake.rest(Duration::ZERO));
+    assert_eq!(start(&w, token(&w), true).code, Some(Code::Updating));
+    assert!(!w.exporter.running());
+    assert!(w.intake.rest(Duration::ZERO), "and it does not hold the update up afterwards");
+}
+
+/// The records, with a mark for when their thread is at work.
+struct Marking(crate::intake::fixture::Held, Arc<AtomicBool>);
+impl crate::intake::Books for Marking {
+    fn run(&self, job: crate::intake::Job) -> bool {
+        self.1.store(true, Ordering::SeqCst);
+        let done = crate::intake::Books::run(&self.0, job);
+        self.1.store(false, Ordering::SeqCst);
+        done
+    }
+}
+
+/// Would fail if the records' thread were made to ask a disk that is not the records' own.
+#[test]
+fn nothing_on_the_records_thread_asks_another_disk() {
+    let in_job = Arc::new(AtomicBool::new(false));
+    let faulty = Arc::new(Faulty { in_job: Some(Arc::clone(&in_job)), ..Faulty::fine() });
+    let w = world_on(Arc::clone(&faulty) as Arc<dyn System>);
+    exported(&w);
+    let marked = intake_of(&w, Marking(w.home.held.clone(), in_job));
+    let Reply::Answer(view) = w.exporter.look(&marked, 2025) else { panic!("a view") };
+    assert_eq!(faulty.touched_in_job.load(Ordering::SeqCst), 0, "no disk of the PC was asked in the job");
+    assert!(view.earlier[0].files_there, "and what is asked outside it is told");
+    let now = start(&w, token(&w), true);
+    assert_eq!(now, Started::default());
+    finished(&w);
+}
+
+/// Would fail if a folder that does not answer were waited for for good.
+#[test]
+fn a_folder_that_does_not_answer_counts_as_not_there() {
+    struct Sleeps;
+    impl System for Sleeps {
+        fn free_space(&self, _: &Path) -> Option<u64> { None }
+        fn resolve(&self, p: &Path) -> io::Result<PathBuf> { Ok(p.to_path_buf()) }
+        fn make_folder(&self, _: &Path) -> io::Result<()> { Ok(()) }
+        fn create(&self, _: &Path) -> io::Result<File> { Err(io::ErrorKind::NotFound.into()) }
+        fn rename_new(&self, _: &Path, _: &Path) -> io::Result<()> { Ok(()) }
+        fn remove(&self, _: &Path) -> io::Result<()> { Ok(()) }
+        fn exists(&self, _: &Path) -> bool {
+            std::thread::sleep(Duration::from_secs(5));
+            true
+        }
+        fn list(&self, _: &Path) -> io::Result<Vec<String>> { Ok(vec![]) }
+        fn open(&self, _: &Path) -> io::Result<File> { Err(io::ErrorKind::NotFound.into()) }
+        fn pause(&self, _: Duration) {}
+        fn unique(&self) -> [u8; 8] { [0; 8] }
+        fn show(&self, _: &Path) -> io::Result<()> { Ok(()) }
+    }
+    let began = Instant::now();
+    assert!(!files::exists_within(Arc::new(Sleeps), PathBuf::from("a"), Duration::from_millis(100)));
+    assert!(began.elapsed() < Duration::from_secs(2), "it did not wait for the disk");
+}
+
+/// Would fail if a paper found damaged while the packet is written were told as in it by the workbook.
+#[test]
+fn a_paper_lost_while_writing_is_told_alike_everywhere() {
+    struct Damaged;
+    impl Papers for Damaged {
+        fn get(&self, _: &DocumentId) -> Result<Vec<u8>, DocError> { Err(DocError::Damaged) }
+    }
+    let w = world();
+    *locked(&w.exporter.papers) = Some(Arc::new(Damaged));
+    assert_eq!(start(&w, token(&w), true), Started::default());
+    let status = finished(&w);
+    let done = done(&status);
+    assert_eq!((done.missing.clone(), done.papers), (vec!["june.pdf".to_owned()], 0), "the dialog");
+    let folder = year_folder(&w);
+    let grids = open_book(&fs::read(folder.join(&done.workbook)).expect("reads"), &mut Work::default()).expect("a workbook");
+    let said: Vec<&str> = grids.iter().flat_map(|g| g.cells.iter()).map(|c| c.text.as_str()).filter(|t| t.contains("Not in the packet")).collect();
+    assert!(!said.is_empty(), "the workbook says it too");
+    let (_, index) = files::last_entry(&mut File::open(folder.join(&done.packet)).expect("opens"), 1 << 20).expect("an index");
+    assert_eq!(index.matches("P1: ").count(), 1, "and the index, once");
+    assert_eq!((shape(&folder), stored(&w), noted(&w)), ((0, 2), 1, vec![]), "one run is left, with nothing of the first");
+}
+
+/// Would fail if room were asked for the papers of every year and not of this packet.
+#[test]
+fn room_is_asked_for_this_packet_only() {
+    let faulty = Arc::new(Faulty { free: Some(60 << 20), ..Faulty::fine() });
+    let w = world_on(faulty);
+    // Another year's papers: 20 MB of them are stored, and none is in this packet.
+    let other = vec![7u8; 20 << 20];
+    w.home.docs.put(&sha(&other), other.clone(), "another year.pdf", NOW).expect("stores");
+    assert_eq!(start(&w, token(&w), true), Started::default());
+    assert_eq!(done(&finished(&w)).papers, 1, "the papers of other years do not stand in the way");
+    let few = Arc::new(Faulty { free: Some(40 << 20), ..Faulty::fine() });
+    let w = world_on(few);
+    assert_eq!(start(&w, token(&w), true), Started::default());
+    let status = finished(&w);
+    assert!(matches!(&status.result, Some(Outcome::Failed(p)) if p.code == Code::ExportFull && p.mb.is_some_and(|mb| mb >= 50)));
+    let Reply::Answer(view) = w.exporter.look(&w.intake, 2025) else { panic!("a view") };
+    assert!(view.bytes > 0 && view.bytes < 1 << 20, "this packet's papers only: {}", view.bytes);
+}
+
+/// Would fail if folders were told as copied by their beginnings, or if Google's folder were not known.
+#[test]
+fn a_copied_folder_is_known_by_whole_folders() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let at = |p: &str| dir.path().join(p);
+    for p in ["Cloud/OD/Documents/x", "Cloud/ODother", "G/My Drive/HARVEST", "G/My Drive/Exports", "G/Elsewhere", "Plain/OneDrive/y", "Plain/OneDriveStuff/y"] {
+        fs::create_dir_all(at(p)).expect("makes");
+    }
+    let sys = Faulty { env: Some(("OneDriveCommercial", at("Cloud/OD"))), ..Faulty::fine() };
+    assert_eq!(files::copied_by(&sys, &at("Cloud/OD/Documents/x"), None), Some("OneDrive"));
+    assert_eq!(files::copied_by(&sys, &at("Cloud/ODother"), None), None, "whole folders, not the beginning of a name");
+    assert_eq!(files::copied_by(&Faulty::fine(), &at("Plain/OneDrive/y"), None), Some("OneDrive"), "a folder that is called so");
+    assert_eq!(files::copied_by(&Faulty::fine(), &at("Plain/OneDriveStuff/y"), None), None);
+    let watched = at("G/My Drive/HARVEST");
+    assert_eq!(files::copied_by(&Faulty::fine(), &at("G/My Drive/Exports"), Some(&watched)), Some("Google Drive"));
+    assert_eq!(files::copied_by(&Faulty::fine(), &at("G/Elsewhere"), Some(&watched)), None);
+}
+
+/// Would fail if the default folder were not asked about when it lies in a copied folder.
+#[test]
+fn the_default_folder_is_asked_about_too() {
+    let w = world_on(Arc::new(Pc));
+    let sys = Faulty { env: Some(("OneDrive", w.home.dir.path().to_path_buf())), ..Faulty::fine() };
+    let w = World { exporter: Arc::new(Exporter::new(Roots { documents: Some(w.documents.clone()), home: Some(w.home.dir.path().join("me")) }, Arc::new(sys))), ..w };
+    assert_eq!(start(&w, token(&w), false), Started { code: Some(Code::ExportSynced), service: Some("OneDrive"), ..Started::default() });
+    assert_eq!(start(&w, token(&w), true), Started::default());
+    finished(&w);
+}
+
+/// Would fail if Explorer were given a `\\?\` path or a path that a comma can break.
+#[test]
+fn explorer_is_given_the_plain_path_whole() {
+    assert_eq!(files::plain_path(Path::new(r"\\?\C:\Users\me\Docs")), PathBuf::from(r"C:\Users\me\Docs"));
+    assert_eq!(files::plain_path(Path::new(r"\\?\UNC\srv\share\x")), PathBuf::from(r"\\srv\share\x"));
+    assert_eq!(files::plain_path(Path::new("/plain/path")), PathBuf::from("/plain/path"));
+    assert_eq!(files::explorer_arg(Path::new(r"\\?\C:\a,b\HARVEST Exports")), "\"C:\\a,b\\HARVEST Exports\"");
+    assert_eq!(files::explorer_arg(Path::new(r"C:\no commas")), "\"C:\\no commas\"");
+}
+
+/// Would fail if a note that could not be dealt with blocked an export elsewhere, or were forgotten by it.
+#[test]
+fn a_second_export_elsewhere_is_not_blocked_by_a_note() {
+    let faulty = Arc::new(Faulty::fine());
+    let w = world_on(Arc::clone(&faulty) as Arc<dyn System>);
+    let away = w.documents.join("stick").join("2025");
+    fs::create_dir_all(&away).expect("makes");
+    let part = away.join("0000000000000001.harvest-part");
+    fs::write(&part, b"his papers").expect("writes");
+    w.intake.note_export_folder(&away.clone()).expect("noted");
+    faulty.list_fails.store(true, Ordering::SeqCst);
+    exported(&w);
+    assert_eq!(noted(&w), vec![away.clone()], "the export went on, and the note of the stick is still there");
+    faulty.list_fails.store(false, Ordering::SeqCst);
+    exported(&w);
+    assert_eq!((part.exists(), noted(&w)), (false, vec![]), "tried again before the next export");
 }

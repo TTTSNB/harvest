@@ -45,7 +45,7 @@ pub async fn export_folder(open: State<'_, Open>, exporter: Shared<'_>, year: i3
     let exporter = Arc::clone(&exporter);
     on(&open, move |intake| match exporter.open_folder(&intake, year, number) {
         Ok(()) => Started::default(),
-        Err(code) => Started { code: Some(code), service: None },
+        Err(code) => Started { code: Some(code), ..Started::default() },
     })
     .await
 }

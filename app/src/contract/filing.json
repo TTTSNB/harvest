@@ -419,11 +419,13 @@
       "only_in": [
         {
           "document": "urn:harvest:document/02",
-          "rows": 0
+          "rows": 0,
+          "year": 2021
         },
         {
           "document": "urn:harvest:document/03",
-          "rows": 17
+          "rows": 17,
+          "year": 2021
         }
       ]
     }
@@ -434,29 +436,7 @@
   "past": {
     "again": [
       {
-        "changes": [
-          {
-            "after": {
-              "amount": "1250.00",
-              "count": 4
-            },
-            "before": {
-              "amount": "1210.00",
-              "count": 3
-            },
-            "place": {
-              "id": "urn:harvest:category/1",
-              "kind": "business",
-              "name": "Supplies"
-            },
-            "year": 2024
-          }
-        ],
-        "charges": [
-          "urn:harvest:txn/1",
-          "urn:harvest:txn/2"
-        ],
-        "seen": "0123456789abcdef",
+        "count": 2,
         "year": 2024
       }
     ],
@@ -487,6 +467,7 @@
           }
         ],
         "proposed": 2021,
+        "proposed_from": "name",
         "rows": 300
       },
       {
@@ -560,9 +541,59 @@
         "years": [
           2021
         ]
+      },
+      {
+        "heading": "FARES",
+        "name": "Fares",
+        "rows": 5,
+        "said": {
+          "no_cost": true
+        },
+        "shops": [
+          "Bus"
+        ],
+        "years": [
+          2020
+        ]
+      },
+      {
+        "heading": "RENT",
+        "name": "Rent",
+        "rows": 0,
+        "said": {
+          "category": "urn:harvest:category/1"
+        },
+        "shops": [],
+        "years": []
       }
     ],
     "reading": 1
+  },
+  "past_year": {
+    "changes": [
+      {
+        "after": {
+          "amount": "1250.00",
+          "count": 4
+        },
+        "before": {
+          "amount": "1210.00",
+          "count": 3
+        },
+        "place": {
+          "id": "urn:harvest:category/1",
+          "kind": "business",
+          "name": "Supplies"
+        },
+        "year": 2024
+      }
+    ],
+    "charges": [
+      "urn:harvest:txn/1",
+      "urn:harvest:txn/2"
+    ],
+    "seen": "0123456789abcdef",
+    "year": 2024
   },
   "refused": [
     {
@@ -630,6 +661,9 @@
     },
     {
       "code": "year_out_of_range"
+    },
+    {
+      "code": "reading_books"
     },
     {
       "code": "not_possible"
@@ -1299,6 +1333,7 @@
       }
     ],
     "expenses": "1210.00",
+    "exported": "2026-02-20",
     "income": "2400.00",
     "on_the_way": "0.00",
     "open": [

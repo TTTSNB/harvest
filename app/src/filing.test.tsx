@@ -2,13 +2,13 @@
 // answers, and no answer carries a whole account number.
 import { describe, expect, it } from 'vitest';
 import filing from './contract/filing.json';
-import type { Coverage, PastView, RuleView, Said, TodoView, TxView, Would, YearView } from './ipc';
+import type { AgainYear, Coverage, PastView, RuleView, Said, TodoView, TxView, Would, YearView } from './ipc';
 import { CODES, TEXT, codeText, refusalText } from './messages';
 
 /** A type with its words widened, as an imported file has them. */
 type Loose<T> = T extends string ? string : T extends (infer U)[] ? Loose<U>[] : T extends object ? { [K in keyof T]: Loose<T[K]> } : T;
 /** `npm run check` proves that what the app writes has the fields the page reads. */
-const read: Loose<{ year: YearView; todo: TodoView; transactions: TxView[]; coverage: Coverage; rules: RuleView[]; would: Would; answers: Said[]; past: PastView }> = filing;
+const read: Loose<{ year: YearView; todo: TodoView; transactions: TxView[]; coverage: Coverage; rules: RuleView[]; would: Would; answers: Said[]; past: PastView; past_year: AgainYear | null }> = filing;
 
 /** Every `code` in the contract, as often as it stands there. */
 const codes = (value: unknown): string[] =>

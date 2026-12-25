@@ -52,7 +52,7 @@ use harvest_core::{
 use crate::filing;
 use serde::{Deserialize, Serialize};
 use settings::Seen;
-use std::{collections::HashSet, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering}, mpsc, Arc, Mutex, MutexGuard, PoisonError}, time::Duration};
+use std::{collections::{BTreeSet, HashSet}, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, AtomicU32, Ordering}, mpsc, Arc, Mutex, MutexGuard, PoisonError}, time::Duration};
 
 /// What the page shows for a file or a folder. It holds the wording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,12 +174,12 @@ pub struct Shared {
     pub told: Mutex<Vec<filing::Told>>,
     /// Past workbooks still to be read, the one in hand too: "Reading your workbooks".
     pub books_left: AtomicU32,
-    /// The year at the top of the page, the last he asked of (0: none yet): a year he looks at is
-    /// asked about before his workbooks move anything of it.
-    pub top: AtomicI32,
-    /// What the records and the labels came to when his workbooks were last asked, and the year at the top.
-    pub due: Mutex<Option<(u64, Option<i32>)>>,
-    /// The records, the labels or the year at the top moved since: his workbooks are asked again once nothing is left to read.
+    /// The years the page has asked about in this run (empty at a start): a year he has looked at
+    /// is asked about before his workbooks move anything of it, also after he looks elsewhere.
+    pub looked: Mutex<BTreeSet<i32>>,
+    /// What the records and the labels came to when his workbooks were last asked, and how many years he had looked at.
+    pub due: Mutex<Option<(u64, usize)>>,
+    /// The records, the labels or the years looked at moved since: his workbooks are asked again once nothing is left to read.
     pub due_again: AtomicBool,
     /// The page's text on its way to the disk.
     pub page: keeper::PageBox,
@@ -195,7 +195,7 @@ impl Shared {
         let write = move |text: &str| theirs.keep(Small::Page, text.as_bytes()).is_ok();
         let page = keeper::PageBox::new(write, AGAIN);
         let (seen, seen_unread, seen_lost) = (Mutex::new(seen), AtomicBool::new(unread), AtomicBool::new(lost));
-        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit, told: Mutex::default(), books_left: AtomicU32::new(0), top: AtomicI32::new(0), due: Mutex::default(), due_again: AtomicBool::new(true), page }
+        Shared { docs, desk, clock, seen, seen_unread, seen_lost, missing: Mutex::default(), changed: AtomicBool::new(false), trouble: Mutex::default(), in_hand: Mutex::default(), reading: Mutex::default(), commit, told: Mutex::default(), books_left: AtomicU32::new(0), looked: Mutex::default(), due: Mutex::default(), due_again: AtomicBool::new(true), page }
     }
     pub fn now(&self) -> i64 { (self.clock)() }
     /// Notes what moved in the background, to be told after: what a paper changed of the years it

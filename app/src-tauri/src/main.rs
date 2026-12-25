@@ -76,7 +76,6 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     commands::set_version(app.package_info().version.to_string());
     let dir = records_folder(app.path().local_data_dir()?);
     let records = dir.clone();
-    let for_exports = dir.clone();
     let worker = worker::Worker::spawn(move || worker::Session::new(dir, Box::new(os_store::OsStore), commands::build()));
     let open = intake_commands::Open::default();
     intake_commands::at_open(app, &worker, &open, records)?;
@@ -90,7 +89,7 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     }
     updates_app::spawn(&updater);
     let roots = exporting::files::Roots { documents: app.path().document_dir().ok(), home: app.path().home_dir().ok() };
-    let exporter = Arc::new(exporting::Exporter::new(roots, for_exports, Arc::new(exporting::files::Pc)));
+    let exporter = Arc::new(exporting::Exporter::new(roots, Arc::new(exporting::files::Pc)));
     exporting::recover_when_open(&open, &exporter);
     app.manage(exporter);
     app.manage(updater);
@@ -156,6 +155,7 @@ fn main() {
         filing_commands::answers,
         filing_commands::years,
         filing_commands::past,
+        filing_commands::past_year,
         filing_commands::choose_books,
         filing_commands::set_headings,
         filing_commands::say_again,
@@ -220,6 +220,8 @@ fn main() {
         Ok(app) => app.run(|app, event| {
             // An ordinary close: the file in hand does not count against itself.
             if let RunEvent::Exit = event {
+                // Closing the window is a stop: what it leaves, the next start clears.
+                if let Some(exporter) = app.try_state::<Arc<exporting::Exporter>>() { exporter.stop(); }
                 if let Some(intake) = app.state::<intake_commands::Open>().get() { intake.close(); }
             }
         }),

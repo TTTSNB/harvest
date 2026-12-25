@@ -40,6 +40,9 @@ pub async fn certainty(open: State<'_, Open>) -> Result<Value, ()> { look(open, 
 pub async fn past(open: State<'_, Open>) -> Result<Value, ()> { look(open, Look::Past {}).await }
 
 #[tauri::command]
+pub async fn past_year(open: State<'_, Open>, year: i32) -> Result<Value, ()> { look(open, Look::PastYear { year }).await }
+
+#[tauri::command]
 pub async fn detail(open: State<'_, Open>, charge: String) -> Result<Value, ()> { look(open, Look::Detail { charge }).await }
 
 #[tauri::command]

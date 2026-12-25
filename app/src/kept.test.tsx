@@ -68,6 +68,21 @@ describe('the shape', () => {
     expect(sent()).toEqual([TEXT]);
   });
 
+  it('leaves the drafts of the page of his past workbooks alone when the queue is read', async () => {
+    const keeper = await open();
+    keeper.at(2025);
+    keeper.setDraft({ code: 'past:years', first: '' }, { chose: { 'year:urn:harvest:document/1': '2020' } });
+    keeper.queue(2025, []);
+    await tick();
+    expect(draftOf(keeper.get(), { code: 'past:years', first: '' })).toEqual({
+      code: 'past:years', first: '', typed: {}, chose: { 'year:urn:harvest:document/1': '2020' }, unticked: [], year: 2025,
+    });
+    // Whereas the draft of a question that is not asked any more starts its days.
+    keeper.setDraft(ROW, { chose: { used: 'personal' } });
+    keeper.queue(2025, []);
+    expect(draftOf(keeper.get(), ROW)!.gone).toBe(AT);
+  });
+
   it('writes the contract from what the screens tell it', async () => {
     const keeper = await open();
     const [draft] = CONTRACT.drafts;

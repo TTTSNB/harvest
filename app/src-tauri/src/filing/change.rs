@@ -633,6 +633,11 @@ impl model::Mint for Rising {
 /// said which is the last: its answer is the last of the click, with ids that rise, so that it is the
 /// one in use.
 fn choose_books(books: &mut Books, choices: &[BookChoice], last: &[String], now: model::lit::Time) -> Result<Done, Done> {
+    // Nothing twice in one click: which of two words about one workbook stands is not told.
+    let distinct: BTreeSet<&String> = choices.iter().map(|c| &c.document).collect();
+    if distinct.len() != choices.len() {
+        return Err(refused(Code::NotPossible));
+    }
     let mut wanted: Vec<(DocumentId, Option<i32>)> = Vec::new();
     for choice in choices {
         let document = DocumentId::parse(&choice.document).filter(|d| is_a_workbook(books, d)).ok_or_else(|| refused(Code::NotThere))?;
@@ -640,7 +645,7 @@ fn choose_books(books: &mut Books, choices: &[BookChoice], last: &[String], now:
     }
     let last: Vec<DocumentId> = last.iter().map(|d| DocumentId::parse(d).ok_or_else(|| refused(Code::NotThere))).collect::<Result<_, _>>()?;
     let said = said_of(books);
-    let (mut asked, mut lasts): (Vec<DocumentId>, Vec<(DocumentId, i32)>) = (Vec::new(), Vec::new());
+    let (mut asked, mut lasts): (Vec<OnlyIn>, Vec<(DocumentId, i32)>) = (Vec::new(), Vec::new());
     let years: BTreeSet<i32> = wanted.iter().filter_map(|w| w.1).collect();
     for year in years {
         // The other workbooks his earlier word gives this year.
@@ -653,11 +658,11 @@ fn choose_books(books: &mut Books, choices: &[BookChoice], last: &[String], now:
         let picked: Vec<&DocumentId> = of_year.iter().filter(|d| last.contains(d)).collect();
         match picked.as_slice() {
             [one] => lasts.push(((*one).clone(), year)),
-            _ => asked.extend(of_year),
+            _ => asked.extend(only_in(books, year, &of_year)),
         }
     }
     if !asked.is_empty() {
-        return Err(Done::Two { code: Code::TwoOfAYear, only_in: only_in(books, &asked) });
+        return Err(Done::Two { code: Code::TwoOfAYear, only_in: asked });
     }
     let said = |decision| Answer { decision, reason: None };
     let mut answers: Vec<Answer> = wanted.iter().filter(|w| !lasts.iter().any(|l| l.0 == w.0)).map(|w| said(Decision::PastBook(w.0.clone(), w.1))).collect();
@@ -670,6 +675,10 @@ fn choose_books(books: &mut Books, choices: &[BookChoice], last: &[String], now:
 
 /// What each heading of the screen means, and the new categories that makes, in one change.
 fn set_headings(books: &mut Books, headings: &[HeadingChoice], cx: &mut Context) -> Result<Done, Done> {
+    let distinct: BTreeSet<&String> = headings.iter().map(|h| &h.heading).collect();
+    if distinct.len() != headings.len() {
+        return Err(refused(Code::NotPossible));
+    }
     let mut list = Vec::new();
     for h in headings {
         let key = heading_by_key(books, &h.heading).ok_or_else(|| refused(Code::NotThere))?;
@@ -703,6 +712,9 @@ pub(super) fn again_changes(books: &Books, year: i32, charges: &[(TransactionId,
 /// begun or is looking at, so it is stored only once `seen` says he has read exactly these.
 fn say_again(books: &mut Books, year: i32, charges: &[String], ask: bool, seen: Option<&str>, cx: &mut Context) -> Result<Done, Done> {
     let ids = charges_of(charges).filter(|c| !c.is_empty()).ok_or_else(|| refused(Code::NotThere))?;
+    if ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+        return Err(refused(Code::NotPossible));
+    }
     let due = books.past_due(&BTreeSet::new()).map_err(|_| refused(Code::Io))?;
     let due = due.into_iter().find(|d| d.year == year).ok_or_else(|| refused(Code::SuggestionChanged))?;
     let mut chosen = Vec::new();

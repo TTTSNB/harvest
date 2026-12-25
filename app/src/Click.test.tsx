@@ -535,6 +535,51 @@ describe('what changed without a click of his', () => {
     await press('Open it in Documents');
     expect(go).toHaveBeenCalledWith('documents');
   });
+
+  describe('what his workbooks put under "To sort"', () => {
+    const workbook = (count: number, more: object = {}) =>
+      told({ why: 'workbook', document: undefined, click: 'urn:harvest:click/9', moved: { year: 2024, count }, ...more });
+
+    it('says it as it is told, with the figures, Undo and Dismiss, for four payments and no file name', async () => {
+      await open({ handlers: { todo: todo(workbook(4)) } });
+      expect(lines()).toHaveTextContent('4 payments of 2024 are now under “To sort”: your workbooks list them as costs, and the card is only personal.');
+      expect(lines()).toHaveTextContent('2024: Supplies was $1,210.00, became $1,197.00.');
+      expect(lines()).not.toHaveTextContent('also changed');
+      expect(buttons()).toEqual(['Undo', 'Dismiss']);
+    });
+
+    it('says it for one payment', async () => {
+      await open({ handlers: { todo: todo(workbook(1)) } });
+      expect(lines()).toHaveTextContent('1 payment of 2024 is now under “To sort”: your workbooks list it as a cost, and the card is only personal.');
+    });
+
+    it('says it with the name of the workbook that gave most of them too', async () => {
+      await open({ handlers: { todo: todo(workbook(4, { document: 'urn:harvest:document/01' })) } });
+      expect(lines()).toHaveTextContent('4 payments of 2024 are now under “To sort”');
+      expect(lines()).not.toHaveTextContent('invented.pdf also changed');
+    });
+
+    it('is undone with its Undo, which then says plainly that they stay personal', async () => {
+      const { calls, keeper } = await open({ handlers: { todo: todo(workbook(4)) } });
+      await press('Undo');
+      expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/9', year: 2031 }]);
+      expect(note()).toHaveTextContent('They stay personal, and HARVEST will not put them under “To sort” again.');
+      expect(keeper().get().dismissed).toHaveLength(1);
+    });
+
+    it('says it for one payment that it stays', async () => {
+      await open({ handlers: { todo: todo(workbook(1)) } });
+      await press('Undo');
+      expect(note()).toHaveTextContent('It stays personal, and HARVEST will not put it under “To sort” again.');
+    });
+
+    it('keeps two lines of two years apart, and keeps them for the next start', async () => {
+      const two = [workbook(4), workbook(2, { moved: { year: 2023, count: 2 }, click: 'urn:harvest:click/10' })];
+      const { keeper } = await open({ handlers: { todo: () => ({ ...empty(), also_changed: two }) } });
+      expect(within(lines()).getAllByRole('listitem')).toHaveLength(2);
+      expect(keeper().get().lines).toHaveLength(2);
+    });
+  });
 });
 
 const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
