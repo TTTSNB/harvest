@@ -3,10 +3,10 @@
 //! Every credential call is made on that thread: the Windows store may report an entry written on
 //! one thread as missing on another. No answer holds the data key, a path or a raw error text.
 use crate::intake::{self, Books};
-use harvest_core::{file::ledger, model::{Model, OpenError}, read::Date};
+use harvest_core::{file::ledger, model::{lit, Context, Model, OpenError, Random}, read::Date};
 use harvest_core::recovery::CodeError;
 use harvest_core::{docs::Docs, slot::StoreId};
-use harvest_core::vault::{Opened, Pending, SecretStore, Start, Vault, VaultError, Why};
+use harvest_core::vault::{Exchanged, Gave, Opened, Pending, SecretStore, Start, Vault, VaultError, Why};
 use serde::Serialize;
 use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc}, thread};
 use tauri::async_runtime;
@@ -31,6 +31,10 @@ pub enum Code {
     RestoredLive, RestoredMissing, RecordsFault, RestoredUnread,
     /// Why a restore was not done.
     BackupNotFound, BackupPlaceMissing, NothingChosen, Parted, LiveUnread, FileUnread, RecordsUnread,
+    /// What the exchange of records (start over, go back) did at the start, or why it did not.
+    StartedOver, GoneBack, AgainFailed, EarlierGone,
+    /// A file is held by another program and the exchange waits: the problem screen, with Try again.
+    AgainWaits,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -98,6 +102,8 @@ pub struct Session {
     restoring: restoring::Restoring,
     /// What an update closed, to be opened again if it is not installed.
     closed: update::Closed,
+    /// Seconds since 1970; a test hands in its own.
+    now: fn() -> i64,
 }
 
 /// The problem screen an error leads to.
@@ -108,6 +114,7 @@ fn problem_code(e: &VaultError) -> Code {
         VaultError::Damaged => Code::Damaged,
         VaultError::RecordsGone => Code::RecordsGone,
         VaultError::NoKeyPossible => Code::NoKeyPossible,
+        VaultError::Held => Code::AgainWaits,
         _ => Code::Io,
     }
 }
@@ -117,7 +124,7 @@ fn refused(code: Code) -> Answer { Answer::Refused(Refusal { code, at: None }) }
 
 impl Session {
     pub fn new(dir: PathBuf, store: Box<dyn SecretStore>, build: Build) -> Self {
-        Session { books: None, day: crate::clock::today(), today: crate::clock::today, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default(), closed: update::Closed::default() }
+        Session { books: None, day: crate::clock::today(), today: crate::clock::today, on_open: None, pending: None, vault: None, state: None, dir, store, build, restoring: restoring::Restoring::default(), closed: update::Closed::default(), now: again::seconds }
     }
 
     pub fn on_open(&mut self, told: OnOpen) { self.on_open = Some(told); }
@@ -139,8 +146,7 @@ impl Session {
         state
     }
     fn problem(&mut self, e: &VaultError) -> AppState { self.keep(Screen::Problem, Some(problem_code(e)), None, Vec::new()) }
-    fn opened(&mut self, opened: Opened) -> AppState {
-        let mut notices = Vec::new();
+    fn opened(&mut self, opened: Opened, mut notices: Vec<Code>) -> AppState {
         if !opened.sheet_ok { notices.push(Code::SheetDamaged); }
         if !opened.key_saved { notices.push(Code::KeyNotSaved); }
         self.pending = None;
@@ -187,6 +193,14 @@ impl Session {
                 Err(e) => return self.problem(&e),
             },
         };
+        // Before anything looks at the records: a note says they are to be exchanged.
+        let (done, told) = match self.exchange(&vault) {
+            Ok(found) => found,
+            Err(e) => {
+                self.vault = Some(vault);
+                return self.problem(&e);
+            }
+        };
         let found = vault.start(&*self.store);
         self.vault = Some(vault);
         match found {
@@ -200,7 +214,14 @@ impl Session {
                 };
                 self.keep(Screen::NeedsCode, Some(code), Some(sheet), Vec::new())
             }
-            Ok(Start::Open(opened)) => self.opened(opened),
+            Ok(Start::Open(opened)) => {
+                let notices = told;
+                if let Some((wanted, left)) = done {
+                    // The small files first: intake reads them as soon as the records are told of.
+                    if again::settle(&opened.docs, wanted, left) { self.finish_exchange(); }
+                }
+                self.opened(opened, notices)
+            }
             Err(e) => self.problem(&e),
         }
     }
@@ -236,7 +257,7 @@ impl Session {
         if self.app_state().screen != Screen::FirstRun { return refused(Code::WrongState); }
         let (Some(vault), Some(pending)) = (&self.vault, &self.pending) else { return refused(Code::WrongState) };
         match vault.finish(pending, typed, printed, &*self.store) {
-            Ok(opened) => Answer::State(self.opened(opened)),
+            Ok(opened) => Answer::State(self.opened(opened, Vec::new())),
             Err(e) => self.failed(e),
         }
     }
@@ -245,7 +266,7 @@ impl Session {
         if self.app_state().screen != Screen::NeedsCode { return refused(Code::WrongState); }
         let Some(vault) = &self.vault else { return refused(Code::WrongState) };
         match vault.recover(typed, &*self.store) {
-            Ok(opened) => Answer::State(self.opened(opened)),
+            Ok(opened) => Answer::State(self.opened(opened, Vec::new())),
             Err(e) => self.failed(e),
         }
     }
@@ -312,9 +333,16 @@ impl Books for Worker {
 #[path = "worker_update.rs"]
 mod update;
 
+#[path = "worker_again.rs"]
+pub mod again;
+
 #[path = "worker_restore.rs"]
 pub mod restoring;
 
 #[cfg(test)]
 #[path = "worker_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "worker_again_tests.rs"]
+mod again_tests;

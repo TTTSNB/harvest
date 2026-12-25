@@ -54,14 +54,14 @@ const SCREENS: &[(&str, &str)] = &[
 /// Every code of `worker`, `intake`, `filing` and `updates`: the words of the page's own messages, which
 /// hold nothing of his. A test keeps this list equal to the four enums.
 const CODES: &[&str] = &[
-    "also_changed", "also_changes", "app_name", "archive", "back_missing", "backup_failed", "backup_full",
+    "again_failed", "again_waits", "also_changed", "also_changes", "app_name", "archive", "back_missing", "backup_failed", "backup_full",
     "backup_good", "backup_late", "backup_needed", "backup_no_sheet", "backup_none", "backup_not_found",
     "backup_place_missing", "backup_running", "bad_name", "bad_row", "bin_refused", "blank_workbook", "busy",
     "by_hand", "closed", "code_checksum", "code_count", "code_word", "copy_failed", "could_not_prepare",
     "counted_elsewhere", "cut_short", "damaged", "damaged_file", "day_not_possible", "days_reversed", "disk_full",
-    "document_missing", "documents_missing", "does_not_add_up", "drive_slow", "drive_waiting", "empty", "empty_year",
+    "document_missing", "documents_missing", "does_not_add_up", "drive_slow", "drive_waiting", "earlier_gone", "empty", "empty_year",
     "export", "fault", "file_question", "file_unread", "filed", "filed_but_moved", "filed_twice", "folder_missing",
-    "gave_up", "google_link", "held", "in_use", "installer_blocked", "io", "key_not_saved", "later", "list_ends",
+    "gave_up", "gone_back", "google_link", "held", "in_use", "installer_blocked", "io", "key_not_saved", "later", "list_ends",
     "list_lost", "list_unread", "live_unread", "locked", "may_repeat", "mismatch", "missing", "name_blank",
     "name_long", "name_taken", "newer", "no_key_possible", "no_more_papers", "no_name", "no_paper", "no_rows",
     "no_way_back", "not_equal", "not_found", "not_genuine", "not_installed", "not_joined", "not_mine", "not_offered",
@@ -72,7 +72,7 @@ const CODES: &[&str] = &[
     "reader_stuck", "reading_books", "reads_anew", "reason_long", "reason_needed", "records_fault", "records_gone",
     "records_unread", "replaces", "report_disagrees", "resaved", "restored_live", "restored_missing",
     "restored_unread", "route", "rule", "rule_there", "rules_differ", "same_account", "same_days", "same_one",
-    "same_shop", "settings_lost", "sheet_damaged", "sheet_wrong", "shortcut", "split_sum", "split_zero", "started",
+    "same_shop", "settings_lost", "sheet_damaged", "sheet_wrong", "shortcut", "split_sum", "split_zero", "started", "started_over",
     "still_busy", "still_reading", "store_unavailable", "suggestion_changed", "table_sum", "table_too_large",
     "to_read", "too_big", "too_many_files", "turned", "two_of_a_year", "two_payments", "unavailable", "unknown_word",
     "unreadable", "updating", "waiting_answer", "waiting_paper", "watching", "went_back", "which_account",

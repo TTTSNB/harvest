@@ -7,6 +7,7 @@ use harvest_core::{
     model::{self, ids::{AccountId, DocumentId}},
     money::Money,
     sweep::Stamp,
+    vault::{Left, Wanted},
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
@@ -36,6 +37,9 @@ pub struct Settings {
     /// not in) does not hold up another.
     #[serde(deserialize_with = "notes")]
     pub exporting: Vec<PathBuf>,
+    /// The records he left when he started over or went back, each with its day and its head (W3-help
+    /// 4.1). They stay on this PC, set aside, and each can be gone back to. Lost with the settings.
+    pub earlier: Vec<LastGood>,
 }
 
 /// What was kept before there was a list: none, one folder, or the list.
@@ -199,6 +203,47 @@ fn keep<T: Serialize>(docs: &Docs, what: Small, value: &T) -> Result<(), DocErro
     docs.keep(what, &serde_json::to_vec(value).map_err(|_| DocError::Io)?)
 }
 
+/// What the exchange of records leaves to the small files, once the new records are open: the
+/// half-typed answers go, what he said of files not read yet goes, and the list of the records
+/// he left is brought up to date. Each part can be done again, so a stop at any point is mended by
+/// the next start. `false`: something could not be done now; the note stays, and the next start tries again.
+pub fn after_exchange(docs: &Docs, wanted: Wanted, left: Option<Left>) -> bool {
+    if docs.forget(Small::Page).is_err() { return false; }
+    match load_seen(docs) {
+        Ok(mut seen) if !seen.said.is_empty() => {
+            seen.said.clear();
+            if save_seen(docs, &seen).is_err() { return false; }
+        }
+        Err(Kept::Unreadable) => return false,
+        // Nothing said, or nothing to be made out of what was kept: nothing is brought along.
+        _ => {}
+    }
+    match load(docs) {
+        Ok(mut settings) => {
+            if bring_up_to_date(&mut settings.earlier, wanted, left) && save(docs, &settings).is_err() { return false; }
+            true
+        }
+        Err(Kept::Damaged) => true,
+        Err(Kept::Unreadable) => false,
+    }
+}
+
+/// The set he goes back to leaves the list, because he is in it; the set he leaves joins it. Once only.
+fn bring_up_to_date(list: &mut Vec<LastGood>, wanted: Wanted, left: Option<Left>) -> bool {
+    let before = list.len();
+    if let Wanted::Back { length, head } = wanted {
+        list.retain(|e| !(e.length == length && e.head == head));
+    }
+    let mut changed = list.len() != before;
+    if let Some(left) = left {
+        if !list.iter().any(|e| e.length == left.length && e.head == left.head) {
+            list.push(LastGood { at: left.at, length: left.length, head: left.head });
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub fn load(docs: &Docs) -> Result<Settings, Kept> { kept(docs, Small::Settings) }
 pub fn load_seen(docs: &Docs) -> Result<Seen, Kept> { kept(docs, Small::Seen) }
 pub fn save(docs: &Docs, settings: &Settings) -> Result<(), DocError> {
@@ -241,6 +286,7 @@ mod tests {
             inbox: Some("in".into()), watched: Some("drive".into()), paused: true, backup: Some("stick".into()),
             good: Some(LastGood { at: 5, length: 3, head: [7; 32] }), next: "ab".into(), empty_inbox: false,
             exports: Some("papers".into()), exporting: vec!["papers/2025".into()],
+            earlier: vec![LastGood { at: 9, length: 2, head: [8; 32] }],
         }
     }
 

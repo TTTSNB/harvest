@@ -14,6 +14,9 @@ use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, XChaCha20Poly1305, XNonce
 use rusqlite::{config::DbConfig, ffi::ErrorCode, params, Connection, OpenFlags, OptionalExtension};
 use std::{ffi::OsString, fs::{self, File, TryLockError}, io, path::{Path, PathBuf}, sync::Arc, time::Duration};
 
+mod again;
+pub use again::{Exchanged, Gave, Left, Wanted};
+
 const DB: &str = "records.harvest";
 const WAL: &str = "records.harvest-wal";
 /// The start of an unfinished set-up's file; each writer adds its mark.
@@ -21,7 +24,8 @@ const NEW: &str = "records.harvest.new";
 /// What a set-up of an earlier build can leave. Matched exactly: `records.harvest-wal` holds committed changes.
 const UNFINISHED: [&str; 4] = [NEW, "records.harvest.new-wal", "records.harvest.new-shm", "records.harvest.new-journal"];
 /// Working copies and small files whose unfinished forms are removed at start.
-const WORKING: [&str; 6] = ["backup", "restore", "settings", "seen", "reading", "page"];
+/// `again` is the other set of an exchange (W3-help 4.3), `start-over` the note that asks for it.
+const WORKING: [&str; 8] = ["backup", "restore", "settings", "seen", "reading", "page", "again", "start-over"];
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 /// Records that a restore moved out of the way, followed by their number.
 const ASIDE: &str = "records.harvest set aside ";
@@ -216,6 +220,10 @@ pub enum VaultError {
     FileUnread { file: Found },
     #[error("the records could not be read or written")]
     Io,
+    #[error("there is no room on the disk")]
+    Full,
+    #[error("another program holds a file; nothing is lost: try again")]
+    Held,
 }
 
 /// Every file step of `start` and `finish`, so that tests can make one fail.
@@ -230,6 +238,8 @@ struct Steps {
     remove: fn(&Path) -> io::Result<()>,
     flush_dir: fn(&Path) -> io::Result<()>,
     wait: fn(Duration),
+    /// Builds the other set of an exchange in the file given: one step, as a stop in it is the same as one before it.
+    other: fn(&Path, &again::Make<'_>, &mut model::Context<'_>) -> Result<(), VaultError>,
     /// The sealed documents and the copies out of a backup.
     files: Files,
 }
@@ -244,6 +254,7 @@ const REAL: Steps = Steps {
     // Windows does not open a folder as a file.
     flush_dir: |dir| if cfg!(windows) { Ok(()) } else { File::open(dir)?.sync_all() },
     wait: std::thread::sleep,
+    other: again::make,
     files: FILES,
 };
 
@@ -553,17 +564,21 @@ impl Vault {
     }
     /// Gives a finished file the records' name, never over another.
     fn name_it(&self, new: &Path) -> Result<(), VaultError> {
-        let path = self.dir.join(DB);
+        self.name_as(new, &self.dir.join(DB))
+    }
+    /// Gives a finished file another name, never over a file.
+    fn name_as(&self, new: &Path, path: &Path) -> Result<(), VaultError> {
         self.retry(|| (self.steps.flush)(new)).map_err(|_| VaultError::Io)?;
         // A hard link fails if the name is taken, so records are never replaced.
-        match self.retry(|| (self.steps.link)(new, &path)) {
+        match self.retry(|| (self.steps.link)(new, path)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(VaultError::WrongState),
             Err(e) if sharing(&e) => Err(VaultError::Io),
             // No hard links on this file system: rename replaces, so look first.
             Err(_) => {
-                if self.has(DB)? || fs::symlink_metadata(&path).is_ok() { return Err(VaultError::WrongState); }
-                self.retry(|| (self.steps.rename)(new, &path)).map_err(|_| VaultError::Io)
+                let taken = path.file_name().and_then(|n| n.to_str()).map_or(Ok(true), |n| self.has(n))?;
+                if taken || fs::symlink_metadata(path).is_ok() { return Err(VaultError::WrongState); }
+                self.retry(|| (self.steps.rename)(new, path)).map_err(|_| VaultError::Io)
             }
         }
     }
@@ -1034,13 +1049,17 @@ impl Vault {
 }
 
 #[cfg(test)]
+#[path = "vault/again_tests.rs"]
+mod again_tests;
+
+#[cfg(test)]
 mod tests {
     //! V17 and V20: each file step of `finish` is made to fail.
     use super::*;
     use std::cell::{Cell, RefCell};
 
     #[derive(Default)]
-    struct One(RefCell<Option<[u8; 32]>>);
+    pub(super) struct One(pub(super) RefCell<Option<[u8; 32]>>);
     impl SecretStore for One {
         fn load(&self, _: &StoreId) -> Result<Option<DataKey>, StoreError> { Ok(self.0.borrow().map(DataKey::from_bytes)) }
         fn save(&self, _: &StoreId, key: &DataKey) -> Result<(), StoreError> { *self.0.borrow_mut() = Some(*key.expose()); Ok(()) }
@@ -1257,11 +1276,11 @@ mod tests {
     use crate::model::{store_change, Context, File as Doc, Random};
     use sha2::{Digest, Sha256};
 
-    thread_local! { static LEFT: Cell<u32> = const { Cell::new(u32::MAX) }; }
+    thread_local! { pub(super) static LEFT: Cell<u32> = const { Cell::new(u32::MAX) }; }
     /// False from the moment the steps run out: as if the program had stopped there.
     fn alive() -> bool { LEFT.with(|l| { let n = l.get(); l.set(n.saturating_sub(1)); n > 0 }) }
     fn step<T>(run: impl FnOnce() -> io::Result<T>) -> io::Result<T> { if alive() { run() } else { Err(io::Error::other("stopped")) } }
-    const STOPPING: Steps = Steps {
+    pub(super) const STOPPING: Steps = Steps {
         list: |p| step(|| (REAL.list)(p)),
         build,
         flush: |p| step(|| (REAL.flush)(p)),
@@ -1270,6 +1289,7 @@ mod tests {
         remove: |p| step(|| (REAL.remove)(p)),
         flush_dir: |p| step(|| (REAL.flush_dir)(p)),
         wait: |_| {},
+        other: |new, make, cx| if alive() { (REAL.other)(new, make, cx) } else { Err(VaultError::Io) },
         files: Files {
             list: |p| step(|| (FILES.list)(p)),
             read: |p, n| step(|| (FILES.read)(p, n)),
@@ -1316,12 +1336,12 @@ mod tests {
 
     /// The statements of records without the floor of the numbers, which a restore that cannot
     /// know the highest number given adds: it leaps over it (W3-help section 5).
-    fn plain(records: &Records) -> String {
+    pub(super) fn plain(records: &Records) -> String {
         records.export().unwrap().lines().filter(|l| !l.contains("#papersAbove>") && !l.contains("#exportsAbove>")).collect::<Vec<_>>().join("\n")
     }
 
     /// Our files and their bytes. Windows refuses to read the lock file while it is held.
-    fn contents(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    pub(super) fn contents(dir: &Path) -> Vec<(String, Vec<u8>)> {
         let ours = |e: &fs::DirEntry| e.path().is_file() && e.file_name() != "harvest.lock";
         let mut out: Vec<(String, Vec<u8>)> = fs::read_dir(dir).unwrap().map(|e| e.unwrap()).filter(ours)
             .map(|e| (e.file_name().to_string_lossy().into_owned(), fs::read(e.path()).unwrap())).collect();
@@ -1329,7 +1349,7 @@ mod tests {
         out
     }
 
-    fn sealed(dir: &Path) -> usize {
+    pub(super) fn sealed(dir: &Path) -> usize {
         fs::read_dir(dir.join("documents")).map_or(0, |d| d.filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".sealed")).count())
     }
 

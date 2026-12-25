@@ -41,7 +41,8 @@ mod filing_calls;
 pub mod pictures;
 pub mod questions;
 pub mod read;
-mod settings;
+pub(crate) mod settings;
+pub use settings::after_exchange;
 mod take;
 
 use harvest_core::{
