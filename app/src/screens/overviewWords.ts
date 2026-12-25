@@ -5,7 +5,7 @@ export const WORDS = {
   here: 'Where you stand',
   welcome: {
     title: 'Welcome to HARVEST',
-    text: 'HARVEST reads your bank and card statements, asks you what it cannot tell by itself, and gets your year ready for your accountant. You can stop at any time: everything you answer is saved at once. Begin by adding your statements.',
+    text: 'HARVEST reads your card statements and the payment lists you download from your bank, asks you what it cannot tell by itself, and gets your year ready for your accountant. You can stop at any time: everything you answer is saved at once. Begin by adding your papers.',
   },
   addDocuments: 'Add documents',
   failed: 'HARVEST cannot show this right now.',
