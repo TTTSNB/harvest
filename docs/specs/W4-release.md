@@ -39,9 +39,9 @@ Plan: `docs/plan/PLAN.md` waves W4 and W5, gates G1 to G12. Builds on `W1-update
 | `main` | the job `speed` failed in each of the last three runs of `ci` on `main` that were not cancelled by the next merge, 9d85154 included: once `check_a_year_list`, twice `his_workbooks_within_budget` ("the reader's step" took 1.30 s and 1.45 s, budget 1 s). `tag` wants `ci` **and** `app` green for the very commit | **T1**, and no merges while a release is made |
 | Installer | icon, name and version of the *program* are right | Windows' list of apps would name the publisher **"github"** (the default is the second part of the identifier). The installer file has the plain icon of its toolkit. No check of shortcuts. **T2** |
 | Inbox | made in `Documents` | if OneDrive copies Documents, his statements go to the internet without a word. The export keeps out of it (`exporting/files.rs`), the inbox does not. **T8** |
-| Download page | built, never published, no pictures | the browser's own warning comes before the one of Windows and is not on it. **T10** |
+| Download page | built (T10), never published | its two pictures (T9), `guide.pdf` and `pictures/export.png` in `site/`; the browser's words (trial 3) |
 | `README.md` and the repository's description | "Drop in statements, receipts and tax forms ... HARVEST reads them", "nothing to install yet" | untrue for the first version. **T10** |
-| Email | a draft exists outside the repository | says that HARVEST reads receipts and tax forms, and that "Report a problem" is at the bottom of every screen. **T12** |
+| Email | written (T12), outside the repository | the names, the telephone number and the address of HARVEST; it goes out in step 25 |
 | Google's Drive app | never tried (`W1-intake` 9, trials a to g). `docs/measurements/drive-on-windows.md` does not exist | section 5. **Trial 2 can change code, so it comes first** |
 
 ### 1.3 Work of W3 that has to be in before the first tag
@@ -63,9 +63,9 @@ Each is one builder, one branch from `main`, tests first, an independent review.
 | **T7** | Acceptance, second half: his workbooks | M | the same, new `crates/cli/src/accept/books.rs` | T6 |
 | **T8** | The inbox keeps out of OneDrive | S | `app/src-tauri/src/intake_commands.rs`, `exporting/files.rs`, tests | H4 merged |
 | **T9** | Pictures made by a script | M | new `.github/workflows/pictures.yml`, `app/smoke/pictures.mjs`, `site/pictures/*.png`, `crates/synth/src/main.rs` | all of 1.3, T2 |
-| **T10** | Download page, README | S | `site/index.html`, `README.md`, new `tools/test_site.py`, `ci.yml` | T9 |
-| **T11** | His guide | S | new `site/guide.html`; `tools/test_site.py` | T9, T10 |
-| **T12** | The email | S | outside the repository, where the draft is | T11, 0.1.1 public |
+| **T10** | Download page, README (built) | S | `site/index.html`, `README.md`, `tools/test_site.py`, `ci.yml`, `pages.yml` | the pictures of T9 |
+| **T11** | His guide (built) | S | `docs/guide/`; its PDF goes to `site/guide.pdf` | the pictures of T9 |
+| **T12** | The email (written) | S | outside the repository | step 24 |
 | **T13** | The specifications say what is true | S | `PLAN.md`, `W3-export`, `W1-updater`, `W1-intake` | the answers to section 7 |
 
 **Order.** Now, side by side: T1, T3, T6, and trial 2 of section 5 by you. Then T2, then T4, then T5. T7 after T6, and its runs start at once, because they find the faults that matter. T8 after H4. When all of 1.3 is in: T9, T10, T11. T12 last. T13 any time.
@@ -116,11 +116,11 @@ Each is one builder, one branch from `main`, tests first, an independent review.
 
 **T9.** `gh workflow run pictures.yml` *(to be built)*, started by hand only. It installs the release build, feeds the inbox an invented family with a whole year (`synth --family <folder>`, *to be built*; no layout or name modelled on a real one), answers a few questions, and takes these at 1280 by 800: Overview; Documents; Needs review with a question; the detail of a payment with the mark on the page; Export; Settings with Backup; "How it works". The builder looks at each, commits them under `site/pictures/`, at most 200 KB each. The clock is that of the run: no text on the page may name the day of a picture. The recovery sheet is never photographed. *Fails if wrong:* the page shows a program he does not have.
 
-**T10.** The page, read sentence by sentence against the program of that day. New on it: two pictures; what it reads and what it does not yet ("Photos, receipts and tax forms are kept safely; HARVEST cannot read them yet."); the browser's step, before the one of Windows, in the words seen in trial 3; how to compare the checksum, for those who want it (`Get-FileHash`); a link to the guide. The part about Smart App Control stays, short. `tools/test_site.py`: nothing is loaded from elsewhere, every local link and picture is there, no script, and the words "By hand" are those of `W1-updater` 10. *Fails if wrong:* he stands before a warning nobody told him of.
+**T10.** *Built.* The page: what HARVEST does, two pictures, what it reads and what it only keeps, installing with the three warnings in their order, his records, "By hand", and for whoever wants it the guide, `Get-FileHash`, all versions and the source. The browser's warning is told without its words until trial 3 gives them; then page and guide page 3 change together. A picture or the guide that is not there yet waits in a comment, `<!-- waits for NAME`. `tools/test_site.py` (in `ci.yml`) holds the rules, each seen to fail: nothing from elsewhere, no script, the sentences that protect him, one download only, "By hand" as in `W1-updater` 10, the internet as in `how.json`. `pages.yml` runs it with `--release`: nothing goes out while a file is missing. *Fails if wrong:* he stands before a warning nobody told him of.
 
-**T11.** One page to print, two sheets at most, no name in it: what to do with a new statement, how to use the Drive folder from the phone, what "Needs you" means, making the export and which of the two files goes to the accountant, the USB stick, updates, "Report a problem", "By hand". Pictures from T9. Same tests.
+**T11.** *Built.* The ten-page guide in `docs/guide` takes the place of the two sheets planned here: what it is, setting it up, using it, how it works, year after year; "By hand" is on page 10. `FACTS.md` names the source of each sentence; `print.mjs` makes the PDF and says FAULT if a page is too full. To publish it: copy `HARVEST-guide.pdf` to `site/guide.pdf`. You bring it printed.
 
-**T12.** Short: what HARVEST does for him, three pictures, three things to try, the link to the guide, whom to call. Every sentence is held against the program again. Out go: "it reads receipts and tax forms", "take a picture of a receipt" as a thing to try, "at the bottom of any screen". It is sent by you, after section 4 has gone well.
+**T12.** *Written.* It asks for one thing, a day. It says what HARVEST does, what you bring (the stick for the backup, one with the installer, the printed guide), what he could have ready, and what the two of you do that day, in the order of section 4. It says to wait with the download. Its three pictures and two links come from the page, so it goes out only after step 24 (step 25), and before section 4. Hold its sentences against the program once more that day.
 
 **T13.** `W3-export`, "Both come before the release": stage A only. G8, "with real ones": question 2. G11: with stage B. `W1-updater` 13: which trials are dropped (section 5). `W1-intake`: the first steps on Windows ran on branches on 2026-12-24, but `intake-on-windows.md` was never written; write the figures down from those logs, or run them again.
 
@@ -173,7 +173,8 @@ gh repo clone TTTSNB/harvest ~/harvest-release && cd ~/harvest-release && git co
 | 22 | Test PC, first account, HARVEST 0.1.0: Settings, "Check now", read the notes, "Update now" | within a few minutes 0.1.1 opens with its note, the same records, no question. In `%LOCALAPPDATA%\HARVEST Updates` is one program | **he does not get HARVEST until this works.** Mend; 0.1.2 is then his |
 | 23 | GitHub, Settings, Pages, Source: **GitHub Actions**. `gh variable set PAGES_ON --body yes -R TTTSNB/harvest`; `gh workflow run pages.yml -R TTTSNB/harvest` | https://tttsnb.github.io/harvest/ shows the page | `gh run list --workflow pages.yml -R TTTSNB/harvest` |
 | 24 | On the test PC, download from that page and go through every warning (trial 3) | the words are those on the page; the SHA-256 is that of your Mac | correct the page first |
-| 25 | Say "merges are open again" | | |
+| 25 | Now send the email (T12): fill in the marked places, open its two links and look at its three pictures, and send it from the address he knows | he answers with a day; then section 4 | a link or picture is dead: step 23, and `python3 tools/test_site.py --release` |
+| 26 | Say "merges are open again" | | |
 
 ### E. Taking back a bad release
 A published version is never deleted: installed copies fetch their own installer from it.

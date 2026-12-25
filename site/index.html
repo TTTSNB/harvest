@@ -39,7 +39,8 @@ nav a:hover { color: var(--accent); text-decoration: underline; }
 .first p.lead { font-size: 1.1875rem; line-height: 1.6; }
 .arch { padding: 6px; border: 2px solid var(--gold); border-radius: 140px 140px 8px 8px; }
 .arch img { display: block; width: 100%; height: 424px; object-fit: cover; object-position: 50% 0; border-radius: 132px 132px 4px 4px; }
-.button { display: inline-block; margin: 26px 0 14px; padding: 15px 32px; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; font-size: 1.25rem; line-height: 1.4; text-decoration: none; }
+.first p.when { text-wrap: balance; margin-top: 24px; color: var(--ink); font-weight: 600; }
+.button { display: inline-block; margin: 12px 0 14px; padding: 15px 32px; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; font-size: 1.25rem; line-height: 1.4; text-decoration: none; }
 .button:hover { background: var(--accent-dark); }
 .small { font-size: .9375rem; line-height: 1.55; color: var(--ink-2); }
 
@@ -99,7 +100,8 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
   .first p.lead { font-size: 1.0625rem; }
   h1 { font-size: 2rem; margin-bottom: 12px; }
   h2 { font-size: 1.625rem; }
-  .button { display: block; text-align: center; margin: 20px 0 12px; }
+  .first p.when { margin-top: 18px; }
+  .button { display: block; text-align: center; margin: 12px 0; }
   .arch { max-width: 220px; margin: 0 auto; border-radius: 110px 110px 8px 8px; }
   .arch img { height: 300px; border-radius: 102px 102px 4px 4px; }
   section { padding: 36px 0; }
@@ -123,7 +125,8 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
   .three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin: 12px 0; }
   .three li { display: block; }
   .two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 12px 0; }
-  .shot { width: 66%; margin-top: 14px; }
+  .shot { display: inline-block; vertical-align: top; width: 48.5%; margin-top: 10px; }
+  .shot + .shot { margin-left: 2%; }
   .rows > div { grid-template-columns: 150px minmax(0, 1fr); padding: 10px 0; }
   .steps li + li { margin-top: 8px; }
   h2, h3, .sub { break-after: avoid; }
@@ -150,8 +153,9 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
       <p class="over">HARVEST for Windows</p>
       <h1>Papers go in. <span>A workbook comes out.</span></h1>
       <p class="lead">HARVEST is a program on your Windows PC, for a small rental business. It reads your card statements and your bank’s lists of payments. It asks you what it cannot tell by itself. Then it gets your year ready for your accountant.</p>
+      <p class="small when">Press this on your Windows PC, when the person who looks after HARVEST sits beside you.</p>
       <a class="button" href="https://github.com/TTTSNB/harvest/releases/latest/download/HARVEST-setup.exe">Download HARVEST</a>
-      <p class="small">Please install it together with the person who looks after it for you. HARVEST is for the Windows PC. On a phone you can read this page, but you cannot install HARVEST there.</p>
+      <p class="small">On a phone you can read this page, but you cannot install HARVEST there.</p>
     </div>
     <div class="arch"><img src="autumn.jpg" width="553" height="1100" alt="Autumn: a woman with flowers in her hair among grapevines. A poster by Alphonse Mucha."></div>
   </div>
@@ -162,7 +166,7 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
       <li>
         <svg viewBox="0 0 40 40" aria-hidden="true"><path class="f" d="M7 2h18l8 8v28H7z"/><path class="l" d="M25 2v8h8M12 17h16M12 23h16M12 29h10"/></svg>
         <div><h3>Papers in</h3>
-        <p>You add your statements and lists. HARVEST adds up the lines of a statement and compares the result with the totals or balances printed on it. If they differ, nothing in that statement is counted.</p></div>
+        <p>You add your statements and lists. HARVEST adds up the lines of a statement and compares the result with the totals or balances printed on it. If they differ, nothing in that statement is counted. A list that prints no total counts only after you say that it is complete.</p></div>
       </li>
       <li>
         <svg viewBox="0 0 40 40" aria-hidden="true"><circle class="g" cx="20" cy="20" r="18"/><circle class="g" cx="20" cy="20" r="13.500" style="stroke-width:3.500;stroke-dasharray:2.2 2.420"/><path class="r" d="M20 28V16M20 21c-4 0-5.500-2.500-5.500-5.500 4 0 5.500 2.500 5.500 5.500zM20 18.500c0-4 2.500-5.500 5.500-5.500 0 4-2.500 5.500-5.500 5.500z"/></svg>
@@ -187,7 +191,7 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
   </section>
 
   <section id="reads">
-    <h2>What it reads, and what it does not read yet</h2>
+    <h2>What it reads, and what it does not read</h2>
     <div class="two">
       <div class="card">
         <h3>It reads</h3>
@@ -215,7 +219,7 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
       <li>Sit down together with the person who looks after HARVEST for you. That person can check that the file is the right one.</li>
       <li>On your PC, press <b>Download HARVEST</b> at the top of this page. The file is called <b class="whole">HARVEST-setup.exe</b>.</li>
       <li>Open the downloaded file. You need no administrator password.</li>
-      <li>HARVEST shows eight words when you first open it. Print this recovery sheet twice. Keep both sheets away from the PC, one of them in another building. Nobody can replace this sheet.</li>
+      <li>HARVEST shows eight words when you first open it. Print this recovery sheet twice: HARVEST cannot print it again. Keep both sheets away from the PC and the USB stick, one of them in another building. Nobody can replace this sheet.</li>
     </ol>
     <h3 class="sub">Warnings you may see, in this order</h3>
     <div class="card warn">
@@ -237,13 +241,13 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
     <h2>Your records</h2>
     <div class="rows">
       <div><h3>Where they are</h3>
-        <p>On your PC, and in the backup place you choose. A USB stick is the best place. If you choose a Google Drive folder, Google’s own app uploads the locked backup.</p></div>
+        <p>On your PC, and in the backup place you choose. Use a USB stick, and leave it in the PC.</p></div>
       <div><h3>Who can open them</h3>
         <div><p>Your records are encrypted: nobody can read them without the key. On your PC, Windows keeps the key for you, and HARVEST opens with your Windows sign-in. Anywhere else, nobody can open the backup without your recovery sheet.</p>
         <p>The files in your inbox folder and the two files of an export are ordinary files. Anyone at your PC can open them.</p></div></div>
       <div><h3>What goes over the internet</h3>
         <!-- The same words as "What goes over the internet?" in app/src/screens/help/how.json. Change both. -->
-        <p id="network">HARVEST asks GitHub when it starts, and once a day, whether there is a new version. GitHub sees your internet address, as with any website. Nothing about you or your records is sent. The Microsoft component that draws HARVEST's window may send Microsoft basic diagnostic data. HARVEST keeps its own crash reports on this PC and turns off what it can. Google Drive is handled by Google's own app. If you report a problem, you send that email yourself.</p></div>
+        <p id="network">HARVEST asks GitHub when it starts, and once a day, whether there is a new version. GitHub sees your internet address, as with any website. Nothing about you or your records is sent. The Microsoft component that draws HARVEST's window connects to Microsoft by itself, for example to look for its own updates, and may send Microsoft diagnostic data about how it runs. HARVEST turns off what it can. Your records are not sent there. Google Drive is handled by Google's own app. If you report a problem, you send that email yourself.</p></div>
     </div>
   </section>
 
