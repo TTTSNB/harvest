@@ -29,7 +29,7 @@ export type Code =
   | 'watching' | 'paused' | 'drive_waiting' | 'drive_slow' | 'bin_refused' | 'started'
   | 'not_found' | 'unreadable' | 'list_unread' | 'list_lost' | 'part_stopped'
   // A stored file.
-  | 'filed' | 'to_read' | 'later' | 'export' | 'not_readable' | 'does_not_add_up' | 'rule' | 'locked' | 'damaged_file'
+  | 'filed' | 'to_read' | 'later' | 'export' | 'not_readable' | 'statement_not_read' | 'does_not_add_up' | 'rule' | 'locked' | 'damaged_file'
   | 'reader_stopped' | 'document_missing' | 'which_account' | 'may_repeat' | 'report_disagrees' | 'replaces' | 'overlaps' | 'out'
   // What a spreadsheet turned out to be.
   | 'past_workbook' | 'blank_workbook' | 'other_spreadsheet' | 'old_workbook' | 'workbook_too_large' | 'own_export'
@@ -102,6 +102,8 @@ export type DocumentRow = {
   /** He put its file back into the inbox; the inbox held it under more than one name. */
   put_back: boolean;
   copy: boolean;
+  /** It is out because another file took its place, not because he left it out. */
+  replaced?: boolean;
   /** The row of a table that keeps it out. */
   row?: number;
   /** Rows of a counted table that another file shows too, and rows not counted. */

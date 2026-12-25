@@ -2,10 +2,12 @@
 // `register.mjs` measures can be tried without Windows:
 //   npm --prefix app run build && node app/smoke/standin.mjs
 // The figures are this Mac's and say nothing of the runner's. All data is invented.
+import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { sizes } from './fit.mjs';
+import { closeDialog, dayName, look, namesOf, openExport, openFolder, runExport, standIn, status, stopInThePacket, stoppedWords, until, YEAR as EXPORT_YEAR } from './export.mjs';
 import { houseScript, measureRegister, within } from './register.mjs';
 import { serve } from './serve.mjs';
 
@@ -45,6 +47,7 @@ const script = `(() => {
     invoke: (command, args) => {
       // As the app sends it on Windows, for the one answer the invented house takes the place of.
       if (command === 'transactions') return fetch('http://ipc.localhost/transactions', { method: 'POST', body: JSON.stringify(args) }).then((r) => r.json());
+      if (command.startsWith('export_') || command === 'choose_place') return Promise.resolve(window.__export(command, args));
       if (command in answers) return Promise.resolve(structuredClone(answers[command]));
       if (command.startsWith('plugin:')) return Promise.resolve(0);
       console.warn('the stand-in has no answer for ' + command);
@@ -58,12 +61,69 @@ const script = `(() => {
   Object.defineProperty(window, '__TAURI_INTERNALS__', { value: Object.freeze(internals) });
 })()`;
 
+// The page's part of E11, E13 and E15: what the dialog says, that "Open folder" asks for the folder of
+// the export, what changed since the last one, and that a Stop leaves nothing behind. The files, the
+// folder and Explorer are the installed app's: `walk.mjs`.
+async function exportSteps(page) {
+  const fail = (id, error) => {
+    console.log(`FAULT ${id}: ${error.message.split('\n')[0]}`);
+    process.exitCode = 1;
+  };
+  const today = dayName();
+  try {
+    await openExport(page);
+    const before = await look(page);
+    assert.ok(before.open.some((line) => /payments? (is|are) not sorted/.test(line)), `"Still open" lacks the unsorted payments: ${before.open.join(' | ')}`);
+    assert.equal(before.changed.length, 0, 'a first export has no line of what changed');
+    await page.getByRole('button', { name: 'Change', exact: true }).click();
+    await until('the folder he chose', async () => (await look(page)).folder.includes('Smoke, Accountant'));
+    const one = await runExport(page);
+    assert.deepEqual([one.workbook, one.packet], [namesOf(today, 1).workbook, namesOf(today, 1).packet], 'the names of the first export');
+    assert.equal(one.open, 2, `the dialog names ${one.open} open things: ${one.text}`);
+    assert.equal(await openFolder(page), '', 'Open folder was refused');
+    assert.deepEqual(await page.evaluate(() => window.__standin.state.opened), [[EXPORT_YEAR, 1]], 'Open folder asked for another folder');
+    await closeDialog(page);
+    console.log(`ok  E11 the dialog names ${one.workbook} and ${one.packet} and ${one.open} open things; Open folder asked for the folder of export 1`);
+  } catch (error) {
+    fail('E11', error);
+  }
+  try {
+    const again = await until('"No figure has changed"', async () => (await look(page)).changed.find((line) => line.startsWith('No figure has changed')));
+    const two = await runExport(page);
+    assert.deepEqual([two.workbook, two.packet], [namesOf(today, 2).workbook, namesOf(today, 2).packet], 'the names of the second export, with "(2)"');
+    await closeDialog(page);
+    await page.evaluate(() => window.__standin.sort());
+    // The records changed: the page reads again when he comes back to it.
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Overview/ }).click();
+    await openExport(page);
+    const sorted = await until('both figures of the category', async () => (await look(page)).changed.find((line) => /^Supplies was \$1,210\.00 \(.+\), is \$1,250\.00 \(15\)\.$/.test(line)));
+    await runExport(page);
+    await closeDialog(page);
+    console.log(`ok  E13 "${again}", the second export is named "(2)"; after one payment is sorted: "${sorted}"`);
+  } catch (error) {
+    fail('E13', error);
+  }
+  try {
+    const made = (await page.evaluate(() => window.__standin.state.exports.length));
+    await openExport(page);
+    const stop = await stopInThePacket(page);
+    assert.equal(stop.finished, null, `the export ended before the stop (${stop.seen.join(', ')})`);
+    assert.equal(await stoppedWords(page), 'Stopped. No file was made.');
+    assert.equal((await status(page)).step, 'stopped');
+    assert.equal(await page.evaluate(() => window.__standin.state.exports.length), made, 'a stopped export is stored');
+    console.log(`ok  E15 stopped by ${stop.how} at ${stop.at.done} of ${stop.at.of} papers, "stopped" after ${stop.until} ms, nothing stored (steps: ${stop.seen.join(', ')})`);
+  } catch (error) {
+    fail('E15', error);
+  }
+}
+
 const server = await serve(join(import.meta.dirname, '..', 'dist'));
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   page.on('console', (message) => message.type() === 'warning' && console.log(`page: ${message.text()}`));
   await page.addInitScript(script);
+  await page.addInitScript(standIn());
   await page.addInitScript(houseScript(12_000));
   await page.goto(`http://127.0.0.1:${server.port}/index.html`);
   await page.getByRole('navigation', { name: 'Main' }).waitFor();
@@ -76,6 +136,7 @@ try {
     await page.getByRole('heading', { level: 1 }).waitFor();
     await sizes(page, screen).then((line) => console.log(`ok  ${line}`), (error) => console.log(`FAULT ${screen}: ${error.message.split('\n')[0]}`));
   }
+  await exportSteps(page);
 } finally {
   await browser.close();
   server.close();

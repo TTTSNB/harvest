@@ -130,14 +130,14 @@ impl Model {
     }
 
     /// The change with the version number raised, when it is the first to use a later term.
-    fn versioned(&self, change: &Change) -> Result<Change, WriteError> {
+    fn versioned(&self, change: Change) -> Result<Change, WriteError> {
         let stored = self.version().map_err(WriteError::Graph)?;
         let class_of = |q: &Quad| match &q.object {
             Term::NamedNode(c) if q.predicate.as_str() == vocab::RDF_TYPE => (self.since)(c.as_str()),
             _ => 1,
         };
         let needed = change.add.iter().map(|q| (self.since)(q.predicate.as_str()).max(class_of(q))).max().unwrap_or(1);
-        let mut out = Change { remove: change.remove.clone(), add: change.add.clone() };
+        let mut out = change;
         if stored.is_none_or(|v| v < i64::from(needed)) {
             let number = |v: i64| {
                 let p = NamedNode::new_unchecked(vocab::MODEL_VERSION_OF);
@@ -151,10 +151,11 @@ impl Model {
 
     /// Steps 1 to 4: the change built on this journal, applied and checked, not yet written.
     fn prepared(&self, built: &Built) -> Result<Change, WriteError> {
-        if built.built_on != self.records.len() {
-            return Err(WriteError::Stale);
-        }
-        self.versioned(&built.change)
+        self.fresh(built)?;
+        self.versioned(Change { remove: built.change.remove.clone(), add: built.change.add.clone() })
+    }
+    fn fresh(&self, built: &Built) -> Result<(), WriteError> {
+        if built.built_on == self.records.len() { Ok(()) } else { Err(WriteError::Stale) }
     }
 
     /// Steps 1 to 4 of a commit, then rolls back.
@@ -185,7 +186,8 @@ impl Model {
     /// # Errors
     /// Nothing is written, but for `Broken`: the file is then ahead of the screen.
     pub fn commit(&mut self, built: Built) -> Result<i64, WriteError> {
-        let change = self.prepared(&built)?;
+        self.fresh(&built)?;
+        let change = self.versioned(built.change)?;
         let mut guard = guard::Guard::new(&change).map_err(WriteError::Graph)?;
         self.records.commit_with(&change, &mut guard).map_err(written)
     }

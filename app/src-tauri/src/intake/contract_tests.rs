@@ -60,13 +60,13 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
 
     let row = |n: u8, code, kind: &str| DocumentRow {
         id: format!("urn:harvest:document/{n:02}"), name: format!("invented {n}.pdf"), added: 1_900_000_000,
-        kind: kind.to_owned(), code, period: None, lines: 0, account: None, put_back: false, copy: false, row: None,
+        kind: kind.to_owned(), code, period: None, lines: 0, account: None, put_back: false, copy: false, replaced: false, row: None,
         known: None, aside: None, pending: None, checked: None,
     };
     let stored = [
         Code::ToRead, Code::Later, Code::Export, Code::NotReadable, Code::DoesNotAddUp, Code::Rule, Code::Locked, Code::DamagedFile,
         Code::ReaderStopped, Code::DocumentMissing, Code::WhichAccount, Code::MayRepeat, Code::ReportDisagrees, Code::Replaces,
-        Code::Overlaps, Code::Out,
+        Code::Overlaps, Code::Out, Code::StatementNotRead,
     ];
     let filed = DocumentRow {
         period: Some(["2025-02-21".to_owned(), "2025-03-20".to_owned()]), lines: 12, account: Some("urn:harvest:account/1".to_owned()), put_back: true, copy: true,
@@ -89,6 +89,8 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         name: format!("invented {n}.xlsx"),
         ..row(n as u8 + 40, *c, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     }));
+    // A file that another took the place of is out too, but he did not leave it out.
+    rows.push(DocumentRow { name: "invented replaced.pdf".to_owned(), replaced: true, ..row(60, Code::Out, "application/pdf") });
     contract("documents.json", rows);
 
     let settings = SettingsView { inbox: "Documents \u{203a} HARVEST Inbox".to_owned(), watched: None, paused: false, backup: None, empty_inbox: true, code: None };

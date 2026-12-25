@@ -218,7 +218,7 @@ describe('01R5: stop counting, count again, and the Drive folder', () => {
     await userEvent.click(within(panel()).getByRole('button', { name: 'Stop counting' }));
     expect(await screen.findByText(`${ROWS[0].name} is no longer counted. HARVEST keeps the stored copy.`)).toBeInTheDocument();
     await go(ROWS[1].name);
-    await userEvent.click(within(panel()).getByRole('button', { name: 'Count again' }));
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Take it back in' }));
     expect(sent(calls, 'count_again')).toEqual([{ id: ROWS[1].id, ask: undefined, year: 2031 }]);
   });
 
@@ -337,7 +337,7 @@ describe('what the engine says now', () => {
     start();
     await go(/^Documents/);
     await go(name);
-    await go('Count again');
+    await go('Take it back in');
     expect(await screen.findByText(`${other} counts now in place of ${name}. Only one of them can count.`)).toBeInTheDocument();
     return { calls, id: row.id };
   }
@@ -348,7 +348,7 @@ describe('what the engine says now', () => {
     expect(sent(calls, 'count_again')).toHaveLength(1);
     await go('Save answer');
     expect(sent(calls, 'count_again')[1]).toEqual({ id, ask: 'q1', year: 2031 });
-    expect(await screen.findByText('May.pdf counts again.')).toBeInTheDocument();
+    expect(await screen.findByText('May.pdf is back in.')).toBeInTheDocument();
   });
 
   it('changes nothing when he keeps the one that counts', async () => {

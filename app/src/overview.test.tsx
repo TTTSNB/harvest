@@ -8,7 +8,7 @@ import { StoreWait } from './Click';
 import { Clock } from './clock';
 import filing from './contract/filing.json';
 import updates from './contract/updates.json';
-import type { Coverage, Month, OpenRef, PlaceRef, Said, TodoView, TxView, YearView } from './ipc';
+import type { Coverage, DocumentRow, Month, OpenRef, PlaceRef, Said, TodoView, TxView, YearView } from './ipc';
 import { books, flush, item, pay, shop, sent, todo, year, type Books } from './reviewing';
 import { backend, opened, quiet } from './testing';
 
@@ -258,12 +258,13 @@ describe('the figures', () => {
     expect(within(steps.getByText('8 of 10 months here').closest('.step') as HTMLElement).getByText('In progress')).toBeInTheDocument();
   });
 
-  it('marks step 1 and step 2 done, and the others as coming later', async () => {
+  it('marks step 1 and step 2 done, step 3 as coming later, and step 4 as open to him', async () => {
     await overview({ year: year({ papers: true, sorted: true, share: 100 }) });
     const steps = panel('Year-end process');
     expect(within(steps).getAllByText('Done')).toHaveLength(2);
-    expect(within(steps).getAllByText('Comes with a later update')).toHaveLength(2);
-    expect(within(steps).queryByRole('button', { name: /Open Tax forms|Open Export/ })).not.toBeInTheDocument();
+    expect(within(steps).getAllByText('Comes with a later update')).toHaveLength(1);
+    expect(within(steps).queryByRole('button', { name: 'Open Tax forms' })).not.toBeInTheDocument();
+    expect(within(steps).getByText('Add the forms under Documents. HARVEST keeps them.')).toBeInTheDocument();
   });
 
   it('tells step 4 as done with the day of the last export, once the core gives one', async () => {
@@ -276,11 +277,14 @@ describe('the figures', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Export for accountant' })).toBeInTheDocument();
   });
 
-  it('leaves step 4 as it was when no export was made', async () => {
+  it('does not say the export comes later when none was made: it is built, and opens', async () => {
     await overview({ year: { ...year({ papers: true, sorted: true, share: 100 }), exported: null } });
     const step = within(panel('Year-end process')).getByText('Export for accountant').closest('.step') as HTMLElement;
-    expect(within(step).getByText('Comes with a later update')).toBeInTheDocument();
-    expect(within(step).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(step).queryByText('Comes with a later update')).not.toBeInTheDocument();
+    expect(within(step).getByText('No export made')).toBeInTheDocument();
+    expect(within(step).getByText('To do')).toBeInTheDocument();
+    await userEvent.click(within(step).getByRole('button', { name: 'Open Export' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Export for accountant' })).toBeInTheDocument();
   });
 
   it('says "Enough" at 90 on step 2', async () => {
@@ -548,10 +552,10 @@ describe('what needs him', () => {
     expect(screen.getByRole('complementary', { name: 'Question' })).toHaveTextContent('Your accounts and cards');
   });
 
-  it('names a file that has not been read once, unless Documents already names it', async () => {
-    await overview({ year: open({ kind: 'document', document: 'urn:harvest:document/1' }) });
-    expect(asked('A file has not been read yet, or could not be.')).toBeInTheDocument();
-    expect(within(panel('Needs your attention')).getAllByRole('button', { name: 'Open Documents' })).toHaveLength(1);
+  it('names a file that was not read once, in its own quiet line, not by the old words', async () => {
+    await overview({ year: open({ kind: 'document', document: 'urn:harvest:document/1' }) }, { documents: () => [file(1, 'not_readable')] });
+    expect(asked('1 file was not read. It is kept.')).toBeInTheDocument();
+    expect(within(panel('Needs your attention')).queryByText('A file has not been read yet, or could not be.')).not.toBeInTheDocument();
   });
 
   it('says nothing of an unread file where Documents already has a line for it', async () => {
@@ -702,10 +706,9 @@ describe('the ways on, and a fault', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Settings');
   });
 
-  it('opens Documents from the line of an unread file', async () => {
-    await overview({ year: year({ papers: false, open: [{ kind: 'document' }] }) });
-    await userEvent.click(within(panel('Needs your attention')).getByRole('button', { name: 'Open Documents' }));
-    await flush();
+  it('opens Documents from the sentence about files that were kept without being read', async () => {
+    await overview({ year: year({ papers: false, sorted: true, open: [{ kind: 'document', document: 'urn:harvest:document/1' }] }) }, { documents: () => [file(1, 'not_readable')] });
+    await press('Look at these files');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Documents');
   });
 
@@ -1011,5 +1014,105 @@ describe('going on after the question was settled elsewhere', () => {
     await overview({ todo: todo({ groups }), kept: { row: { code: 'shop', first: 'gone' }, filter: { 'row 2031': 'shop gone', 'at 2031': '1' } } });
     await press('Go on where you stopped');
     expect(within(screen.getByRole('complementary', { name: 'Question' })).getByRole('heading', { level: 2 })).toHaveTextContent('BRAVO STORE');
+  });
+});
+
+/** A row of Documents, as the core lists it. */
+const file = (n: number, code: DocumentRow['code'], more: Partial<DocumentRow> = {}): DocumentRow => ({
+  id: `urn:harvest:document/${n}`, name: `invented ${n}.pdf`, added: 1_900_000_000, kind: 'application/pdf', code, period: null, lines: 0, account: null, put_back: false, copy: false, ...more,
+});
+const doc = (n: number) => ({ kind: 'document', document: `urn:harvest:document/${n}` }) as OpenRef;
+
+describe('files that hold a year, and files he left out (F1b)', () => {
+  const held = (...open: OpenRef[]) => year({ papers: false, sorted: true, open });
+
+  it('does not say "nothing to do" or offer to add a document for a file that was only kept', async () => {
+    await overview({ year: held(doc(1), doc(2)) }, { documents: () => [file(1, 'not_readable'), file(2, 'later', { kind: 'image/jpeg' })] });
+    expect(within(here()).getByText('Everything HARVEST could read of 2031 is sorted. 2 files are kept but were not read. If one of them is a statement, its payments are missing here.')).toBeInTheDocument();
+    expect(here().textContent).not.toMatch(/No question is left/);
+    expect(within(here()).queryByRole('button', { name: 'Add documents' })).not.toBeInTheDocument();
+    expect(within(here()).getByRole('button', { name: 'Look at these files' })).toBeInTheDocument();
+    expect(asked('2 files were not read. They are kept.')).toBeInTheDocument();
+  });
+
+  it('says which files need a step, and that one can be left out', async () => {
+    await overview({ year: held(doc(1), doc(2), doc(3)) }, { documents: () => [file(1, 'locked'), file(2, 'statement_not_read'), file(3, 'not_readable')] });
+    expect(within(here()).getByText('Everything HARVEST could read of 2031 is sorted. 2 files need a step from you. If you have added a better copy, or do not need a file, leave it out. 1 file is kept but was not read. If it is a statement, its payments are missing here.')).toBeInTheDocument();
+  });
+
+  it('puts a question about a file first, and sends him to Documents, not to add one', async () => {
+    await overview({ year: held(doc(1), doc(2)) }, { documents: () => [file(1, 'not_proven', { kind: 'text/csv' }), file(2, 'locked')] });
+    expect(within(here()).getByText(/^No payment question is left\. 1 file waits for your answer in Documents\. 1 file needs a step/)).toBeInTheDocument();
+    expect(within(here()).queryByRole('button', { name: 'Add documents' })).not.toBeInTheDocument();
+    await userEvent.click(within(here()).getByRole('button', { name: 'Open Documents' }));
+    await flush();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Documents');
+  });
+
+  it('names the files that were not read once, before Documents has answered and after, and never again', async () => {
+    let answer: (rows: DocumentRow[]) => void = () => {};
+    const later = new Promise<DocumentRow[]>((resolve) => (answer = resolve));
+    await overview({ year: held(doc(1), doc(2), doc(3)) }, { documents: () => later });
+    const lines = () => within(panel('Needs your attention')).queryAllByText(/^A file has not been read yet|files were not read/).map((e) => e.textContent);
+    expect(lines()).toEqual(['A file has not been read yet, or could not be.']);
+    await act(async () => answer([file(1, 'not_readable'), file(2, 'not_readable'), file(3, 'later', { kind: 'image/jpeg' })]));
+    await flush();
+    expect(lines()).toEqual(['3 files were not read. They are kept.']);
+  });
+
+  it('says nothing about the files until Documents has answered', async () => {
+    await overview({ year: held(doc(1)) }, { documents: () => new Promise(() => {}) });
+    expect(within(here()).getByText('HARVEST is reading your questions.')).toBeInTheDocument();
+    expect(here().textContent).not.toMatch(/kept but|No question is left|Add documents/);
+  });
+
+  it('says that the year is not over, and what is left to check, after the sentence about the files', async () => {
+    const ends = coverage({ list_ends: [{ code: 'list_ends', account: A1, day: '2031-12-24' }] });
+    await overview({ year: held(doc(1), { kind: 'not_over' }), coverage: ends }, { documents: () => [file(1, 'not_readable')] });
+    expect(within(here()).getByText('Everything HARVEST could read of 2031 is sorted. 1 file is kept but was not read. If it is a statement, its payments are missing here. 2031 is not over yet. One thing is left to check below.')).toBeInTheDocument();
+  });
+
+  it('keeps the button to add a document where a statement is missing, with files beside it', async () => {
+    await overview({ year: year({ papers: false, open: [{ kind: 'days', account: A1, from: '2031-03-01', to: '2031-03-31' }, doc(1)] }) }, { documents: () => [file(1, 'not_readable')] });
+    expect(within(here()).getByRole('button', { name: 'Add documents' })).toBeInTheDocument();
+  });
+
+  it('counts the files in step 1', async () => {
+    await overview({ year: held(doc(1)) }, { documents: () => [file(1, 'not_readable')] });
+    const step = within(panel('Year-end process')).getByText('Add documents').closest('.step') as HTMLElement;
+    expect(within(step).getByText(/· 1 file not read$/)).toBeInTheDocument();
+    expect(within(step).getByText('In progress')).toBeInTheDocument();
+  });
+
+  it('says in the panel of tax forms what happens to them, and leads to Documents', async () => {
+    await overview({ year: year({ papers: true, sorted: true, share: 100 }) });
+    const forms = panel('Tax forms and schedules');
+    expect(forms).toHaveTextContent('Add your tax forms under Documents. HARVEST keeps them, and your accountant can get them in the packet. Nothing printed on them is in any total.');
+    expect(forms).not.toHaveTextContent('Comes with a later update');
+    await userEvent.click(within(forms).getByRole('button', { name: 'Open Documents' }));
+    await flush();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Documents');
+  });
+
+  it('says a year with a file left out is sorted, never that all its statements are here, and says what he left out', async () => {
+    const done = year({ sorted: true, papers: true, share: 100 });
+    await overview({ year: done }, { documents: () => [file(1, 'out'), file(2, 'out'), file(3, 'out', { replaced: true })] });
+    expect(within(here()).getByText('Everything of 2031 is sorted.')).toBeInTheDocument();
+    expect(here().textContent).not.toMatch(/All its statements/);
+    expect(asked('2 files are left out. Nothing in them is counted.')).toBeInTheDocument();
+    await userEvent.click(within(panel('Needs your attention')).getByRole('button', { name: 'Look at them' }));
+    await flush();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Documents');
+  });
+
+  it('says "all its statements are here" only with no file left out, and not before Documents has answered', async () => {
+    await overview({ year: year({ sorted: true, papers: true, share: 100 }) }, { documents: () => [file(3, 'out', { replaced: true })] });
+    expect(within(here()).getByText('Everything of 2031 is sorted. All its statements are here.')).toBeInTheDocument();
+    expect(within(panel('Needs your attention')).queryByText(/left out/)).not.toBeInTheDocument();
+  });
+
+  it('says "a file is left out" in the singular', async () => {
+    await overview({ year: year({ sorted: true, papers: true, share: 100 }) }, { documents: () => [file(1, 'out')] });
+    expect(asked('1 file is left out. Nothing in it is counted.')).toBeInTheDocument();
   });
 });

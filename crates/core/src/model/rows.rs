@@ -90,6 +90,14 @@ impl Model {
         time_of(View(self.records().store(), None), &answer.node())
     }
 
+    /// Whether another file took this one's place, as opposed to the owner leaving it out: the
+    /// answer that keeps it out is a replacement.
+    #[must_use]
+    pub fn replaced(&self, d: &DocumentId) -> bool {
+        let v = View(self.records().store(), None);
+        matches!(self.document(d), Ok(State::Out(answer)) if v.is_a(&answer.node(), class::REPLACEMENT).unwrap_or(false))
+    }
+
     fn stored(&self, v: View<'_>) -> Result<Vec<Stored>, QueryError> {
         let mut read: HashMap<String, ReadPaper> = HashMap::new();
         for p in facts::papers(v)? {

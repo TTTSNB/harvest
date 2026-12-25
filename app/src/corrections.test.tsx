@@ -21,9 +21,9 @@ describe('one number for what needs him', () => {
   it('is the same on the rail and in Needs you, before Documents is opened too', async () => {
     backend(opened({ documents: () => ROWS, intake_status: () => quiet({ not_taken: [{ name: 'a.zip', code: 'archive' }] }) }));
     start();
-    // Eleven files that wait for a step from him, and one not taken.
-    await go('Documents, 13 need you');
-    expect(screen.getByRole('region', { name: /^Needs you/ })).toHaveTextContent('Needs you13');
+    // Twelve files that wait for a step from him, and one not taken.
+    await go('Documents, 14 need you');
+    expect(screen.getByRole('region', { name: /^Needs you/ })).toHaveTextContent('Needs you14');
   });
 });
 
@@ -78,10 +78,11 @@ describe('an entry without a stored file', () => {
 
 describe('what comes later for a stored file', () => {
   it.each([
-    ['image/jpeg', 'later', 'A later update will read photos and receipts.'],
-    ['text/csv', 'export', 'Nothing. The file is kept.'],
-    ['text/plain', 'later', 'HARVEST keeps it safely and cannot read this kind yet.'],
+    ['image/jpeg', 'later', 'Nothing to do, if it is a receipt or a photo of a paper: HARVEST keeps it. If it shows a statement, download the statement from your bank and add that.'],
+    ['text/csv', 'export', 'Nothing from this file is counted. HARVEST keeps it. If it lists payments you need, report it, so that its kind can be added.'],
+    ['text/plain', 'later', 'Nothing to do, if you only want to keep it: HARVEST keeps it. If it holds a statement, download the statement from your bank and add that.'],
     ['application/octet-stream', 'not_readable', 'does not know this kind of file'],
+    ['application/octet-stream', 'not_readable', 'Nothing to do, if it is a receipt, a bill or a tax form: HARVEST keeps it. If it is a statement, download it again from your bank and add that.'],
   ] as const)('%s', async (kind, code, text) => {
     backend(opened({ documents: () => [{ ...ROWS[0], kind, code, period: null, lines: 0 }] }));
     start();

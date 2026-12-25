@@ -291,7 +291,7 @@ function Open({ state, recheck, flight }: RecordsProps) {
         ) : screen === 'help' ? (
           <How />
         ) : (
-          <NotReady screen={screen} />
+          <NotReady screen={screen} go={go} />
         )}
         <Note />
       </main>

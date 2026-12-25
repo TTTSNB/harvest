@@ -9,7 +9,7 @@ Every refusal comes before the first change. --dry-run does all reading and chec
 write it leaves out. `draft` and `publish` are the maintainer's: no agent and no workflow runs them
 on the real repository. The signing key's password is asked for by the signer; this never sees it.
 """
-import base64, datetime, hashlib, importlib.util, io, json, os, pathlib, re, subprocess, sys
+import base64, datetime, hashlib, importlib.util, io, json, os, pathlib, re, shutil, subprocess, sys
 import tarfile, tempfile, time, unicodedata, zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -49,6 +49,7 @@ def run(args, *, cwd, env=None, capture=True):
 
 ask = input
 sleep = time.sleep
+which = shutil.which
 
 
 def today():
@@ -263,6 +264,14 @@ class Release:
                           "of at most 200 characters")
         return notes
 
+    def secrets(self):
+        """The names of the repository's secrets; GitHub never tells a value."""
+        return {s.get("name") for s in gh_json(["secret", "list", "-R", self.repo, "--json", "name"])}
+
+    def set_secret(self):
+        """The command that sets the help address from this Mac's environment: nothing is typed or shown."""
+        return f'printf %s "${HELP_ENV}" | gh secret set {HELP_ENV} -R {self.repo}'
+
     def settings_are_on(self):
         code, out = run(["gh", "api", f"repos/{self.repo}/immutable-releases"], cwd=ROOT)
         if code or json.loads(out).get("enabled") is not True:
@@ -311,14 +320,23 @@ class Release:
         for name in ("ci", "app"):
             mine = [r for r in runs if r["workflowName"] == name and r["event"] == "push"]
             newest = max(mine, key=lambda r: r["databaseId"], default=None)
-            if not newest or (newest["status"], newest["conclusion"]) != ("completed", "success"):
-                raise Refused(f"{name} is not green for this commit (if a later merge cancelled it: gh run rerun)")
+            if not newest:
+                raise Refused(f"{name} is not green for this commit: it has no run from a push "
+                              f"(gh run list -R {self.repo} --commit {head})")
+            if (newest["status"], newest["conclusion"]) != ("completed", "success"):
+                number = int(newest["databaseId"])
+                raise Refused(f"{name} is not green for this commit: run {number} is {newest['status']}"
+                              f"/{newest['conclusion'] or 'not ended'}. Look: gh run view {number} -R {self.repo}. "
+                              f"If a later merge cancelled it: gh run rerun {number} -R {self.repo}")
         cargo = (self.show(head, "Cargo.toml") or b"").decode(errors="replace")
         found = re.search(r'\[workspace\.package\][^\[]*?\nversion = "([^"]*)"', cargo)
         if not found or found[1] != version:
             raise Refused(f"Cargo.toml does not say version {version}")
         self.notes(head, version)
         self.keys(head)
+        if HELP_ENV not in self.secrets():
+            raise Refused(f"the secret {HELP_ENV} is not set in {self.repo}: release.yml would stop at once and "
+                          f"v{version} would be used up. Set it: {self.set_secret()}")
         tag = f"v{version}"
         here, there = tag in text(["git", "tag", "-l"]).split(), tag in self.remote_tags()
         if here and not there:
@@ -357,7 +375,10 @@ class Release:
             newest = max(gh_json(args), key=lambda r: r["databaseId"])
         if not newest or (newest["headSha"], newest["event"], newest["status"], newest["conclusion"]) != (
                 commit, "push", "completed", "success"):
-            raise Refused(f"the newest run of release.yml for v{version} is not a green build of this tag")
+            seen = (f" (run {newest['databaseId']} is {newest['status']}/{newest['conclusion'] or 'not ended'}: "
+                    f"gh run view {newest['databaseId']} -R {self.repo})") if newest else ""
+            raise Refused(f"the newest run of release.yml for v{version} is not a green build of this tag{seen}. "
+                          f"If it stopped at 'The help address is set', the secret is missing: {self.set_secret()}")
         return int(newest["databaseId"])
 
     def fetch(self, version):
@@ -500,7 +521,8 @@ class Release:
         if tag not in releases:
             raise Refused(f"there is no draft of {tag}: run draft")
         if not releases[tag]:
-            raise Refused(f"{tag} is already public")
+            raise Refused(f"{tag} is already public; if the last run stopped after this, confirm {version} says "
+                          "whether it is right")
         different = self.differences(version, commit)
         if different:
             raise Refused(different)
@@ -530,30 +552,118 @@ class Release:
             raise Refused("\n".join(wrong) + "\nGitHub may need some minutes; confirm can be repeated.")
         print("public and right")
 
+    def programs(self):
+        """What the six commands start on this Mac, found now and not after hours of waiting."""
+        gone = [name for name in ("git", "gh", "npm", "node", "cargo") if not which(name)]
+        if gone:
+            raise Refused(f"not found on this Mac: {', '.join(gone)}")
+        node = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", text(["node", "--version"]))
+        if not node or tuple(int(n) for n in node.groups()) < (22, 22, 2):
+            raise Refused("Node 22.22.2 or newer is needed (app/package.json), and this one is "
+                          f"{node[0] if node else 'not readable'}")
+
+    def newest_says(self, version, tries=6):
+        """Whether the address that the app asks gives the list of `version`; GitHub may need minutes."""
+        url = f"https://github.com/{self.repo}/releases/latest/download/{LIST}"
+        want = (self.folder(version) / LIST).read_bytes()
+        for n in range(tries):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = pathlib.Path(tmp, LIST)
+                if check("get", url, str(LIST_LIMIT), out) and out.read_bytes() == want:
+                    return True
+            if n + 1 < tries:
+                sleep(30)
+        return False
+
+    def way_back(self, bad, good):
+        """W4-release.md 3 E, "published, he has not updated": the version `good` must be the newest again.
+        Each answer of GitHub is one sentence. The first way is the row; if GitHub does not allow it, the
+        second takes its place, and the output says so. Returns what worked, or None."""
+        tag_bad, tag_good = f"v{bad}", f"v{good}"
+        edit = lambda tag, flag: run(["gh", "release", "edit", tag, "-R", self.repo, flag], cwd=ROOT)[0]
+        if edit(tag_good, "--latest"):
+            print(f"GitHub refused to make {tag_good} the newest again, so the row of 3 E must be answered another way; "
+                  f"trying: gh release edit {tag_bad} -R {self.repo} --prerelease")
+        elif self.newest_says(good):
+            print(f"GitHub made {tag_good} the newest again, and the newest address gives the first list again.")
+            return f"gh release edit {tag_good} -R {self.repo} --latest"
+        else:
+            print(f"GitHub accepted it, but the newest address does not give the first list again, so the row of 3 E "
+                  f"must be answered another way; trying: gh release edit {tag_bad} -R {self.repo} --prerelease")
+        if edit(tag_bad, "--prerelease"):
+            print(f"GitHub refused to mark {tag_bad} as a pre-release too.")
+        elif self.newest_says(good):
+            print(f"GitHub marked {tag_bad} as a pre-release, and the newest address gives the first list again.")
+            return f"gh release edit {tag_bad} -R {self.repo} --prerelease"
+        else:
+            print(f"GitHub marked {tag_bad} as a pre-release, but the newest address does not give the first list again.")
+        print("Neither way brought the first list back, so a published bad version is answered only by the next "
+              "version number: the repair of the first version is published as the next version number "
+              "(3 E, \"it opens but is wrong\").")
+        return None
+
     def rehearse(self, repo):
-        """Everything, publish included, against a repository that is thrown away afterwards."""
+        """Everything, publish included, against a repository that is thrown away afterwards: a first
+        version, a second one, and the way back from the second."""
+        self.repo = repo
         url = f"https://github.com/{repo}.git"
+        self.programs()
+        help_address()
+        code, out = run(["gh", "api", f"repos/{repo}"], cwd=ROOT)
+        if code:
+            raise Refused(f"{repo} cannot be read on GitHub; make it first, public and empty: "
+                          f"gh repo create {repo} --public")
+        if json.loads(out).get("private") is not False:
+            raise Refused(f"{repo} is not public: a rehearsal needs a public repository (the runners, the rules "
+                          "and the address that confirm reads)")
         if text(["git", "ls-remote", url]):
-            raise Refused(f"{repo} already holds something; make a new, empty repository")
-        current = re.search(r'\[workspace\.package\][^\[]*?\nversion = "([^"]*)"',
-                            (ROOT / "Cargo.toml").read_text(encoding="utf-8"))[1]
-        major, minor, patch = version_of(current)
-        version = f"{major}.{minor}.{patch + 1}"
-        earlier = RELEASES.expanduser() / f"rehearsal-{repo.replace('/', '-')}" / version
-        if earlier.exists():
-            raise Refused(f"files of an earlier rehearsal are there; move this folder away: {earlier}")
+            raise Refused(f"{repo} already holds something; make a new, empty repository (one that a rehearsal "
+                          "left half done: go on by hand in the folder it named, or delete it)")
+        major, minor, patch = version_of(re.search(r'\[workspace\.package\][^\[]*?\nversion = "([^"]*)"',
+                                                   (ROOT / "Cargo.toml").read_text(encoding="utf-8"))[1])
+        first, second = f"{major}.{minor}.{patch + 1}", f"{major}.{minor}.{patch + 2}"
+        for version in (first, second):
+            if self.folder(version).exists():
+                raise Refused(f"files of an earlier rehearsal are there; move this folder away: {self.folder(version)}")
         if self.dry:
             print(f"would make two throwaway keys and a copy of the source\n"
                   f"would push that copy to {url}\n"
-                  f"would run prepare, tag, fetch, draft, publish and confirm {version} there")
+                  f"would stop for the two settings and the secret {HELP_ENV}, and ask GitHub whether they are there\n"
+                  f"would run prepare, tag, fetch, draft, publish and confirm {first} there\n"
+                  f"would do the same for {second}, then make {first} the newest again")
             return
         ensure_node(False)
         tmp = pathlib.Path(tempfile.mkdtemp(prefix="harvest-rehearsal-"))
         src, keys = tmp / "src", tmp / "keys"
         src.mkdir(); keys.mkdir()
-        must(["git", "archive", "--format=tar", "-o", tmp / "src.tar", "HEAD"])
-        with tarfile.open(tmp / "src.tar") as tar:
-            tar.extractall(src, filter="data")
+        where = ["the copy of the source", None]               # what is going on, and its command
+        try:
+            way = self.rehearsal(repo, url, src, keys, (first, second), where)
+        except (Refused, EOFError, KeyboardInterrupt) as e:
+            files = self.folder(first).parent
+            print(f"The rehearsal stopped at: {where[0]}\nIts files: {tmp}")
+            if where[1]:
+                print(f"To go on from there, mend what was said, then run in {src}:\n"
+                      f"  python3 tools/release.py {where[1]}\nand then the commands after it.")
+            print(f"To begin again instead: delete {repo} on GitHub and make it new, and move these away: "
+                  f"{tmp} and {files}")
+            if isinstance(e, Refused):
+                raise
+            raise Refused("stopped here") from e
+        if way:
+            print(f"The rehearsal went through, and the way back of 3 E is: {way}")
+        else:
+            print("The six commands went through twice, but the way back of 3 E did not: that row needs the answer above.")
+        print(f"Now delete {repo}, and the folders {tmp} and {self.folder(first).parent}.")
+
+    def rehearsal(self, repo, url, src, keys, versions, where):
+        first, second = versions
+        must(["git", "archive", "--format=tar", "-o", src.parent / "src.tar", "HEAD"])
+        with tarfile.open(src.parent / "src.tar") as tar:
+            try:
+                tar.extractall(src, filter="data")
+            except TypeError:                                  # a Python before 3.12 (and 3.9.17, 3.10.12, 3.11.4)
+                tar.extractall(src)
         marker = []
         for name in ("main", "spare"):
             must(["npm", "--prefix", ROOT / "app", "run", "tauri", "signer", "generate", "--",
@@ -567,34 +677,80 @@ class Release:
 
         def there(*args):
             if run(args, cwd=src, capture=False)[0]:
-                raise Refused(f"the rehearsal stopped at: {' '.join(str(a) for a in args)}\nIts files: {tmp}")
+                hint = ""
+                if "push" in args:
+                    hint = ("\nIf GitHub names the scope 'workflow': gh auth refresh -s workflow. "
+                            "If it asks for a password: gh auth setup-git")
+                raise Refused(f"{' '.join(str(a) for a in args)} did not work{hint}")
 
         def commit(message):
+            where[0], where[1] = f"the commit {message!r}", None
             there("git", "add", "-A")
             there("git", "-c", "user.name=rehearsal", "-c", "user.email=noreply@example.com",
-                  "commit", "-q", "-m", message)
+                  "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
             there("git", "push", "-q", "-u", "origin", "main")
 
-        def step(command, *extra):
+        def step(command, version, *extra):
+            where[0], where[1] = f"{command} {version}", " ".join([command, version, *map(str, extra)])
             there(sys.executable, src / "tools/release.py", command, version, *extra)
+
+        def soon(command, version):
+            """The public address may need some minutes."""
+            for n in range(6):
+                try:
+                    return step(command, version)
+                except Refused:
+                    if n == 5:
+                        raise
+                    sleep(30)
+
+        def missing():
+            found = []
+            if HELP_ENV not in self.secrets():
+                found.append(f"the secret {HELP_ENV} is not in {repo} yet")
+            try:
+                self.settings_are_on()
+            except Refused as e:
+                found.append(str(e))
+            return found
 
         there("git", "init", "-q", "-b", "main")
         there("git", "remote", "add", "origin", url)
         commit("A copy for one rehearsal")
-        ask(f"Turn on immutable releases and add the rule for v* tags in {repo}, then press Enter. ")
-        step("prepare")
-        (notes / f"{version}.json").write_text('["A rehearsal."]\n')
-        commit(f"Version {version}")
-        ask(f"Press Enter when ci and app are green: https://github.com/{repo}/actions ")
-        step("tag")
-        step("fetch")
-        ask("Install exactly that file on the virtual machine, open it, then press Enter. ")
-        print("The throwaway key has no password: press Enter when the signer asks for one.")
-        step("draft", "--key", keys / "main.key")
-        step("publish")
-        sleep(30)
-        step("confirm")
-        print(f"The rehearsal went through. Now delete {repo}, and the folder {tmp}.")
+        where[0], where[1] = "the first stop, the settings and the secret", None
+        print(f"First stop, in {repo} on GitHub (https://github.com/{repo}/settings):\n"
+              "  1. General, Releases: turn on 'Enable release immutability'.\n"
+              "  2. Rules, Rulesets: a tag ruleset, active, target v*, no bypass, 'Restrict updates' and "
+              "'Restrict deletions'.\n"
+              f"  3. The secret {HELP_ENV}, set from the address in this terminal's environment (nothing is shown); "
+              f"release.yml stops at once without it:\n       {self.set_secret()}")
+        while True:
+            ask("Press Enter when all three are done. ")
+            if not (found := missing()):
+                break
+            print("Not yet: " + "; ".join(found))
+        for version, sentence, installer in ((first, "A rehearsal.", "Install exactly that file on the virtual "
+                                              "machine, open it, then press Enter. "),
+                                             (second, "A second rehearsal, the one to take back.",
+                                              "This second installer is only to be taken back; trying it is yours "
+                                              "to decide. Press Enter. ")):
+            step("prepare", version)
+            (notes / f"{version}.json").write_text(json.dumps([sentence]) + "\n")
+            commit(f"Version {version}")
+            where[0], where[1] = f"waiting for ci and app of {version}", None
+            ask(f"Press Enter when ci and app are green: https://github.com/{repo}/actions ")
+            step("tag", version)
+            step("fetch", version)
+            where[0], where[1] = f"the installer of {version}", None
+            ask(installer)
+            print("The throwaway key has no password: press Enter when the signer asks for one.")
+            step("draft", version, "--key", keys / "main.key")
+            step("publish", version)
+            sleep(30)
+            soon("confirm", version)
+            print(f"GitHub published v{version}, and the newest address gives its list.")
+        where[0], where[1] = f"the way back from {second}", None
+        return self.way_back(second, first)
 
 
 COMMANDS = ("prepare", "tag", "fetch", "draft", "publish", "confirm", "rehearse")
