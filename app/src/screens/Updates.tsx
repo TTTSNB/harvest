@@ -5,6 +5,7 @@ import { unsavedScreen, type System } from '../ipc';
 import { say } from '../messages';
 import { usePoll } from '../poll';
 import { Frame, Heading } from '../shell/Frame';
+import { ReportLink } from './help/Report';
 import * as ipc from '../updateIpc';
 import type { Updates } from '../updateIpc';
 import { NO_BACKUP, UPDATE_CODES, UPDATE_TEXT as T } from '../updateMessages';
@@ -208,6 +209,7 @@ export function UpdateBlock({ first }: { first?: boolean }) {
         <p className="error" role="alert">
           {!calm(updates) && text(updates, system)}
         </p>
+        {!calm(updates) && updates.code && <ReportLink code={updates.code} screen="updates" />}
         {calm(updates) && (
           <p className="note" role="status">
             {text(updates, system)}

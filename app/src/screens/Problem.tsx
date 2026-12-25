@@ -4,6 +4,7 @@ import * as ipc from '../ipc';
 import type { AppState } from '../ipc';
 import { TEXT, codeText } from '../messages';
 import { Frame, Heading } from '../shell/Frame';
+import { ReportLink } from './help/Report';
 import { Restore } from './Restore';
 import { UpdateBlock } from './Updates';
 
@@ -53,6 +54,7 @@ export function Problem({ state, apply, lost }: { state: AppState; apply: Apply;
           {TEXT.tryAgain}
         </button>
       </div>
+      <ReportLink code={state.code ?? 'io'} />
     </Frame>
   );
 }
