@@ -39,6 +39,40 @@ function Get-Keys { @(cmdkey /list | Select-String -AllMatches 'HARVEST/data-key
 
 function Get-WebViews { @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -like '*io.github.tttsnb.harvest*') }
 
+# What the running program connects to (docs/measurements/network.md): network.ps1 watches from here to the end,
+# and is stopped by the trap below when a step fails, so that the log holds what was seen up to then.
+$watchDir = Join-Path ([IO.Path]::GetTempPath()) 'harvest-smoke-network'
+$watcher = $null
+
+function Start-Watcher {
+  if (Test-Path $watchDir) { Remove-Item -Recurse -Force $watchDir }
+  New-Item -ItemType Directory $watchDir | Out-Null
+  $pwsh = (Get-Process -Id $PID).Path
+  $script:watcher = Start-Process $pwsh -ArgumentList @('-NoProfile', '-File', "$PSScriptRoot\network.ps1", '-Out', $watchDir) -PassThru -WindowStyle Hidden -RedirectStandardOutput "$watchDir\stdout.txt" -RedirectStandardError "$watchDir\stderr.txt"
+  # Without this the exit code of a process that was not waited for can come back empty.
+  $null = $script:watcher.Handle
+  Wait-Until 'the network watcher to take its first sample' { (Test-Path "$watchDir\ready") -or $script:watcher.HasExited } 60
+  Assert (-not $script:watcher.HasExited) 'the network watcher ended at once'
+}
+
+# Stops the watcher and prints its report. $failing: another step failed, so a FAULT here only adds to the log.
+function Stop-Watcher([bool]$failing) {
+  if ($null -eq $script:watcher) { return }
+  $done = $script:watcher
+  $script:watcher = $null
+  New-Item -ItemType File "$watchDir\stop" -Force | Out-Null
+  $ended = $done.WaitForExit(60000)
+  if (-not $ended) { Stop-Process -Id $done.Id -Force -ErrorAction SilentlyContinue }
+  foreach ($file in @('network-report.txt', 'stdout.txt', 'stderr.txt')) {
+    if ((Test-Path "$watchDir\$file") -and (Get-Item "$watchDir\$file").Length -gt 0) { Write-Host "--- $file"; Get-Content "$watchDir\$file" | Write-Host }
+  }
+  $clean = $ended -and $done.ExitCode -eq 0 -and (Test-Path "$watchDir\network-report.txt")
+  if (-not $clean -and -not $failing) { throw 'smoke: the network watch found a FAULT, or did not end cleanly (its report is above)' }
+}
+
+trap { Stop-Watcher $true; break }
+Start-Watcher
+
 # 1. A standard user can install and remove it, and nothing asks for more rights.
 $manifest = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($Installer))
 $levels = @([regex]::Matches($manifest, 'requestedExecutionLevel\s+level="(\w+)"') | ForEach-Object { $_.Groups[1].Value })
@@ -228,3 +262,7 @@ Wait-Until 'the identifier folder to go' { -not (Test-Path $identifier) } 30
 Assert-Kept 'uninstall with /DELETEAPPDATA'
 Assert-Stays 'uninstall with /DELETEAPPDATA'
 Write-Host 'ok  4 /DELETEAPPDATA removed the web view folder; records and credential remain'
+
+# 5. What it connected to, over the whole test.
+Stop-Watcher $false
+Write-Host 'ok  5 harvest.exe and its web view connected to nothing the rule does not allow (docs/measurements/network.md)'
