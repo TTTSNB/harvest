@@ -154,7 +154,7 @@ It has **evidence** if it is at most 5 days apart and an account is named: for `
 | Both filed, in different ways | the app row is held: "This is one payment, filed twice. Which one is right?" |
 | A side of `Load` or `Card` filed as business, personal, or a split with such a part | that side is held: "You filed this 50.00 under Supplies. It went into *App*, and what *App* paid is listed there." Answers: "It only moved", "It is another payment" (`NotSame`) |
 
-This replaces the table and points 1 to 4 of `W1-exports` section 7: nothing is written on either side, and in the last case his filing does not stand, because the app's payment would count beside it. It returns when the pair goes. The accountant's export stops while a charge is held for one of the last two reasons.
+This replaces the table and points 1 to 4 of `W1-exports` section 7: nothing is written on either side, and in the last case his filing does not stand, because the app's payment would count beside it. It returns when the pair goes. The accountant's export does not stop for it: such a payment stands on "Not sorted" and in no total, so nothing counts twice (`W3-export` section 1).
 
 **A side without a partner.** *Covered* means: that account's papers cover the 5 days before and after. Two silent sides, such as checking to savings, are not matched: he files each as moved.
 
