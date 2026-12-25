@@ -354,10 +354,12 @@ fn export_run(args: &[OsString]) -> Result<String, String> {
     let engine = Engine::load(&library(args.pdfium.as_ref())).map_err(|_| "PDFium could not be loaded".to_owned())?;
     let scratch = std::env::temp_dir().join(format!("harvest-export-{}", std::process::id()));
     // The records hold the lines of the papers: his alone.
-    let mut folder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-    folder.create(&scratch).map_err(|_| "no room for the records".to_owned())?;
+    let made = std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&scratch);
+    // The folder for such files is the user's own there.
+    #[cfg(not(unix))]
+    let made = std::fs::create_dir(&scratch);
+    made.map_err(|_| "no room for the records".to_owned())?;
     let done = catch_unwind(AssertUnwindSafe(|| exported(&engine, &args, &scratch.join("journal"))));
     // Removed whether or not it worked, and whether or not it stopped.
     let removed = std::fs::remove_dir_all(&scratch);

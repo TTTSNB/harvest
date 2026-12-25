@@ -43,5 +43,12 @@
 @media (max-width: 760px) {
   .overview-screen .strip { flex-wrap: wrap; }
   .overview-screen .strip .cell { flex: 1 1 220px; border-left: 0; border-top: 1px solid var(--rule); }
-  .overview-screen .coverage { display: block; overflow-x: auto; }
+  /* The account has a line of its own above two rows of six months, each with its name: a row of
+     twelve has no room for "Missing". */
+  .overview-screen .coverage, .overview-screen .coverage tbody { display: block; }
+  .overview-screen .coverage thead { display: none; }
+  .overview-screen .coverage tbody tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 4px 10px 8px; border-bottom: 1px solid var(--rule); }
+  .overview-screen .coverage tbody .first, .overview-screen .coverage .empty { grid-column: 1 / -1; width: auto; padding-left: 0; border-bottom: 0; }
+  .overview-screen .coverage tbody .month { min-width: 0; padding: 3px 0; border: 0; font-size: 11px; line-height: 16px; }
+  .overview-screen .coverage .month::before { content: attr(data-month); display: block; color: var(--ink-3); font-weight: 400; }
 }

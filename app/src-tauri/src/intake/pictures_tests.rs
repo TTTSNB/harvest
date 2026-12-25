@@ -86,6 +86,10 @@ fn a_card_number_is_cut_however_it_is_set_apart() {
         let number = ["1111", "2222", "3333", "4444"].join(mark);
         assert_eq!(cut(&format!("card {number} paid")), "card \u{2026}4444 paid", "{mark:?}");
     }
+    // A tax number is cut as the core cuts it everywhere.
+    assert_eq!(cut("W-9 000-12-3456"), "W-9 \u{2026}3456");
+    // And here twelve digits in groups of any length, which a name or a text elsewhere keeps.
+    assert_eq!(cut("123 456 789 012"), "\u{2026}9012");
     // Digits of another script are digits too.
     let wide: String = "1111222233334444".chars().map(|c| char::from_u32(c as u32 - 0x30 + 0xff10).unwrap()).collect();
     assert_eq!(cut(&wide), format!("\u{2026}{}", &wide[wide.len() - 12..]));
@@ -289,4 +293,59 @@ fn the_answers_are_bytes_or_a_code_and_the_contract_holds() {
         fs::write(&path, &made).expect("writes the contract");
     }
     assert_eq!(fs::read_to_string(&path).unwrap_or_default().replace('\r', ""), made, "picture.json differs from what is drawn");
+}
+
+/// Both the reading of a file and the drawing of a page go through one PDF library.
+struct Together(Arc<harvest_core::pdf::Engine>);
+impl Pages for Together {
+    fn pages(&self, pdf: &[u8]) -> Result<Vec<Page>, PdfError> { self.0.pages(pdf) }
+    fn picture(&self, pdf: &[u8], page: u32, width: u32) -> Result<Option<Vec<u8>>, PdfError> { self.0.picture(pdf, page, width) }
+}
+
+/// The picture of a page (W3 "Speed"): 700 ms, and 1.5 s while a file is being read. The width is
+/// 1,500, a page 1,000 wide on a display at 150%; the core draws no more than 2,000, which is printed.
+#[test]
+#[ignore = "a timing: run in release"]
+fn a_picture_within_budget() {
+    let home = Home::new();
+    let library = Arc::new(engine());
+    let intake = open_with(&home, home.shared(), engine::on_disk(), Box::new(Together(Arc::clone(&library))));
+    put(&home.inbox(), "card.pdf", &statement(1, 3, 40).pdf);
+    work(&home, &intake);
+    let pdf = id(&intake, "card.pdf");
+    let p95 = |what: &str, width: u32| {
+        let mut times: Vec<Duration> = (0..20)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert!(intake.page_image(&pdf, 1, width).is_ok());
+                start.elapsed()
+            })
+            .collect();
+        times.sort_unstable();
+        println!("speed: picture of a page, {what}, width {width}: median {:?}, p95 {:?}, slowest {:?}", times[10], times[18], times[19]);
+        times[18]
+    };
+    let alone = p95("nothing else going on", 1_500);
+    p95("nothing else going on", 2_000);
+    // Another file is read the whole time: the longest statement of the committed set.
+    let long = statement(2, 4, 80).pdf;
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader = {
+        let (library, stop) = (Arc::clone(&library), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let mut reads = 0u32;
+            while !stop.load(Ordering::SeqCst) {
+                assert!(library.pages(&long).is_ok());
+                reads += 1;
+            }
+            reads
+        })
+    };
+    let reading = p95("while a file is read", 1_500);
+    stop.store(true, Ordering::SeqCst);
+    let reads = reader.join().expect("the reader ends");
+    println!("speed: {reads} reads of an 80-line statement happened meanwhile");
+    assert!(reads > 0, "no file was read meanwhile");
+    assert!(alone <= Duration::from_millis(700), "a picture took {alone:?}, budget 700 ms");
+    assert!(reading <= Duration::from_millis(1_500), "a picture while reading took {reading:?}, budget 1.5 s");
 }

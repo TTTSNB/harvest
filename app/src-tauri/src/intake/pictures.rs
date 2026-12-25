@@ -124,9 +124,9 @@ fn is_mark(c: char) -> bool {
     c.is_whitespace() || matches!(c, '-' | '.' | '/' | '_' | '*' | '\u{2010}'..='\u{2015}')
 }
 
-/// A cell as the page may have it. Seven or more digits in a row are cut to "…" and the last
-/// four, and so are twelve or more with up to three marks between them, as a card number is
-/// printed. A date and a time are fewer.
+/// A cell as the page may have it: what the core cuts everywhere, and before it more, since a cell is
+/// any text of a file nobody has read: twelve digits or more with up to three marks between them,
+/// in groups of any length. A date and a time are fewer.
 pub(super) fn cut(cell: &str) -> String {
     let chars: Vec<char> = cell.chars().collect();
     let digit = |at: usize| chars.get(at).is_some_and(|c| c.is_numeric());
@@ -167,7 +167,7 @@ pub(super) fn cut(cell: &str) -> String {
         }
         at = end;
     }
-    out.chars().take(CELL).collect()
+    harvest_core::cut::long_numbers(&out).chars().take(CELL).collect()
 }
 
 /// A picture goes to the page as bytes; why there is none, as `{ "code": … }`.

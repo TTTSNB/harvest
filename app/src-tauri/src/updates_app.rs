@@ -154,12 +154,11 @@ impl Machine for ThisPc {
         // Passive, keeping the shortcuts, and opening HARVEST again.
         let child = std::process::Command::new(installer).args(["/P", "/UPDATE", "/R"]).spawn().ok()?;
         let pid = child.id();
-        Some(Proc { pid, started: started(pid).ok().flatten() })
+        Some(Proc { pid, started: noted(started(pid)) })
     }
 
     fn at_work(&self, process: Proc) -> Option<bool> {
-        let then = process.started?;
-        started(process.pid).ok().map(|now| now == Some(then))
+        still(process.started, started(process.pid))
     }
 
     #[cfg(windows)]
@@ -171,6 +170,16 @@ impl Machine for ThisPc {
     fn tell(&self, text: &str) { crate::webview::tell(text) }
     #[cfg(not(windows))]
     fn tell(&self, _: &str) {}
+}
+
+/// What is kept of the start of a process just started. It may have ended already, stopped by a virus
+/// scanner: that is known, and kept as a time no process has. `None`: it could not be told.
+fn noted(now: Result<Option<u64>, ()>) -> Option<u64> { now.ok().map(Option::unwrap_or_default) }
+
+/// Whether the process that was kept still runs. `None`: it cannot be told.
+fn still(then: Option<u64>, now: Result<Option<u64>, ()>) -> Option<bool> {
+    let then = then?;
+    now.ok().map(|now| now == Some(then))
 }
 
 /// When the process `pid` started, if it still runs. An error: it cannot be told.
@@ -312,6 +321,18 @@ mod tests {
         "update_note_read",
         "app_drawn",
     ];
+
+    /// Would fail if an installer stopped before it could be asked about were taken to be at work:
+    /// HARVEST would not open for two minutes and say that it is being updated.
+    #[test]
+    fn an_installer_that_ended_at_once_is_known_to_have_ended() {
+        assert_eq!(still(noted(Ok(None)), Ok(None)), Some(false));
+        assert_eq!(still(noted(Ok(None)), Ok(Some(78))), Some(false), "another process has its number now");
+        assert_eq!(still(noted(Ok(Some(77))), Ok(Some(77))), Some(true));
+        assert_eq!(still(noted(Ok(Some(77))), Ok(None)), Some(false));
+        assert_eq!(still(noted(Err(())), Ok(Some(77))), None, "it could not be told then");
+        assert_eq!(still(noted(Ok(Some(77))), Err(())), None, "it cannot be told now");
+    }
 
     /// Would fail if a new command were on no list, or a list named a command that is not there.
     #[test]

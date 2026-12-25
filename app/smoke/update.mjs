@@ -274,6 +274,8 @@ try {
   assert.ok(existsSync(join(records, 'records.harvest')));
 } catch (error) {
   console.error(String(error?.stack ?? error).replace(/fill\(.*\)/g, 'fill(***)'));
+  // A message box of the app keeps it from opening, and no page shows it.
+  console.error(powershell("Get-Process -Name 'harvest', 'HARVEST 0*' -ErrorAction SilentlyContinue | ForEach-Object { \"running: $($_.Name), window '$($_.MainWindowTitle)'\" } | Out-String"));
   process.exitCode = 1;
 } finally {
   execFileSync('reg', ['delete', ...POLICY, '/f']);
