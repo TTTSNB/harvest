@@ -2,10 +2,10 @@
 //! nothing private reaches either stream. Every shop, heading, category and amount is invented.
 #![cfg(target_os = "macos")]
 use harvest_cli::past_check::{
-    pairs_tsv, parse, percent, read_plan, refuse_out, rule_of, where_on_paper, BadLine, Opened, Pair, Plan, Reach, Refused, Run,
+    pairs_tsv, parse, percent, read_plan, refuse_out, rule_of, where_on_paper, BadLine, Labelled, Opened, Pair, Plan, Reach, Refused, Run,
 };
 use harvest_core::{
-    file::past::{How, Joined, Labels, RowId},
+    file::past::{learn, How, Joined, Known, Labels, Payment, Row as PastJoinRow, RowId, Text},
     model::{
         ids::{DocumentId, TransactionId},
         Spot,
@@ -220,7 +220,7 @@ fn pairs_come_doubtful_first_and_a_person_can_read_them() {
         pair(How::NameAlone, "FAR", d(1, 1), &[date(2025, 3, 2)]),
         Pair { times: 3, ..pair(How::Times, "TRI", None, &[date(2025, 3, 2), date(2025, 3, 9), date(2025, 4, 1)]) },
     ];
-    let text = pairs_tsv(pairs);
+    let text = pairs_tsv(pairs, vec![]);
     let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
     let head = "rule\tsheet\tcell\ttext\tday\tamount\ttimes\tpayment\tpayment-day\tpayment-amount\tpaper\tpage";
     assert_eq!(text.lines().next(), Some(head));
@@ -234,10 +234,10 @@ fn pairs_come_doubtful_first_and_a_person_can_read_them() {
     assert_eq!(tri[0..2], ["times", "1"]);
     assert_eq!(tri[4..10], ["", "12.50", "3", "TRI 01", "2025-03-02;2025-03-09;2025-04-01", "12.50;12.50;12.50"]);
     // A tab or a break inside a text cannot move a column.
-    let odd = pairs_tsv(vec![pair(How::NameAlone, "A\tB\r\nC", None, &[date(2025, 3, 2)])]);
+    let odd = pairs_tsv(vec![pair(How::NameAlone, "A\tB\r\nC", None, &[date(2025, 3, 2)])], vec![]);
     assert_eq!(odd.lines().count(), 2);
     assert!(odd.lines().nth(1).unwrap().starts_with("name-alone\t1\tB3\tA B  C\t"), "{odd}");
-    assert_eq!(pairs_tsv(vec![]).lines().count(), 1);
+    assert_eq!(pairs_tsv(vec![], vec![]).lines().count(), 1);
 }
 
 fn sheet(shape: Shape, sorts: &[Sort], totals: &[(i64, i64)]) -> Sheet {
@@ -263,9 +263,9 @@ const REPORT: &str = "workbooks 9\nworkbooks-unreadable 1\nworkbooks-repeated 1\
     sheets-columns 1\nsheets-lines 2\nsheets-no-totals 3\nsheets-summary 4\nsheets-no-amounts 5\nsheets-hidden 6\n\
     rows-payment 1\nrows-several 2\nrows-empty 3\nrows-sum 4\nrows-shared 5\nrows-estimate 6\nrows-refund 7\n\
     totals-fit 1\ntotals-differ 1\n\
-    rows-joined-day-and-name 1\nrows-joined-name-alone 1\nrows-joined-times 1\nrows-key 0\nrows-open 1\n\
+    rows-joined-day-and-name 1\nrows-joined-name-alone 1\nrows-joined-times 1\nrows-key 0\nrows-word 0\nrows-open 1\n\
     rows-carried-over 1\nrows-unmatched 1\n\
-    labels 0\nlabels-day-and-name 0\nlabels-name-alone 0\nlabels-times 0\nlabels-key 0\nshops 0\nshops-mixed 0\n\
+    labels 0\nlabels-day-and-name 0\nlabels-name-alone 0\nlabels-times 0\nlabels-key 0\nlabels-word 0\nshops 0\nshops-mixed 0\n\
     payments-asked 4\npayments-reached 2\nreach-by-number 50\nreach-by-money 46\n";
 
 #[test]
@@ -310,8 +310,54 @@ fn the_report_has_its_counts_in_a_fixed_order() {
     let report = nothing.report();
     assert!(report.starts_with("workbooks 0\nworkbooks-unreadable 0\n"), "{report}");
     assert!(report.ends_with("payments-asked 0\npayments-reached 0\nreach-by-number 0\nreach-by-money 0\n"), "{report}");
-    assert_eq!(report.lines().count(), 43);
-    assert_eq!(REPORT.lines().count(), 43);
+    assert_eq!(report.lines().count(), 45);
+    assert_eq!(REPORT.lines().count(), 45);
+}
+
+/// Rows that are not joined, the one by the key of its text and the other by his word, are counted
+/// apart, as are their labels; and `pairs.tsv` ends with a line for each of them.
+#[test]
+fn labels_by_key_and_by_word_are_counted_apart_and_listed() {
+    use harvest_core::model::ids::{AccountId, CategoryId};
+    let id = "https://github.com/TTTSNB/harvest/id/";
+    let account = AccountId::parse(&format!("{id}a/{:032x}", 1)).unwrap();
+    let category = CategoryId::parse(&format!("{id}c/{:032x}", 1)).unwrap();
+    let charge = |n: usize, text: &str, merchant: u32| Payment {
+        id: tx(n),
+        account: account.clone(),
+        day: date(2023, 1, 1),
+        amount: Money::from_cents(999),
+        texts: vec![Text::new(text)],
+        merchant,
+    };
+    let charges = [charge(1, "CORNER CAFE 12", 1), charge(2, "ROSSO PIZZA DOWNTOWN 3", 2)];
+    let named = |line: u32, name: &str| {
+        let at = Region { page: 1, left: 4, top: line as i32, right: 5, bottom: line as i32 + 1 };
+        PastRow { at, name: Some(name.into()), heading: "Supplies".into(), amount: Money::from_cents(100 * i64::from(line)), ..row(None, 1) }
+    };
+    let past = [named(1, "CORNER CAFE"), named(2, "Rosso Pizza"), named(3, "Ghost")];
+    let joined_rows: Vec<PastJoinRow<'_>> = past.iter().enumerate().map(|(n, r)| PastJoinRow { id: at(n as u32 + 1), year: 2024, row: r }).collect();
+    let headings = [(harvest_core::file::past::compared("Supplies"), category)].into();
+    let (out, labels) = learn(&joined_rows, &charges, &Known { endings: vec![] }, &headings);
+    let rows: Vec<_> = past.iter().zip(out).enumerate().map(|(n, (r, j))| (at(n as u32 + 1), 2024, r.clone(), j)).collect();
+    let day = |_: &TransactionId| -> Option<Date> { None };
+    let run = Run { opened: &[], rows: &rows, labels: &labels, charge_days: &day, reach: Reach::default() };
+    let report = run.report();
+    let line = |name: &str| report.lines().find(|l| l.starts_with(&format!("{name} "))).unwrap().to_owned();
+    assert_eq!(
+        ["rows-key", "rows-word", "rows-unmatched", "rows-open", "labels", "labels-key", "labels-word"].map(line),
+        ["rows-key 1", "rows-word 1", "rows-unmatched 1", "rows-open 0", "labels 2", "labels-key 1", "labels-word 1"]
+    );
+    let labelled = |rule, text: &str, row: u32, shop: &str| Labelled { rule, sheet: 1, cell: (4, row), text: text.into(), shop: shop.into() };
+    let pairs = vec![pair(How::DayAndName, "ZED", None, &[date(2025, 3, 2)])];
+    let list = vec![labelled(How::Word, "Rosso lunch", 2, "ROSSO PIZZA 3"), labelled(How::Key, "CORNER\tCAFE", 1, "CORNER CAFE 12")];
+    let text = pairs_tsv(pairs, list);
+    let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(lines[0].len(), 12);
+    // Last, the key before the word, each with the shop's first text under `payment`.
+    assert_eq!(lines[2], ["key", "1", "D1", "CORNER CAFE", "", "", "", "CORNER CAFE 12", "", "", "", ""]);
+    assert_eq!(lines[3], ["word", "1", "D2", "Rosso lunch", "", "", "", "ROSSO PIZZA 3", "", "", "", ""]);
 }
 
 #[test]
@@ -448,9 +494,9 @@ const COUNTS: &str = "workbooks 2\nworkbooks-unreadable 0\nworkbooks-repeated 0\
     sheets-columns 2\nsheets-lines 0\nsheets-no-totals 0\nsheets-summary 0\nsheets-no-amounts 0\nsheets-hidden 0\n\
     rows-payment 7\nrows-several 0\nrows-empty 0\nrows-sum 0\nrows-shared 0\nrows-estimate 0\nrows-refund 0\n\
     totals-fit 10\ntotals-differ 0\n\
-    rows-joined-day-and-name 4\nrows-joined-name-alone 0\nrows-joined-times 0\nrows-key 1\nrows-open 0\n\
+    rows-joined-day-and-name 4\nrows-joined-name-alone 0\nrows-joined-times 0\nrows-key 1\nrows-word 0\nrows-open 0\n\
     rows-carried-over 0\nrows-unmatched 2\n\
-    labels 5\nlabels-day-and-name 4\nlabels-name-alone 0\nlabels-times 0\nlabels-key 1\nshops 3\nshops-mixed 0\n\
+    labels 5\nlabels-day-and-name 4\nlabels-name-alone 0\nlabels-times 0\nlabels-key 1\nlabels-word 0\nshops 3\nshops-mixed 0\n\
     payments-asked 4\npayments-reached 2\nreach-by-number 50\nreach-by-money 46\n";
 
 /// K20. Exact counts over papers and workbooks of two years; the reach leaves out the workbook of
@@ -476,9 +522,13 @@ fn check_by_hand() {
     let pairs = std::fs::read_to_string(c.out.join("pairs.tsv")).unwrap();
     assert_eq!(std::fs::read_dir(&c.out).unwrap().count(), 1);
     let lines: Vec<Vec<&str>> = pairs.lines().map(|l| l.split('\t').collect()).collect();
-    assert_eq!(lines.len(), 5, "{pairs}");
-    let shops: Vec<&str> = lines[1..].iter().map(|f| f[3]).collect();
+    assert_eq!(lines.len(), 6, "{pairs}");
+    let shops: Vec<&str> = lines[1..5].iter().map(|f| f[3]).collect();
     assert_eq!(shops, ["BLUE KETTLE CAFE", "CEDAR CLAY SUPPLY", "CEDAR CLAY SUPPLY", "NORTHSTAR PAPER GOODS"]);
+    // At the end, the row that only has a shop's key, with the first text of that shop's payments.
+    let (rule, rest) = (lines[5][0], &lines[5][3..]);
+    assert_eq!((rule, rest[0], rest[4]), ("key", "BLUE KETTLE CAFE", "BLUE KETTLE CAFE"), "{pairs}");
+    assert_eq!(lines[5].len(), 12);
     let cafe = &lines[1];
     assert_eq!((cafe[0], cafe[1], cafe[4], cafe[5], cafe[6]), ("day-and-name", "1", "2024-05-10", "12.50", "1"));
     assert!(cafe[2].chars().next().is_some_and(|c| c.is_ascii_uppercase()) && cafe[2].ends_with(|c: char| c.is_ascii_digit()), "{}", cafe[2]);
@@ -630,7 +680,9 @@ fn a_family_of_years_is_checked() {
     let joined = number("rows-joined-day-and-name") + number("rows-joined-name-alone") + number("rows-joined-times");
     assert!(joined > 0 && number("labels") >= joined && number("payments-asked") > 0, "{}", first.out);
     let pairs = std::fs::read_to_string(c.out.join("pairs.tsv")).unwrap();
-    assert_eq!(pairs.lines().count() - 1, joined, "a line for each joined row");
+    let by_text = number("rows-key") + number("rows-word");
+    assert_eq!(pairs.lines().count() - 1, joined + by_text, "a line for each joined row, and for each label by key or word");
+    assert!(pairs.lines().filter(|l| l.starts_with("word\t")).count() == number("labels-word"), "{}", first.out);
     for word in ["CEDARBROOK", "KETTLE", "NORTHSTAR", "Cedar bread", "Category", "book-", "list-"] {
         assert!(!first.out.contains(word) && !first.err.contains(word), "{word}");
     }

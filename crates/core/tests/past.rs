@@ -415,4 +415,7 @@ fn the_check_gets_the_rows_with_their_joins() {
     assert!(joined.contains(&(3_140, Joined::To(vec![one]))));
     assert!(joined.contains(&(777, Joined::Unmatched)));
     assert!(rows.iter().all(|r| r.1 == 2025));
+    // The first text of each shop's payments, for a person to read.
+    let texts: Vec<String> = s.books.shop_texts().into_values().collect();
+    assert!(texts.iter().any(|t| t == CLAY) && texts.iter().any(|t| t == "RIVER HARDWARE #0412 DOVER NH"), "{texts:?}");
 }

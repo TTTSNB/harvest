@@ -123,6 +123,8 @@ pub enum BookTrait {
     HeadingsOnTop,
     /// Totals below their rows, with a note under each, and the headings at the top.
     NoteUnder,
+    /// A sheet's title row also says what its total is: `Total:` and a number, apart from the title.
+    TitleTotal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -360,6 +362,7 @@ struct Flags {
     styled: bool,
     top_only: bool,
     note: bool,
+    title_total: bool,
     no_results: bool,
     errors: bool,
 }
@@ -626,6 +629,10 @@ fn lines_sheet(
     let sum = Formula::Own(format!("SUM({}:{})", a1(first, 5), a1(last, 5)));
     out.grid.insert((total_row, 5), (Value::Number(flags.stored(adds)), sum));
     text(&mut out.grid, total_row, 1, "All");
+    if flags.title_total && title.is_some() {
+        text(&mut out.grid, 1, 7, "Total:");
+        put(&mut out.grid, 1, 8, Value::Number(flags.stored(adds)));
+    }
     let at = At { page, left: 5, top: total_row };
     out.totals.push(TruthTotal { at, heading: heading.to_owned(), says: adds, adds });
     out.extras(flags, first, 2);
@@ -1143,6 +1150,7 @@ pub fn make(plan: &BookPlan) -> MadeBook {
         styled: on(BookTrait::StyledEmptyRows),
         top_only: on(BookTrait::HeadingsOnTop),
         note: on(BookTrait::NoteUnder),
+        title_total: on(BookTrait::TitleTotal),
         no_results: has(BookFlaw::NoResults),
         errors: has(BookFlaw::ErrorCells),
     };
@@ -1415,8 +1423,14 @@ const SHOPS_OF: [(&str, &str, usize); 4] = [
 ];
 const BAKERY: &str = "CEDAR HILL BAKERY";
 const STATIONER: &str = "NORTHSTAR PAPER GOODS";
+/// The third way the bank writes a shop: so short that no word of it is a word of his name.
+pub const MARKET_SHORT: &str = "CBRK MKT 41";
+/// The same for the stationer, in the few months where his rows cannot prove it.
+pub const STATIONER_SHORT: &str = "NSTAR PPR 17";
 /// The second way the bank writes the cafe.
 const CAFE_TOWN: &str = "BLUE KETTLE CAFE DOWNTOWN";
+/// Names of his that have one word in common with a shop on the bank's papers and no other.
+pub const COMMON_WORDS: [&str; 2] = ["Hill Road Rent", "Bakery Tools Inc"];
 const YEAR_HEADINGS: [&str; 6] = ["Supplies", "Repairs", "Meals", "Office", "Travel", "Postage"];
 
 /// A line of a family's workbook and what it paid.
@@ -1440,7 +1454,11 @@ pub fn years(seed: u64, last: i32) -> Years {
             r.text = match shop {
                 1 => BAKERY,
                 2 if r.account != CARD_A => CAFE_TOWN,
+                // The stationer's too, for two months of one year only: too few rows to prove the name.
+                3 if r.account == CARD_B && r.day.0 == last - 1 && r.day.1 <= 2 => STATIONER_SHORT,
                 3 => STATIONER,
+                // The bank shortens the market's name to nothing his row shares a word with.
+                0 if r.account == CHECKING => MARKET_SHORT,
                 _ => SHOPS_OF[shop].1,
             }
             .to_owned();
@@ -1502,6 +1520,17 @@ pub fn years(seed: u64, last: i32) -> Years {
                 cents += 1;
             }
             entries.push(entry(listed(i % 4, day, cents), vec![]));
+        }
+        // Names that share one common word with a shop of the bank's that he never meant (`HILL` of
+        // the bakery, `BAKERY`): no payment of his is theirs, and no word of theirs is a shop.
+        for (i, name) in COMMON_WORDS.iter().enumerate() {
+            let day = some_day(&mut rng, year);
+            let mut cents = 7_000 + 13 * i as i64 + rng.below(1_000) as i64;
+            while shown.contains(&cents) {
+                cents += 1;
+            }
+            let amount = InColumn::One { column: 4, cents };
+            entries.push(entry(RowPlan { name: Some((*name).to_owned()), day: DayPlan::Real(day), paid_with: None, amount }, vec![]));
         }
         // Left over from the copy: rows of the columns whose headings do not change.
         let new = |r: &&RowPlan<InColumn>| {

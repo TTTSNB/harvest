@@ -13,7 +13,7 @@ use harvest_core::{
     },
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     ffi::OsString,
     fmt,
     path::{Path, PathBuf},
@@ -305,14 +305,16 @@ impl Run<'_> {
                 LabelId::Row(_) => None,
             })
             .collect();
-        let keyed: BTreeSet<&RowId> = self.labels.all().iter().filter_map(|l| if let LabelId::Row(id) = &l.id { Some(id) } else { None }).collect();
+        // A row that is not joined but gives a label: by the key of its text, or by his word.
+        let by_text: BTreeMap<&RowId, How> =
+            self.labels.all().iter().filter_map(|l| if let LabelId::Row(id) = &l.id { Some((id, l.how)) } else { None }).collect();
         for (id, _, row, joined) in self.rows.iter().filter(|r| r.2.sort == Sort::Payment) {
             add(match joined {
                 Joined::To(ids) => {
                     let days: Vec<Date> = ids.iter().filter_map(self.charge_days).collect();
                     ROWS[rule_of(row, ids.first().and_then(|t| by_charge.get(t)).copied(), &days) as usize]
                 }
-                _ if keyed.contains(id) => "rows-key",
+                _ if by_text.contains_key(id) => ROWS[by_text[id] as usize],
                 Joined::Open { .. } => "rows-open",
                 Joined::Carried => "rows-carried-over",
                 Joined::Unmatched => "rows-unmatched",
@@ -352,6 +354,7 @@ const ORDER: &[&str] = &[
     "rows-joined-name-alone",
     "rows-joined-times",
     "rows-key",
+    "rows-word",
     "rows-open",
     "rows-carried-over",
     "rows-unmatched",
@@ -360,6 +363,7 @@ const ORDER: &[&str] = &[
     "labels-name-alone",
     "labels-times",
     "labels-key",
+    "labels-word",
     "shops",
     "shops-mixed",
 ];
@@ -368,10 +372,11 @@ const ORDER: &[&str] = &[
 const SHAPES: [&str; 6] = ["sheets-columns", "sheets-lines", "sheets-no-totals", "sheets-summary", "sheets-no-amounts", "sheets-hidden"];
 const SORTS: [&str; 7] =
     ["rows-payment", "rows-several", "rows-empty", "rows-sum", "rows-shared", "rows-estimate", "rows-refund"];
-/// By `How`: day and name, name alone, times, key.
-const ROWS: [&str; 4] = ["rows-joined-day-and-name", "rows-joined-name-alone", "rows-joined-times", "rows-key"];
-const LABELS: [&str; 4] = ["labels-day-and-name", "labels-name-alone", "labels-times", "labels-key"];
-const RULES: [&str; 4] = ["day-and-name", "name-alone", "times", "key"];
+/// By `How`: day and name, name alone, times, key, word. A joined row is never `Key` or `Word`: those
+/// are rows that were not joined and give a label from their text alone.
+const ROWS: [&str; 5] = ["rows-joined-day-and-name", "rows-joined-name-alone", "rows-joined-times", "rows-key", "rows-word"];
+const LABELS: [&str; 5] = ["labels-day-and-name", "labels-name-alone", "labels-times", "labels-key", "labels-word"];
+const RULES: [&str; 5] = ["day-and-name", "name-alone", "times", "key", "word"];
 
 /// Where in its paper a payment stands, as the person reading `pairs.tsv` finds it.
 pub fn where_on_paper(spot: Option<Spot>) -> String {
@@ -428,9 +433,23 @@ fn plain(text: &str) -> String {
     text.chars().map(|c| if matches!(c, '\t' | '\r' | '\n') { ' ' } else { c }).collect()
 }
 
+/// A label that no join stands behind: a row whose text has a shop's key, or whose name agrees with
+/// one shop's payments, with the first text of that shop's payments, so that a person can see whether
+/// the two are one shop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Labelled {
+    pub rule: How,
+    pub sheet: u32,
+    /// Column and row, each from 1.
+    pub cell: (u32, u32),
+    pub text: String,
+    pub shop: String,
+}
+
 /// `pairs.tsv`: a line for each joined row, the doubtful first: name alone, then the days furthest
-/// apart, then by shop.
-pub fn pairs_tsv(mut pairs: Vec<Pair>) -> String {
+/// apart, then by shop. At its end a line for each label by key or word: its rule, sheet, cell and
+/// text, and the shop's first text where the payment would stand.
+pub fn pairs_tsv(mut pairs: Vec<Pair>, mut labelled: Vec<Labelled>) -> String {
     pairs.sort_by(|a, b| {
         let key = |p: &Pair| (p.rule != How::NameAlone, std::cmp::Reverse(apart(p)), p.text.clone(), p.day, p.amount.cents(), p.sheet, p.cell);
         key(a).cmp(&key(b))
@@ -455,6 +474,11 @@ pub fn pairs_tsv(mut pairs: Vec<Pair>) -> String {
         ];
         out += &fields.join("\t");
         out.push('\n');
+    }
+    labelled.sort_by(|a, b| (a.rule as usize, &a.text, a.sheet, a.cell).cmp(&(b.rule as usize, &b.text, b.sheet, b.cell)));
+    for l in &labelled {
+        let (rule, sheet, cell, text, shop) = (RULES[l.rule as usize], l.sheet.to_string(), format!("{}{}", column_letters(l.cell.0), l.cell.1), plain(&l.text), plain(&l.shop));
+        out += &format!("{rule}\t{sheet}\t{cell}\t{text}\t\t\t\t{shop}\t\t\t\t\n");
     }
     out
 }

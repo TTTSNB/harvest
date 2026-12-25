@@ -1807,6 +1807,22 @@ impl Books {
         rows.into_iter().zip(joined).map(|(r, j)| (r.id, r.year, r.row.clone(), j)).collect()
     }
 
+    /// The first text of the payments of each merchant, the lowest charge first: for a person to see
+    /// which shop a label means. Texts leave the core only for the check.
+    #[cfg(feature = "check")]
+    pub fn shop_texts(&self) -> BTreeMap<u32, String> {
+        let l = &self.ledger;
+        let mut first: BTreeMap<u32, (&TransactionId, &str)> = BTreeMap::new();
+        for (t, &m) in &l.merchants {
+            let Some(text) = l.input.rows.get(t).and_then(|r| r.texts.first()) else { continue };
+            let lowest = first.entry(m).or_insert((t, text));
+            if t < lowest.0 {
+                *lowest = (t, text);
+            }
+        }
+        first.into_iter().map(|(m, (_, text))| (m, text.to_owned())).collect()
+    }
+
     /// For tests: a ledger read from the records from the start. The workbooks are not in the
     /// records: they are the same as the books have.
     ///

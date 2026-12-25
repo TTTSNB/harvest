@@ -8,13 +8,13 @@
 //! `harvest-cli past-check --year <year> --papers <folder> --books <file> --out <folder>` (macOS only)
 //! does the same with the papers, reads the past workbooks the books file names, and prints counts of
 //! what they taught; `pairs.tsv` in the output folder is for the maintainer's eyes alone.
-use harvest_cli::effort;
+use harvest_cli::{accounts::first_accepted, effort};
 use harvest_core::{
     file::ledger::Books,
     graph::Records,
     journal::{DataKey, Journal},
     model::{
-        self, answer_change, ids::DocumentId, lit::Time, statement_change, Account, Answer, BuildError, Context, Decision,
+        self, answer_change, ids::{AccountId, DocumentId}, lit::Time, statement_change, Account, Answer, BuildError, Context, Decision,
         Listing, Mint, Model, Owner, Random, UsedFor, Whose,
     },
     money::Money,
@@ -180,20 +180,30 @@ fn listing(reading: &Reading) -> Option<Listing> {
     Some(Listing { rows, out: sum(1), into: sum(-1), ends: [1, rows] })
 }
 
-/// Files one paper; `false`: it is not taken.
-fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now: Time) -> bool {
+/// Files one paper; `false`: it is not taken. Where it fits several accounts by rule, the account
+/// whose papers came first that the records accept takes it (`came`: when each account's first paper
+/// was filed), never the first of the list, whose order is that of random ids.
+fn take(model: &mut Model, sha256: [u8; 32], bytes: u64, reading: &Reading, now: Time, came: &BTreeMap<AccountId, usize>) -> bool {
     let file = model::File { sha256, name: "paper", bytes, media_type: "application/octet-stream", pages: None };
-    let mut account = Account::ByRule;
-    loop {
-        let intake = model::Intake { file, reading, account: account.clone(), pairs: &[], accepted: listing(reading), click: None };
-        match statement_change(model, &intake, &mut Context { now, mint: &mut Random }) {
-            Ok(Some(built)) => return model.commit(built).is_ok(),
-            Ok(None) => return true,
-            Err(BuildError::WhichAccount(found)) if account == Account::ByRule => {
-                account = found.first().cloned().map_or(Account::New, Account::Existing);
+    let try_with = |model: &Model, account: Account| {
+        let intake = model::Intake { file, reading, account, pairs: &[], accepted: listing(reading), click: None };
+        statement_change(model, &intake, &mut Context { now, mint: &mut Random })
+    };
+    let account = match try_with(model, Account::ByRule) {
+        Err(BuildError::WhichAccount(fit)) if fit.is_empty() => Account::New,
+        Err(BuildError::WhichAccount(fit)) => {
+            let accepts = |a: &AccountId| try_with(model, Account::Existing(a.clone())).is_ok();
+            match first_accepted(fit, |a| came.get(a).copied().unwrap_or(usize::MAX), accepts) {
+                Some(account) => Account::Existing(account),
+                None => return false,
             }
-            Err(_) => return false,
         }
+        _ => Account::ByRule,
+    };
+    match try_with(model, account) {
+        Ok(Some(built)) => model.commit(built).is_ok(),
+        Ok(None) => true,
+        Err(_) => false,
     }
 }
 
@@ -213,6 +223,8 @@ fn filed_papers(engine: &Engine, folder: &Path, journal: &Path, now: Time) -> Re
     let mut paths = vec![];
     papers_below(folder, &mut paths);
     let (mut left, mut taken, mut places) = (0, 0, Taken::new());
+    // When each account's first paper was filed: what tells accounts apart that nothing else does.
+    let mut came: BTreeMap<AccountId, usize> = BTreeMap::new();
     for path in paths {
         let Ok((hash, content)) = contents(&path) else { continue };
         let Ok(sha256) = <[u8; 32]>::try_from(hash) else { continue };
@@ -224,8 +236,13 @@ fn filed_papers(engine: &Engine, folder: &Path, journal: &Path, now: Time) -> Re
             Content::Text(bytes) => (bytes.len(), read_table(&bytes).ok()),
             Content::LargeText(_) | Content::Other => continue,
         };
-        if reading.is_some_and(|r| take(&mut model, sha256, bytes as u64, &r, now)) {
+        if reading.is_some_and(|r| take(&mut model, sha256, bytes as u64, &r, now, &came)) {
             taken += 1;
+            let account = model.documents().into_iter().find(|d| d.id == DocumentId::of(&sha256)).and_then(|d| d.account);
+            let next = came.len();
+            if let Some(account) = account {
+                came.entry(account).or_insert(next);
+            }
             let below = path.strip_prefix(folder).unwrap_or(&path);
             let named: Vec<_> = below.components().map(|c| c.as_os_str().to_string_lossy()).collect();
             places.push((DocumentId::of(&sha256), named.join("/")));
@@ -495,7 +512,7 @@ fn past_check_run(args: &[OsString]) -> Result<String, String> {
 #[cfg(target_os = "macos")]
 mod past {
     use super::{day_of, filed_papers, library, set_up, Taken};
-    use harvest_cli::past_check::{self as check, Args, Opened, Pair, Plan, Reach};
+    use harvest_cli::past_check::{self as check, Args, Labelled, Opened, Pair, Plan, Reach};
     use harvest_core::{
         file::{history::Suggestion, ledger::Books, past::compared},
         model::{
@@ -519,6 +536,14 @@ mod past {
     };
 
     const SETUP: &str = "the workbooks could not be set up";
+
+    /// The words for what went wrong and never what was in it: one function, not a closure at each place.
+    fn or_say<T, E>(result: Result<T, E>, words: &str) -> Result<T, String> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(_) => Err(words.to_owned()),
+        }
+    }
     const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     /// A larger file is not taken into memory.
     const MAX_BOOK: u64 = 200 * 1024 * 1024;
@@ -550,7 +575,7 @@ mod past {
                 out.opened.push(Opened::Unreadable);
                 continue;
             };
-            let Ok(sha256) = <[u8; 32]>::try_from(Sha256::digest(&bytes).to_vec()) else { continue };
+            let sha256: [u8; 32] = Sha256::digest(&bytes).into();
             if !seen.insert(sha256) {
                 out.opened.push(Opened::Repeated);
                 continue;
@@ -569,9 +594,8 @@ mod past {
         let mut made: BTreeMap<&str, CategoryId> = BTreeMap::new();
         for name in plan.headings.iter().filter_map(|h| h.1.as_deref()) {
             if !made.contains_key(name) {
-                let (id, built) =
-                    category_change(books.model(), name, CategoryKind::Expense, &mut Context { now, mint: &mut Random }).map_err(|_| SETUP.to_owned())?;
-                books.commit(built).map_err(|_| SETUP.to_owned())?;
+                let (id, built) = or_say(category_change(books.model(), name, CategoryKind::Expense, &mut Context { now, mint: &mut Random }), SETUP)?;
+                or_say(books.commit(built), SETUP)?;
                 made.insert(name, id);
             }
         }
@@ -580,10 +604,10 @@ mod past {
             // The document stands in the records, as the app stores a workbook: what it is, no more.
             let file = File { sha256: w.sha256, name: "workbook", bytes: w.bytes, media_type: XLSX, pages: None };
             let mut cx = Context { now, mint: &mut Random };
-            if let Some(built) = refused_change(books.model(), &file, Refused::Book(Outcome::Past), &mut cx).map_err(|_| SETUP.to_owned())? {
-                books.commit(built).map_err(|_| SETUP.to_owned())?;
+            if let Some(built) = or_say(refused_change(books.model(), &file, Refused::Book(Outcome::Past), &mut cx), SETUP)? {
+                or_say(books.commit(built), SETUP)?;
             }
-            books.set_book(w.document.clone(), Some(Arc::clone(&w.book))).map_err(|_| SETUP.to_owned())?;
+            or_say(books.set_book(w.document.clone(), Some(Arc::clone(&w.book))), SETUP)?;
             answers.push(Answer { decision: Decision::PastBook(w.document.clone(), Some(w.year)), reason: None });
         }
         for (heading, category) in &plan.headings {
@@ -593,22 +617,22 @@ mod past {
         if answers.is_empty() {
             return Ok(());
         }
-        let built = answer_change(books.model(), &answers, &mut Context { now, mint: &mut Random }).map_err(|_| SETUP.to_owned())?;
-        books.commit(built).map(drop).map_err(|_| SETUP.to_owned())
+        let built = or_say(answer_change(books.model(), &answers, &mut Context { now, mint: &mut Random }), SETUP)?;
+        or_say(books.commit(built), SETUP).map(drop)
     }
 
     /// The counts, `pairs.tsv`, and how many papers were left.
     fn check(engine: &Engine, args: &Args, plan: &Plan, journal: &Path, now: Time) -> Result<(String, String, usize), String> {
         let opening = open_books(plan);
         let (model, left, places) = filed_papers(engine, &args.papers, journal, now)?;
-        let mut books = Books::open(model, day_of(now.0)).map_err(|_| "the records could not be read".to_owned())?;
+        let mut books = or_say(Books::open(model, day_of(now.0)), "the records could not be read")?;
         set_up(&mut books, args.year, now)?;
         said(&mut books, plan, &opening, now)?;
         let (rows, labels) = (books.past_rows(), books.ledger().labels().clone());
         // The reach counts what an earlier year taught, so the workbook of the year itself, and any
         // later one, is left out.
         for w in opening.in_use.iter().filter(|w| w.year >= args.year) {
-            books.set_book(w.document.clone(), None).map_err(|_| SETUP.to_owned())?;
+            or_say(books.set_book(w.document.clone(), None), SETUP)?;
         }
         let ledger = books.ledger();
         let todo = ledger.todo(args.year);
@@ -618,14 +642,14 @@ mod past {
         }
         let day = |t: &harvest_core::model::ids::TransactionId| ledger.row(t).map(|r| r.date);
         let run = check::Run { opened: &opening.opened, rows: &rows, labels: &labels, charge_days: &day, reach };
-        let pairs = pairs(&books, &rows, &labels, &places);
-        Ok((run.report(), check::pairs_tsv(pairs), left))
+        let (pairs, labelled) = pairs(&books, &rows, &labels, &places);
+        Ok((run.report(), check::pairs_tsv(pairs, labelled), left))
     }
 
     fn pairs(
         books: &Books, rows: &[(harvest_core::file::past::RowId, i32, harvest_core::read::book::PastRow, harvest_core::file::past::Joined)],
         labels: &harvest_core::file::past::Labels, places: &Taken,
-    ) -> Vec<Pair> {
+    ) -> (Vec<Pair>, Vec<Labelled>) {
         use harvest_core::file::past::{Joined, LabelId};
         let ledger = books.ledger();
         let paper: BTreeMap<&DocumentId, &str> = places.iter().map(|(d, p)| (d, p.as_str())).collect();
@@ -657,7 +681,18 @@ mod past {
                 page: pages.join(";"),
             });
         }
-        out
+        // The labels no join stands behind: by the key of a text, or by his word.
+        let shops = books.shop_texts();
+        let at: BTreeMap<_, _> = rows.iter().map(|r| (&r.0, &r.2)).collect();
+        let mut labelled = vec![];
+        for l in labels.all() {
+            let LabelId::Row(id) = &l.id else { continue };
+            let Some(row) = at.get(id) else { continue };
+            let cell = (u32::try_from(row.at.left).unwrap_or(0), u32::try_from(row.at.top).unwrap_or(0));
+            let shop = shops.get(&l.merchant).cloned().unwrap_or_default();
+            labelled.push(Labelled { rule: l.how, sheet: row.at.page, cell, text: row.name.clone().unwrap_or_default(), shop });
+        }
+        (out, labelled)
     }
 
     pub fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
@@ -665,26 +700,22 @@ mod past {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         // Before anything is read that matters, and long before anything is written.
         let out = check::refuse_out(&args.out, home.as_deref()).map_err(|why| why.to_string())?;
-        let text = std::fs::read_to_string(&args.books).map_err(|_| "the books file cannot be read".to_owned())?;
+        let text = or_say(std::fs::read_to_string(&args.books), "the books file cannot be read")?;
         let plan = check::read_plan(&text).map_err(|bad| bad.to_string())?;
-        let engine = Engine::load(&library(args.pdfium.as_ref())).map_err(|_| "PDFium could not be loaded".to_owned())?;
+        let engine = or_say(Engine::load(&library(args.pdfium.as_ref())), "PDFium could not be loaded")?;
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let now = Time(i64::try_from(since.as_secs()).unwrap_or(0));
         let scratch = std::env::temp_dir().join(format!("harvest-past-check-{}", std::process::id()));
         // The records hold the lines of the papers: his alone.
-        std::fs::DirBuilder::new().mode(0o700).create(&scratch).map_err(|_| "no room for the records".to_owned())?;
+        or_say(std::fs::DirBuilder::new().mode(0o700).create(&scratch), "no room for the records")?;
         let done = catch_unwind(AssertUnwindSafe(|| check(&engine, &args, &plan, &scratch.join("journal"), now)));
         // Removed whether or not it worked, and whether or not it stopped.
         let removed = std::fs::remove_dir_all(&scratch);
-        let (counts, pairs, left) = done.map_err(|_| "the check stopped".to_owned())??;
-        removed.map_err(|_| "the records made for this could not be removed".to_owned())?;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(out.join("pairs.tsv"))
-            .map_err(|_| "pairs.tsv could not be written".to_owned())?;
-        file.write_all(pairs.as_bytes()).map_err(|_| "pairs.tsv could not be written".to_owned())?;
+        let (counts, pairs, left) = or_say(done, "the check stopped")??;
+        or_say(removed, "the records made for this could not be removed")?;
+        let opened = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(out.join("pairs.tsv"));
+        let mut file = or_say(opened, "pairs.tsv could not be written")?;
+        or_say(file.write_all(pairs.as_bytes()), "pairs.tsv could not be written")?;
         if left > 0 {
             eprintln!("papers-not-filed {left}");
         }

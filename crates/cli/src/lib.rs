@@ -1,4 +1,5 @@
 //! The parts of the command that are pure, apart from it so that tests reach them.
+pub mod accounts;
 pub mod effort;
 #[cfg(target_os = "macos")]
 pub mod past_check;
