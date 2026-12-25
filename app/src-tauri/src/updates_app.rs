@@ -314,6 +314,7 @@ mod tests {
         "export_status",
         "export_stop",
         "export_folder",
+        "past_year",
         "update_state",
         "update_check",
         "update_install",

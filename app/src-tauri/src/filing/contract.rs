@@ -309,13 +309,13 @@ fn samples() -> serde_json::Value {
         Done::Refused { code: Code::SplitZero, charge: Some(text("urn:harvest:txn/1")) },
         Done::Two {
             code: Code::TwoOfAYear,
-            only_in: vec![OnlyIn { document: text("urn:harvest:document/02"), rows: 0 }, OnlyIn { document: text("urn:harvest:document/03"), rows: 17 }],
+            only_in: vec![OnlyIn { document: text("urn:harvest:document/02"), year: 2021, rows: 0 }, OnlyIn { document: text("urn:harvest:document/03"), year: 2021, rows: 17 }],
         },
     ];
     let why = [
         Code::NotThere, Code::NameTaken, Code::NotEqual, Code::SameOne, Code::TwoPayments, Code::DaysReversed, Code::ReasonNeeded, Code::SplitSum,
         Code::OutOfRange, Code::NotOffered, Code::RuleThere, Code::NotStored, Code::WrongState, Code::DiskFull, Code::Io,
-        Code::NameBlank, Code::NameLong, Code::PayeeLong, Code::ReasonLong, Code::NotOnePayment, Code::SuggestionChanged, Code::YearOutOfRange,
+        Code::NameBlank, Code::NameLong, Code::PayeeLong, Code::ReasonLong, Code::NotOnePayment, Code::SuggestionChanged, Code::YearOutOfRange, Code::ReadingBooks,
         Code::NotPossible, Code::Fault, Code::Updating, Code::CountedElsewhere, Code::ZeroAmount, Code::Turned, Code::DayNotPossible,
     ];
     // One answer of every kind, in the shape the core sends it (`the_answers_of_the_contract_have_the_shapes_the_core_sends`).
@@ -358,6 +358,7 @@ fn samples() -> serde_json::Value {
                 year: None,
                 proposed: Some(2021),
                 dates_say: Some(2020),
+                proposed_from: Some("name"),
                 rows: 300,
                 not_used: vec![
                     NotUsed { sheet: text("Overview"), why: "summary" },
@@ -375,6 +376,7 @@ fn samples() -> serde_json::Value {
                 year: Some(2020),
                 proposed: None,
                 dates_say: None,
+                proposed_from: None,
                 rows: 0,
                 not_used: vec![],
                 in_use: true,
@@ -387,6 +389,7 @@ fn samples() -> serde_json::Value {
                 year: None,
                 proposed: None,
                 dates_say: None,
+                proposed_from: None,
                 rows: 0,
                 not_used: vec![],
                 in_use: false,
@@ -401,6 +404,7 @@ fn samples() -> serde_json::Value {
                 rows: 300,
                 shops: vec![text("Cedar Clay Supply"), text("Moon Tea")],
                 proposed: Some(Proposal::Category { category: text("urn:harvest:category/1") }),
+                said: None,
             },
             HeadingLine {
                 heading: text("MATERIALS"),
@@ -409,6 +413,7 @@ fn samples() -> serde_json::Value {
                 rows: 40,
                 shops: vec![],
                 proposed: Some(Proposal::As { r#as: text("POTTERY") }),
+                said: None,
             },
             HeadingLine {
                 heading: text("STUDIORENT"),
@@ -417,16 +422,37 @@ fn samples() -> serde_json::Value {
                 rows: 12,
                 shops: vec![text("Old Landlord")],
                 proposed: Some(Proposal::New { new: text("Studio rent") }),
+                said: None,
             },
-            HeadingLine { heading: text("KILNFEES"), name: text("Kiln fees"), years: vec![2021], rows: 3, shops: vec![], proposed: None },
+            HeadingLine { heading: text("KILNFEES"), name: text("Kiln fees"), years: vec![2021], rows: 3, shops: vec![], proposed: None, said: None },
+            // What he has answered follows the questions.
+            HeadingLine {
+                heading: text("FARES"),
+                name: text("Fares"),
+                years: vec![2020],
+                rows: 5,
+                shops: vec![text("Bus")],
+                proposed: None,
+                said: Some(HeadingSays::NoCost { no_cost: true }),
+            },
+            HeadingLine {
+                heading: text("RENT"),
+                name: text("Rent"),
+                years: vec![],
+                rows: 0,
+                shops: vec![],
+                proposed: None,
+                said: Some(HeadingSays::Category { category: text("urn:harvest:category/1") }),
+            },
         ],
-        again: vec![Again { year: 2024, charges: vec![text("urn:harvest:txn/1"), text("urn:harvest:txn/2")], changes: vec![change(2024)], seen: text("0123456789abcdef") }],
+        again: vec![Again { year: 2024, count: 2 }],
     };
+    let past_year = Some(AgainYear { year: 2024, charges: vec![text("urn:harvest:txn/1"), text("urn:harvest:txn/2")], changes: vec![change(2024)], seen: text("0123456789abcdef") });
     let empty: Read<YearView> = Read::Code { code: Code::EmptyYear };
     serde_json::json!({
         "year": year, "todo": todo, "transactions": transactions, "coverage": coverage, "rules": rules, "would": would,
         "done": done, "refused": why.map(refused), "empty": empty, "answers": said, "years": [2024, 2025], "detail": detail,
-        "certainty": Certainty { at_least: 90, may_start: false }, "past": past,
+        "certainty": Certainty { at_least: 90, may_start: false }, "past": past, "past_year": past_year,
     })
 }
 
@@ -483,7 +509,7 @@ fn c1_what_the_page_sends_is_what_the_commands_read() {
         assert_eq!(&back.expect("writes"), sample);
         names.insert(sample["cmd"].as_str().expect("a name").to_owned());
     }
-    let all = "accept always answers category category_kind certainty choose_books correct coverage detail file join no_statement not_same own own_return paid_from past rename rules \
+    let all = "accept always answers category category_kind certainty choose_books correct coverage detail file join no_statement not_same own own_return paid_from past past_year rename rules \
         same_money say_again set_certainty set_headings split take_back that_payment todo transactions would year years";
     assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), all.split_whitespace().collect::<Vec<_>>());
 }

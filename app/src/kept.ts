@@ -20,6 +20,9 @@ const GONE_FOR = 30 * 86_400;
 /** A read that takes longer is taken up again later; the screens do not wait for it. */
 const READ_LIMIT = 3000;
 
+/** The drafts of pages that are not rows of the queue start with this. */
+export const PAGE = 'past:';
+
 const EMPTY: Kept = { version: 1, year: 0, screen: '', row: null, filter: {}, drafts: [], later: [], shares: {}, lines: [], dismissed: [], clicks: [] };
 
 // Seconds, to count from; the day he reads still comes from `clock.ts` alone.
@@ -323,6 +326,8 @@ export function createKeeper() {
       const at = now();
       put((k) => {
         const drafts = k.drafts.map((d) => {
+          // The page of his past workbooks is no question of the queue: its drafts wait for him.
+          if (d.code.startsWith(PAGE)) return d;
           const here = (d.year ?? year) === year;
           // By key in any year; by payments only in its own.
           const row = here ? found(asked, d) : asked.find((r) => same(r, d));

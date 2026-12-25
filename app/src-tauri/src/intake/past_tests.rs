@@ -9,7 +9,7 @@ use super::{
     fixture::Home,
     questions::Done as Answered,
 };
-use crate::filing::{self, Ask, BookChoice, Call, Done, HeadingChoice, Look, Meaning, Owns, Sorting, Used};
+use crate::filing::{self, Ask, BookChoice, Call, Done, HeadingChoice, Look, Meaning, Owns, Used};
 use harvest_core::{
     file::ledger::Place,
     model::{self, ids::TransactionId},
@@ -85,11 +85,17 @@ fn read() -> (Home, Arc<Intake>) {
     (home, intake)
 }
 
-fn begin_2025(intake: &Intake, home: &Home) {
+/// He files a payment of 2025 himself. Not through the intake: that would also be a look at 2025.
+fn begin_2025(home: &Home) {
     let gas = charges(home, 2025, "PRAIRIE GAS");
     let used = Used { used: "personal".to_owned(), category: None, to: vec![] };
-    let call = Call::File { charges: gas.iter().map(|c| c.as_str().to_owned()).collect(), used, payee: None, offered: false, on: Sorting { year: 2025, seen: None } };
-    stored_done(intake.call(call));
+    let ask = Ask::File { charges: gas.iter().map(|c| c.as_str().to_owned()).collect(), used, payee: None, offered: false };
+    stored_done(home.look(|b| filing::change(b, &ask, Some(2025), None, NOW)));
+}
+
+/// The page asks for a year with nothing in it: a look, and none of the years with something due.
+fn glance(intake: &Intake) {
+    assert!(intake.look_up(Look::Year { year: 2023 }).get("code").is_some());
 }
 
 /// The lines the page is shown for what his workbooks moved.
@@ -115,6 +121,10 @@ fn a_year_not_begun_is_moved_in_one_click_told_and_not_again_after_an_undo() {
     assert_eq!((a.len(), b.len()), (1, 2));
     decide(&intake, &home, "costs.xlsx");
     assert!(b.iter().chain(&a).all(|c| places(&home, c) == [Place::Personal]), "a workbook moves nothing by itself");
+    // The page has not asked for a year yet: he is about to see one, and nothing is moved.
+    work(&home, &intake);
+    assert!(b.iter().chain(&a).all(|c| places(&home, c) == [Place::Personal]), "no look at any year yet");
+    glance(&intake);
     work(&home, &intake);
     for c in a.iter().chain(&b) {
         assert_eq!(places(&home, c), [Place::NotFiled], "under To sort");
@@ -148,12 +158,14 @@ fn a_year_not_begun_is_moved_in_one_click_told_and_not_again_after_an_undo() {
     assert_eq!(records(&home), rows);
 }
 
-/// Would fail if a year he has begun were moved by the reader, or not asked about in `past`.
+/// Would fail if a year he has begun were moved by the reader, or not asked about in `past`. It
+/// holds `begun` alone: 2025 is not a year he has looked at, only the one he filed in.
 #[test]
 fn a_begun_year_is_left_to_him_and_asked_in_past() {
     let (home, intake) = read();
-    begin_2025(&intake, &home);
+    begin_2025(&home);
     decide(&intake, &home, "costs.xlsx");
+    glance(&intake);
     work(&home, &intake);
     let b = charges(&home, 2025, KILN_TEXT);
     assert!(b.iter().all(|c| places(&home, c) == [Place::Personal]), "nothing is stored of a year he has begun");
@@ -163,7 +175,8 @@ fn a_begun_year_is_left_to_him_and_asked_in_past() {
     assert_eq!(past["again"].as_array().map(Vec::len), Some(1), "{past}");
     assert_eq!((past["again"][0]["year"].clone(), past["reading"].clone()), (2025.into(), 0.into()));
     // He says yes to what he saw: now it is moved, and by his click.
-    let ask = &past["again"][0];
+    assert_eq!(past["again"][0], serde_json::json!({ "year": 2025, "count": 2 }), "no figures in the list");
+    let ask = &intake.look_up(Look::PastYear { year: 2025 });
     let charges: Vec<String> = ask["charges"].as_array().expect("a list").iter().map(|c| c.as_str().expect("text").to_owned()).collect();
     let seen = ask["seen"].as_str().expect("text").to_owned();
     let stale = intake.call(Call::SayAgain { year: 2025, charges: charges.clone(), ask: true, seen: Some("0000000000000000".to_owned()) });
@@ -177,25 +190,24 @@ fn a_begun_year_is_left_to_him_and_asked_in_past() {
     assert_eq!(intake.look_up(Look::Past {})["again"], serde_json::json!([]));
 }
 
-/// Would fail if the year he is looking at were moved before he was asked, or if it were not taken
-/// up again once he looks at another.
+/// Would fail if a year he has looked at were moved before he was asked, or were moved once he looks
+/// at another: it stays asked about. A year he has not looked at is moved.
 #[test]
-fn the_year_at_the_top_is_asked_and_then_moved_when_he_looks_elsewhere() {
+fn a_year_he_has_looked_at_is_asked_and_stays_asked() {
     let (home, intake) = read();
-    // He is looking at 2024.
     assert!(intake.look_up(Look::Todo { year: 2024 }).get("year").is_some());
     decide(&intake, &home, "costs.xlsx");
     work(&home, &intake);
     let (a, b) = (charges(&home, 2024, KILN_TEXT), charges(&home, 2025, KILN_TEXT));
-    assert!(a.iter().all(|c| places(&home, c) == [Place::Personal]), "the year at the top waits for him");
-    assert!(b.iter().all(|c| places(&home, c) == [Place::NotFiled]));
-    let past = intake.look_up(Look::Past {});
-    assert_eq!(past["again"][0]["year"], 2024);
-    // He looks at 2025: 2024 is another year, and not begun.
+    assert!(a.iter().all(|c| places(&home, c) == [Place::Personal]), "a year he looks at waits for him");
+    assert!(b.iter().all(|c| places(&home, c) == [Place::NotFiled]), "one he has not looked at is moved");
+    assert_eq!(intake.look_up(Look::Past {})["again"][0]["year"], 2024);
+    // He looks at another year, and at one with nothing in it: 2024 is still asked about.
+    glance(&intake);
     assert!(intake.look_up(Look::Todo { year: 2025 }).get("year").is_some());
     work(&home, &intake);
-    assert!(a.iter().all(|c| places(&home, c) == [Place::NotFiled]));
-    assert_eq!(lines(&intake, 2025).len(), 2);
+    assert!(a.iter().all(|c| places(&home, c) == [Place::Personal]), "also after he looks elsewhere");
+    assert_eq!(intake.look_up(Look::Past {})["again"][0]["year"], 2024);
 }
 
 /// Would fail if the reader asked about payments while a workbook still waited to be read, or the
@@ -212,11 +224,15 @@ fn nothing_is_moved_while_a_workbook_waits_and_the_status_says_they_are_read() {
         intake.turn_inbox();
     }
     assert_eq!((stored(&home, "older.xlsx"), stored(&home, "oldest.xlsx")), ("waiting".to_owned(), "waiting".to_owned()));
+    glance(&intake);
     let a = charges(&home, 2024, KILN_TEXT);
     assert_eq!(intake.status().workbooks, 0, "not yet looked at");
     // One turn reads one: one waits, and nothing has been moved.
     assert!(intake.turn_reader());
     assert_eq!(intake.status().workbooks, 1);
+    // What he says to a question about them waits too: they are not all read.
+    let ask = Call::SayAgain { year: 2025, charges: vec![], ask: false, seen: None };
+    assert!(matches!(intake.call(ask), Done::Refused { code: filing::Code::ReadingBooks, .. }));
     assert_eq!(intake.look_up(Look::Past {})["reading"], 1);
     assert_eq!(places(&home, &a[0]), [Place::Personal]);
     assert!(intake.turn_reader());
@@ -247,6 +263,7 @@ fn a_workbook_that_failed_in_this_run_does_not_hold_the_others_back() {
     let a = charges(&home, 2024, KILN_TEXT);
     assert_eq!(places(&home, &a[0]), [Place::Personal]);
     let intake = start(&home, free());
+    glance(&intake);
     work(&home, &intake);
     assert_eq!(intake.status().workbooks, 0, "nothing is left to read");
     assert_eq!(places(&home, &a[0]), [Place::NotFiled], "the readable workbook taught, and the other has failed");
@@ -274,6 +291,7 @@ fn a_commit_that_fails_moves_nothing_and_is_tried_again_only_where_it_may_pass()
     work(&home, &intake);
     decide(&intake, &home, "costs.xlsx");
     let a = charges(&home, 2024, KILN_TEXT);
+    glance(&intake);
     // A full disk: nothing is moved, he is told why work stops, and it goes on when there is room.
     FAIL.store(1, Ordering::SeqCst);
     work(&home, &intake);
@@ -302,6 +320,7 @@ fn a_refused_commit_is_not_asked_again_and_one_that_broke_stops_work() {
     work(&home, &intake);
     decide(&intake, &home, "costs.xlsx");
     let a = charges(&home, 2024, KILN_TEXT);
+    glance(&intake);
     FAIL.store(2, Ordering::SeqCst);
     work(&home, &intake);
     assert_eq!((places(&home, &a[0]), intake.status().pause), ([Place::Personal].to_vec(), None), "refused by the records: no fault of the disk");
@@ -312,8 +331,23 @@ fn a_refused_commit_is_not_asked_again_and_one_that_broke_stops_work() {
     FAIL.store(3, Ordering::SeqCst);
     let gas = charges(&home, 2024, "PRAIRIE GAS");
     let used = Used { used: "personal".to_owned(), category: None, to: vec![] };
-    stored_done(intake.call(Call::File { charges: vec![gas[0].as_str().to_owned()], used, payee: None, offered: false, on: Sorting { year: 2024, seen: None } }));
+    stored_done(intake.call(Call::File { charges: vec![gas[0].as_str().to_owned()], used, payee: None, offered: false, on: filing::Sorting { year: 2024, seen: None } }));
     work(&home, &intake);
     assert_eq!(intake.status().pause, Some(Code::Io));
     assert_eq!(places(&home, &a[0]), [Place::Personal]);
+}
+
+/// Would fail if the reader moved several years in one job: his click would wait for all of them.
+#[test]
+fn each_year_the_reader_moves_is_a_turn_of_its_own() {
+    let (home, intake) = read();
+    decide(&intake, &home, "costs.xlsx");
+    glance(&intake);
+    let told = |intake: &Intake| intake.told().iter().filter(|t| t.why == filing::Cause::Workbook).count();
+    assert!(intake.past_step(), "the first year");
+    assert_eq!(told(&intake), 1);
+    assert!(intake.past_step(), "the next");
+    assert_eq!(told(&intake), 2);
+    assert!(!intake.past_step(), "and then nothing");
+    assert_eq!(told(&intake), 2);
 }

@@ -619,7 +619,6 @@ impl Intake {
         let mut reader = locked(&self.reader);
         let read = reader.step(&self.shared, &*self.pages);
         let pending = u32::try_from(reader.pending()).unwrap_or(u32::MAX);
-        let settled = reader.settled();
         drop(reader);
         {
             let mut counts = locked(&self.counts);
@@ -633,7 +632,7 @@ impl Intake {
             self.recount();
         }
         // The accounts are compared when the queue is empty; his workbooks are asked when nothing is left to read.
-        read || (pending == 0 && self.may_work() && (self.compare_step() || (settled && self.past_step())))
+        read || (pending == 0 && self.may_work() && (self.compare_step() || self.past_step()))
     }
 
     /// What passes with time: a read that lasts too long is marked.

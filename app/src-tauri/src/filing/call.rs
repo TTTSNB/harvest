@@ -162,4 +162,5 @@ pub enum Look {
     Detail { charge: String },
     Certainty {},
     Past {},
+    PastYear { year: i32 },
 }

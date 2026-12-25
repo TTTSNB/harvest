@@ -455,7 +455,8 @@ function figure(place: PlaceRef, amount: string, income: Set<string>): string {
   return TEXT.documents.moved(money(amount));
 }
 
-function useWords() {
+/** A changed figure as a line, in the words of `words`. */
+export function useWords() {
   const income = useIncome();
   return (change: Change, words: (year: number, place: string, before: string, after: string) => string) =>
     words(change.year, placeName(change.place), figure(change.place, change.before.amount, income), figure(change.place, change.after.amount, income));
@@ -694,7 +695,7 @@ export function AlsoChanged() {
   );
 }
 
-const movedForm = (line: Told) => `moved:${[line.document, line.because?.account, line.because?.other].join(' ')}`;
+const movedForm = (line: Told) => `moved:${[line.document, line.because?.account, line.because?.other, line.moved?.year].join(' ')}`;
 
 function MovedLine({ line }: { line: Told }) {
   const { busy, send, go, files } = useValue();
@@ -728,6 +729,13 @@ function MovedLine({ line }: { line: Told }) {
             <p key={i}>{words(change, T.became)}</p>
           ))}
         </>
+      ) : line.why === 'workbook' && line.moved ? (
+        <>
+          <p className="need-what">{TEXT.workbooks.moved(line.moved.count, line.moved.year)}</p>
+          {line.changes.map((change, i) => (
+            <p key={i}>{words(change, T.became)}</p>
+          ))}
+        </>
       ) : (
         line.changes.map((change, i) => (
           <p key={i} className="need-what">
@@ -741,7 +749,16 @@ function MovedLine({ line }: { line: Told }) {
             type="button"
             className="button small"
             disabled={busy}
-            onClick={() => void send({ form, what: T.undoFile(name), undoes: line.click!, line: T.undone, after: seen, send: (on) => ipc.undo(line.click!, on) })}
+            onClick={() =>
+              void send({
+                form,
+                what: line.why === 'workbook' && line.moved ? TEXT.workbooks.undoWhat(line.moved.count, line.moved.year) : T.undoFile(name),
+                undoes: line.click!,
+                line: line.why === 'workbook' && line.moved ? TEXT.workbooks.stays(line.moved.count) : T.undone,
+                after: seen,
+                send: (on) => ipc.undo(line.click!, on),
+              })
+            }
           >
             {T.undo}
           </button>

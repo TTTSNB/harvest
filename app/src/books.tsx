@@ -3,11 +3,12 @@
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useToday } from './clock';
 import * as ipc from './ipc';
-import type { AppName, Code, Coverage, Group, Item, RuleView, Said, TodoView, TxView, YearView } from './ipc';
+import type { AppName, Code, Coverage, Group, Item, PastView, RuleView, Said, TodoView, TxView, YearView } from './ipc';
 import { useKeeper, type Keeper } from './kept';
 import type { KeptKey, Later } from './keptIpc';
+import { asksOf } from './screens/workbooks/ask';
 
-export type Looks = { year: YearView; todo: TodoView; transactions: TxView[]; coverage: Coverage; rules: RuleView[]; answers: Said[] };
+export type Looks = { year: YearView; todo: TodoView; transactions: TxView[]; coverage: Coverage; rules: RuleView[]; answers: Said[]; past: PastView };
 export type Look = keyof Looks;
 /** `code`: why the last look gave nothing new; `again` asks once more. */
 export type Book<T> = { data: T | null; code: Code | null; again: () => void };
@@ -19,15 +20,16 @@ const ASK: { [K in Look]: (year: number) => Promise<unknown> } = {
   coverage: ipc.coverage,
   rules: ipc.rules,
   answers: ipc.answers,
+  past: ipc.past,
 };
 /** Of all years at once. */
-const TIMELESS: Look[] = ['rules', 'answers'];
+const TIMELESS: Look[] = ['rules', 'answers', 'past'];
 
 /** A row of the queue (W3 section 3.2), found again by its code and first payment. */
 export type Row = KeptKey & { section: 1 | 2 | 3 | 4 | 5; items?: Item[]; app?: AppName; group?: Group; charges: string[] };
 
 /** The questions of a year in the order of the screen. Inside a section the app's order stands. */
-export function questionsOf(todo: TodoView): Row[] {
+export function questionsOf(todo: TodoView, past = false): Row[] {
   const of = (charges: { id: string }[] = []) => ({ first: charges[0]?.id ?? '', charges: charges.map((c) => c.id) });
   const single = (section: 2 | 5) => (item: Item): Row => ({ section, code: item.code, items: [item], ...of(item.charges) });
   const accounts = todo.first.filter((i) => i.code === 'whose_account' || i.code === 'whose_card');
@@ -37,6 +39,8 @@ export function questionsOf(todo: TodoView): Row[] {
     // One row for all accounts and cards, whatever they are.
     ...(accounts.length ? [{ section: 1 as const, code: 'whose_account', first: '', items: accounts, charges: [] }] : []),
     ...own.map((item): Row => ({ section: 1, code: 'own_return', first: '', items: [item], charges: [] })),
+    // What his past workbooks ask is one row for all of it; the page that asks it is its own.
+    ...(past ? [{ section: 1 as const, code: 'past_books', first: '', charges: [] }] : []),
     ...rest((c) => !['whose_account', 'whose_card', 'own_return', 'route'].includes(c)),
     ...todo.app_names.map((app): Row => ({ section: 2, code: 'app_name', app, ...of(app.pairs.flat()) })),
     ...rest((c) => c === 'route'),
@@ -54,8 +58,8 @@ export function putOff(row: Row, later: Later[]): { off: boolean; since: number 
 }
 
 /** How many questions are left, and how many of them he has put off. The suggested shops are one. */
-export function leftOf(todo: TodoView, later: Later[]): { left: number; off: number } {
-  const rows = questionsOf(todo);
+export function leftOf(todo: TodoView, later: Later[], past = false): { left: number; off: number } {
+  const rows = questionsOf(todo, past);
   const put = (row: Row) => putOff(row, later).off;
   const shops = rows.filter((r) => r.section === 3);
   const others = rows.filter((r) => r.section !== 3);
@@ -271,6 +275,12 @@ export function useBook<K extends Look>(name: K): Book<Looks[K]> {
   useEffect(() => store.watch(name, year), [store, name, year]);
   const again = useCallback(() => store.again(name, year), [store, name, year]);
   return { data: snap.data as Looks[K] | null, code: snap.code, again };
+}
+
+/** Whether his past workbooks have something to ask: the row of Needs review, and its count. */
+export function usePastAsks(): boolean {
+  const { data } = useBook('past');
+  return !!data && asksOf(data);
 }
 
 /** A screen with a form open or something ticked by him says so: the list stays as it is. */

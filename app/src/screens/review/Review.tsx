@@ -2,7 +2,7 @@
 // The list never moves under his hand: the open row is kept, and only his own answer opens another.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { leftOf, putOff, questionsOf, useBook, useBooks, useHold, type Row } from '../../books';
+import { leftOf, putOff, questionsOf, useBook, useBooks, useHold, usePastAsks, type Row } from '../../books';
 import { AlsoChanged, Outcome, PaneHeading, useClick } from '../../Click';
 import { moment, money } from '../../format';
 import type { Status, TodoView, YearView } from '../../ipc';
@@ -31,7 +31,8 @@ const FILTERS: Record<Show, (row: Row, off: boolean) => boolean> = {
 /** From here on he may stop. */
 const ENOUGH = 90;
 
-export function Review({ status, go, open, add }: ScreenProps) {
+export function Review({ status, go, open, add, workbooks }: ScreenProps) {
+  const asks = usePastAsks();
   const todo = useBook('todo');
   const year = useBook('year').data;
   const books = useBooks();
@@ -39,7 +40,7 @@ export function Review({ status, go, open, add }: ScreenProps) {
   const show = useKept((k) => k.filter.show ?? 'all') as Show;
   const find = useKept((k) => k.filter.find ?? '');
 
-  const rows = todo.data ? questionsOf(todo.data) : [];
+  const rows = todo.data ? questionsOf(todo.data, asks) : [];
   const offs = new Map(rows.map((row) => [idOf(row), putOff(row, later).off]));
   const wanted = find.trim().toLowerCase();
   const found = (row: Row) =>
@@ -53,7 +54,7 @@ export function Review({ status, go, open, add }: ScreenProps) {
           <Heading>{TEXT.screens.review}</Heading>
           <p className="muted">{WORDS.lead}</p>
         </div>
-        {todo.data && <Far todo={todo.data} year={year} />}
+        {todo.data && <Far todo={todo.data} year={year} past={asks} />}
       </header>
       <AlsoChanged />
       <Lines todo={todo.data} year={year} status={status} rows={rows.length} />
@@ -61,7 +62,7 @@ export function Review({ status, go, open, add }: ScreenProps) {
         rows.length ? (
           <>
             <Nothing rows={rows} off={rows.every((r) => offs.get(idOf(r)))} year={year} go={go} />
-            <Desk rows={rows} questions={leftOf(todo.data, later).left} shown={shown} offs={offs} show={show} find={find} year={year} open={open} go={go} add={add} />
+            <Desk rows={rows} questions={leftOf(todo.data, later, asks).left} shown={shown} offs={offs} show={show} find={find} year={year} open={open} go={go} add={add} workbooks={workbooks} />
           </>
         ) : (
           <Nothing rows={rows} off={false} year={year} go={go} />
@@ -75,9 +76,9 @@ export function Review({ status, go, open, add }: ScreenProps) {
 }
 
 /** How far he is: the app's share, never worked out here. */
-function Far({ todo, year }: { todo: TodoView; year: YearView | null }) {
+function Far({ todo, year, past }: { todo: TodoView; year: YearView | null; past: boolean }) {
   const later = useKept((k) => k.later);
-  const { left, off } = leftOf(todo, later);
+  const { left, off } = leftOf(todo, later, past);
   const share = year?.share ?? null;
   return (
     <div className="far">
@@ -224,10 +225,11 @@ type DeskProps = {
   open: (charge: string) => void;
   go: ScreenProps['go'];
   add: ScreenProps['add'];
+  workbooks: ScreenProps['workbooks'];
 };
 
 /** The table and beside it the pane; where both do not fit, one in place of the other. */
-function Desk({ rows, questions, shown, offs, show, find, year, open, go, add }: DeskProps) {
+function Desk({ rows, questions, shown, offs, show, find, year, open, go, add, workbooks }: DeskProps) {
   const ticks = useTicks(rows);
   const books = useBooks();
   const drafts = useKept((k) => k.drafts);
@@ -418,7 +420,7 @@ function Desk({ rows, questions, shown, offs, show, find, year, open, go, add }:
           ) : current.group ? (
             <Shop key={id} row={current} tools={tools} ticks={ticks} gone={(form) => setGone(form ? { id, form } : null)} />
           ) : (
-            <Answer key={id} row={current} tools={tools} go={go} add={add} gone={(form) => setGone(form ? { id, form } : null)} />
+            <Answer key={id} row={current} tools={tools} go={go} add={add} workbooks={workbooks} gone={(form) => setGone(form ? { id, form } : null)} />
           )}
         </aside>
       )}

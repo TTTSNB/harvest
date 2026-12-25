@@ -254,3 +254,82 @@ fn changing_the_year_within_budget() {
         assert_eq!(over(&[("changing the year", took, 700)]), Vec::<String>::new());
     });
 }
+
+/// What his workbooks cost the records thread (W2-workbooks section 7): 12,000 payments on eight
+/// personal cards and four workbooks of 1,500 rows each. His clicks wait for `past_due`, for the
+/// reader's step for one year (it asks, builds and commits), for `past()` (read after every click:
+/// no figures, 100 ms) and for `past_year` (the figures of one year, read when he opens that question.
+/// It is a preview of moving all its payments at once, so 2 s, as for `accept`). The reader's step is
+/// one turn for each year, after his workbooks were read or a paper
+/// came in, never on a click, and gives way to a click that is waiting: 1 s.
+#[test]
+#[ignore = "a timing: run in release"]
+fn his_workbooks_within_budget() {
+    use harvest_core::{
+        kind,
+        model::{ids::DocumentId, Refused},
+        money::Money,
+        read::book::{Book, Outcome, PastRow, Sheet, Shape, Sort},
+        rows::Region,
+    };
+    use std::{collections::BTreeSet, sync::Arc};
+    let home = records();
+    home.look(|books| {
+        let accounts: Vec<String> = year(books, 2025).expect("a year").accounts.into_iter().map(|a| a.id).collect();
+        let owns = |account| Owns { account, card: None, choice: "personal".to_owned(), name: None };
+        sorted(books, 2023, &Ask::Own { accounts: accounts.into_iter().map(owns).collect() });
+        // Four workbooks of past years, each of 1,500 rows at the shops of the papers.
+        let mut documents = Vec::new();
+        for n in 0..4u8 {
+            let rows: Vec<PastRow> = (0..1_500usize)
+                .map(|i| PastRow {
+                    at: Region { page: 1, left: 2, top: i as i32 + 1, right: 3, bottom: i as i32 + 2 },
+                    name: Some(shop_name((i * 7 + n as usize) % 120)),
+                    day: None,
+                    day_text: None,
+                    paid_with: vec![],
+                    heading: "Goods".to_owned(),
+                    amount: Money::from_cents(100 + i as i64),
+                    times: 1,
+                    sort: Sort::Payment,
+                })
+                .collect();
+            let sheet = Sheet { number: 1, name: "Costs".into(), shape: Shape::Columns, rows, totals: vec![], outside: vec![] };
+            let name = format!("costs {}.xlsx", 2019 + i32::from(n));
+            let file = model::File { sha256: [200 + n; 32], name: &name, bytes: 10, media_type: kind::WORKBOOK, pages: None };
+            let mut mint = Random;
+            let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
+            let built = model::refused_change(books, &file, Refused::Book(Outcome::Past), &mut cx).expect("builds").expect("new");
+            commit(books, built);
+            let id = DocumentId::of(&[200 + n; 32]);
+            books.set_book(id.clone(), Some(Arc::new(Book { outcome: Outcome::Past, sheets: vec![sheet] }))).expect("set");
+            documents.push((id.as_str().to_owned(), 2019 + i32::from(n)));
+        }
+        let said = documents.iter().map(|(document, y)| BookChoice { document: document.clone(), year: Some(*y) }).collect();
+        assert!(matches!(change(books, &Ask::ChooseBooks { books: said, last: vec![] }, None, None, NOW), Done::Stored { .. }));
+        let goods = HeadingChoice { heading: "GOODS".to_owned(), to: Some(Meaning::New("Goods".to_owned())) };
+        assert!(matches!(change(books, &Ask::SetHeadings { headings: vec![goods] }, None, None, NOW), Done::Stored { .. }));
+        // He has begun 2025: it is asked about, so `past` works out its figures.
+        let one = books.ledger().rows(2025)[0].id.as_str().to_owned();
+        sorted(books, 2025, &Ask::File { charges: vec![one], used: Used { used: "personal".to_owned(), category: None, to: Vec::new() }, payee: None, offered: false });
+
+        let due = books.past_due(&BTreeSet::new()).expect("reads");
+        println!("speed: due in {} years, {} payments", due.len(), due.iter().map(|d| d.charges.len()).sum::<usize>());
+        let due_took = p95("past_due", 5, |_| drop(books.past_due(&BTreeSet::new()).expect("reads")));
+        let asked = BTreeSet::from([2025]);
+        let past_took = p95("past", 5, |_| assert!(!past(books, 0, &asked).expect("reads").again.is_empty()));
+        let year_took = p95("past_year", 5, |_| assert!(past_year(books, 0, &asked, 2025).expect("reads").is_some()));
+        // The reader's whole step for one year: it asks, builds and commits. A year can be moved once.
+        let others: Vec<_> = due.into_iter().filter(|d| d.year != 2025).collect();
+        let step_took = p95("the reader's step for one year", others.len().min(2), |i| {
+            let due = books.past_due(&BTreeSet::new()).expect("reads");
+            let year = others[i].year;
+            let found = due.iter().find(|d| d.year == year).expect("still due");
+            let mut mint = Random;
+            let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
+            let built = model::past_due_change(books, &found.charges, &mut cx).expect("builds");
+            commit(books, built);
+        });
+        assert_eq!(over(&[("past_due", due_took, 300), ("past", past_took, 100), ("past_year", year_took, 2_000), ("the reader's step", step_took, 1_000)]), Vec::<String>::new());
+    });
+}
