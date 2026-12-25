@@ -1,6 +1,6 @@
 // Words of the accounts and of the questions that belong with them (W3 sections 4.2 and 4.4) that
 // `messages.ts` does not have.
-const years = (all: number[]) => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : `${all[0]}`);
+const years = (all: (number | string)[]) => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : `${all[0]}`);
 
 export const ACCOUNT = {
   chooseOne: 'Choose what at least one account is used for.',
@@ -37,6 +37,10 @@ export const ACCOUNT = {
     both: (name: string) => `${name} both`,
     other: (name: string, whose: string) => `${name} someone else’s (${whose})`,
   },
+  /** Said after a Save that stored nothing: the core keeps the name of someone else's account first. */
+  nameMayStay: (names: string[]) => `Your answer did not change. HARVEST may keep the ${names.length > 1 ? 'names' : 'name'} ${years(names)}. That changes no figure.`,
+  /** After a step that stopped when the old answer was already taken back. */
+  nameKept: (names: string[]) => `HARVEST may keep the ${names.length > 1 ? 'names' : 'name'} ${years(names)}. That changes no figure.`,
   oldGone: (name: string) => `Your old answer about ${name} is taken back.`,
   takeBackWhat: (name: string) => `Take back your old answer about ${name}`,
   again: (name: string) => `Change what ${name} is used for`,

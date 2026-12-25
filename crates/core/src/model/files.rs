@@ -18,6 +18,51 @@ pub fn store_change(m: &Model, f: &File, cx: &mut Context) -> Result<Option<Buil
     Ok(Some(work.finish()))
 }
 
+/// Gives each of these files its number, if it has none: one change for all of them, however many.
+/// The numbers go on from the highest ever given, by first day, then the time added, then the id.
+///
+/// # Errors
+/// Nothing is named, a file twice, or one that is not in the records.
+pub fn numbers_change(m: &Model, documents: &[ids::DocumentId], _cx: &mut Context) -> Result<Option<Built>, BuildError> {
+    if documents.is_empty() {
+        return Err(BuildError::Empty);
+    }
+    let mut work = Work::new(m)?;
+    let (mut seen, mut todo) = (HashSet::new(), vec![]);
+    let v = work.view();
+    for document in documents {
+        if !seen.insert(document) {
+            return Err(BuildError::SameFactTwice);
+        }
+        let node = document.node();
+        if !v.is_a(&node, vocab::class::DOCUMENT)? {
+            return Err(BuildError::Unknown);
+        }
+        // A number is given once and never changes.
+        if v.object(&node, vocab::PAPER_NUMBER)?.is_some() {
+            continue;
+        }
+        let first = facts::in_force(v, &node)?.map(|paper| paper.from);
+        let added = v.object(&node, vocab::ADDED_AT)?.and_then(|t| lit::read_time(&t)).map_or(0, |t| t.0);
+        todo.push((first.is_none(), first, added, document.as_str().to_owned(), node));
+    }
+    if todo.is_empty() {
+        return Ok(None);
+    }
+    // After the highest of any file there is, taken out or not: a number is never given again.
+    let mut next = 1;
+    for node in v.all_of(vocab::class::DOCUMENT)? {
+        next = next.max(v.int(&node, vocab::PAPER_NUMBER)?.unwrap_or(0) + 1);
+    }
+    // Files with a first day come first, by it; the others by when they were added; then by id.
+    todo.sort();
+    for (.., node) in todo {
+        work.state(&node, vocab::PAPER_NUMBER, lit::int(next))?;
+        next += 1;
+    }
+    Ok(Some(work.finish()))
+}
+
 /// An account as its papers in force show it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AccountPapers {
@@ -80,6 +125,21 @@ impl ids::DocumentId {
 }
 
 impl Model {
+    /// The number of every file that has one.
+    ///
+    /// # Errors
+    /// The records could not be read.
+    pub fn paper_numbers(&self) -> Result<std::collections::BTreeMap<ids::DocumentId, u32>, QueryError> {
+        let v = view::View(self.records.store(), None);
+        let mut out = std::collections::BTreeMap::new();
+        for node in v.all_of(vocab::class::DOCUMENT)? {
+            let Some(number) = v.int(&node, vocab::PAPER_NUMBER)? else { continue };
+            let id = ids::DocumentId::parse(node.as_str()).ok_or(QueryError::Damaged("a file's name is not in its form"))?;
+            out.insert(id, u32::try_from(number).map_err(|_| QueryError::Damaged("a number is out of range"))?);
+        }
+        Ok(out)
+    }
+
     /// Every file, by the time it was added, then its name, then its id. A file whose record is
     /// damaged is still listed.
     pub fn documents(&self) -> Vec<DocRow> {

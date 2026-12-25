@@ -21,9 +21,10 @@ export function useDraft({ code, first }: KeptKey) {
   return { typed: draft?.typed ?? {}, chose: draft?.chose ?? {}, type, pick };
 }
 
-/** "Update now" asks first while something typed is on the screen. */
-export function useUnsaved(on: boolean) {
-  useEffect(() => (on ? unsaved(TEXT.screens.review) : undefined), [on]);
+/** "Update now" asks first while something typed is on the screen. `screen`: the one the form stands
+    on, where it is not Needs review (the form of an account is also opened from Settings). */
+export function useUnsaved(on: boolean, screen: string = TEXT.screens.review) {
+  useEffect(() => (on ? unsaved(screen) : undefined), [on, screen]);
 }
 
 /** The payments he unticked, of whatever question they were then: a shop is still the same payments

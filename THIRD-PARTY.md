@@ -70,6 +70,16 @@ states them; their texts are in the crate sources.
 | `zlib-rs` | Zlib |
 | `zopfli` | Apache-2.0 |
 
+## Workbook writer crate
+
+Added by `crates/core` to write the workbook for the accountant (`docs/specs/W3-export.md` section 3),
+unchanged from crates.io, without its optional features. It brings no crate that the reader above
+does not already have: its one dependency is `zip`.
+
+| Crate | Licence |
+|---|---|
+| `rust_xlsxwriter` 0.107.0, by John McNamara, <https://github.com/jmcnamara/rust_xlsxwriter> | MIT or Apache-2.0 |
+
 ## Updater crates
 
 Added by `crates/update` to the Windows build, unchanged from crates.io. Licences as each crate
