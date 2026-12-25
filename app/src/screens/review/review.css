@@ -20,15 +20,15 @@
 
 .queue-table td, .queue-table tbody th { padding: 5px 8px; border-bottom: 1px solid var(--rule); vertical-align: middle; line-height: 18px; text-align: left; }
 .queue-table thead th { padding: 7px 8px; }
-.queue-table tbody th { font-weight: 600; font-size: 13px; color: var(--ink); background: none; overflow-wrap: anywhere; }
+.queue-table tbody th { font-weight: 600; font-size: 13px; color: var(--ink); background: none; overflow-wrap: break-word; }
 .queue-table .col-tick { width: 28px; }
-.queue-table .col-shop { width: 22%; }
+.queue-table .col-shop { width: 27%; }
 .queue-table .col-n { width: 76px; }
 .queue-table .col-amount { width: 15%; }
 .queue-table .col-status { width: 140px; }
 .queue-table .col-category { width: 13%; }
 .queue-table .number, .payments .number { text-align: right; }
-.queue-table .section th { background: var(--tint); font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.queue-table .section > * { background: var(--tint); font-size: 12px; font-weight: 700; color: var(--ink-2); }
 .queue-table tr[data-row] { cursor: pointer; }
 .queue-table tr[data-row]:hover > * { background: var(--tint); }
 .queue-table tr[aria-selected='true'] > * { background: #f0e8d9; }
