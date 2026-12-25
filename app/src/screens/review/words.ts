@@ -49,7 +49,6 @@ export const WORDS = {
   columns: { date: 'Date', account: 'Account', amount: 'Amount' },
   payments: 'Payments',
   bringBack: 'Bring it back',
-  someAccount: 'An account',
 };
 
 // Of a shop and its split.

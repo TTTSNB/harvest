@@ -493,6 +493,50 @@ fn the_first_hour_walks_the_list_of_work() {
     assert!(apps <= 8 * households as u32 && singles <= 20 * households as u32, "asking too often is a fault");
 }
 
+/// The payments of a shop in the open pane stand newest first, those of one day by amount and then by id,
+/// whatever the ids are: the ids are random, so a list in the order of the ids changed from run to run.
+#[test]
+fn the_payments_of_a_shop_stand_newest_first_whatever_their_ids() {
+    let spots: [(Day, i64); 6] = [((2025, 7, 28), 12_500), ((2025, 6, 8), 9_900), ((2025, 5, 6), 8_800), ((2025, 5, 8), 8_866), ((2025, 7, 31), 13_427), ((2025, 7, 28), 7_000)];
+    let expected = vec![((2025, 7, 31), 13_427), ((2025, 7, 28), 7_000), ((2025, 7, 28), 12_500), ((2025, 6, 8), 9_900), ((2025, 5, 8), 8_866), ((2025, 5, 6), 8_800)];
+    for salt in 0..12u64 {
+        let mut c = Case::new();
+        for (n, (day, cents)) in spots.iter().enumerate() {
+            let r = row(id_of(n + 500, salt), CHECK, *day, *cents, Kind::Paid, "SHOP ALDER");
+            c.input.rows.insert(r.id.clone(), Arc::new(r));
+        }
+        let todo = ledger(&c.input).todo(2025);
+        let group = todo.groups.iter().chain(&todo.suggested).find(|g| g.charges.len() == spots.len()).expect("the shop is one group");
+        let got: Vec<(Day, i64)> = group
+            .charges
+            .iter()
+            .map(|(t, money)| {
+                let r = &c.input.rows[t];
+                ((r.date.year, r.date.month, r.date.day), money.cents())
+            })
+            .collect();
+        assert_eq!(got, expected, "salt {salt}");
+    }
+}
+
+/// The list of Transactions comes from `rows`: payments of one day stand by amount, whatever the ids are.
+#[test]
+fn the_rows_of_a_year_stand_by_day_then_amount_whatever_their_ids() {
+    let spots: [(Day, i64); 5] = [((2025, 6, 8), 9_900), ((2025, 6, 8), 1_200), ((2025, 5, 6), 8_800), ((2025, 6, 8), 5_000), ((2025, 5, 6), -300)];
+    let mut first: Option<Vec<(Day, i64)>> = None;
+    for salt in 0..12u64 {
+        let mut c = Case::new();
+        for (n, (day, cents)) in spots.iter().enumerate() {
+            let r = row(id_of(n + 500, salt), CHECK, *day, *cents, Kind::Paid, "SHOP ALDER");
+            c.input.rows.insert(r.id.clone(), Arc::new(r));
+        }
+        let l = ledger(&c.input);
+        let got: Vec<(Day, i64)> = l.rows(2025).iter().map(|r| ((r.date.year, r.date.month, r.date.day), r.amount.cents())).collect();
+        assert_eq!(got, vec![((2025, 5, 6), -300), ((2025, 5, 6), 8_800), ((2025, 6, 8), 1_200), ((2025, 6, 8), 5_000), ((2025, 6, 8), 9_900)], "salt {salt}");
+        assert_eq!(*first.get_or_insert_with(|| got.clone()), got);
+    }
+}
+
 #[test]
 fn an_unknown_carrier_is_one_question_for_all_its_rows() {
     let mut c = Case::new();

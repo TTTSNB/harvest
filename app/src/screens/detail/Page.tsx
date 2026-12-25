@@ -11,7 +11,7 @@ import { ReportLink } from '../help/Report';
 import { paint } from './paint';
 import { Pictures } from './pictures';
 import { rowOf, Sheet } from './Sheet';
-import { askedWidth, FACTOR, markOf, pageOf, startPage, ZOOMS, type Zoom } from './spots';
+import { askedWidth, FACTOR, markOf, pageOf, POINTER, reachOf, startPage, ZOOMS, type Mark, type Zoom } from './spots';
 import { DW } from './words';
 
 /** Until the frame has been measured; jsdom measures nothing. */
@@ -104,9 +104,13 @@ function Pages({ pictures, file, page, zoom, said }: PagesProps) {
   const on = (spot: OnFile['whole']) => (spot && 'page' in spot && spot.page === page && picture ? markOf(spot.box, picture) : null);
   const line = on(file.whole);
   const amount = on(file.amount_at);
+  const leftOf = (mark: Mark | null) => (mark ? ({ ...mark, '--reach': reachOf(mark) } as CSSProperties) : undefined);
+  // The pointer stands left of the page, level with the line, and a hairline leads from it to the line.
   const pointer = (
     <>
-      <span className="pointer">{TEXT.detail.thisLine}</span>
+      <span className="pointer" style={{ left: `calc(var(--reach) * -100cqw - ${POINTER.gap + POINTER.width}px)`, top: `calc(50% - ${POINTER.height / 2}px)`, width: POINTER.width, height: POINTER.height }}>
+        {TEXT.detail.thisLine}
+      </span>
       <span className="sr" id={marked}>
         {said}
       </span>
@@ -115,7 +119,7 @@ function Pages({ pictures, file, page, zoom, said }: PagesProps) {
   const frame = { width: `${FACTOR[zoom] * 100}%`, '--aspect': `${shape.w} / ${shape.h}` } as CSSProperties;
   return (
     <>
-      <div className="page-scroll" ref={box}>
+      <div className={line || amount ? 'page-scroll marked' : 'page-scroll'} ref={box}>
         <div className="page-frame" style={frame} onContextMenu={(e) => e.preventDefault()} onDragStart={(e) => e.preventDefault()}>
           <canvas
             ref={canvas}
@@ -126,12 +130,14 @@ function Pages({ pictures, file, page, zoom, said }: PagesProps) {
             style={{ visibility: picture ? 'visible' : 'hidden' }}
           />
           {line && (
-            <div className="mark line" data-mark="line" style={line}>
+            <div className="mark line" data-mark="line" style={leftOf(line)}>
+              <span className="tint" />
+              <span className="leader" style={{ left: 'calc(var(--reach) * -100cqw)', width: 'calc(var(--reach) * 100cqw)' }} />
               {pointer}
             </div>
           )}
           {amount && (
-            <div className="mark amount" data-mark="amount" style={amount}>
+            <div className="mark amount" data-mark="amount" style={leftOf(amount)}>
               {!line && pointer}
             </div>
           )}

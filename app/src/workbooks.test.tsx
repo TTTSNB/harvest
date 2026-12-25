@@ -11,6 +11,7 @@ import { quiet } from './testing';
 import { books, flush, pane, paneHeading, press, review, rowNames, sent, todo, year, type Books } from './reviewing';
 import { asksOf, meaningOf, proposalOf, proposedChoice, saidChoice, together } from './screens/workbooks/ask';
 import words from './screens/workbooks/words.ts?raw';
+import { WB } from './screens/workbooks/words';
 
 afterEach(() => vi.useRealTimers());
 
@@ -301,7 +302,7 @@ describe('Which year is it?', () => {
     await userEvent.click(within(years()).getByRole('button', { name: 'Save 2 years' }));
     await flush();
     expect(sent(calls, 'choose_books')).toEqual([{ books: [{ document: D1, year: 2021 }, { document: D2, year: 2019 }], last: [] }]);
-    expect(say()).toHaveTextContent('The year of 2 workbooks stored.');
+    expect(say()).toHaveTextContent('Saved: the year of 2 workbooks.');
     expect(within(say()!).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
   });
 
@@ -541,7 +542,7 @@ describe('Your categories', () => {
         ],
       },
     ]);
-    expect(say()).toHaveTextContent('What 3 headings mean stored.');
+    expect(say()).toHaveTextContent('Saved: what 3 headings mean.');
     expect(within(say()!).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
   });
 
@@ -1033,5 +1034,12 @@ describe('what the page works out from past()', () => {
     const choice = (l: HeadingLine) => proposedChoice(l, lines);
     expect(together(lines, choice).get('A')).toEqual(['Beta']);
     expect(together(lines, () => 'none').size).toBe(0);
+  });
+});
+
+describe('the notes that say what was saved', () => {
+  it('read as English with one and with many', () => {
+    expect([1, 2, 12].map((n) => WB.storedHeadings(n))).toEqual(['Saved: what 1 heading means.', 'Saved: what 2 headings mean.', 'Saved: what 12 headings mean.']);
+    expect([1, 2].map((n) => WB.storedYears(n))).toEqual(['Saved: the year of 1 workbook.', 'Saved: the year of 2 workbooks.']);
   });
 });

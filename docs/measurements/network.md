@@ -76,6 +76,10 @@ Run 1: the first Windows run of the watcher (hosted runner, 188 samples, 18:34:5
 
 **The first run over https (51841196201, 2026-12-25).** 13 connections to `::1:443`, each with the first message of a TLS handshake (1,733 to 1,829 bytes, the name `tauri.localhost`) and nothing after it; no connection and no byte on port 80; the 80 requests of the page in E1 all to `https://ipc.localhost` and `https://tauri.localhost`. That a request escapes was not seen in this run; that it could not be read is what the switch is for.
 
+**The packed picture, in the installed app on Windows (run 51851614210, 2026-12-25).** 700 px: 213,752 characters for 2,536,800 bytes, median 13 ms, slowest 18 ms of 12 (before: 235 and 269 ms). 2,000 px, the widest the page asks for: 1,036,584 characters for 20,704,000 bytes, median 53 ms, slowest 66 ms. Limit 1 s.
+
+**A second address of the web view (the same run).** 52.123.251.194:443 for one second at a start, without a name. It is Microsoft's (ARIN, NetName MSFT), and 52.122.0.0/15 is in the list Microsoft publishes of its own services, so the range is added to `$KnownAddresses` with that source. What it is for is not known; it fits the configuration service in the table below. `harvest.exe` itself: no connection, again; 30 connections to `::1:443`, handshakes only.
+
 ## What the web view is known to connect to, and what the app can turn off
 
 The sources describe Microsoft Edge and WebView2 in general; which of them this app's web view really does is what the table above is for. Sources: **[E]** Microsoft Learn, "Allowlist for Microsoft Edge endpoints" (learn.microsoft.com/en-us/deployedge/microsoft-edge-security-endpoints); **[P]** Microsoft Learn, "Data and privacy in WebView2" (learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy).

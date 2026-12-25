@@ -81,9 +81,9 @@ function Rule({ rule, year, at, focus }: { rule: RuleView; year: YearView; at: n
       </tr>
       <tr className="rule-more">
         <td colSpan={6}>
-          <p className="note">{SET.ruleReach(years, rule.then ? { since: isoDate(rule.then.since), as: filingOf(rule.then, year), asks: rule.then.used === 'review', upTo: rule.then.up_to && money(rule.then.up_to) } : null)}</p>
+          <p className="note">{SET.ruleReach(years, rule.then ? { since: isoDate(rule.then.since), as: filingOf(rule.then, year), asks: rule.then.used === 'review', upTo: rule.then.up_to && money(rule.then.up_to) } : null, rule.otherwise)}</p>
           {rule.up_to && <p className="note">{SET.upTo(money(rule.up_to))}</p>}
-          {rule.otherwise > 0 && <p className="note">{SET.otherwise(rule.otherwise)}</p>}
+          {rule.otherwise > 0 && <p className="note">{years.length ? SET.otherwise(rule.otherwise) : SET.withAnswer(rule.otherwise)}</p>}
           <Outcome form={form} />
         </td>
       </tr>

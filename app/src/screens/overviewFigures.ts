@@ -17,6 +17,16 @@ export function dayAfter(iso: string): string {
   return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
 }
 
+/** The last day that "No, nothing more" covers for a list that ends on `day`, answered in `year`: the end
+    of the year, or the last of the up to ten days that are only assumed after the list, if those run into
+    the next year. The next year is then not asked the same question again. */
+export function assumedUntil(year: number, day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  const assumed = new Date(Date.UTC(y, m - 1, d + 10)).toISOString().slice(0, 10);
+  const end = `${year}-12-31`;
+  return assumed > end ? assumed : end;
+}
+
 /** The months that are here, of those that were expected: a month with only some days is not here. */
 export function monthsHere(coverage: Coverage | null): { here: number; of: number } {
   const all = (coverage?.accounts ?? []).flatMap((a) => a.months);

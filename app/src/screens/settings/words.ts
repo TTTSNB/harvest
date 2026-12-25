@@ -65,18 +65,22 @@ export const SET = {
   from: (day: string) => `From ${day}`,
   none: 'None',
   /** All the years it has filed, before he clicks: what stops being filed, and what then files it. */
-  ruleReach: (years: { year: number; count: number; amount: string }[], then: { since: string; as: string; asks: boolean; upTo?: string } | null) => {
+  ruleReach: (years: { year: number; count: number; amount: string }[], then: { since: string; as: string; asks: boolean; upTo?: string } | null, byAnswer = 0) => {
     const without = !then
       ? 'they are asked about again in Needs review.'
       : then.asks
         ? `they are asked about again in Needs review: your rule from ${then.since} says to ask each time.`
         : `your rule from ${then.since} files them again, as ${then.as}.${then.upTo ? ` It asks about a payment above ${then.upTo}.` : ''}`;
+    // His answer filed the payments it was made on, and that is his, not the rule's: the words must not make it sound as if the rule does not work.
+    if (!years.length && byAnswer > 0) return `The rule files later payments of this shop by itself. Without it, ${without}`;
     if (!years.length) return `It has filed no payment yet. It files later ones of this shop by itself. Without it, ${without}`;
     const each = years.map((y) => `${many(y.count, 'payment')} in ${y.year} (${y.amount})`);
     return `It files ${joined(each)}, and later ones by itself. Without it, ${without}`;
   },
   upTo: (amount: string) => `A payment above ${amount} is still asked about.`,
   otherwise: (n: number) => `You filed ${many(n, 'payment')} of this shop yourself. They stay as you filed them when the rule goes.`,
+  /** Where the rule itself has filed nothing: all that he filed of the shop he filed with the answer that made it. */
+  withAnswer: (n: number) => `You filed ${many(n, 'payment')} of this shop yourself with this answer. ${n === 1 ? 'It stays as you filed it' : 'They stay as you filed them'} when the rule goes.`,
   remove: 'Remove',
   removeOf: (shop: string, since: string) => `Remove the rule for ${shop} from ${since}`,
   removeWhat: (shop: string, filing: string) => `Remove your rule: always ${filing}, for ${shop}`,

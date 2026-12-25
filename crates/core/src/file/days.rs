@@ -106,7 +106,8 @@ struct Days {
     span: Option<(i64, i64)>,
     excused: Vec<(i64, i64)>,
     breaks: Vec<(Date, Date)>,
-    list_ends: Vec<Date>,
+    /// The last day of a list that is followed by assumed days, and the last of those days.
+    list_ends: Vec<(Date, Date)>,
 }
 
 impl Days {
@@ -116,8 +117,9 @@ impl Days {
     fn expected(&self, day: i64) -> bool {
         self.span.is_some_and(|(from, to)| (from..=to).contains(&day)) && !self.excused(day)
     }
-    /// Fills a short run of uncovered expected days that begins at `from` and goes by `step`.
-    fn fill(&mut self, from: i64, step: i64) -> bool {
+    /// Fills a short run of uncovered expected days that begins at `from` and goes by `step`: how many
+    /// days it filled, or 0 where there was no short run.
+    fn fill(&mut self, from: i64, step: i64) -> i64 {
         let run = (0..=BESIDE).take_while(|i| {
             let day = from + i * step;
             self.expected(day) && !self.covered.contains(day)
@@ -128,7 +130,7 @@ impl Days {
             let end = from + (length - 1) * step;
             self.covered.add(from.min(end), from.max(end));
         }
-        short
+        if short { length } else { 0 }
     }
 }
 
@@ -207,8 +209,9 @@ fn days_of(of: &[&PaperDays], first_year: i32, due: i64, days: &mut Days) {
     }
     for p in &lists {
         days.fill(p.first.number() - 1, -1);
-        if days.fill(p.last.number() + 1, 1) {
-            days.list_ends.push(p.last);
+        let assumed = days.fill(p.last.number() + 1, 1);
+        if assumed > 0 {
+            days.list_ends.push((p.last, Date::from_number(p.last.number() + assumed)));
         }
     }
 }
@@ -293,11 +296,14 @@ impl Cover {
         let clipped = days.covered.0.iter().map(|&(from, to)| (from.max(first.number()), to.min(last.number())));
         clipped.filter(|(from, to)| from <= to).map(|(from, to)| (Date::from_number(from), Date::from_number(to))).collect()
     }
-    /// Last rows of lists that are followed by up to 10 days counted as covered.
+    /// Last rows of lists that are followed by up to 10 days counted as covered. The question is about
+    /// those days, which begin the day after the last row: it belongs to each year that one of them lies in,
+    /// so a list that ends on 31 December is asked about in the next year, and one that ends on 25 December
+    /// in both if the days run over.
     pub fn list_ends(&self, year: i32) -> Vec<(AccountId, Date)> {
         let of = |(a, days): (&AccountId, &Days)| {
-            let ends = days.list_ends.iter().filter(|d| d.year == year);
-            ends.map(|d| (a.clone(), *d)).collect::<Vec<_>>()
+            let ends = days.list_ends.iter().filter(|(last, to)| Date::from_number(last.number() + 1).year <= year && year <= to.year);
+            ends.map(|(last, _)| (a.clone(), *last)).collect::<Vec<_>>()
         };
         self.accounts.iter().flat_map(of).collect()
     }

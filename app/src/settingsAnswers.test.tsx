@@ -1,6 +1,6 @@
 // W3 task 14: Settings holds what he told HARVEST: his accounts, categories, rules, the other
 // answers, and how sure HARVEST must be. Driven through the app, as the other screens are.
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import contract from './contract/settings.json';
@@ -761,6 +761,20 @@ describe('Automatic filing rules', () => {
     expect(block('Automatic filing rules')).not.toHaveTextContent('still asked about');
   });
 
+  it('does not say that a rule he has just made has filed nothing when his answer filed the payments of the shop', async () => {
+    // "Yes, always" files the payments it was asked about as his own answer; the rule itself has filed none.
+    await open({ rules: [rule(1, { filed: [], up_to: null, otherwise: 12 })] });
+    const rules = inBlock('Automatic filing rules');
+    expect(rules.getByText('You filed 12 payments of this shop yourself with this answer. They stay as you filed them when the rule goes.')).toBeTruthy();
+    expect(rules.getByText('The rule files later payments of this shop by itself. Without it, they are asked about again in Needs review.')).toBeTruthy();
+    expect(block('Automatic filing rules')).not.toHaveTextContent('has filed no payment');
+    expect(rules.queryByText(/You filed 12 payments of this shop yourself\. They stay/)).toBeNull();
+    // One payment, in the singular.
+    cleanup();
+    await open({ rules: [rule(1, { filed: [], up_to: null, otherwise: 1 })] });
+    expect(inBlock('Automatic filing rules').getByText('You filed 1 payment of this shop yourself with this answer. It stays as you filed it when the rule goes.')).toBeTruthy();
+  });
+
   it('says how many payments of the shop he filed another way, only when there are some', async () => {
     await open({ rules: [rule(1, { otherwise: 1 }), rule(2, { text: 'OTHER SHOP', otherwise: 0 })] });
     expect(inBlock('Automatic filing rules').getAllByText('You filed 1 payment of this shop yourself. They stay as you filed them when the rule goes.')).toHaveLength(1);
@@ -1080,7 +1094,7 @@ describe('a year with nothing in it', () => {
 
   it('shows the answers without names where no other year has papers, and says nothing is none', async () => {
     await open({ said, rules: [rule(1)] }, { year: none('empty'), years: () => [2031] });
-    expect(inBlock(TOLD).getByText('An account was closed on Jul 2, 2031.')).toBeTruthy();
+    expect(inBlock(TOLD).getByText('Unnamed account was closed on Jul 2, 2031.')).toBeTruthy();
     expect(inBlock('Automatic filing rules').getAllByRole('row').length).toBeGreaterThan(1);
   });
 

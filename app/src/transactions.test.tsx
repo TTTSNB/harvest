@@ -851,8 +851,8 @@ describe('the columns', () => {
 
   it('names the account, also when the year does not', async () => {
     await open({ more: { year: () => ({ ...YEAR, accounts: [{ id: BANK, name: null, ending: '4417', layout: null }] }) } });
-    expect(cells(body()[0])[2]).toBe('Account 4417');
-    expect(cells(row('LOWBRIDGE'))[2]).toBe('Another account');
+    expect(cells(body()[0])[2]).toBe('account ending 4417');
+    expect(cells(row('LOWBRIDGE'))[2]).toBe('Unnamed account');
   });
 
   it('shows a payment with no name, and shows the day with its year when it is another year', async () => {
@@ -864,6 +864,6 @@ describe('the columns', () => {
     await open({ more: { year: () => ({ code: 'fault' }) } });
     expect(body()).toHaveLength(8);
     expect(cells(row('STAYFINDER'))[3]).toBe('Rent income');
-    expect(cells(row('STAYFINDER'))[2]).toBe('Another account');
+    expect(cells(row('STAYFINDER'))[2]).toBe('Unnamed account');
   });
 });
