@@ -85,6 +85,9 @@ export const WB = {
   // Part three
   cardTitle: 'Costs on a personal card',
   cardWhy: 'You said a card is only personal. Your workbooks list some of its payments as costs.',
+  seeYear: (year: number) => `See what changes in ${year}`,
+  working: (year: number) => `Working out what changes in ${year}…`,
+  gone: (year: number) => `Nothing is asked about ${year} any more.`,
   put: 'Put them under “To sort”',
   personal: 'They are personal',
   noChange: (year: number) => `No figure of ${year} changes.`,

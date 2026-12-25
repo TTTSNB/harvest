@@ -1,12 +1,12 @@
 // The page "Your past workbooks" (W2-workbooks sections 6 and 7, W3-screens): the three things
 // `past()` may ask, the ways to the page, what is stored by each button and what is kept meanwhile.
 // All names, files and figures are invented.
-import { act, cleanup, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dateOf } from './format';
 import { TEXT } from './messages';
-import type { BookLine, Change, HeadingLine, PastView } from './ipc';
+import type { AgainYear, BookLine, Change, HeadingLine, PastView } from './ipc';
 import { quiet } from './testing';
 import { books, flush, pane, paneHeading, press, review, rowNames, sent, todo, year, type Books } from './reviewing';
 import { asksOf, meaningOf, proposalOf, proposedChoice, saidChoice, together } from './screens/workbooks/ask';
@@ -32,7 +32,10 @@ const change = (before: string, after: string): Change => ({
   year: 2024, place: { kind: 'business', id: SUPPLIES, name: 'Supplies' }, before: { count: 3, amount: before }, after: { count: 4, amount: after },
 });
 const view = (more: Partial<PastView> = {}): PastView => ({ reading: 0, books: [], headings: [], again: [], ...more });
-const again = (n = 4, more: Partial<PastView['again'][number]> = {}) => ({
+/** What `past()` says of a year: how many payments, no figures. */
+const again = (count = 4, year = 2024) => ({ year, count });
+/** What `past_year()` says of it, when he opens it. */
+const figures = (n = 4, more: Partial<AgainYear> = {}): AgainYear => ({
   year: 2024, charges: Array.from({ length: n }, (_, i) => `urn:harvest:txn/${i + 1}`), changes: [change('1210.00', '1250.00')], seen: 'abcd0123', ...more,
 });
 
@@ -63,7 +66,7 @@ const stored = (changed: Change[] = []) => ({ click: 'urn:harvest:click/1', chan
 
 /** The app on Needs review, with `past()` answering what `data.past` holds. */
 function start(data: { past: PastView }, handlers: Handlers = {}, more: Partial<Books> = {}) {
-  return review(books({ todo: todo(), year: year(), years: [2031], ...more }), { past: () => data.past, ...handlers });
+  return review(books({ todo: todo(), year: year(), years: [2031], ...more }), { past: () => data.past, past_year: (args) => figures(4, { year: args.year as number }), ...handlers });
 }
 /** And the page opened by the button of the pane of its row. */
 async function page(data: { past: PastView }, handlers: Handlers = {}, more: Partial<Books> = {}) {
@@ -690,40 +693,104 @@ describe('Your categories', () => {
 
 describe('Costs on a personal card', () => {
   const card = () => part('Costs on a personal card');
+  const see = (year = 2024) => within(card()).getByRole('button', { name: `See what changes in ${year}` });
+  const look = async (year = 2024) => {
+    await userEvent.click(see(year));
+    await flush();
+  };
 
-  it('says for each year how many payments and what changes in its figures', async () => {
-    await page({ past: everything() });
+  it('says for each year how many payments, and asks for no figures until he opens it', async () => {
+    const { calls } = await page({ past: everything() });
     expect(card()).toHaveTextContent('Your workbooks list 4 payments of 2024 as costs, on a card you said is only personal.');
+    expect(within(card()).getAllByRole('button').map((b) => b.textContent)).toEqual(['See what changes in 2024']);
+    expect(card()).not.toHaveTextContent('Supplies was');
+    expect(sent(calls, 'past_year')).toEqual([]);
+  });
+
+  it('says it for one payment', async () => {
+    await page({ past: view({ again: [again(1)] }) });
+    expect(card()).toHaveTextContent('Your workbooks list 1 payment of 2024 as a cost, on a card you said is only personal.');
+  });
+
+  it('works out the figures of the year when he opens it, and shows what changes and the two buttons', async () => {
+    const { calls } = await page({ past: everything() });
+    await look();
+    expect(sent(calls, 'past_year')).toEqual([{ year: 2024 }]);
     expect(card()).toHaveTextContent('2024: Supplies was $1,210.00, will be $1,250.00.');
     expect(within(card()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Put them under “To sort”', 'They are personal']);
   });
 
-  it('says it when no figure changes, and for one payment', async () => {
-    await page({ past: view({ again: [again(1, { changes: [] })] }) });
-    expect(card()).toHaveTextContent('Your workbooks list 1 payment of 2024 as a cost, on a card you said is only personal.');
+  it('says quietly that it is being worked out, and a second click does nothing', async () => {
+    let done: (v: unknown) => void = () => {};
+    const { calls } = await page({ past: everything() }, { past_year: () => new Promise((resolve) => (done = resolve)) });
+    await userEvent.click(see());
+    expect(within(card()).getByText('Working out what changes in 2024…')).toBeInTheDocument();
+    expect(see()).toBeDisabled();
+    fireEvent.click(see());
+    expect(sent(calls, 'past_year')).toHaveLength(1);
+    await act(async () => done(figures()));
+    expect(within(card()).queryByText('Working out what changes in 2024…')).toBeNull();
+    expect(card()).toHaveTextContent('2024: Supplies was $1,210.00, will be $1,250.00.');
+  });
+
+  it('says when no figure of the year changes', async () => {
+    await page({ past: everything() }, { past_year: () => figures(1, { changes: [] }) });
+    await look();
     expect(card()).toHaveTextContent('No figure of 2024 changes.');
   });
 
-  it('has a group for each year, with buttons that name the year', async () => {
-    await page({ past: view({ again: [again(2), again(3, { year: 2023, seen: 'ffff' })] }) });
-    expect(within(card()).getAllByRole('button', { name: 'Put them under “To sort”' })).toHaveLength(2);
-    const second = within(card()).getAllByRole('listitem')[1];
-    expect(second).toHaveTextContent('3 payments of 2023');
-    expect(within(second).getByRole('button', { name: 'They are personal' })).toHaveAccessibleDescription(/3 payments of 2023/);
+  it('reads the list again and says so when nothing is asked of the year any more', async () => {
+    const { calls } = await page({ past: everything() }, { past_year: () => null });
+    const before = sent(calls, 'past').length;
+    await look();
+    expect(card()).toHaveTextContent('Nothing is asked about 2024 any more.');
+    expect(sent(calls, 'past').length).toBeGreaterThan(before);
+    expect(within(card()).queryByRole('button', { name: 'They are personal' })).toBeNull();
   });
 
-  it('puts them under "To sort" with what he read, and says it, with Undo', async () => {
+  it('says that it cannot show it, and can be tried again', async () => {
+    let answer: unknown = { code: 'fault' };
+    const { calls } = await page({ past: everything() }, { past_year: () => answer });
+    await look();
+    expect(within(card()).getByRole('alert')).toHaveTextContent('HARVEST cannot show this right now.');
+    answer = figures();
+    await userEvent.click(within(card()).getByRole('button', { name: 'Try again' }));
+    await flush();
+    expect(sent(calls, 'past_year')).toHaveLength(2);
+    expect(card()).toHaveTextContent('2024: Supplies was $1,210.00, will be $1,250.00.');
+  });
+
+  it('says that it cannot show it when the call is lost', async () => {
+    await page({ past: everything() }, { past_year: () => { throw new Error('lost'); } });
+    await look();
+    expect(within(card()).getByRole('alert')).toHaveTextContent('HARVEST cannot show this right now.');
+  });
+
+  it('opens one year at a time, for each year that has payments', async () => {
+    const { calls } = await page({ past: view({ again: [again(2, 2024), again(3, 2023)] }) }, { past_year: (a) => figures(Number(a.year) === 2023 ? 3 : 2, { year: a.year as number }) });
+    expect(within(card()).getAllByRole('listitem')).toHaveLength(2);
+    await look(2023);
+    expect(sent(calls, 'past_year')).toEqual([{ year: 2023 }]);
+    const [first, second] = within(card()).getAllByRole('listitem');
+    expect(second).toHaveTextContent('3 payments of 2023');
+    expect(within(second).getByRole('button', { name: 'They are personal' })).toHaveAccessibleDescription(/3 payments of 2023/);
+    expect(within(first).queryByRole('button', { name: 'They are personal' })).toBeNull();
+  });
+
+  it('puts them under "To sort" with the figures he read, and says it, with Undo', async () => {
     const { calls } = await page({ past: everything() }, { say_again: () => stored([change('1210.00', '1250.00')]) });
+    await look();
     await userEvent.click(within(card()).getByRole('button', { name: 'Put them under “To sort”' }));
     await flush();
-    expect(sent(calls, 'say_again')).toEqual([{ year: 2024, charges: again().charges, ask: true, seen: 'abcd0123' }]);
+    expect(sent(calls, 'say_again')).toEqual([{ year: 2024, charges: figures().charges, ask: true, seen: 'abcd0123' }]);
     expect(say()).toHaveTextContent('4 payments of 2024 are now under “To sort”.');
     expect(say()).toHaveTextContent('2024: Supplies was $1,210.00, became $1,250.00.');
     expect(within(say()!).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
   });
 
   it('says they are personal, and that HARVEST will not ask again', async () => {
-    const { calls } = await page({ past: view({ again: [again(1)] }) }, { say_again: () => stored() });
+    const { calls } = await page({ past: view({ again: [again(1)] }) }, { say_again: () => stored(), past_year: () => figures(1) });
+    await look();
     await userEvent.click(within(card()).getByRole('button', { name: 'They are personal' }));
     await flush();
     expect(sent(calls, 'say_again')).toEqual([{ year: 2024, charges: ['urn:harvest:txn/1'], ask: false }]);
@@ -741,6 +808,7 @@ describe('Costs on a personal card', () => {
         return args.seen === 'new0001' ? stored([change('1210.00', '1300.00')]) : { code: 'also_changes', changes: [], seen: 'x' };
       },
     });
+    await look();
     await userEvent.click(within(card()).getByRole('button', { name: 'Put them under “To sort”' }));
     await flush();
     expect(screen.getByRole('heading', { level: 3, name: 'This also changes 2024, which you have worked on' })).toBeInTheDocument();
@@ -750,6 +818,18 @@ describe('Costs on a personal card', () => {
     await flush();
     expect(sent(calls, 'say_again').map((a) => a.seen)).toEqual(['abcd0123', 'new0001']);
     expect(say()).toHaveTextContent('4 payments of 2024 are now under “To sort”.');
+  });
+
+  it('starts again from the count when the count of the year changed', async () => {
+    const data = { past: everything() };
+    await page(data, { choose_books: () => stored() });
+    await look();
+    data.past = { ...data.past, again: [again(5)] };
+    // A click elsewhere reads the list again.
+    await userEvent.click(within(part('Which year is it?')).getByRole('button', { name: 'Save 2 years' }));
+    await flush();
+    expect(card()).toHaveTextContent('Your workbooks list 5 payments of 2024');
+    expect(within(card()).getAllByRole('button').map((b) => b.textContent)).toEqual(['See what changes in 2024']);
   });
 });
 
@@ -793,6 +873,8 @@ describe('while he works', () => {
   it('turns every button off while a command is out', async () => {
     let done: (v: unknown) => void = () => {};
     await page({ past: everything() }, { choose_books: () => new Promise((resolve) => (done = resolve)) });
+    await userEvent.click(within(part('Costs on a personal card')).getByRole('button', { name: 'See what changes in 2024' }));
+    await flush();
     await userEvent.click(within(years()).getByRole('button', { name: 'Save 2 years' }));
     expect(within(cats()).getByRole('button', { name: 'Save 3 of 4 categories' })).toBeDisabled();
     expect(within(part('Costs on a personal card')).getByRole('button', { name: 'They are personal' })).toBeDisabled();
@@ -835,6 +917,8 @@ describe('while he works', () => {
       set_headings: () => ({ code: 'fault' }),
       choose_books: () => ({ code: 'fault' }),
     });
+    await userEvent.click(within(part('Costs on a personal card')).getByRole('button', { name: 'See what changes in 2024' }));
+    await flush();
     await userEvent.click(within(part('Costs on a personal card')).getByRole('button', { name: 'They are personal' }));
     await flush();
     expect(say()).toHaveTextContent('It was saved.');
@@ -864,6 +948,8 @@ describe('while he works', () => {
 
   it('says plainly that the workbooks are still being read, and keeps what he chose', async () => {
     await page({ past: everything() }, { say_again: () => ({ code: 'reading_books' }) });
+    await userEvent.click(within(part('Costs on a personal card')).getByRole('button', { name: 'See what changes in 2024' }));
+    await flush();
     await userEvent.click(within(part('Costs on a personal card')).getByRole('button', { name: 'Put them under “To sort”' }));
     await flush();
     expect(within(part('Costs on a personal card')).getByRole('alert')).toHaveTextContent('HARVEST is still reading your workbooks. Nothing was changed. Please try again in a moment.');

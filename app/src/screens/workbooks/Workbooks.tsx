@@ -68,7 +68,7 @@ export function Workbooks({ from, back, go }: Props) {
               )}
               {view.books.length > 0 && <Years view={view} />}
               {view.headings.length > 0 && <Headings lines={view.headings} />}
-              {view.reading === 0 && view.again.length > 0 && <Personal again={view.again} />}
+              {view.reading === 0 && view.again.length > 0 && <Personal again={view.again} reread={past.again} />}
             </>
           );
         }}
