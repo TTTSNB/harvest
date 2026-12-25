@@ -86,6 +86,36 @@ $new = @(Get-Machine | Where-Object { $before -notcontains $_ })
 Assert ($new.Count -eq 0) "new in Program Files or the machine's uninstall keys: $new"
 Write-Host 'ok  2 installed under LOCALAPPDATA\HARVEST; nothing new in Program Files or HKLM'
 
+# 2b. What Windows shows of it. Publisher, copyright and version are read where they are set (tauri.conf.json,
+# the workspace Cargo.toml), so that a change of either is one change.
+$config = (Get-Content "$PSScriptRoot\..\src-tauri\tauri.conf.json" -Raw | ConvertFrom-Json).bundle
+$version = [regex]::Match((Get-Content "$PSScriptRoot\..\..\Cargo.toml" -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+Assert ($config.publisher -and $config.publisher -ne 'github' -and $version) 'tauri.conf.json names no publisher, or Cargo.toml no version'
+# The entry is named by the product, not the publisher (installer.nsi of the pinned bundler, UNINSTKEY), so an
+# installed copy still updates and uninstalls if the publisher changes; only the key HKCU\Software\<publisher>\HARVEST
+# (the installer's language) moves and the old one stays. The test build of update.ps1 is built from this same
+# file, so it follows the publisher, and update.mjs does not read it.
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\HARVEST'
+$listed = Get-ItemProperty $uninstallKey
+Assert ($listed.DisplayName -eq 'HARVEST') "the list of apps names it '$($listed.DisplayName)'"
+Assert ($listed.DisplayVersion -eq $version) "the list of apps says version $($listed.DisplayVersion), Cargo.toml $version"
+Assert ($listed.Publisher -eq $config.publisher) "the list of apps names the publisher '$($listed.Publisher)', tauri.conf.json '$($config.publisher)'"
+Assert ($listed.DisplayIcon -eq "`"$exe`"") "the list of apps takes its icon from $($listed.DisplayIcon)"
+Assert ($listed.UninstallString -eq "`"$program\uninstall.exe`"") "the uninstaller is $($listed.UninstallString)"
+$made = (Get-Item $exe).VersionInfo
+Assert ($made.CompanyName -eq $config.publisher -and $made.ProductName -eq 'HARVEST') "harvest.exe says company '$($made.CompanyName)', product '$($made.ProductName)'"
+Assert ((Get-Item $Installer).VersionInfo.LegalCopyright -eq $config.copyright) 'the installer file does not carry the copyright of tauri.conf.json'
+$shell = New-Object -ComObject WScript.Shell
+function Get-Links($folder) {
+  @(Get-ChildItem $folder -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | Where-Object { $shell.CreateShortcut($_.FullName).TargetPath -eq $exe } | ForEach-Object FullName)
+}
+$startMenu = [Environment]::GetFolderPath('Programs')
+$desktop = [Environment]::GetFolderPath('Desktop')
+Assert (@(Get-Links $startMenu).Count -eq 1) "the Start menu holds $(@(Get-Links $startMenu).Count) shortcuts to harvest.exe, not one"
+Assert (@(Get-Links $desktop).Count -eq 1) "the desktop holds $(@(Get-Links $desktop).Count) shortcuts to harvest.exe, not one"
+Assert ((Test-Path "$startMenu\HARVEST.lnk") -and (Test-Path "$desktop\HARVEST.lnk")) 'a shortcut is not named HARVEST'
+Write-Host "ok  2 the list of apps says HARVEST $version by $($config.publisher), with its icon; one shortcut in the Start menu and one on the desktop lead to harvest.exe"
+
 # 3. E1 to E15.
 if ($Cli) { $env:HARVEST_CLI = (Resolve-Path $Cli).Path }
 node "$PSScriptRoot\walk.mjs" $exe
@@ -105,10 +135,29 @@ $stored = @(Get-ChildItem $documents -Filter *.sealed).Count
 # As many as the page listed at the end of E14.
 $listed = [int](Get-Content (Join-Path ([IO.Path]::GetTempPath()) 'harvest-smoke-stored.txt') -Raw)
 Assert ($listed -gt 20 -and $stored -eq $listed) "E5: the page listed $listed documents, and $stored are stored"
+# What he made stays: HARVEST Updates and the exports (where there are any: E11 chooses its own folder), the inbox
+# and the backup of backup.mjs.
+$documentsFolder = [Environment]::GetFolderPath('MyDocuments')
+$stay = @("$env:LOCALAPPDATA\HARVEST Updates", "$documentsFolder\HARVEST Inbox", "$documentsFolder\HARVEST Exports", "$documentsFolder\Smoke, Accountant")
+$backupNote = Join-Path ([IO.Path]::GetTempPath()) 'harvest-smoke-backup.txt'
+if (Test-Path $backupNote) { $stay += (Get-Content $backupNote -Raw).Trim() }
+$stay = @($stay | Where-Object { Test-Path $_ })
+Assert (@($stay | Where-Object { $_ -like '*HARVEST Inbox' }).Count -eq 1) 'the inbox is not there before the uninstall'
+function Count-Files { $now = @{}; foreach ($folder in $stay) { $now[$folder] = @(Get-ChildItem $folder -Recurse -File -Force).Count }; $now }
+$counts = Count-Files
+function Assert-Stays($when) {
+  foreach ($folder in $stay) {
+    Assert (Test-Path $folder) "$(Split-Path $folder -Leaf) did not survive $when"
+    Assert (@(Get-ChildItem $folder -Recurse -File -Force).Count -eq $counts[$folder]) "$(Split-Path $folder -Leaf) holds other files after $when"
+  }
+}
 Uninstall @('/S')
 Assert-Kept 'uninstall'
+Assert-Stays 'uninstall'
+Assert (-not (Test-Path $uninstallKey)) 'the list of apps still names it after the uninstall'
+Assert (@(Get-Links $startMenu).Count -eq 0 -and @(Get-Links $desktop).Count -eq 0) 'a shortcut to harvest.exe is left after the uninstall'
 Assert (@(Get-ChildItem $documents -Filter *.sealed).Count -eq $stored) 'E5: uninstall did not keep the documents'
-Write-Host 'ok  4 uninstall removed the program; records and credential remain'
+Write-Host 'ok  4 uninstall removed the program, its entry in the list of apps and both shortcuts; records, credential, inbox, exports and backup remain'
 
 Run-Silent $Installer @('/S')
 
@@ -147,7 +196,7 @@ $policy = 'HKLM\Software\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolde
 reg add $policy /v harvest.exe /d "$env:TEMP\no-web-view" /f | Out-Null
 $broken = Start-Process $exe -PassThru
 try {
-  $message = 'HARVEST could not start. Restart the computer and try again. Nothing has been deleted.'
+  $message = 'HARVEST could not start. Restart the computer and try again. If this comes back, call the person who looks after HARVEST. Nothing has been deleted.'
   try {
     Wait-Until 'the message box' { @([Windows]::Of($broken.Id)) -contains "  Static: $message" } 60
   } catch {
@@ -172,7 +221,10 @@ Wait-Until 'the web view to end' { @(Get-WebViews).Count -eq 0 }
 Assert (Test-Path $identifier) 'the identifier folder is missing'
 # The records may have been written to; what has to last is what is there now.
 $hash = (Get-FileHash $records).Hash
+# The started program may have worked in them since: what must last is what is there now.
+$counts = Count-Files
 Uninstall @('/S', '/DELETEAPPDATA')
 Wait-Until 'the identifier folder to go' { -not (Test-Path $identifier) } 30
 Assert-Kept 'uninstall with /DELETEAPPDATA'
+Assert-Stays 'uninstall with /DELETEAPPDATA'
 Write-Host 'ok  4 /DELETEAPPDATA removed the web view folder; records and credential remain'
