@@ -92,6 +92,39 @@ describe('the year at the top', () => {
   });
 });
 
+describe('whether the years are known', () => {
+  it('says they are being read, then known, also when there are none', async () => {
+    const years = held<number[]>();
+    const { seen } = await open({ years: years.ask });
+    expect(seen.books.yearsAre).toBe('reading');
+    await act(async () => years.waiting[0]([]));
+    await flush();
+    expect(seen.books.yearsAre).toBe('known');
+    expect(seen.books.papers).toEqual([]);
+  });
+
+  it('says they could not be read, and reads them again when told', async () => {
+    let fail = true;
+    const { seen, calls } = await open({ years: () => (fail ? Promise.reject(new Error('x')) : [2030]) });
+    expect(seen.books.yearsAre).toBe('failed');
+    fail = false;
+    await act(async () => seen.books.askYears());
+    await flush();
+    expect(seen.books.yearsAre).toBe('known');
+    expect(seen.books.papers).toEqual([2030]);
+    expect(count(calls, 'years')).toBeGreaterThan(1);
+  });
+
+  it('keeps them known when a later look fails', async () => {
+    let fail = false;
+    const { seen } = await open({ years: () => (fail ? Promise.reject(new Error('x')) : [2030]) });
+    fail = true;
+    await act(async () => void seen.books.changed());
+    await flush();
+    expect(seen.books.yearsAre).toBe('known');
+  });
+});
+
 describe('reading', () => {
   it('asks one at a time and never shows an older answer over a newer one', async () => {
     const todo = held<TodoView>();
