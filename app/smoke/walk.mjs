@@ -498,7 +498,7 @@ async function sorting() {
   await look('E9', 'Transactions finds the shop by its name and by an amount', async () => {
     await search.fill(filed);
     await rows.filter({ has: view.getByRole('rowheader', { name: filed }) }).first().waitFor();
-    const found = await view.getByRole('status').filter({ hasText: / shown$/ }).first().innerText();
+    const found = await view.getByRole('status').filter({ hasText: / shown( for |$)/ }).first().innerText();
     amount = (await rows.filter({ has: view.getByRole('rowheader', { name: filed }) }).first().innerText()).match(/\d[\d,]*\.\d\d/)[0].replaceAll(',', '');
     await search.fill(amount);
     await rows.filter({ has: view.getByRole('rowheader', { name: filed }) }).first().waitFor();
@@ -570,6 +570,10 @@ async function sorting() {
     await box.selectOption(YEAR);
     return `to ${to} the page settled after ${Math.round(took)} ms, on the records of this house (no 12,000 payments)`;
   });
+  // What he searched for is there again after a start: the rows to come are to be all of them.
+  await go(view, 'Transactions');
+  await search.fill('');
+  await settle();
   await view.addInitScript(houseScript(HOUSE));
   await view.reload();
   await heading(view, /^Needs review|^Overview|^Transactions/);

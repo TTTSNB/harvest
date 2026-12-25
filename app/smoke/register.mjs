@@ -48,8 +48,10 @@ export function openRegister(page, count = HOUSE) {
     if (!rail) throw new Error('no button Transactions in the rail');
     const start = performance.now();
     rail.click();
-    await new Promise((resolve) => {
-      const there = () => document.querySelector('[role=grid][aria-rowcount]')?.getAttribute('aria-rowcount') === String(count + 1);
+    await new Promise((resolve, reject) => {
+      const rows = () => document.querySelector('[role=grid][aria-rowcount]')?.getAttribute('aria-rowcount');
+      const there = () => rows() === String(count + 1);
+      setTimeout(() => reject(new Error(`rows: ${rows()} in the list after a minute, ${count + 1} wanted`)), 60_000);
       const watch = new MutationObserver(() => there() && (watch.disconnect(), resolve()));
       watch.observe(document.body, { subtree: true, childList: true, attributes: true });
       if (there()) resolve();
