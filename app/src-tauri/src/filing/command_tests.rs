@@ -585,3 +585,132 @@ fn a_charge_waiting_for_its_files_question_names_the_file() {
         assert!(item.document.as_ref().is_some_and(|d| files.contains(d)), "{item:?}");
     });
 }
+
+
+fn items(books: &Books, code: Code) -> Vec<Item> {
+    let view = todo(books, 2025).expect("a list");
+    view.first.into_iter().chain(view.then).filter(|i| i.code == code).collect()
+}
+
+/// What stands in the places that count, in cents: what he has filed, once each.
+fn counted(books: &Books) -> i64 {
+    let counts = |kind: &str| matches!(kind, "business" | "personal" | "set_aside" | "moved");
+    let sum = year(books, 2025).expect("a year").places.iter().filter(|p| counts(p.place.kind)).map(|p| p.amount.replace('.', "").parse::<i64>().expect("cents")).sum();
+    sum
+}
+
+/// The app's row and the bank's row of one payment of $50.00, joined, and a cost category.
+fn joined_pair(books: &mut Books) -> (String, String, String) {
+    let supplies = category(books, "Supplies");
+    let (app, bank) = (id_of(books, "50.00", "ANN ASH"), id_of(books, "50.00", "PAYPAL *SHOP ALDER"));
+    stored(books, Ask::SameMoney { a: app.clone(), b: bank.clone() });
+    (app, bank, supplies)
+}
+
+fn two_parts(supplies: &str) -> Split {
+    let part = |used: Used, amount: &str| PartOf { used, amount: amount.to_owned() };
+    Split::Parts(vec![part(used("personal", None), "20.00"), part(used("business", Some(supplies)), "30.00")])
+}
+
+fn split_of(charge: &str, split: Split) -> Ask {
+    Ask::Split { charges: vec![charge.to_owned()], split, reason: "As filed on the bank.".to_owned(), payee: None }
+}
+
+/// Would fail if the two filings were not in the one question, app's row first and bank's second,
+/// or if any of the four ways of keeping one (W3 section 4.6) left the payment asked about, held,
+/// or counted twice.
+#[test]
+fn a_payment_filed_twice_is_settled_by_keeping_either_filing() {
+    // (the app's filing, the bank's filing, the call that keeps one; each by the names of the pair)
+    type Plan = fn(&str, &str, &str) -> (Vec<Ask>, Vec<Ask>);
+    let cases: [(&str, Plan); 4] = [
+        // The app's, a whole one: the bank's row is filed the same way.
+        ("app whole", |app, bank, supplies| (vec![file(app, used("personal", None)), file(bank, used("business", Some(supplies)))], vec![file(bank, used("personal", None))])),
+        // The app's, a split: the bank's row is sent back, so that it is not a second filing.
+        ("app split", |app, bank, supplies| (vec![split_of(app, two_parts(supplies)), file(bank, used("business", Some(supplies)))], vec![file(bank, used("review", None))])),
+        // The bank's, a whole one: the app's row is filed the same way.
+        ("bank whole", |app, bank, supplies| (vec![file(app, used("personal", None)), file(bank, used("business", Some(supplies)))], vec![file(app, used("business", Some(supplies)))])),
+        // The bank's, a split of the same amount: the app's row is split the same way.
+        ("bank split", |app, bank, supplies| (vec![file(app, used("personal", None)), split_of(bank, two_parts(supplies))], vec![split_of(app, two_parts(supplies))])),
+    ];
+    for (name, plan) in cases {
+        let home = an_app_and_its_bank();
+        home.look(|books| {
+            let (app, bank, supplies) = joined_pair(books);
+            let (before, keep) = plan(&app, &bank, &supplies);
+            let nothing = counted(books);
+            for ask in before {
+                stored(books, ask);
+            }
+            let twice = items(books, Code::FiledTwice);
+            assert_eq!(twice.len(), 1, "{name}: asked once");
+            assert_eq!((twice[0].charges[0].id.as_str(), twice[0].others[0].id.as_str()), (app.as_str(), bank.as_str()), "{name}: the app's row first");
+            assert!(twice[0].charges[0].filed.is_some() && twice[0].others[0].filed.is_some(), "{name}: both filings are shown");
+            assert_eq!(counted(books), nothing, "{name}: held, so counted nowhere yet");
+            for ask in keep {
+                stored(books, ask);
+            }
+            assert!(items(books, Code::FiledTwice).is_empty(), "{name}: not asked again");
+            assert_eq!(counted(books), 5_000, "{name}: counted once");
+            let kinds = places(books, "50.00", "PAYPAL *SHOP ALDER");
+            assert!(!kinds.contains(&"held"), "{name}: {kinds:?}");
+        });
+    }
+}
+
+/// One payment of $50.00 in an app on June 2, paid from card 1111, whose own statement shows no
+/// row of $50.00 but two smaller ones near it, under other names than the app's. Another payment
+/// of the app, joined with its row, has taught HARVEST the name the app has at the bank.
+fn an_app_payment_the_bank_shows_in_parts() -> Home {
+    let home = june(&[
+        shop(1_200, (2025, 6, 3), "SHOP CEDAR"),
+        shop(1_300, (2025, 6, 9), "SHOP MAPLE"),
+        shop(2_500, (2025, 6, 17), "PAYPAL *SHOP DUNE"),
+    ]);
+    home.look(|books| {
+        let lines = [shop(5_000, (2025, 6, 2), "ANN ASH"), shop(2_500, (2025, 6, 16), "DAN DUNE")];
+        let reading = common::card_as("pay-list", Some("7777"), Some((2025, 5, 21)), (2025, 6, 20), &lines);
+        let mut mint = Random;
+        let mut cx = Context { now: model::lit::Time(NOW), mint: &mut mint };
+        let intake = Intake { file: common::file(2, "app.pdf"), reading: &reading, account: Account::New, pairs: &[], accepted: None, click: None };
+        let built = model::statement_change(books, &intake, &mut cx).expect("builds").expect("new");
+        books.commit(built).expect("commits");
+        let bank = account_of(books, "12.00", "SHOP CEDAR");
+        let app = account_of(books, "50.00", "ANN ASH");
+        let owns = |account: String| Owns { account, card: None, choice: "both".to_owned(), name: None };
+        stored(books, Ask::Own { accounts: vec![owns(bank.clone()), owns(app)] });
+        let charge = id_of(books, "50.00", "ANN ASH");
+        stored(books, Ask::PaidFrom { charge, only_this: false, to: vec![bank], not_from: Vec::new() });
+        stored(books, Ask::SameMoney { a: id_of(books, "25.00", "DAN DUNE"), b: id_of(books, "25.00", "PAYPAL *SHOP DUNE") });
+    });
+    home
+}
+
+/// Would fail if the paper that does not show the payment were not asked with its smaller rows, if
+/// any of them were refused as "these amounts differ", or if taking one left the payment asked
+/// about or counted anywhere but once (W3 section 4.2, "A part of it").
+#[test]
+fn a_smaller_row_the_bank_shows_can_be_taken_for_the_payment() {
+    for part in ["SHOP CEDAR", "SHOP MAPLE"] {
+        let home = an_app_payment_the_bank_shows_in_parts();
+        home.look(|books| {
+            let app = id_of(books, "50.00", "ANN ASH");
+            let asked = items(books, Code::NotShown);
+            assert_eq!(asked.len(), 1, "{part}");
+            assert_eq!(asked[0].charges[0].id, app);
+            let names: Vec<_> = asked[0].parts.iter().filter_map(|p| p.text.as_deref()).collect();
+            assert_eq!(names, ["SHOP CEDAR", "SHOP MAPLE"], "both smaller rows are offered");
+            assert!(asked[0].others.is_empty() && !asked[0].by_rule, "{part}");
+
+            let row = asked[0].parts.iter().find(|p| p.text.as_deref() == Some(part)).expect("offered").id.clone();
+            stored(books, Ask::SameMoney { a: app.clone(), b: row.clone() });
+            assert!(items(books, Code::NotShown).is_empty(), "{part}: not asked again");
+            // The app's row is the payment; the bank's part of it is counted in it, not beside it.
+            assert_eq!(held_charges(books), 0, "{part}");
+            assert_eq!(places(books, "50.00", "ANN ASH"), ["not_filed"], "{part}");
+            let found = transactions(books, 2025).expect("lists");
+            let bank = found.iter().find(|t| t.charge.id == row).expect("the bank's row");
+            assert_eq!(bank.pieces.iter().map(|p| p.place.kind).collect::<Vec<_>>(), ["twin"], "{part}");
+        });
+    }
+}

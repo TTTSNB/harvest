@@ -278,8 +278,9 @@ describe('keyboard and the pane', () => {
   });
 
   it('says of a question it cannot ask yet what it is, with its payments, and opens the statement', async () => {
-    await review(books({ todo: todo({ then: [item('pay_or_moved', [pay('p', '-12.50', 'PAYER', '2031-03-04')])] }) }));
-    expect(pane()).toHaveTextContent('Pay, or moved money?');
+    // A code no pane of its own answers: `list_ends` is asked on Overview, never as a row, but one
+    // that came here still is shown as what it is, and can be put off.
+    await review(books({ todo: todo({ then: [item('list_ends', [pay('p', '-12.50', 'PAYER', '2031-03-04')])] }) }));
     expect(pane()).toHaveTextContent('This screen is not ready yet.');
     expect(pane()).toHaveTextContent('Mar 4, 2031');
     expect(pane()).toHaveTextContent('$12.50 received');

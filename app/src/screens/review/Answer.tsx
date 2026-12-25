@@ -2,7 +2,9 @@
 // can be put off.
 import { Accounts, OwnReturn } from './Accounts';
 import { AppName, Route, WhichSource } from './Belong';
+import { Held } from './Held';
 import { Unbuilt } from './Pane';
+import { Pairs } from './Pairs';
 import { Single } from './Single';
 import type { Props } from './useAnswer';
 
@@ -27,6 +29,15 @@ export function Answer(props: Props) {
     case 'file_question':
     case 'waiting_answer':
       return <Single {...props} />;
+    case 'which_payment':
+    case 'filed_twice':
+    case 'filed_but_moved':
+    case 'pay_or_moved':
+    case 'not_mine':
+    case 'not_shown':
+      return <Pairs {...props} />;
+    case 'held':
+      return <Held {...props} />;
     default:
       return <Unbuilt row={row} tools={tools} />;
   }
