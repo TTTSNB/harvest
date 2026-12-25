@@ -258,7 +258,7 @@ function Get-Report($crashed) {
     $where = "$($s.Program) ($($s.Role), pid $($s.Pid)) to $($s.Address):$($s.Port) [$label], first $(Format-Time $s.First) UTC"
     $known = @($KnownAddresses | Where-Object { $_.Class -eq $s.Class -and $_.Ports -contains $s.Port -and (Test-Cidr $s.Address $_.Range) })
     if ($known.Count -gt 0) {
-      $byAddress += "$where: only by the range $($known[0].Range)"
+      $byAddress += "${where}: only by the range $($known[0].Range)"
       continue
     }
     if ($s.Class -eq 'app' -and -not $Updates) {
