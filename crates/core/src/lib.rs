@@ -17,3 +17,7 @@ pub mod slot;
 pub mod sweep;
 pub mod table;
 pub mod vault;
+
+/// Whether rows of past workbooks, with their amounts, can leave the core. Only the check on the
+/// maintainer's Mac turns it on; a test of the app holds it false.
+pub const HAS_CHECK: bool = cfg!(feature = "check");

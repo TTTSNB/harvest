@@ -313,7 +313,7 @@ export function ClickProvider({ screen, system, recheck, onStored, go, files, fl
           const text = saved === false ? T.notSaved : refusalText(code, system, safely(() => request.values?.(answer), undefined));
           if (code === 'io') latest.current.recheck();
           if (code === 'fault' || GONE.includes(code)) await latest.current.books.changed();
-          set(request.form, { refused: { code, text: request.partly ? `${text} ${request.partly}` : text, charge: answer.charge, partly: !!request.partly } });
+          set(request.form, { refused: { code, text: request.partly ? `${request.partly} ${T.second(text)}` : text, charge: answer.charge, partly: !!request.partly } });
           safely(() => request.refused?.(answer), undefined);
           return { result: 'refused' };
         }

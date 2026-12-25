@@ -11,7 +11,9 @@ import { TEXT, codeText } from '../../messages';
 import { useUnsaved } from './draft';
 import { figures, gained } from './filed';
 import { filingName, read } from './order';
+import { OtherParty } from './OtherParty';
 import { DecideLater, PaneHead, Payments } from './Pane';
+import { Decides } from './Papers';
 import { SINGLE } from './singleWords';
 import { Split } from './Split';
 import { useAnswer, type Props } from './useAnswer';
@@ -24,8 +26,9 @@ const MOVED: Used = { used: 'transfer', to: [] };
 
 type Mode = 'payee' | 'no_name' | 'no_paper';
 
-export function FileOne(props: Props & { mode: Mode }) {
-  const { row, tools, mode } = props;
+/** `says`: the question in other words than the code's own, for a payment that is held. */
+export function FileOne(props: Props & { mode: Mode; says?: string }) {
+  const { row, tools, mode, says } = props;
   const { year } = tools;
   const charge = row.items![0].charges![0];
   const books = useBooks();
@@ -115,8 +118,10 @@ export function FileOne(props: Props & { mode: Mode }) {
       <PaneHead row={row} />
       <div className="pane-body">
         <p className="asks">{WORDS.titles[row.code]}</p>
-        <p>{codeText(mode, 'windows')}</p>
+        <p>{says ?? codeText(mode, 'windows')}</p>
         <Payments charges={[charge]} year={year} open={tools.open} />
+        <OtherParty charges={[charge]} year={year} />
+        {says && <Decides payments={1} rows={[charge]} />}
         {mode === 'payee' && (
           <label className="field">
             <span>{T.payeeField}</span>

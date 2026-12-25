@@ -234,6 +234,8 @@ const CLICK = {
   alreadyUndone: 'This was already undone.',
   saved: 'It was saved.',
   notSaved: 'It was not saved. Please try again.',
+  /** After what the first of two steps stored: what was said of the second must not read as if of both. */
+  second: (text: string) => `The second step: ${text}`,
   settled: (n: number) => `${payments(n)} ${n === 1 ? 'is' : 'are'} settled by this.`,
   nothingSettled: 'Saved. No payment could be settled by it yet. HARVEST looks again with each new statement.',
   alsoChanges: (years: number[]) => `This also changes ${joined(years)}, which you have worked on`,

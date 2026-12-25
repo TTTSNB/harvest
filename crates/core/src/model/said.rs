@@ -442,6 +442,22 @@ impl Model {
         endings_of(View(self.records().store(), Some(&papers)))
     }
 
+    /// Every charge his workbooks ever had him asked about again, or he answered so about, whether
+    /// the answer holds or was undone: the workbooks never ask about the same charge twice.
+    ///
+    /// # Errors
+    /// The records are damaged.
+    pub fn asked_again_ever(&self) -> Result<BTreeSet<TransactionId>, QueryError> {
+        let v = View(self.records().store(), None);
+        let mut out = BTreeSet::new();
+        for answer in v.all_of(class::ASK_AGAIN)? {
+            if let Some(charge) = v.node(&answer, vocab::ABOUT)? {
+                out.insert(id(&charge, TransactionId::parse)?);
+            }
+        }
+        Ok(out)
+    }
+
     /// What a charge shows, for one whose paper may be out: the rows of a year show only the
     /// charges that are there. `None`: nothing ever showed it. It reads every line of the charge,
     /// so ask only for those the rows do not have.
