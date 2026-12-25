@@ -745,11 +745,11 @@ fn a_refusal_is_in_the_group_its_name_says() {
     for name in ["which-account", "may-repeat", "report-disagrees", "replaces-statement", "overlaps-statement"] {
         assert_eq!((group(name, PDF), group(name, CSV)), (Group::NeedsAnswer, Group::NeedsAnswer), "{name}");
     }
-    for name in ["section-total", "total", "balance", "row-sum", "broken-chain", "rule-one-fact", "rule-two-rows-of-one-day"] {
+    for name in ["section-total", "total", "balance", "row-sum", "broken-chain", "resaved", "rule-one-fact", "rule-two-rows-of-one-day"] {
         assert_eq!((group(name, PDF), group(name, CSV)), (Group::NotCounted, Group::NotCounted), "{name}");
     }
     // A table only: what a statement of another kind says with these names is not "read".
-    for name in ["resaved", "bad-date", "cut-short", "bad-table", "bad-amount", "unread-row", "missing-label", "unknown-word", "too-large"] {
+    for name in ["bad-date", "cut-short", "bad-table", "bad-amount", "unread-row", "missing-label", "unknown-word", "too-large"] {
         assert_eq!((group(name, CSV), group(name, PDF)), (Group::NotCounted, Group::NotRead), "{name}");
     }
     assert_eq!((group("no-rows", CSV), group("no-rows", PDF)), (Group::Empty, Group::NotRead));
