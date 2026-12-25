@@ -18,6 +18,14 @@ jobs:
           $packages = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages
           $version = ($packages | Where-Object name -eq 'harvest-app').version
           if ($env:GITHUB_REF_NAME -cne "v$version") { throw "tag $env:GITHUB_REF_NAME, Cargo.toml $version" }
+      # The address the program opens its report for (docs/specs/W3-help.md section 2). The secret is
+      # masked in this log; the message does not say what it held. The rule is the one of
+      # `plain` in app/src-tauri/src/report.rs and of PLAIN_ADDRESS in tools/release.py.
+      - name: The help address is set
+        env: { HARVEST_HELP_ADDRESS: "${{ secrets.HARVEST_HELP_ADDRESS }}" }
+        run: |
+          $plain = '^[A-Za-z0-9._+-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}\z'
+          if ($env:HARVEST_HELP_ADDRESS -cnotmatch $plain) { throw "the secret HARVEST_HELP_ADDRESS is empty or not one plain address" }
       # No cache: a release is built from the source and the lock files alone.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 24, package-manager-cache: false }
@@ -26,7 +34,9 @@ jobs:
       - run: python tools/fetch_pdfium.py
       - run: cargo clippy --locked -p harvest-app --all-targets -- -D warnings
       - run: cargo test --locked -p harvest-app -- --include-ignored --skip within_budget
-      - run: npm --prefix app run tauri -- build --bundles nsis
+      - name: Build the installer
+        env: { HARVEST_HELP_ADDRESS: "${{ secrets.HARVEST_HELP_ADDRESS }}" }
+        run: npm --prefix app run tauri -- build --bundles nsis
       - name: There is exactly one installer
         run: |
           $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
@@ -35,6 +45,7 @@ jobs:
         timeout-minutes: 15
         run: ./app/smoke/windows.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
       - name: Proof that this is a release build
+        env: { HARVEST_HELP_ADDRESS: "${{ secrets.HARVEST_HELP_ADDRESS }}" }
         run: ./app/smoke/proof.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
       - name: Name the installer and write its checksum
         run: |

@@ -9,6 +9,7 @@ mod intake;
 mod intake_commands;
 mod os_store;
 mod recycle;
+mod report;
 mod updates;
 mod updates_app;
 mod webview;
@@ -118,6 +119,8 @@ fn main() {
         commands::restore_side,
         commands::restore_again,
         commands::restore_step,
+        commands::report_text,
+        commands::report_open,
         intake_commands::intake_status,
         intake_commands::documents,
         intake_commands::add_files,
