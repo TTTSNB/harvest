@@ -2,8 +2,10 @@
 // and the three states of a look. What is not read yet, or could not be read, is never shown as none,
 // zero or done: it says so, and a failed look has Try again.
 import type { ReactNode, RefObject } from 'react';
-import { useId } from 'react';
-import { useBooks, type Book } from '../../books';
+import { useEffect, useId, useState } from 'react';
+import { useBook, useBooks, type Book } from '../../books';
+import * as ipc from '../../ipc';
+import type { YearView } from '../../ipc';
 import { TEXT } from '../../messages';
 import { SET } from './words';
 
@@ -51,3 +53,31 @@ export function Ready({ of, children }: { of: Book<unknown>[]; children: () => R
 
 /** The first `LIMIT` of a list, and the rest behind "Show all": a long list stays quick. */
 export const LIMIT = 10;
+
+const NO_NAMES = { accounts: [], categories: [], places: [] } as unknown as YearView;
+
+/** The accounts and categories of the year at the top, for names. His answers and rules are of all
+    years, so for a year with nothing in it the names come from the newest year that has papers: the
+    answers still show. */
+export function useLedger(): Book<YearView> {
+  const book = useBook('year');
+  const { papers, year } = useBooks();
+  const empty = book.code === 'empty_year';
+  const near = papers.find((y) => y !== year);
+  const [other, setOther] = useState<{ of: number; view: YearView | null; failed: boolean } | null>(null);
+  useEffect(() => {
+    if (!empty || near === undefined) return;
+    let live = true;
+    ipc.year(near).then(
+      (view) => live && setOther({ of: near, view: 'accounts' in view ? view : null, failed: false }),
+      () => live && setOther({ of: near, view: null, failed: true }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [empty, near]);
+  if (!empty) return book;
+  if (near === undefined) return { data: NO_NAMES, code: null, again: book.again };
+  const here = other?.of === near ? other : null;
+  return { data: here ? (here.view ?? (here.failed ? null : NO_NAMES)) : null, code: here?.failed ? 'fault' : null, again: book.again };
+}

@@ -11,11 +11,11 @@ import type { Change, RuleView, Said, YearView } from '../../ipc';
 import { categoryName, accountName } from '../review/order';
 import { SINGLE } from '../review/singleWords';
 import { TEXT } from '../../messages';
-import { Block, Ready } from './Block';
+import { Block, Ready, useLedger } from './Block';
 import { SET } from './words';
 
-/** What the rule files things as, in his words. */
-export function filingOf(rule: RuleView, year: YearView): string {
+/** What a rule files things as, in his words. */
+export function filingOf(rule: Pick<RuleView, 'used' | 'category'> & { to?: string[] }, year: YearView): string {
   switch (rule.used) {
     case 'business':
       return categoryName(year, rule.category ?? undefined) || SET.aShop;
@@ -24,14 +24,23 @@ export function filingOf(rule: RuleView, year: YearView): string {
     case 'set_aside':
       return TEXT.review.notAgain;
     case 'transfer':
-      return SET.paymentTo(rule.to.map((id) => accountName(year, id)));
+      return SET.paymentTo((rule.to ?? []).map((id) => accountName(year, id)));
     default:
       return SINGLE.askEachTime;
   }
 }
 
-/** The payments of the year at the top that are not filed any more once the rule has gone. */
-const left = (changed: Change[], year: number) => changed.filter((c) => c.year === year && c.place.kind === 'not_filed').reduce((n, c) => n + c.after.count - c.before.count, 0);
+/** Where the payments of the year at the top went, from the places the core says grew. */
+function wentWhere(changed: Change[], year: number): string[] {
+  const grew = new Map<string, { kind: string; name?: string; n: number }>();
+  for (const c of changed.filter((c) => c.year === year)) {
+    const n = c.after.count - c.before.count;
+    if (n <= 0) continue;
+    const key = `${c.place.kind} ${c.place.id ?? ''}`;
+    grew.set(key, { kind: c.place.kind, name: c.place.name, n: n + (grew.get(key)?.n ?? 0) });
+  }
+  return [...grew.values()].map((g) => SET.wentTo(g.kind, g.name, g.n));
+}
 
 function Rule({ rule, year, at, focus }: { rule: RuleView; year: YearView; at: number; focus: () => void }) {
   const { busy, send } = useClick();
@@ -49,7 +58,7 @@ function Rule({ rule, year, at, focus }: { rule: RuleView; year: YearView; at: n
       what: SET.removeWhat(shop, filing),
       holds: (said: Said[]) => !said.some((s) => s.answer === rule.answer),
       effect: false,
-      line: (changed) => SET.removed(shop, filing, left(changed, at)),
+      line: (changed) => SET.removed(shop, filing, at, here?.count ?? null, wentWhere(changed, at)),
       then: focus,
       send: (on) => ipc.takeBack([rule.answer], on),
     });
@@ -64,7 +73,7 @@ function Rule({ rule, year, at, focus }: { rule: RuleView; year: YearView; at: n
         <td className="number">{here ? shownAmount(here.amount).text : ''}</td>
         <td>
           {!asking && (
-            <StoreButton of={`${rule.answer}:${stored}`} className="button small" disabled={busy} aria-label={SET.removeOf(shop)} onClick={remove}>
+            <StoreButton of={`${rule.answer}:${stored}`} className="button small" disabled={busy} aria-label={SET.removeOf(shop, isoDate(rule.since))} onClick={remove}>
               {SET.remove}
             </StoreButton>
           )}
@@ -72,7 +81,7 @@ function Rule({ rule, year, at, focus }: { rule: RuleView; year: YearView; at: n
       </tr>
       <tr className="rule-more">
         <td colSpan={6}>
-          <p className="note">{SET.ruleReach(years)}</p>
+          <p className="note">{SET.ruleReach(years, rule.then ? { since: isoDate(rule.then.since), as: filingOf(rule.then, year), asks: rule.then.used === 'review', upTo: rule.then.up_to && money(rule.then.up_to) } : null)}</p>
           {rule.up_to && <p className="note">{SET.upTo(money(rule.up_to))}</p>}
           {rule.otherwise > 0 && <p className="note">{SET.otherwise(rule.otherwise)}</p>}
           <Outcome form={form} />
@@ -84,7 +93,7 @@ function Rule({ rule, year, at, focus }: { rule: RuleView; year: YearView; at: n
 
 export function Rules() {
   const rules = useBook('rules');
-  const year = useBook('year');
+  const year = useLedger();
   const { year: at } = useBooks();
   const head = useRef<HTMLHeadingElement>(null);
   const C = SET.ruleColumns;

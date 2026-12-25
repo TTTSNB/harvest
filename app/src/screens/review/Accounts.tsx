@@ -398,7 +398,8 @@ export function ChangeAccount({ account, card, done, screen }: AgainProps) {
       holds: (said) => said.some((s) => mine(s) && !before.includes(s.answer) && s.choice === use && (use !== 'other' || s.name === whose)),
       line: T.savedAccounts(each),
       after: (undone) => !undone && settle(),
-      partly: before.length && chose.why === 'start' ? T.noAnswerNow : undefined,
+      // The core keeps the name of someone else's account before it asks about another year.
+      partly: [before.length && chose.why === 'start' ? T.noAnswerNow : '', use === 'other' ? (before.length && chose.why === 'start' ? ACCOUNT.nameKept([whose]) : ACCOUNT.nameMayStay([whose])) : ''].filter(Boolean).join(' ') || undefined,
       send: (on) => ipc.own([owns], on),
     };
     if (chose.why === 'start' && before.length) {

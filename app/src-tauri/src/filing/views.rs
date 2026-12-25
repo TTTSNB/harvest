@@ -1101,8 +1101,35 @@ pub struct RuleView {
     pub since: String,
     pub to: Vec<String>,
     pub filed: Vec<YearSum>,
-    /// Charges of the shop that he filed himself from the rule's first day.
+    /// Charges of the shop that he filed himself from the rule's first day, however he filed them.
     pub otherwise: u32,
+    /// The earlier rule of the shop that files its charges again once this one is removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub then: Option<Then>,
+}
+
+/// What the rule that takes over files.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Then {
+    pub used: &'static str,
+    pub category: Option<String>,
+    pub since: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<String>,
+    /// Above this it asks too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub up_to: Option<String>,
+}
+
+/// What a rule does, as the page reads it: its use, category, upper amount and accounts.
+fn rule_use(used: &AlwaysUse) -> (&'static str, Option<String>, Option<harvest_core::money::Money>, Vec<String>) {
+    match used {
+        AlwaysUse::Business(c, up_to) => ("business", Some(c.as_str().to_owned()), *up_to, Vec::new()),
+        AlwaysUse::Personal(up_to) => ("personal", None, *up_to, Vec::new()),
+        AlwaysUse::SetAside(up_to) => ("set_aside", None, *up_to, Vec::new()),
+        AlwaysUse::Transfer(to) => ("transfer", None, None, ids(to)),
+        AlwaysUse::Review => ("review", None, None, Vec::new()),
+    }
 }
 
 /// # Errors
@@ -1111,13 +1138,7 @@ pub fn rules(books: &Books) -> Result<Vec<RuleView>, Code> {
     let ledger = books.ledger();
     let mut out = Vec::new();
     for rule in &ledger.answers().rules {
-        let (used, category, up_to, to) = match &rule.always.used {
-            AlwaysUse::Business(c, up_to) => ("business", Some(c.as_str().to_owned()), *up_to, Vec::new()),
-            AlwaysUse::Personal(up_to) => ("personal", None, *up_to, Vec::new()),
-            AlwaysUse::SetAside(up_to) => ("set_aside", None, *up_to, Vec::new()),
-            AlwaysUse::Transfer(to) => ("transfer", None, None, ids(to)),
-            AlwaysUse::Review => ("review", None, None, Vec::new()),
-        };
+        let (used, category, up_to, to) = rule_use(&rule.always.used);
         // The paper of its charge may be out; the rule stays.
         let text = match ledger.row(&rule.on) {
             Some(row) => row.texts.first().cloned(),
@@ -1135,6 +1156,10 @@ pub fn rules(books: &Books) -> Result<Vec<RuleView>, Code> {
             to,
             filed: year_sums(by_year),
             otherwise,
+            then: ledger.takes_over(rule).map(|n| {
+                let (used, category, up_to, to) = rule_use(&n.always.used);
+                Then { used, category, since: day_text(n.always.since), to, up_to: up_to.map(|m| m.to_string()) }
+            }),
         });
     }
     Ok(out)

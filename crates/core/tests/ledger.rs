@@ -912,6 +912,36 @@ fn a_business_with_its_own_tax_return() {
     assert_eq!(year.you_and_business, money(5_000));
 }
 
+/// What taking back "the rental files its own tax return" does: a payment between the two books that
+/// he filed as pay or a cost is held again, one he had not filed is no longer asked about as pay or
+/// moved; "it goes on my own return" and no answer at all are alike.
+#[test]
+fn taking_back_the_tax_return_answer_moves_what_the_words_say() {
+    let mut c = Case::new();
+    c.owner(CHECK, Whose::Business(UsedFor::Business), None);
+    let bank = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "PAYAPP TRANSFER");
+    let app = c.row(PAYAPP, (2025, 6, 3), -5_000, Kind::Transfer, "Moved");
+    c.rule(&bank, AlwaysUse::Transfer(vec![account(PAYAPP)]), (2025, 1, 1));
+    let at = |input: &Input| (places(&ledger(input), &bank), places(&ledger(input), &app));
+    // Not filed: asked "pay or moved" under yes, and only moved without it.
+    c.input.answers.own_tax_return = Some(true);
+    assert_eq!(at(&c.input), (vec![Place::Held(Why::PayOrMoved)], vec![Place::Held(Why::PayOrMoved)]));
+    let mut asked = c.input.clone();
+    asked.answers.own_tax_return = None;
+    let mut said_no = c.input.clone();
+    said_no.answers.own_tax_return = Some(false);
+    assert_eq!(at(&asked), at(&said_no), "no answer and no are alike");
+    assert!(!matches!(at(&asked).0[0], Place::Held(Why::PayOrMoved)));
+    // Filed as pay: it counts under yes, and is held again as "filed, but it is money moved" without.
+    let mut rent = c.input.clone();
+    file(&mut rent, &bank, cost());
+    assert_eq!(at(&rent), (vec![business()], vec![Place::Moved]));
+    rent.answers.own_tax_return = None;
+    assert_eq!(places(&ledger(&rent), &bank), vec![Place::Held(Why::FiledButMoved)]);
+    rent.answers.own_tax_return = Some(false);
+    assert_eq!(places(&ledger(&rent), &bank), vec![Place::Held(Why::FiledButMoved)]);
+}
+
 // ---- F14 ----
 
 #[test]

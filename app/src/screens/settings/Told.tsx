@@ -6,7 +6,7 @@ import { useBook } from '../../books';
 import { Outcome, StoreButton, useClick, useForm, useStored } from '../../Click';
 import * as ipc from '../../ipc';
 import type { Said } from '../../ipc';
-import { Block, LIMIT, Ready } from './Block';
+import { Block, LIMIT, Ready, useLedger } from './Block';
 import { toldGroups, type Entry, type Group } from './said';
 import { SET } from './words';
 
@@ -47,7 +47,8 @@ function Line({ entry, take }: { entry: Entry; take: Take }) {
       what: many ? SET.takeBackAllOf(what, ids.length) : SET.takeBackOf(what),
       holds: gone(ids),
       effect: false,
-      line: many ? SET.takenBackMany(ids.length, what) : SET.takenBack(what),
+      // The core takes back the ones that still hold, so no number is promised.
+      line: SET.takenBack(what),
       then: take.focus,
       send: (on) => ipc.takeBack(ids, on),
     });
@@ -100,7 +101,7 @@ function Groups({ groups, take }: { groups: Group[]; take: Take }) {
 
 export function Told() {
   const answers = useBook('answers');
-  const year = useBook('year');
+  const year = useLedger();
   const head = useRef<HTMLHeadingElement>(null);
   const take: Take = { focus: () => head.current?.focus() };
   const groups = useMemo(() => (answers.data && year.data ? toldGroups(answers.data, year.data) : []), [answers.data, year.data]);

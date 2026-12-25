@@ -29,20 +29,25 @@ type Words = { what: string; stops: string; when: string };
 const paymentOf = (year: YearView | null, c: Shown) => SET.payment(isoDate(c.date), c.text ?? '', shownAmount(c.amount).text, accountName(year, c.account));
 
 function wordsOf(s: Said, year: YearView | null): Words | null {
-  const day = (iso?: string) => (iso ? isoDate(iso) : undefined);
   const gone = (stops: string, when = ''): Words => ({ what: SET.goneFile, stops, when });
   const [a, b] = s.charges ?? [];
   switch (s.kind) {
     case 'own_return':
-      return { what: s.choice === 'yes' ? SET.sentence.own_return_yes : SET.sentence.own_return_no, stops: SET.stops.own_return, when: '' };
+      return s.choice === 'yes'
+        ? { what: SET.sentence.own_return_yes, stops: SET.stops.own_return_yes, when: '' }
+        : { what: SET.sentence.own_return_no, stops: SET.stops.own_return_no, when: '' };
     case 'paid_from': {
-      const when = SET.holds(day(s.from), day(s.until));
-      if (!a) return gone(SET.stops.paid_from, when);
-      const app = accountName(year, a.account);
-      const what = s.to?.length
-        ? SET.sentence.paid_from(app, s.to.map((id) => accountName(year, id)))
-        : SET.sentence.paid_from_none(app, (s.not_from ?? []).map((id) => accountName(year, id)));
-      return { what, stops: SET.stops.paid_from, when };
+      // For the whole app the answer names the app's account and no payment; for one payment, that
+      // payment and no account.
+      const to = (s.to ?? []).map((id) => accountName(year, id));
+      const not = (s.not_from ?? []).map((id) => accountName(year, id));
+      if (s.account) {
+        const app = accountName(year, s.account);
+        return { what: to.length ? SET.sentence.paid_from(app, to) : SET.sentence.paid_from_none(app, not), stops: SET.stops.paid_from, when: '' };
+      }
+      if (!a) return gone(SET.stops.paid_from);
+      const payment = paymentOf(year, a);
+      return { what: to.length ? SET.sentence.paid_from_one(payment, to) : SET.sentence.paid_from_one_none(payment, not), stops: SET.stops.paid_from_one, when: '' };
     }
     case 'same_money':
     case 'not_same':

@@ -3,13 +3,14 @@
 // asks whether the answer was wrong from the start.
 import { useMemo, useRef, useState } from 'react';
 import { useBook } from '../../books';
+import { formOf, useClick, useForm } from '../../Click';
 import type { Said, YearView } from '../../ipc';
 import { TEXT } from '../../messages';
 import { isoDate } from '../../format';
 import { ACCOUNT } from '../review/accountWords';
 import { ChangeAccount } from '../review/Accounts';
 import { accountName } from '../review/order';
-import { Block, Ready } from './Block';
+import { Block, Ready, useLedger } from './Block';
 import { SET } from './words';
 
 type Subject = { key: string; account: string; card?: string; answers: Said[] };
@@ -32,7 +33,11 @@ function subjectsOf(answers: Said[], year: YearView): Subject[] {
   }
   // An account the year does not list, answered earlier.
   for (const s of owners) add(s.account!, s.card).answers.push(s);
-  for (const s of out) s.answers.sort((a, b) => (a.from ?? '').localeCompare(b.from ?? ''));
+  for (const s of out) {
+    s.answers.sort((a, b) => (a.from ?? '').localeCompare(b.from ?? ''));
+    // Changed twice in one year: two answers begin the same day, and only the later holds.
+    s.answers = s.answers.filter((a, i, all) => i === all.length - 1 || (all[i + 1].from ?? null) !== (a.from ?? null));
+  }
   return out;
 }
 
@@ -44,17 +49,29 @@ function Lines({ subject, year }: { subject: Subject; year: YearView }) {
         // An answer that changed in a year leaves two: the older holds until the day the newer begins.
         const next = subject.answers[i + 1]?.from;
         const use = s.choice === 'other' ? SET.other(s.name ?? '') : TEXT.filing.answers.whose_account[s.choice as 'business' | 'personal' | 'both'];
-        const holds = s.from ? SET.holdsFrom(isoDate(s.from)) : next ? SET.holdsBefore(isoDate(next)) : SET.allYears;
+        const holds = s.from ? (next ? SET.holdsBetween(isoDate(s.from), isoDate(next)) : SET.holdsFrom(isoDate(s.from))) : next ? SET.holdsBefore(isoDate(next)) : SET.allYears;
         return (
           <div key={s.answer} className="used-answer">
             <p>
               <b>{use}.</b> {holds}
             </p>
-            <p className="note">{s.per_year?.length ? ACCOUNT.reachCounted(name, s.per_year) : ACCOUNT.reachUnknown(name)}</p>
+            <p className="note">{ACCOUNT.reachCounted(name, s.per_year ?? [])}</p>
           </div>
         );
       })}
     </>
+  );
+}
+
+/** Not while the form asks about another year or saves: it would leave a half-done change unseen. */
+function Cancel({ form, close }: { form: string; close: () => void }) {
+  const { busy } = useClick();
+  const { asking } = useForm(form);
+  if (asking || busy) return null;
+  return (
+    <button type="button" className="button small" onClick={close}>
+      {SET.cancel}
+    </button>
   );
 }
 
@@ -89,9 +106,7 @@ function Rows({ subjects, year, close }: { subjects: Subject[]; year: YearView; 
                     close();
                   }}
                 />
-                <button type="button" className="button small" onClick={() => setOpen(null)}>
-                  {SET.cancel}
-                </button>
+                <Cancel form={formOf({ code: 'change_account', first: s.key })} close={() => setOpen(null)} />
               </div>
             )}
           </li>
@@ -103,7 +118,7 @@ function Rows({ subjects, year, close }: { subjects: Subject[]; year: YearView; 
 
 export function Used() {
   const answers = useBook('answers');
-  const year = useBook('year');
+  const year = useLedger();
   const head = useRef<HTMLHeadingElement>(null);
   const subjects = useMemo(() => (answers.data && year.data ? subjectsOf(answers.data, year.data) : []), [answers.data, year.data]);
   return (

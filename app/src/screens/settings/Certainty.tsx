@@ -77,16 +77,14 @@ export function Certainty() {
           <Outcome form={form} />
           {!asking && (
             <div className="buttons">
-              <StoreButton of={`certainty ${picked}`} className="button primary" disabled={busy || picked === set.at_least} aria-describedby={picked === set.at_least ? why : undefined} onClick={save}>
+              <StoreButton of={`certainty ${picked}`} className="button primary" disabled={busy || picked === set.at_least} aria-describedby={why} onClick={save}>
                 {SET.save}
               </StoreButton>
             </div>
           )}
-          {picked === set.at_least && (
-            <p id={why} className="note">
-              {SET.unchanged}
-            </p>
-          )}
+          <p id={why} className="note">
+            {picked === set.at_least ? SET.unchanged : SET.notSaved(set.at_least === 100 ? 'Never' : `${set.at_least}%`)}
+          </p>
         </>
       )}
     </Block>

@@ -303,7 +303,10 @@ export type RuleView = {
   since: string;
   to: string[];
   filed: YearSum[];
+  /** Charges of its shop that he filed himself from its first day, however he filed them. */
   otherwise: number;
+  /** The earlier rule of the same shop that files its charges again once this one is removed. */
+  then?: { used: UseWord; category: string | null; since: string; to?: string[]; up_to?: string };
 };
 /** `replaces`: the rule of his that an "Always" would replace, as the core knows the shop. */
 export type Would = { years: YearSum[]; offered: boolean; same_shop: Item[]; replaces?: { used: Way | 'review'; category?: string } };

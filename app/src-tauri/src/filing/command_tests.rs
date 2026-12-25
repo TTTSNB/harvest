@@ -585,3 +585,310 @@ fn a_charge_waiting_for_its_files_question_names_the_file() {
         assert!(item.document.as_ref().is_some_and(|d| files.contains(d)), "{item:?}");
     });
 }
+
+// ---- what taking an answer back does: the sentences of Settings say it, and these prove it ----
+
+fn back(books: &mut Books, kind: &str) {
+    let answer = said(books, kind)[0].answer.clone();
+    stored(books, Ask::TakeBack { answers: vec![answer] });
+}
+
+fn owns(account: &str, choice: &str) -> Owns {
+    Owns { account: account.to_owned(), card: None, choice: choice.to_owned(), name: None }
+}
+
+fn first_codes(books: &Books) -> Vec<Code> {
+    todo(books, 2025).expect("a list").first.iter().map(|i| i.code).collect()
+}
+
+/// Would fail if "which account paid" of the app, or of one payment, were worded from a payment
+/// that the answer does not carry, or if taking it back did not ask again which account paid.
+#[test]
+fn taking_back_which_account_an_app_paid_from_asks_it_again() {
+    let home = an_app_and_its_bank();
+    home.look(|books| {
+        let app = account_of(books, "50.00", "ANN ASH");
+        let bank = account_of(books, "50.00", "PAYPAL *SHOP ALDER");
+        // For the whole app: the answer is about the app's account, and names no payment.
+        let found = said(books, "paid_from");
+        assert_eq!((found[0].account.as_deref(), found[0].charges.len(), found[0].to.clone()), (Some(app.as_str()), 0, vec![bank.clone()]));
+        assert!(!first_codes(books).contains(&Code::WhichSource));
+        back(books, "paid_from");
+        let asked = todo(books, 2025).expect("a list").first;
+        let source = asked.iter().find(|i| i.code == Code::WhichSource).expect("asked again");
+        assert_eq!((source.account.as_deref(), source.charges.len()), (Some(app.as_str()), 2));
+
+        // For one payment: the answer names that payment and no account.
+        let ann = id_of(books, "50.00", "ANN ASH");
+        stored(books, Ask::PaidFrom { charge: ann.clone(), only_this: true, to: vec![bank.clone()], not_from: Vec::new() });
+        let found = said(books, "paid_from");
+        assert_eq!((found[0].account.clone(), found[0].charges.iter().map(|c| c.id.clone()).collect::<Vec<_>>(), found[0].to.clone()), (None, vec![ann], vec![bank]));
+        let left = |books: &Books| todo(books, 2025).expect("a list").first.iter().find(|i| i.code == Code::WhichSource).map(|i| i.charges.len());
+        assert_eq!(left(books), Some(1));
+        back(books, "paid_from");
+        assert_eq!(left(books), Some(2));
+    });
+}
+
+/// Would fail if taking back "the same payment" brought back only the pair, or "two different
+/// payments" did not bring the question back.
+#[test]
+fn taking_back_the_same_payment_brings_back_more_than_the_pair() {
+    let home = an_app_and_its_bank();
+    home.look(|books| {
+        let (one, [a, b]) = app_question(books);
+        stored(books, Ask::SameMoney { a, b });
+        let himself = one.example[0].amount == "60.00";
+        let before = held_charges(books);
+        // Payments he never answered about were matched by that answer.
+        assert_eq!(before, if himself { 0 } else { 2 });
+        back(books, "same_money");
+        assert!(held_charges(books) > before + 1, "other payments of the app wait again too");
+        assert_eq!(app_question(books).0.frees, 4);
+        assert!(!first_codes(books).is_empty());
+    });
+}
+
+/// Would fail if a rule of one shop did not file the payments of a shop joined to it, or taking
+/// the join back left them filed.
+#[test]
+fn taking_back_a_join_leaves_what_a_rule_filed_because_of_it() {
+    let home = two_cards();
+    home.look(|books| {
+        let supplies = category(books, "Supplies");
+        let mine = account_of(books, "12.50", "PRAIRIE GAS");
+        stored(books, Ask::Own { accounts: vec![owns(&mine, "both")] });
+        let (gas, market) = (charge(books, 1_250), id_of(books, "7.00", "COPPER MARKET"));
+        stored(books, Ask::Always { charge: gas.clone(), used: used("business", Some(&supplies)) });
+        let at = |books: &Books| (places(books, "7.00", "COPPER MARKET"), places(books, "8.00", "COPPER MARKET"));
+        assert_eq!(at(books), (vec!["not_filed"], vec!["not_filed"]));
+        stored(books, Ask::Join { a: gas.clone(), b: market.clone(), same: true });
+        assert_eq!(at(books), (vec!["business"], vec!["business"]));
+        back(books, "join");
+        assert_eq!(at(books), (vec!["not_filed"], vec!["not_filed"]));
+    });
+}
+
+/// Would fail if "two shops" moved anything when taken back, or did not let HARVEST ask again.
+#[test]
+fn taking_back_two_shops_lets_harvest_ask_again() {
+    let home = june(&[shop(1_250, (2025, 6, 2), "LOWBRIDGE HARDWARE"), shop(700, (2025, 6, 9), "LOWBRIDGE HARDWARE SUPPLY CO"), shop(800, (2025, 6, 10), "COPPER MARKET")]);
+    home.look(|books| {
+        let (main, branch) = (charge(books, 1_250), charge(books, 700));
+        let asks = |books: &Books| !would(books, &main, &used("personal", None), 2025).expect("would").same_shop.is_empty();
+        assert!(asks(books), "alike names are asked about");
+        stored(books, Ask::Join { a: main.clone(), b: branch.clone(), same: false });
+        assert_eq!(said(books, "not_joined").len(), 1);
+        assert!(!asks(books));
+        back(books, "not_joined");
+        assert!(asks(books), "asked again whether they are one shop");
+    });
+}
+
+/// Would fail if the days he said have no statement did not come back as missing, with the
+/// account's end, when the answer is taken back.
+#[test]
+fn taking_back_no_statement_brings_the_days_back() {
+    let home = june(&[shop(1_250, (2025, 6, 2), "PRAIRIE GAS")]);
+    home.look(|books| {
+        let reading = common::card("1111", Some((2025, 8, 21)), (2025, 9, 20), &[shop(900, (2025, 9, 2), "PRAIRIE GAS")]);
+        super::tests::add(books, 2, &reading);
+        let mine = account_of(books, "12.50", "PRAIRIE GAS");
+        let missing = |books: &Books| coverage(books, 2025).expect("coverage").missing.iter().map(|o| (o.from.clone().unwrap(), o.to.clone().unwrap())).collect::<Vec<_>>();
+        let hole = ("2025-06-21".to_owned(), "2025-08-20".to_owned());
+        assert!(missing(books).contains(&hole));
+        stored(books, Ask::NoStatement { account: mine.clone(), from: hole.0.clone(), to: Some(hole.1.clone()) });
+        assert!(!missing(books).contains(&hole));
+        let found = said(books, "no_statement");
+        assert_eq!((found[0].account.as_deref(), found[0].from.as_deref(), found[0].until.as_deref()), (Some(mine.as_str()), Some("2025-06-21"), Some("2025-08-20")));
+        back(books, "no_statement");
+        assert!(missing(books).contains(&hole));
+
+        // "Closed": the days after the last paper are asked about again.
+        let tail = ("2025-09-21".to_owned(), "2025-12-31".to_owned());
+        stored(books, Ask::NoStatement { account: mine.clone(), from: tail.0.clone(), to: None });
+        assert!(!missing(books).contains(&tail));
+        let found = said(books, "no_statement");
+        assert_eq!((found[0].from.as_deref(), found[0].until.clone()), (Some("2025-09-21"), None));
+        back(books, "no_statement");
+        assert!(missing(books).contains(&tail));
+    });
+}
+
+/// Would fail if "no" changed any figure when taken back, either answer did not bring the question
+/// back, or a later answer undid the earlier one (it only stands in front of it).
+#[test]
+fn taking_back_the_tax_return_asks_it_again() {
+    let home = two_cards();
+    home.look(|books| {
+        let mine = account_of(books, "12.50", "PRAIRIE GAS");
+        stored(books, Ask::Own { accounts: vec![owns(&mine, "both")] });
+        let figures = |books: &Books| serde_json::to_string(&year(books, 2025).expect("a year").places).expect("json");
+        stored(books, Ask::OwnReturn { says: false });
+        assert_eq!(said(books, "own_return")[0].choice, Some("no"));
+        assert!(!first_codes(books).contains(&Code::OwnReturn));
+        let with_no = figures(books);
+        back(books, "own_return");
+        assert_eq!(figures(books), with_no, "no changes no figure");
+        assert!(first_codes(books).contains(&Code::OwnReturn));
+
+        stored(books, Ask::OwnReturn { says: true });
+        assert_eq!(said(books, "own_return")[0].choice, Some("yes"));
+        back(books, "own_return");
+        assert!(first_codes(books).contains(&Code::OwnReturn));
+
+        // The commands can store a second answer, which then stands in front of the first. The
+        // screens never ask once there is one, so he cannot give it from them.
+        stored(books, Ask::OwnReturn { says: false });
+        assert!(!first_codes(books).contains(&Code::OwnReturn));
+        stored(books, Ask::OwnReturn { says: true });
+        assert_eq!(said(books, "own_return").len(), 1);
+        back(books, "own_return");
+        assert_eq!(said(books, "own_return")[0].choice, Some("no"), "the earlier answer holds again");
+    });
+}
+
+/// Would fail if taking back an account's answer did not ask whose it is again.
+#[test]
+fn taking_back_whose_an_account_is_asks_again() {
+    let home = two_cards();
+    home.look(|books| {
+        let mine = account_of(books, "12.50", "PRAIRIE GAS");
+        assert!(first_codes(books).contains(&Code::WhoseAccount));
+        stored(books, Ask::Own { accounts: vec![owns(&mine, "business")] });
+        let asked = |books: &Books| todo(books, 2025).expect("a list").first.iter().filter(|i| i.code == Code::WhoseAccount && i.account.as_deref() == Some(mine.as_str())).count();
+        assert_eq!(asked(books), 0);
+        back(books, "owner");
+        assert_eq!(asked(books), 1);
+    });
+}
+
+/// Would fail if removing a rule were worded as always sending the payments to Needs review: a
+/// rule of an earlier day takes them over, a rule for moved money sends them elsewhere, and the
+/// page is told which (`then`, `changed`).
+#[test]
+fn removing_a_rule_says_where_its_payments_go() {
+    let home = two_cards();
+    home.look(|books| {
+        let supplies = category(books, "Supplies");
+        let repairs = category(books, "Repairs");
+        let mine = account_of(books, "12.50", "PRAIRIE GAS");
+        let second = account_of(books, "7.00", "RIVER HARDWARE");
+        stored(books, Ask::Own { accounts: vec![owns(&mine, "both"), owns(&second, "both")] });
+        let gas = charge(books, 1_250);
+        let delta = |changed: &[Change], kind: &str| changed.iter().filter(|c| c.year == 2025 && c.place.kind == kind).map(|c| i64::from(c.after.count) - i64::from(c.before.count)).sum::<i64>();
+
+        // Alone: they wait in Needs review.
+        let always = |used| Ask::Always { charge: gas.clone(), used };
+        stored(books, always(used("business", Some(&supplies))));
+        assert!(rules(books).expect("rules")[0].then.is_none());
+        let id = rules(books).expect("rules")[0].answer.clone();
+        let Done::Stored { changed, .. } = run(books, Ask::TakeBack { answers: vec![id] }) else { panic!("stored") };
+        assert_eq!((delta(&changed, "not_filed"), delta(&changed, "business")), (3, -3));
+        assert_eq!(places(books, "13.00", "PRAIRIE GAS"), ["not_filed"]);
+
+        // An earlier rule of the shop takes them over: none go to Needs review.
+        let early = change(books, &always(used("business", Some(&supplies))), Some(2024), None, NOW);
+        assert!(matches!(early, Done::Stored { .. }), "{early:?}");
+        stored(books, always(used("business", Some(&repairs))));
+        let found = rules(books).expect("rules");
+        let later = found.iter().find(|r| r.since == "2025-01-01").expect("the later rule");
+        assert_eq!(later.then.as_ref().map(|t| (t.used, t.category.clone(), t.since.as_str())), Some(("business", Some(supplies.clone()), "2024-01-01")));
+        assert!(found.iter().find(|r| r.since == "2024-01-01").expect("the earlier").then.is_none());
+        let Done::Stored { changed, .. } = run(books, Ask::TakeBack { answers: vec![later.answer.clone()] }) else { panic!("stored") };
+        assert_eq!((delta(&changed, "not_filed"), delta(&changed, "business")), (0, 0), "{changed:?}");
+        let names: Vec<_> = changed.iter().filter(|c| c.year == 2025).map(|c| (c.place.name.clone().unwrap_or_default(), i64::from(c.after.count) - i64::from(c.before.count))).collect();
+        assert!(names.contains(&("Supplies".to_owned(), 3)) && names.contains(&("Repairs".to_owned(), -3)), "{names:?}");
+        assert_eq!(places(books, "13.00", "PRAIRIE GAS"), ["business"]);
+
+        // A rule for moved money: its payments wait for a statement, not in "not filed".
+        let market = id_of(books, "7.00", "COPPER MARKET");
+        let to = Used { used: "transfer".to_owned(), category: None, to: vec![second.clone()] };
+        stored(books, Ask::Always { charge: market, used: to });
+        assert_eq!(places(books, "8.00", "COPPER MARKET"), ["held"]);
+        let id = rules(books).expect("rules").into_iter().find(|r| r.used == "transfer").expect("the rule").answer;
+        let Done::Stored { changed, .. } = run(books, Ask::TakeBack { answers: vec![id] }) else { panic!("stored") };
+        assert_eq!((delta(&changed, "held"), delta(&changed, "not_filed")), (-2, 2));
+        assert_eq!(places(books, "8.00", "COPPER MARKET"), ["not_filed"]);
+    });
+}
+
+/// Would fail if the count of payments he filed himself were of those filed another way only.
+#[test]
+fn a_rule_counts_every_payment_he_filed_himself_from_its_day() {
+    let home = two_cards();
+    home.look(|books| {
+        let supplies = category(books, "Supplies");
+        let mine = account_of(books, "12.50", "PRAIRIE GAS");
+        stored(books, Ask::Own { accounts: vec![owns(&mine, "both")] });
+        let (first, second, third) = (charge(books, 1_250), charge(books, 1_300), charge(books, 1_400));
+        stored(books, file(&first, used("business", Some(&supplies))));
+        stored(books, file(&second, used("business", Some(&supplies))));
+        stored(books, Ask::Always { charge: third, used: used("business", Some(&supplies)) });
+        // Both were filed the very same way, and are counted.
+        assert_eq!(rules(books).expect("rules")[0].otherwise, 2);
+    });
+}
+
+/// The keys that a kind of answer really has, for each way he gives it.
+fn shapes(books: &Books) -> std::collections::BTreeMap<String, std::collections::BTreeSet<Vec<String>>> {
+    let mut out: std::collections::BTreeMap<String, std::collections::BTreeSet<Vec<String>>> = Default::default();
+    for s in answers(books).expect("reads") {
+        let value = serde_json::to_value(&s).expect("json");
+        let mut keys: Vec<String> = value.as_object().expect("an object").keys().cloned().collect();
+        keys.sort();
+        out.entry(s.kind.to_owned()).or_default().insert(keys);
+    }
+    out
+}
+
+/// Would fail if `answers()` of the contract file held a shape that the core never sends, for any
+/// kind of answer (it once had a payment on an answer about an app's account).
+#[test]
+fn the_answers_of_the_contract_have_the_shapes_the_core_sends() {
+    let home = an_app_and_its_bank();
+    home.look(|books| {
+        let bank = account_of(books, "50.00", "PAYPAL *SHOP ALDER");
+        let (ann, bea, alder, birch) = (id_of(books, "50.00", "ANN ASH"), id_of(books, "60.00", "BEA BIRCH"), id_of(books, "50.00", "PAYPAL *SHOP ALDER"), id_of(books, "60.00", "PAYPAL *SHOP BIRCH"));
+        let supplies = category(books, "Supplies");
+        let mut real = shapes(books);
+        back(books, "paid_from");
+        stored(books, Ask::PaidFrom { charge: bea.clone(), only_this: true, to: vec![bank.clone()], not_from: Vec::new() });
+        stored(books, Ask::SameMoney { a: ann.clone(), b: alder.clone() });
+        stored(books, Ask::NotSame { pairs: vec![[bea.clone(), birch.clone()]] });
+        stored(books, Ask::Join { a: ann.clone(), b: bea.clone(), same: true });
+        stored(books, Ask::Join { a: alder.clone(), b: birch.clone(), same: false });
+        stored(books, Ask::NoStatement { account: bank.clone(), from: "2025-07-01".to_owned(), to: Some("2025-07-31".to_owned()) });
+        stored(books, Ask::NoStatement { account: bank.clone(), from: "2025-09-21".to_owned(), to: None });
+        stored(books, Ask::Always { charge: ann.clone(), used: used("business", Some(&supplies)) });
+        stored(books, Ask::OwnReturn { says: false });
+        // An answer given again from a year: it has a first day. Another company's card has its name.
+        stored(books, Ask::Own { accounts: vec![owns(&bank, "personal"), Owns { account: bank.clone(), card: Some("1234".to_owned()), choice: "other".to_owned(), name: Some("Invented Holdings".to_owned()) }] });
+        for (kind, keys) in shapes(books) {
+            real.entry(kind).or_default().extend(keys);
+        }
+        stored(books, Ask::OwnReturn { says: true });
+        real.entry("own_return".to_owned()).or_default().extend(shapes(books).remove("own_return").unwrap_or_default());
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/contract/filing.json");
+        let file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).expect("the contract")).expect("json");
+        let mut sample: std::collections::BTreeMap<String, std::collections::BTreeSet<Vec<String>>> = Default::default();
+        for s in file["answers"].as_array().expect("answers") {
+            let mut keys: Vec<String> = s.as_object().expect("an object").keys().cloned().collect();
+            keys.sort();
+            sample.entry(s["kind"].as_str().expect("a kind").to_owned()).or_default().insert(keys);
+        }
+        // A key may be absent when it is empty (a count, a first day); the rest is there or never.
+        for (kind, shapes) in &sample {
+            let all: std::collections::BTreeSet<&String> = real[kind].iter().flatten().collect();
+            let always: std::collections::BTreeSet<&String> = all.iter().copied().filter(|k| real[kind].iter().all(|s| s.contains(*k))).collect();
+            for keys in shapes {
+                let has: std::collections::BTreeSet<&String> = keys.iter().collect();
+                assert!(has.is_subset(&all) && always.is_subset(&has), "{kind}: {keys:?} is not what the core sends: {:?}", real[kind]);
+            }
+        }
+        assert_eq!(sample.keys().collect::<Vec<_>>(), real.keys().collect::<Vec<_>>());
+        // Every kind there is.
+        let kinds: Vec<_> = real.keys().map(String::as_str).collect();
+        assert_eq!(kinds, ["join", "no_statement", "not_joined", "not_same", "own_return", "owner", "paid_from", "rule", "same_money"]);
+    });
+}

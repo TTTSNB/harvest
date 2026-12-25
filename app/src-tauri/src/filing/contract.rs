@@ -248,7 +248,7 @@ fn samples() -> serde_json::Value {
             Said { code: Code::Closed, account: text("urn:harvest:account/2"), from: text("2025-06-01"), to: None },
         ],
     };
-    let rules = vec![RuleView {
+    let rule = RuleView {
         answer: text("urn:harvest:answer/1"),
         charge: text("urn:harvest:txn/1"),
         text: Some(text("INVENTED SHOP")),
@@ -259,7 +259,19 @@ fn samples() -> serde_json::Value {
         to: vec![],
         filed: vec![YearSum { year: 2025, count: 14, amount: text("612.40") }],
         otherwise: 1,
-    }];
+        then: Some(Then { used: "business", category: Some(text("urn:harvest:category/2")), since: text("2024-01-01"), to: vec![] }),
+    };
+    // The earlier rule of the same shop, which takes over once the later one is removed.
+    let earlier = RuleView {
+        answer: text("urn:harvest:answer/2"),
+        since: text("2024-01-01"),
+        category: Some(text("urn:harvest:category/2")),
+        filed: vec![],
+        otherwise: 0,
+        then: None,
+        ..rule.clone()
+    };
+    let rules = vec![rule, earlier];
     let would = Would {
         years: vec![YearSum { year: 2025, count: 14, amount: text("612.40") }],
         offered: true,
@@ -291,28 +303,35 @@ fn samples() -> serde_json::Value {
         Code::NameBlank, Code::NameLong, Code::PayeeLong, Code::ReasonLong, Code::NotOnePayment, Code::SuggestionChanged,
         Code::NotPossible, Code::Fault, Code::Updating, Code::CountedElsewhere, Code::ZeroAmount, Code::Turned, Code::DayNotPossible,
     ];
+    // One answer of every kind, in the shape the core sends it (`the_answers_of_the_contract_have_the_shapes_the_core_sends`).
+    let click = |n: u8| Some(format!("urn:harvest:click/{n}"));
+    let one = |n: u8, kind: &'static str| SaidView { answer: format!("urn:harvest:answer/{n}"), kind, click: click(n), ..SaidView::default() };
+    let pair = |n: u8, kind: &'static str| SaidView { charges: vec![shown(1), Shown { account: text("urn:harvest:account/2"), ..shown(2) }], ..one(n, kind) };
     let said = vec![
         SaidView {
-            answer: text("urn:harvest:answer/1"),
-            kind: "owner",
             account: Some(text("urn:harvest:account/1")),
             card: Some(text("8820")),
             choice: Some("other"),
             name: Some(text("Invented Holdings")),
             from: Some(text("2025-01-01")),
-            click: Some(text("urn:harvest:click/1")),
             per_year: vec![YearCount { year: 2025, count: 31 }],
-            ..SaidView::default()
+            ..one(1, "owner")
         },
-        SaidView {
-            answer: text("urn:harvest:answer/2"),
-            kind: "paid_from",
-            charges: vec![shown(1)],
-            to: vec![text("urn:harvest:account/1")],
-            not_from: vec![text("urn:harvest:account/2")],
-            until: Some(text("2025-03-31")),
-            ..SaidView::default()
-        },
+        SaidView { account: Some(text("urn:harvest:account/1")), choice: Some("business"), per_year: vec![YearCount { year: 2025, count: 212 }], ..one(2, "owner") },
+        SaidView { choice: Some("yes"), ..one(3, "own_return") },
+        SaidView { choice: Some("no"), ..one(4, "own_return") },
+        // For the whole app: it names the app's account, and no payment.
+        SaidView { account: Some(text("urn:harvest:account/2")), to: vec![text("urn:harvest:account/1")], ..one(5, "paid_from") },
+        // For one payment: it names that payment, and no account.
+        SaidView { charges: vec![shown(1)], to: vec![text("urn:harvest:account/1")], ..one(6, "paid_from") },
+        pair(7, "same_money"),
+        pair(8, "not_same"),
+        pair(9, "join"),
+        pair(10, "not_joined"),
+        SaidView { account: Some(text("urn:harvest:account/1")), from: Some(text("2025-07-01")), until: Some(text("2025-07-31")), ..one(11, "no_statement") },
+        SaidView { account: Some(text("urn:harvest:account/1")), from: Some(text("2025-09-21")), ..one(12, "no_statement") },
+        // A rule: the payment it was made on.
+        SaidView { charges: vec![shown(1)], ..one(13, "rule") },
     ];
     let empty: Read<YearView> = Read::Code { code: Code::EmptyYear };
     serde_json::json!({

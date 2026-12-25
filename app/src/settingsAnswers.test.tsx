@@ -126,17 +126,20 @@ describe('what is not read, or could not be read', () => {
 describe('What you told HARVEST', () => {
   const pair = (n: number, kind: 'same_money' | 'not_same', click?: string): Said =>
     mine(`p${n}`, kind, { charges: [shown(`a${n}`, APP, 'INVENTED SHOP'), shown(`b${n}`, A1, 'PAYAPP *INVENTED')], ...(click ? { click } : {}) });
+  // Every answer of the contract file, which the core's own test writes in the shape it sends.
+  const real = (n: number) => (filing.answers as unknown as Said[]).find((a) => a.answer === `urn:harvest:answer/${n}`)!;
   const SENTENCES: [string, Said, string, string][] = [
-    ['own_return no', mine('r', 'own_return', { choice: 'no' }), 'It goes on my own tax return.', 'Until you answer again, HARVEST lists money between you and the business apart and counts it nowhere.'],
-    ['own_return yes', mine('r', 'own_return', { choice: 'yes' }), 'The rental files its own tax return.', 'Until you answer again'],
-    ['paid_from', mine('f', 'paid_from', { charges: [shown('w1', APP, 'PAYAPP *INVENTED')], to: [A3] }), 'Payments of Payapp were paid from Savings 1002.', 'HARVEST asks again which account paid.'],
-    ['paid_from none', mine('f', 'paid_from', { charges: [shown('w1', APP, 'PAYAPP')], not_from: [A1, A3], to: [] }), 'Payments of Payapp were paid from none of these: Checking 4417 and Savings 1002.', 'HARVEST asks again which account paid.'],
-    ['same_money', pair(1, 'same_money'), 'Mar 4, 2031, INVENTED SHOP, $12.50, on Payapp and Mar 4, 2031, PAYAPP *INVENTED, $12.50, on Checking 4417 are the same payment.', 'HARVEST no longer counts them as one payment, and may ask about them again.'],
-    ['not_same', pair(1, 'not_same'), 'two different payments.', 'They stay two payments, and HARVEST may ask again whether they are the same.'],
-    ['join', mine('j', 'join', { charges: [shown('x1', A1, 'LOWBRIDGE HARDWARE'), shown('x2', A1, 'LOWBRIDGE HARDWARE #114')] }), 'LOWBRIDGE HARDWARE and LOWBRIDGE HARDWARE #114 are one shop.', 'HARVEST treats them as two shops again, and may ask again.'],
-    ['not_joined', mine('j', 'not_joined', { charges: [shown('x1', A1, 'LOWBRIDGE HARDWARE'), shown('x2', A1, 'LOWBRIDGE HARDWARE #114')] }), 'are two shops.', 'HARVEST may ask again whether they are one shop.'],
-    ['no_statement', mine('n', 'no_statement', { account: A1, from: '2031-02-01', until: '2031-02-28' }), 'Checking 4417 has no statement for Feb 1, 2031 to Feb 28, 2031.', 'HARVEST asks again for the statement of those days.'],
-    ['closed', mine('n', 'no_statement', { account: A1, from: '2031-07-02' }), 'Checking 4417 was closed on Jul 2, 2031.', 'HARVEST asks again for the statements of that account after that day.'],
+    ['own_return no', real(4), 'It goes on my own tax return.', 'Nothing is counted differently. Needs review asks this again.'],
+    ['own_return yes', real(3), 'The rental files its own tax return.', 'What you filed as pay between you and the rental is no longer counted as a cost, and waits in Needs review. Needs review asks this again.'],
+    ['paid_from for an app', real(5), 'Payments of account ending 8820 were paid from Checking 4417.', 'HARVEST asks again which account paid.'],
+    ['paid_from for one payment', real(6), 'The payment Mar 4, 2025, INVENTED SHOP, $12.50, on Checking 4417 was paid from Checking 4417.', 'HARVEST asks again which account paid it.'],
+    ['paid_from for an app, none of these', { ...real(5), to: [], not_from: [A1, A3] }, 'Payments of account ending 8820 were paid from none of these: Checking 4417 and Savings 1002.', 'HARVEST asks again which account paid.'],
+    ['same_money', real(7), 'Mar 4, 2025, INVENTED SHOP, $12.50, on Checking 4417 and Mar 4, 2025, INVENTED SHOP, $12.50, on account ending 8820 are the same payment.', 'HARVEST no longer counts them as one payment, may ask about them again, and may ask again about other payments of the same app that this answer matched.'],
+    ['not_same', real(8), 'are two different payments.', 'They stay two payments, and HARVEST may ask again whether they are the same.'],
+    ['join', real(9), 'INVENTED SHOP and INVENTED SHOP are one shop.', 'HARVEST treats them as two shops again, and may ask again. Payments a rule filed because of it wait in Needs review again.'],
+    ['not_joined', real(10), 'are two shops.', 'HARVEST may ask again whether they are one shop.'],
+    ['no_statement', real(11), 'Checking 4417 has no statement for Jul 1, 2025 to Jul 31, 2025.', 'HARVEST asks again for the statement of those days.'],
+    ['closed', real(12), 'Checking 4417 was closed on Sep 21, 2025.', 'HARVEST asks again for the statements of that account after that day.'],
   ];
 
   it.each(SENTENCES)('says %s in one sentence, what stops holding, and takes it back by its id', async (_, answer, sentence, stops) => {
@@ -153,6 +156,26 @@ describe('What you told HARVEST', () => {
     expect(inBlock(TOLD).queryByText('Take back')).toBeNull();
   });
 
+  it('says of an answer about an app\'s account which app it is, and never that a file is gone', async () => {
+    await open({ said: [{ answer: 'urn:harvest:answer/f', kind: 'paid_from', account: APP, to: [A3], click: 'urn:harvest:click/1' }] });
+    expect(inBlock(TOLD).getByText('Payments of Payapp were paid from Savings 1002.')).toBeTruthy();
+    expect(block(TOLD)).not.toHaveTextContent('whose file is no longer counted');
+  });
+
+  it('tells apart the answers about two apps', async () => {
+    const two = [APP, A2].map((account, i) => ({ answer: `urn:harvest:answer/f${i}`, kind: 'paid_from' as const, account, to: [A3], click: `urn:harvest:click/${i}` }));
+    await open({ said: two });
+    const lines = inBlock(TOLD).getAllByRole('listitem').map((li) => li.querySelector('.told-what')!.textContent);
+    expect(lines).toEqual(['Payments of Payapp were paid from Savings 1002.', 'Payments of account ending 8820 were paid from Savings 1002.']);
+  });
+
+  it('shows every answer of the contract file in a sentence of its own, none as a gone file', async () => {
+    await open({ said: filing.answers as unknown as Said[] });
+    expect(block(TOLD)).not.toHaveTextContent('whose file is no longer counted');
+    // Owners stand in their own block; the rule in the table.
+    expect(inBlock(TOLD).getAllByRole('listitem')).toHaveLength((filing.answers as unknown[]).filter((a) => !['owner', 'rule'].includes((a as Said).kind)).length);
+  });
+
   it('puts each kind into its group, in the order of the screen, and leaves accounts and rules to their blocks', async () => {
     await open({
       said: [
@@ -161,7 +184,7 @@ describe('What you told HARVEST', () => {
         mine('c', 'no_statement', { account: A1, from: '2031-07-02' }),
         pair(1, 'not_same'),
         pair(2, 'same_money'),
-        mine('f', 'paid_from', { charges: [shown('w1', APP, 'PAYAPP')], to: [A3] }),
+        { ...real(5), answer: 'urn:harvest:answer/f' },
         mine('r', 'own_return', { choice: 'no' }),
         mine('j', 'join', { charges: [shown('x1', A1, 'ONE'), shown('x2', A1, 'TWO')] }),
       ],
@@ -186,16 +209,6 @@ describe('What you told HARVEST', () => {
     expect(sent(calls, 'take_back')[0].answers).toEqual(['urn:harvest:answer/g3']);
   });
 
-  it('puts the days of an answer beside it where there are some', async () => {
-    await open({ said: [mine('f', 'paid_from', { charges: [shown('w1', APP, 'PAYAPP')], to: [A3], from: '2031-01-01', until: '2031-03-31' }), mine('g', 'paid_from', { charges: [shown('w2', APP, 'PAYAPP')], to: [A3], from: '2031-01-01' }), mine('h', 'paid_from', { charges: [shown('w3', APP, 'PAYAPP')], to: [A3], until: '2031-03-31' })] });
-    const lines = inBlock(TOLD).getAllByRole('listitem').map((li) => li.querySelector('.told-what')!.textContent);
-    expect(lines).toEqual([
-      'Payments of Payapp were paid from Savings 1002. From Jan 1, 2031 until Mar 31, 2031.',
-      'Payments of Payapp were paid from Savings 1002. From Jan 1, 2031.',
-      'Payments of Payapp were paid from Savings 1002. Until Mar 31, 2031.',
-    ]);
-  });
-
   describe('what one click stored', () => {
     const twelve = Array.from({ length: 12 }, (_, i) => pair(i, 'not_same', 'urn:harvest:click/5'));
 
@@ -208,7 +221,9 @@ describe('What you told HARVEST', () => {
       await userEvent.click(group.getByRole('button', { name: /^Take back all 12/ }));
       await flush();
       expect(sent(calls, 'take_back')).toEqual([{ answers: twelve.map((s) => s.answer), on: { year: 2031 } }]);
-      expect(note()).toHaveTextContent('Taken back, 12 answers:');
+      expect(note()).toHaveTextContent('Taken back: Payapp: 12 pairs are different payments.');
+      // The core takes back the ones that still hold, so the note promises no number.
+      expect(note()).not.toHaveTextContent('12 answers');
     });
 
     it('opens to the single ones, ten first, and each single one is taken back alone', async () => {
@@ -395,9 +410,28 @@ describe('Your accounts', () => {
     expect(line).toHaveTextContent('Both. Holds from Jan 1, 2031.');
   });
 
-  it('says there is no number where the app gives none', async () => {
+  it('says it decides about no payment where the app counts none, which is not that it cannot say', async () => {
     await open({ said: [owner('o1', { per_year: undefined })] });
-    expect(inBlock('Your accounts').getAllByRole('listitem')[0]).toHaveTextContent('This decides about every payment on Checking 4417, in every year.');
+    expect(inBlock('Your accounts').getAllByRole('listitem')[0]).toHaveTextContent('This decides about every payment on Checking 4417 in every year. None is on it yet.');
+    expect(block('Your accounts')).not.toHaveTextContent('HARVEST cannot say');
+  });
+
+  // F10: changed twice in one year, two answers begin the same day; only the later holds.
+  it('shows only the later of two answers that begin the same day', async () => {
+    await open({ said: [owner('o1'), owner('o2', { choice: 'both', from: '2031-01-01', per_year: [] }), owner('o3', { choice: 'personal', from: '2031-01-01', per_year: [{ year: 2031, count: 5 }] })] });
+    const line = inBlock('Your accounts').getAllByRole('listitem')[0];
+    expect(line).toHaveTextContent('Only personal. Holds from Jan 1, 2031.');
+    expect(line).not.toHaveTextContent('Both.');
+    expect(line.textContent!.match(/Holds from Jan 1, 2031/g)).toHaveLength(1);
+    expect(line).toHaveTextContent('Only for the business. Holds for the years before Jan 1, 2031.');
+  });
+
+  // F12: from 2030 and then from 2031: the first says where it ends.
+  it('says where an answer from a year ends when another begins later', async () => {
+    await open({ said: [owner('o1', { from: '2030-01-01' }), owner('o2', { choice: 'both', from: '2031-01-01' })] });
+    const line = inBlock('Your accounts').getAllByRole('listitem')[0];
+    expect(line).toHaveTextContent('Only for the business. Holds from Jan 1, 2030, until Jan 1, 2031.');
+    expect(line).toHaveTextContent('Both. Holds from Jan 1, 2031.');
   });
 
   it('names someone else without a name as someone else', async () => {
@@ -445,6 +479,60 @@ describe('Your accounts', () => {
       expect(inBlock('Your accounts').queryByRole('radiogroup', { name: 'What was wrong?' })).toBeNull();
       expect(inBlock('Your accounts').getAllByRole('listitem')[0]).toHaveTextContent('Only personal.');
       expect(block('Your accounts').querySelector('h2')).toHaveFocus();
+    });
+
+    // F9: the core stores the name of someone else's account before it asks about another year.
+    const other = async (why: RegExp | string, handlers: Handlers) => {
+      const run = await open({ said: [owner('o1')] }, handlers);
+      await press(block('Your accounts'), 'Change what Checking 4417 is used for');
+      await userEvent.click(inBlock('Your accounts').getByRole('radio', { name: why }));
+      await userEvent.click(inBlock('Your accounts').getByRole('radio', { name: 'Belongs to someone else or another company' }));
+      await userEvent.type(inBlock('Your accounts').getByRole('textbox', { name: 'Whose is it?' }), 'Invented Holdings');
+      return run;
+    };
+
+    it('says the name may be kept when the Save of a change in a year is refused', async () => {
+      await other('It changed in 2031', { own: () => ({ code: 'not_stored' }) });
+      await press(block('Your accounts'), 'Save');
+      expect(inBlock('Your accounts').getByRole('alert')).toHaveTextContent('It was not saved. Please try again. Nothing was changed, except that HARVEST may keep the name Invented Holdings. It changes no figure.');
+    });
+
+    it('says it after the old answer was taken back, with the account having no answer', async () => {
+      await other('It was wrong from the start', { take_back: () => stored(), own: () => ({ code: 'not_stored' }) });
+      await press(block('Your accounts'), 'Save');
+      expect(inBlock('Your accounts').getByRole('alert')).toHaveTextContent('Your old answer is taken back. This account has no answer now. HARVEST may keep the name Invented Holdings. It changes no figure.');
+    });
+
+    it('says it when he answers No to the question about another year', async () => {
+      const changes: Change[] = [{ year: 2030, place: { kind: 'business', id: C1, name: 'Supplies' }, before: { count: 1, amount: '1.00' }, after: { count: 2, amount: '2.00' } }];
+      await other('It changed in 2031', { own: () => ({ code: 'also_changes', changes, seen: 'abc' }) });
+      await press(block('Your accounts'), 'Save');
+      await press(block('Your accounts'), 'No, change nothing');
+      expect(inBlock('Your accounts').getByRole('alert')).toHaveTextContent('Nothing was changed, except that HARVEST may keep the name Invented Holdings.');
+    });
+
+    it('says nothing of a name when none was typed', async () => {
+      await open({ said: [owner('o1')] }, { own: () => ({ code: 'not_stored' }) });
+      await press(block('Your accounts'), 'Change what Checking 4417 is used for');
+      await userEvent.click(inBlock('Your accounts').getByRole('radio', { name: 'It changed in 2031' }));
+      await userEvent.click(inBlock('Your accounts').getByRole('radio', { name: 'Both' }));
+      await press(block('Your accounts'), 'Save');
+      expect(block('Your accounts').textContent).not.toContain('may keep the name');
+    });
+
+    // F11: Cancel would take the question off the screen with the first step perhaps stored.
+    it('has no Cancel while the form asks about another year', async () => {
+      const changes: Change[] = [{ year: 2030, place: { kind: 'business', id: C1, name: 'Supplies' }, before: { count: 1, amount: '1.00' }, after: { count: 2, amount: '2.00' } }];
+      await open({ said: [owner('o1')] }, { own: () => ({ code: 'also_changes', changes, seen: 'abc' }) });
+      await press(block('Your accounts'), 'Change what Checking 4417 is used for');
+      expect(inBlock('Your accounts').getByRole('button', { name: 'Cancel' })).toBeTruthy();
+      await userEvent.click(inBlock('Your accounts').getByRole('radio', { name: 'It changed in 2031' }));
+      await userEvent.click(inBlock('Your accounts').getByRole('radio', { name: 'Both' }));
+      await press(block('Your accounts'), 'Save');
+      expect(inBlock('Your accounts').getByRole('heading', { name: 'This also changes 2030, which you have worked on' })).toBeTruthy();
+      expect(inBlock('Your accounts').queryByRole('button', { name: 'Cancel' })).toBeNull();
+      await press(block('Your accounts'), 'No, change nothing');
+      expect(inBlock('Your accounts').getByRole('button', { name: 'Cancel' })).toBeTruthy();
     });
 
     it('asks an account with no answer like a new one', async () => {
@@ -505,6 +593,23 @@ describe('Your categories', () => {
       await userEvent.click(kindOf('Income'));
       expect(inBlock('Your categories').getByText('Every payment filed under Supplies, in every year, would count as income: 14 payments in 2031, and all of them in the other years.')).toBeTruthy();
       expect(inBlock('Your categories').getByRole('button', { name: 'Save kind' })).toBeEnabled();
+    });
+
+    // F13: a rule that files into the category goes on filing into it, under the new kind.
+    it('says a rule that files into the category goes on doing so under the new kind, and names none else', async () => {
+      await open({ year: withBoth(), rules: [rule(1), rule(2, { text: 'OTHER SHOP', category: C2 })] });
+      await press(block('Your categories'), 'Change the kind of Supplies');
+      expect(inBlock('Your categories').queryByText(/files into it/)).toBeNull();
+      await userEvent.click(kindOf('Income'));
+      expect(inBlock('Your categories').getByText('Your rule for INVENTED SHOP files into it, and goes on filing into it under the new kind.')).toBeTruthy();
+      expect(block('Your categories')).not.toHaveTextContent('OTHER SHOP');
+    });
+
+    it('says it of several rules in the plural, and not at all where none files into it', async () => {
+      await open({ year: withBoth(), rules: [rule(1), rule(2, { text: 'OTHER SHOP' }), rule(3, { text: 'THIRD SHOP', category: C2 })] });
+      await press(block('Your categories'), 'Change the kind of Supplies');
+      await userEvent.click(kindOf('Income'));
+      expect(inBlock('Your categories').getByText('Your rules for INVENTED SHOP and OTHER SHOP file into it, and go on filing into it under the new kind.')).toBeTruthy();
     });
 
     it('cannot be saved before another kind is chosen, and the kind it has is not offered', async () => {
@@ -638,19 +743,19 @@ describe('Automatic filing rules', () => {
     expect(cells).toHaveTextContent('From Jan 1, 2031');
     expect(cells).toHaveTextContent('14');
     expect(cells).toHaveTextContent('$612.40');
-    expect(within(cells).getByRole('button', { name: 'Remove the rule for INVENTED SHOP' })).toBeTruthy();
+    expect(within(cells).getByRole('button', { name: 'Remove the rule for INVENTED SHOP from Jan 1, 2031' })).toBeTruthy();
     expect(inBlock('Automatic filing rules').getByText('1 rule')).toBeTruthy();
   });
 
   it('says before he clicks what it files in every year, and what stops when it goes', async () => {
     await open({ rules: [rule(1)] });
-    expect(inBlock('Automatic filing rules').getByText('It files 14 payments in 2031 ($612.40) and 9 payments in 2030 ($233.10), and later ones by itself. Without it they wait in Needs review.')).toBeTruthy();
+    expect(inBlock('Automatic filing rules').getByText('It files 14 payments in 2031 ($612.40) and 9 payments in 2030 ($233.10), and later ones by itself. Without it, they are asked about again in Needs review.')).toBeTruthy();
     expect(inBlock('Automatic filing rules').getByText('A payment above $25.00 is still asked about.')).toBeTruthy();
   });
 
   it('says that a rule that has filed nothing yet has filed nothing, and shows no figure for a year it did not file', async () => {
     await open({ rules: [rule(1, { filed: [], up_to: null })] });
-    expect(inBlock('Automatic filing rules').getByText('It has filed no payment yet. It files later ones of this shop by itself.')).toBeTruthy();
+    expect(inBlock('Automatic filing rules').getByText('It has filed no payment yet. It files later ones of this shop by itself. Without it, they are asked about again in Needs review.')).toBeTruthy();
     const row = inBlock('Automatic filing rules').getAllByRole('row')[1];
     expect(row).toHaveTextContent('None');
     expect(block('Automatic filing rules')).not.toHaveTextContent('still asked about');
@@ -658,12 +763,12 @@ describe('Automatic filing rules', () => {
 
   it('says how many payments of the shop he filed another way, only when there are some', async () => {
     await open({ rules: [rule(1, { otherwise: 1 }), rule(2, { text: 'OTHER SHOP', otherwise: 0 })] });
-    expect(inBlock('Automatic filing rules').getAllByText('You filed 1 payment of this shop another way.')).toHaveLength(1);
+    expect(inBlock('Automatic filing rules').getAllByText('You filed 1 payment of this shop yourself. They stay as you filed them when the rule goes.')).toHaveLength(1);
   });
 
   it('says it in the plural', async () => {
     await open({ rules: [rule(1, { otherwise: 3 })] });
-    expect(inBlock('Automatic filing rules').getByText('You filed 3 payments of this shop another way.')).toBeTruthy();
+    expect(inBlock('Automatic filing rules').getByText('You filed 3 payments of this shop yourself. They stay as you filed them when the rule goes.')).toBeTruthy();
   });
 
   it.each([
@@ -695,29 +800,113 @@ describe('Automatic filing rules', () => {
 
     it('sends one take back of the rule, and tells what changed in this year in the note', async () => {
       const { calls, state } = await open({ rules: [rule(1)] }, { take_back: () => ((state.rules = []), stored(moved(14))) });
-      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP');
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
       expect(sent(calls, 'take_back')).toEqual([{ answers: ['urn:harvest:answer/rule1'], on: { year: 2031 } }]);
-      expect(note()).toHaveTextContent('Rule removed: always Supplies, for INVENTED SHOP. 14 payments of this year are no longer filed by it and wait in Needs review.');
+      expect(note()).toHaveTextContent('Rule removed: always Supplies, for INVENTED SHOP. 14 payments of 2031 were filed by it: 14 payments now wait in Needs review.');
       expect(note()).toHaveTextContent('Undo');
       expect(inBlock('Automatic filing rules').queryByRole('table')).toBeNull();
     });
 
-    it('says no payment of this year was filed by it, when none was', async () => {
-      await open({ rules: [rule(1)] }, { take_back: () => stored([]) });
-      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP');
-      expect(note()).toHaveTextContent('Rule removed: always Supplies, for INVENTED SHOP. No payment of this year was filed by it.');
+    it('says it had filed no payment of this year, only when the rule filed none of it', async () => {
+      await open({ rules: [rule(1, { filed: [{ year: 2030, count: 9, amount: '233.10' }] })] }, { take_back: () => stored([]) });
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
+      expect(note()).toHaveTextContent('Rule removed: always Supplies, for INVENTED SHOP. It had filed no payment of 2031.');
     });
 
     it('says one payment in the singular', async () => {
       await open({ rules: [rule(1)] }, { take_back: () => stored(moved(1)) });
-      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP');
-      expect(note()).toHaveTextContent('1 payment of this year is no longer filed by it and wait');
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
+      expect(note()).toHaveTextContent('1 payment now waits in Needs review.');
+    });
+
+    // F16: where the payments go is told from what the core's `changed` really gives.
+    const place = (kind: string, before: number, after: number, name?: string, id?: string): Change => ({ year: 2031, place: { kind: kind as never, ...(id ? { id } : {}), ...(name ? { name } : {}) }, before: { count: before, amount: '1.00' }, after: { count: after, amount: '1.00' } });
+
+    it('says that an earlier rule of the shop takes the payments over, and not that none was filed or that they wait', async () => {
+      const taken = [place('business', 14, 0, 'Supplies', C1), place('business', 0, 14, 'Rent received', C2)];
+      await open({ rules: [rule(1, { then: { used: 'business', category: C2, since: '2030-01-01' } })] }, { take_back: () => stored(taken) });
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
+      expect(note()).toHaveTextContent('14 payments of 2031 were filed by it: 14 payments are now filed under Rent received.');
+      expect(note()).not.toHaveTextContent('Needs review');
+      expect(note()).not.toHaveTextContent('no payment');
+    });
+
+    it('says before the click that the rule of an earlier day files them again', async () => {
+      await open({ rules: [rule(1, { then: { used: 'business', category: C2, since: '2030-01-01' } })] });
+      const text = inBlock('Automatic filing rules').getByText(/Without it/).textContent;
+      expect(text).toContain('Without it, your rule from Jan 1, 2030 files them again, as Rent received.');
+      expect(text).not.toContain('Needs review');
+    });
+
+    it('does not say that a rule files again what it only asks about', async () => {
+      await open({ rules: [rule(1, { then: { used: 'review', category: null, since: '2030-01-01' } })] });
+      const text = inBlock('Automatic filing rules').getByText(/Without it/).textContent;
+      expect(text).toContain('Without it, they are asked about again in Needs review: your rule from Jan 1, 2030 says to ask each time.');
+      expect(text).not.toContain('files them again');
+    });
+
+    it('names the upper amount of the rule that takes over', async () => {
+      await open({ rules: [rule(1, { then: { used: 'business', category: C2, since: '2030-01-01', up_to: '40.00' } })] });
+      expect(inBlock('Automatic filing rules').getByText(/Without it/)).toHaveTextContent('files them again, as Rent received. It asks about a payment above $40.00.');
+    });
+
+    it('says where a rule for moved money sends its payments, which is not always Needs review', async () => {
+      const gone = [place('held', 2, 0), place('not_filed', 5, 7)];
+      await open({ rules: [rule(1, { used: 'transfer', category: null, to: [A3], filed: [{ year: 2031, count: 2, amount: '15.00' }] })] }, { take_back: () => stored(gone) });
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
+      expect(note()).toHaveTextContent('2 payments of 2031 were filed by it: 2 payments now wait in Needs review.');
+    });
+
+    it('says every part when fewer wait in Needs review than were filed, and where the rest went', async () => {
+      const split = [place('business', 14, 0, 'Supplies', C1), place('not_filed', 3, 8), place('personal', 1, 10), place('waiting', 0, 1)];
+      await open({ rules: [rule(1)] }, { take_back: () => stored(split) });
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
+      expect(note()).toHaveTextContent('14 payments of 2031 were filed by it: 5 payments now wait in Needs review, 9 payments are now filed as Personal and 1 payment now waits for a statement.');
+    });
+
+    it('does not say where they went when the core tells of no place that grew', async () => {
+      await open({ rules: [rule(1)] }, { take_back: () => stored([place('business', 14, 0, 'Supplies', C1)]) });
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
+      expect(note()).toHaveTextContent('14 payments of 2031 were filed by it.');
+      expect(note().textContent).not.toContain('Needs review');
+    });
+
+    it('words every place the payments can go to', async () => {
+      const all = [place('set_aside', 0, 1), place('moved', 0, 2), place('held', 0, 1), place('business', 0, 1), place('twin', 0, 1)];
+      await open({ rules: [rule(1)] }, { take_back: () => stored(all) });
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
+      expect(note()).toHaveTextContent('1 payment is now not counted again, 2 payments are now money moved between your accounts, 1 payment cannot be counted yet, 1 payment is now filed for the business and 1 payment now stands under “twin”.');
+    });
+
+    it('tells two rules for one shop apart by their first day', async () => {
+      await open({ rules: [rule(1), rule(2, { since: '2030-01-01' })] });
+      expect(inBlock('Automatic filing rules').getAllByRole('button', { name: /^Remove the rule for INVENTED SHOP from/ }).map((b) => b.getAttribute('aria-label'))).toEqual([
+        'Remove the rule for INVENTED SHOP from Jan 1, 2031',
+        'Remove the rule for INVENTED SHOP from Jan 1, 2030',
+      ]);
+    });
+
+    it('does not press the next rule, which has moved up under the pointer, until a moment has passed', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+      const { calls, state } = await open({ rules: [rule(1), rule(2, { since: '2030-01-01', text: 'OTHER SHOP' })] }, { take_back: () => ((state.rules = state.rules.slice(1)), stored(moved(14))) }, 600);
+      await tick(700);
+      const first = () => inBlock('Automatic filing rules').getAllByRole('button', { name: /^Remove the rule/ })[0];
+      fireEvent.click(first());
+      await tick(0);
+      fireEvent.click(first());
+      await tick(0);
+      expect(sent(calls, 'take_back')).toHaveLength(1);
+      await tick(700);
+      fireEvent.click(first());
+      await tick(0);
+      expect(sent(calls, 'take_back')).toHaveLength(2);
     });
 
     it('tells the other years as 5.1 says: asks about a year he has begun, goes on with what he read', async () => {
       const other: Change[] = [{ year: 2030, place: { kind: 'business', id: C1, name: 'Supplies' }, before: { count: 9, amount: '233.10' }, after: { count: 0, amount: '0.00' } }];
       const { calls } = await open({ rules: [rule(1)] }, { take_back: (args) => ((args.on as { seen?: string }).seen ? stored(moved(14)) : { code: 'also_changes', changes: other, seen: 'abc' }) });
-      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP');
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
       const asking = inBlock('Automatic filing rules');
       expect(asking.getByText('Remove your rule: always Supplies, for INVENTED SHOP, tax year 2031')).toBeTruthy();
       expect(asking.getByRole('heading', { name: 'This also changes 2030, which you have worked on' })).toBeTruthy();
@@ -729,19 +918,19 @@ describe('Automatic filing rules', () => {
     it('says what a year he has not begun got, in the note', async () => {
       const other: Change[] = [{ year: 2030, place: { kind: 'business', id: C1, name: 'Supplies' }, before: { count: 9, amount: '233.10' }, after: { count: 0, amount: '0.00' } }];
       await open({ rules: [rule(1)] }, { take_back: () => stored([...moved(14), ...other]) });
-      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP');
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
       expect(note()).toHaveTextContent('This also set 2030.');
     });
 
     it('keeps the rule when the records refuse, and says it was saved after a fault if the rule is gone', async () => {
       await open({ rules: [rule(1)] }, { take_back: () => ({ code: 'rule_there' }) });
-      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP');
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
       expect(inBlock('Automatic filing rules').getByRole('alert')).toBeTruthy();
     });
 
     it('says it was saved after a fault when the rule is gone', async () => {
       const { state } = await open({ rules: [rule(1)], said: [mine('rule1', 'rule')] }, { take_back: () => ((state.said = []), { code: 'fault' }) });
-      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP');
+      await press(block('Automatic filing rules'), 'Remove the rule for INVENTED SHOP from Jan 1, 2031');
       expect(note()).toHaveTextContent('It was saved.');
     });
   });
@@ -841,6 +1030,24 @@ describe('Filing by itself', () => {
     expect(choice('99%')).toBeChecked();
   });
 
+  // F19: a choice that is picked and not saved must not read as the setting.
+  it('says a choice that is not saved is not saved, and what is saved now', async () => {
+    await open({});
+    expect(inBlock('Filing by itself').getByText('This is what is saved now.')).toBeTruthy();
+    await userEvent.click(choice('99%'));
+    expect(inBlock('Filing by itself').getByText('Not saved yet. Saved now: 90%.')).toBeTruthy();
+    expect(inBlock('Filing by itself').queryByText('This is what is saved now.')).toBeNull();
+    expect(inBlock('Filing by itself').getByRole('button', { name: 'Save' })).toHaveAccessibleDescription('Not saved yet. Saved now: 90%.');
+  });
+
+  it('says it also when he comes back to a choice he did not save, and when never is what is saved', async () => {
+    await open({ certainty: { at_least: 100, may_start: false } });
+    await userEvent.click(choice('95%'));
+    await go(/^Overview/);
+    await go(/^Settings/);
+    expect(inBlock('Filing by itself').getByText('Not saved yet. Saved now: Never.')).toBeTruthy();
+  });
+
   it('goes back to what is saved when he picks it again', async () => {
     await open({});
     await userEvent.click(choice('99%'));
@@ -849,12 +1056,59 @@ describe('Filing by itself', () => {
   });
 });
 
+// F21: his answers and rules are of all years: a year with nothing in it still shows them.
+describe('a year with nothing in it', () => {
+  const none = (names: YearView | 'fails' | 'empty') => (args: Record<string, unknown>) =>
+    args.year === 2031 ? { code: 'empty_year' } : names === 'fails' ? Promise.reject(new Error('x')) : names === 'empty' ? { code: 'empty_year' } : names;
+  const said = [mine('s', 'no_statement', { account: A1, from: '2031-07-02' })];
+
+  it('still shows his answers, rules and accounts, with the names of the newest year that has papers', async () => {
+    await open({ said: [...said, { ...mine('o', 'owner'), account: A1, choice: 'business' }], rules: [rule(1)] }, { year: none(ledger()) });
+    expect(inBlock(TOLD).getByText('Checking 4417 was closed on Jul 2, 2031.')).toBeTruthy();
+    expect(within(inBlock('Automatic filing rules').getAllByRole('row')[1]).getByRole('rowheader')).toHaveTextContent('INVENTED SHOP');
+    expect(inBlock('Your accounts').getAllByRole('listitem')[0]).toHaveTextContent('Checking 4417');
+    expect(block('Your accounts')).not.toHaveTextContent('Nothing is recorded');
+    // What is the year's own still says so.
+    expect(inBlock('Your categories').getByText('Nothing is recorded for 2031 yet. Choose another year at the top.')).toBeTruthy();
+  });
+
+  it('still takes an answer back from there', async () => {
+    const { calls } = await open({ said }, { year: none(ledger()), take_back: () => stored() });
+    await press(block(TOLD), /^Take back/);
+    expect(sent(calls, 'take_back')[0].answers).toEqual(['urn:harvest:answer/s']);
+  });
+
+  it('shows the answers without names where no other year has papers, and says nothing is none', async () => {
+    await open({ said, rules: [rule(1)] }, { year: none('empty'), years: () => [2031] });
+    expect(inBlock(TOLD).getByText('An account was closed on Jul 2, 2031.')).toBeTruthy();
+    expect(inBlock('Automatic filing rules').getAllByRole('row').length).toBeGreaterThan(1);
+  });
+
+  it('says a failed look of the other year so', async () => {
+    await open({ said }, { year: none('fails') });
+    expect(inBlock(TOLD).getByRole('alert')).toHaveTextContent('HARVEST cannot show this right now.');
+  });
+});
+
+describe('what one Undo takes back', () => {
+  it('offers one Undo after Take back all twelve, which sends the undo of that one click', async () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => mine(`p${i}`, 'not_same', { click: 'urn:harvest:click/5', charges: [shown(`a${i}`, APP, 'X'), shown(`b${i}`, A1, 'Y')] }));
+    const { calls, state } = await open({ said: twelve }, { take_back: () => ((state.said = []), stored()), undo: () => stored() });
+    await press(block(TOLD), /^Take back all 12/);
+    expect(within(note()).getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+    await press(note(), 'Undo');
+    expect(sent(calls, 'undo')).toEqual([{ click: 'urn:harvest:click/1', year: 2031 }]);
+  });
+});
+
 describe('the contract', () => {
-  it('reads the answers of filing.json: the owner answer, and the pair of the shop', async () => {
+  it('reads every answer and the rules of filing.json', async () => {
     const said = filing.answers as unknown as Said[];
     await open({ said, rules: filing.rules as unknown as RuleView[], certainty: filing.certainty });
-    expect(inBlock(TOLD).getAllByRole('listitem')).toHaveLength(1);
-    expect(inBlock('Automatic filing rules').getAllByRole('row')).toHaveLength(3);
+    expect(inBlock('Automatic filing rules').getAllByRole('row')).toHaveLength(5);
+    // The rule the core says is taken over by an earlier one says so before the click.
+    expect(inBlock('Automatic filing rules').getByText(/your rule from Jan 1, 2024 files them again, as/)).toBeTruthy();
     expect(inBlock('Your accounts').getAllByRole('listitem').length).toBeGreaterThan(0);
+    expect(block(TOLD)).not.toHaveTextContent('whose file is no longer counted');
   });
 });

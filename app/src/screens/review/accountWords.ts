@@ -39,6 +39,8 @@ export const ACCOUNT = {
   },
   /** Said after a Save that stored nothing: the core keeps the name of someone else's account first. */
   nameMayStay: (names: string[]) => `Nothing was changed, except that HARVEST may keep the ${names.length > 1 ? 'names' : 'name'} ${years(names)}. It changes no figure.`,
+  /** After a step that stopped when the old answer was already taken back. */
+  nameKept: (names: string[]) => `HARVEST may keep the ${names.length > 1 ? 'names' : 'name'} ${years(names)}. It changes no figure.`,
   oldGone: (name: string) => `Your old answer about ${name} is taken back.`,
   takeBackWhat: (name: string) => `Take back your old answer about ${name}`,
   again: (name: string) => `Change what ${name} is used for`,

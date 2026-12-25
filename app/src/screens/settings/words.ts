@@ -8,6 +8,8 @@ const joined = (all: string[]) => (all.length > 1 ? `${all.slice(0, -1).join(', 
 
 /** `a cost`, `income`: as the note of a new category says them. */
 const KIND_AS: Record<CategoryKind, string> = { expense: 'a cost', income: 'income', not_counted: 'only for your own overview' };
+/** What the whole category would be, before he clicks. */
+const KIND_WOULD: Record<CategoryKind, string> = { expense: 'count as a cost', income: 'count as income', not_counted: 'be only for your own overview, and counted in no total' };
 
 export const SET = {
   reading: 'HARVEST is reading this.',
@@ -26,6 +28,7 @@ export const SET = {
   other: (whose: string) => (whose ? `Belongs to ${whose}` : 'Belongs to someone else or another company'),
   allYears: 'Holds for all years.',
   holdsFrom: (day: string) => `Holds from ${day}.`,
+  holdsBetween: (from: string, until: string) => `Holds from ${from}, until ${until}.`,
   holdsBefore: (day: string) => `Holds for the years before ${day}.`,
 
   // Your categories
@@ -46,7 +49,8 @@ export const SET = {
   kindField: 'What is it?',
   saveKind: 'Save kind',
   moves: (name: string, kind: CategoryKind, n: number, year: number) =>
-    `Every payment filed under ${name}, in every year, would count as ${KIND_AS[kind]}: ${many(n, 'payment')} in ${year}, and all of them in the other years.`,
+    `Every payment filed under ${name}, in every year, would ${KIND_WOULD[kind]}: ${many(n, 'payment')} in ${year}, and all of them in the other years.`,
+  ruleInto: (shops: string[]) => `Your ${shops.length > 1 ? 'rules' : 'rule'} for ${joined(shops)} ${shops.length > 1 ? 'file' : 'files'} into it, and go${shops.length > 1 ? '' : 'es'} on filing into it under the new kind.`,
   kindNow: (name: string, kind: CategoryKind, was: CategoryKind) => `${name} is now ${KIND_AS[kind]}, no longer ${KIND_AS[was]}.`,
   kindWhat: (name: string, kind: CategoryKind) => `Count ${name} as ${KIND_AS[kind]}`,
 
@@ -60,19 +64,42 @@ export const SET = {
   paymentTo: (accounts: string[]) => `Payment to ${joined(accounts)}`,
   from: (day: string) => `From ${day}`,
   none: 'None',
-  /** All the years it has filed, before he clicks: what stops being filed. */
-  ruleReach: (years: { year: number; count: number; amount: string }[]) => {
-    if (!years.length) return 'It has filed no payment yet. It files later ones of this shop by itself.';
+  /** All the years it has filed, before he clicks: what stops being filed, and what then files it. */
+  ruleReach: (years: { year: number; count: number; amount: string }[], then: { since: string; as: string; asks: boolean; upTo?: string } | null) => {
+    const without = !then
+      ? 'they are asked about again in Needs review.'
+      : then.asks
+        ? `they are asked about again in Needs review: your rule from ${then.since} says to ask each time.`
+        : `your rule from ${then.since} files them again, as ${then.as}.${then.upTo ? ` It asks about a payment above ${then.upTo}.` : ''}`;
+    if (!years.length) return `It has filed no payment yet. It files later ones of this shop by itself. Without it, ${without}`;
     const each = years.map((y) => `${many(y.count, 'payment')} in ${y.year} (${y.amount})`);
-    return `It files ${joined(each)}, and later ones by itself. Without it they wait in Needs review.`;
+    return `It files ${joined(each)}, and later ones by itself. Without it, ${without}`;
   },
   upTo: (amount: string) => `A payment above ${amount} is still asked about.`,
-  otherwise: (n: number) => `You filed ${many(n, 'payment')} of this shop another way.`,
+  otherwise: (n: number) => `You filed ${many(n, 'payment')} of this shop yourself. They stay as you filed them when the rule goes.`,
   remove: 'Remove',
-  removeOf: (shop: string) => `Remove the rule for ${shop}`,
+  removeOf: (shop: string, since: string) => `Remove the rule for ${shop} from ${since}`,
   removeWhat: (shop: string, filing: string) => `Remove your rule: always ${filing}, for ${shop}`,
-  removed: (shop: string, filing: string, left: number | null) =>
-    `Rule removed: always ${filing}, for ${shop}.${left === null ? '' : left === 0 ? ' No payment of this year was filed by it.' : ` ${many(left, 'payment')} of this year ${left === 1 ? 'is' : 'are'} no longer filed by it and wait in Needs review.`}`,
+  /** The note: how many of the year at the top it had filed, and where each part went. */
+  removed: (shop: string, filing: string, year: number, filed: number | null, went: string[]) =>
+    `Rule removed: always ${filing}, for ${shop}. ${
+      filed === null
+        ? `It had filed no payment of ${year}.`
+        : `${many(filed, 'payment')} of ${year} ${filed === 1 ? 'was' : 'were'} filed by it${went.length ? `: ${joined(went)}.` : '.'}`
+    }`,
+  /** Where a part of them went, from the places the core says grew. */
+  wentTo: (kind: string, name: string | undefined, n: number) => {
+    const is = n === 1 ? 'is' : 'are';
+    const them = many(n, 'payment');
+    if (kind === 'business') return `${them} ${is} now filed ${name ? `under ${name}` : 'for the business'}`;
+    if (kind === 'personal') return `${them} ${is} now filed as Personal`;
+    if (kind === 'not_filed') return `${them} now wait${n === 1 ? 's' : ''} in Needs review`;
+    if (kind === 'waiting') return `${them} now wait${n === 1 ? 's' : ''} for a statement`;
+    if (kind === 'held') return `${them} cannot be counted yet`;
+    if (kind === 'moved') return `${them} ${is} now money moved between your accounts`;
+    if (kind === 'set_aside') return `${them} ${is} now not counted again`;
+    return `${them} now stand${n === 1 ? 's' : ''} under “${kind.replace(/_/g, ' ')}”`;
+  },
 
   // What you told HARVEST
   told: 'What you told HARVEST',
@@ -96,16 +123,16 @@ export const SET = {
   hideEach: 'Hide them',
   goneFile: 'About a payment whose file is no longer counted.',
   takenBack: (what: string) => `Taken back: ${what}`,
-  takenBackMany: (n: number, what: string) => `Taken back, ${n} answers: ${what}`,
   /** The words of a payment inside a sentence. */
   payment: (day: string, shop: string, amount: string, account: string) => `${[day, shop || 'a payment'].join(', ')}, ${amount}, on ${account}`,
-  holds: (from?: string, until?: string) => (from && until ? `From ${from} until ${until}.` : from ? `From ${from}.` : until ? `Until ${until}.` : ''),
   sentence: {
     // The sentences of the question's own buttons, so that he reads what he pressed.
     own_return_no: `${ACCOUNT.ownNoLabel}.`,
     own_return_yes: `${ACCOUNT.ownYesLabel}.`,
     paid_from: (app: string, to: string[]) => `Payments of ${app} were paid from ${joined(to)}.`,
+    paid_from_one: (payment: string, to: string[]) => `The payment ${payment} was paid from ${joined(to)}.`,
     paid_from_none: (app: string, not: string[]) => `Payments of ${app} were paid from none of these: ${joined(not)}.`,
+    paid_from_one_none: (payment: string, not: string[]) => `The payment ${payment} was paid from none of these: ${joined(not)}.`,
     same_money: (a: string, b: string) => `${a} and ${b} are the same payment.`,
     not_same: (a: string, b: string) => `${a} and ${b} are two different payments.`,
     join: (a: string, b: string) => `${a} and ${b} are one shop.`,
@@ -115,11 +142,13 @@ export const SET = {
   },
   /** What stops holding, in one sentence. */
   stops: {
-    own_return: 'Until you answer again, HARVEST lists money between you and the business apart and counts it nowhere.',
+    own_return_no: 'Nothing is counted differently. Needs review asks this again.',
+    own_return_yes: 'What you filed as pay between you and the rental is no longer counted as a cost, and waits in Needs review. Needs review asks this again.',
     paid_from: 'HARVEST asks again which account paid.',
-    same_money: 'HARVEST no longer counts them as one payment, and may ask about them again.',
+    paid_from_one: 'HARVEST asks again which account paid it.',
+    same_money: 'HARVEST no longer counts them as one payment, may ask about them again, and may ask again about other payments of the same app that this answer matched.',
     not_same: 'They stay two payments, and HARVEST may ask again whether they are the same.',
-    join: 'HARVEST treats them as two shops again, and may ask again.',
+    join: 'HARVEST treats them as two shops again, and may ask again. Payments a rule filed because of it wait in Needs review again.',
     not_joined: 'HARVEST may ask again whether they are one shop.',
     no_statement: 'HARVEST asks again for the statement of those days.',
     closed: 'HARVEST asks again for the statements of that account after that day.',
@@ -145,6 +174,7 @@ export const SET = {
   choices: { 90: '90% (as set up)', 95: '95%', 99: '99%', 100: 'Never: only suggest' } as Record<number, string>,
   save: 'Save',
   unchanged: 'This is what is saved now.',
+  notSaved: (now: string) => `Not saved yet. Saved now: ${now}.`,
   certaintyWhat: (at: number) => (at === 100 ? 'Set filing by itself to never: only suggest' : `Set filing by itself to at least ${at}% sure`),
   certaintySaved: (at: number, may: boolean) =>
     `${at === 100 ? 'Saved: HARVEST only suggests.' : `Saved: HARVEST must be at least ${at}% sure.`}${may ? '' : ' It files nothing by itself yet.'}`,

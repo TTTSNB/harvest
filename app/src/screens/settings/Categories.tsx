@@ -19,7 +19,7 @@ const KINDS: CategoryKind[] = ['expense', 'income', 'not_counted'];
 /** How many payments are filed under each category in the year; the records' places say it. */
 const countsOf = (year: YearView) => new Map(year.places.filter((p) => p.place.kind === 'business' && p.place.id).map((p) => [p.place.id!, p.count]));
 
-function Row({ category, count, year, editing, edit, close }: { category: Category; count: number; year: number; editing: Editing; edit: (how: 'name' | 'kind') => void; close: () => void }) {
+function Row({ category, count, year, shops, editing, edit, close }: { category: Category; count: number; year: number; shops: string[]; editing: Editing; edit: (how: 'name' | 'kind') => void; close: () => void }) {
   const { busy, send } = useClick();
   const [field, group] = [useId(), useId()];
   const nameForm = `category-name:${category.id}`;
@@ -124,6 +124,7 @@ function Row({ category, count, year, editing, edit, close }: { category: Catego
             ))}
           </div>
           {kind && <p className="effect">{SET.moves(category.name, kind, count, year)}</p>}
+          {kind && shops.length > 0 && <p className="note">{SET.ruleInto(shops)}</p>}
           {!askingKind && (
             <div className="buttons">
               <StoreButton of={`kind ${kind ?? ''}`} className="button small primary" disabled={busy || !kind} onClick={change}>
@@ -143,6 +144,7 @@ function Row({ category, count, year, editing, edit, close }: { category: Catego
 
 export function Categories() {
   const year = useBook('year');
+  const rules = useBook('rules');
   const { year: at } = useBooks();
   const head = useRef<HTMLHeadingElement>(null);
   const [editing, setEditing] = useState<Editing>(null);
@@ -161,6 +163,7 @@ export function Categories() {
                       key={c.id}
                       category={c}
                       count={counts.get(c.id) ?? 0}
+                      shops={[...new Set((rules.data ?? []).filter((r) => r.category === c.id).map((r) => r.text ?? SET.aShop))]}
                       year={at}
                       editing={editing}
                       edit={(how) => setEditing({ id: c.id, how })}
