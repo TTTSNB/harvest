@@ -6,11 +6,13 @@
 //! name, also not in an error. What the maintainer has to read goes to one table for each check in the
 //! output folder, and each row leads him to the place: which file, page or row, what was expected and
 //! what was found.
+pub mod books;
+
 use crate::past_check::{day_number, day_text, plain};
 use harvest_core::{
     export::{At, Cell, From as Src, Plan},
     money::Money,
-    read::Date,
+    read::{printed, Cell as Printed, Date},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -22,40 +24,72 @@ use std::{
 
 pub const USAGE: &str = "usage: harvest-cli accept --folder <folder> [--pdfium <library>]
 
-Runs the papers of three years (2023, 2024, 2025) through the program's own reading, records, ledger and
-plan, on this Mac and without a network, and says check by check yes or no. It ends with 0 only if every
-line says yes; with 1 if one says no; with 2 if it could not run. Nothing but counts and the words yes
-and no reaches the screen: no name, amount, day or file name, also not in an error.
+Runs the papers and the workbooks of three years (2023, 2024, 2025) through the program's own reading,
+records, ledger and plan, on this Mac and without a network, and says check by check yes or no. It ends
+with 0 only if every line says yes; with 1 if one says no; with 2 if it could not run. Nothing but counts
+and the words yes and no reaches the screen: no name, amount, day or file name, also not in an error.
 
 The folder is outside every repository and is laid out like this:
   papers/      every statement (PDF) and list (CSV) of the three years, in any folders. It is never written to.
+  books.tsv    his workbooks and what his headings mean, tabs between the columns, as for past-check:
+                 book<TAB>path<TAB>year            one for each year; a path that is not absolute is below this folder
+                 heading<TAB>heading<TAB>category  a heading and his category; a category left empty says the
+                                                   heading is no cost of the business
+  targets.txt  written before the run: decisions<TAB>year<TAB>most, one to a year; the decisions that sort 90%
+               of that year's money, as `harvest-cli effort` counts them, may not be more.
   signed.tsv   the exceptions you have signed, one to a line, tabs between the columns:
                  paper<TAB>sha256 of the file<TAB>reason     a paper that is refused, unknown or not filed
                  chain<TAB>sha256 of the statement after the break<TAB>reason     a break in the balances
-               Empty lines and lines that begin with # are skipped. The reason is never empty. The hashes are in
-               the tables. A line that fits nothing that is wrong now is a no, so that the list only shrinks.
+                 line<TAB>mark<TAB>reason      a line of his workbook that no payment is joined to
+                 payment<TAB>mark<TAB>reason   a payment HARVEST counts as his cost that his workbook has no line for
+                 class<TAB>year<TAB>class<TAB>count<TAB>cents<TAB>reason   all the lines of a class of a year that are left once
+                                               those signed one by one are taken off (class: missing, unsure,
+                                               carried, open or typed): exactly that many, of exactly that sum in
+                                               cents; stale when either changes. Never for a payment or a total.
+                 nothing<TAB>overlap<TAB>reason   that no month is covered by both statements and lists (only
+                                               for `overlap`, once; it is stale, and a no, as soon as one is)
+               Empty lines and lines that begin with # are skipped. The reason is never empty. The hashes and
+               the marks are in the tables; a mark changes when the line or the payment changes. A line that
+               fits nothing that is wrong now is a no, so that the list only shrinks.
   out/         empty, in a folder only you can use, in none that is copied elsewhere, and in no repository.
                One table for each check is written there, sorted, tabs between the columns: <check>.tsv.
-  targets.txt  and books.tsv: written before the run and read by the second half of the acceptance, not by this.
 
 The screen has a line for each check: its name, its counts, and yes or no; where it had nothing to look at
 it says `nothing 1` and is no. Then the verdict, `result yes` or `result no`. How far it is goes to the
-other stream, in counts: `reading 25 of 400`, `filing 2 of 4`, `exporting 1 of 3`.
+other stream, in counts: `reading 25 of 400`, `filing 2 of 4`, `exporting 1 of 3`, `answering 1 of 90`.
   statements  PDFs that read: files, proved, refused, signed, open. Open is a no.
   exports     lists and exports that read, the same.
   layouts     files that no layout of ours fits (unknown or ambiguous) are refused: files, unknown, signed, open.
-  filing      papers that read and that the records took: proved, filed, left, signed, open.
-  chain       each statement opens with what the one before it closed with: statements, accounts, pairs, broken,
-              signed, open. A statement that is missing is a break.
+  filing      papers that read and that the records took: proved, filed, left, signed, open. The table says what
+              the records answered of each they did not take: asks-which-account, asks-something-else, refused.
+  chain       each statement opens with what the one before it closed with: statements, accounts, pairs, again,
+              broken, signed, open. A statement that is missing is a break. The same statement saved twice (one
+              account, closing day and both balances) is counted as `again` and is no break.
   overlap     each account and month that statements and lists both cover has one total from the statements, from
               the lists and from both: accounts, months, both, differ.
   trace       every number of the workbook of 2023, 2024 and 2025 has a source, and the text at the place it leads
-              to reads as that number: years, planned, numbers, places, wrong.
+              to reads as that number (a list's amount as the reader of that layout reads it): years, planned,
+              numbers, places, wrong.
   repeat      the workbook of each year, made twice from records made twice, is the same bytes: years, made, same.
+  workbooks   his workbooks, read: years, without, lines, empty, outside, unsaid, unused, refused, unplanned. Every
+              year has one; every heading has a word of yours; every sheet with amounts has a total of his that
+              fits, or is signed (as a line, by the mark in the table); the records took every answer made.
+  lines       each line of his is in one class (joined; missing, where no payment of its amount is on any paper of
+              the year or the month beside it that no line is joined to; unsure, where one is, and the table gives up
+              to three, the same day first, with day, name, paper and place; carried over; typed by hand; open) and
+              each payment HARVEST counts as his cost that his workbook lacks is listed: lines, joined, missing,
+              unsure, carried, typed, open, payments, signed, left. Left is a no: what is not joined is signed,
+              by line or by class of a year, and a payment by its mark.
+  totals      for each of his categories in each year, HARVEST's total is his, or the lines and payments of the
+              classes above make up the difference to the cent: years, categories, equal, explained, wrong.
+              The year 2025 is held to the lines entered in it: later payments are not asked for.
+  effort      the decisions that sort 90% of each year's money, with the year's own workbook held out, are no more
+              than targets.txt says: years, targets, decisions, over.
   signed      every line of signed.tsv fits something that is wrong now: lines, fit, stale.
 
 The tables lead to the spot: the file below papers/, its sha256, the page and the height on it (or the sheet
-and the cell), what was expected and what was found.";
+and the cell), what was expected and what was found. `lines-<year>.tsv` holds what is not joined, both ways,
+and `spots.tsv` each place where a total, a line or a payment is not as it should be, the largest first.";
 
 /// The years whose workbooks are made and followed back to the papers.
 pub const YEARS: [i32; 3] = [2023, 2024, 2025];
@@ -88,14 +122,19 @@ pub fn parse(args: &[OsString]) -> Result<Args, String> {
 /// The places of the folder the command works in.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Folder {
+    pub dir: PathBuf,
     pub papers: PathBuf,
     pub signed: PathBuf,
+    /// His workbooks and headings, and what he wants of the effort: read by the run, so that a missing
+    /// one is said there, in words, as `signed.tsv` is.
+    pub books: PathBuf,
+    pub targets: PathBuf,
     /// Checked by the rules of `refuse_out`, links followed.
     pub out: PathBuf,
 }
 
-/// What the folder must hold for this part of the command: `papers/` and `signed.tsv`, and an empty
-/// `out/` that is fit for what is written there. `targets.txt` and `books.tsv` are for the second part.
+/// What the folder must hold: `papers/` and `signed.tsv`, and an empty `out/` that is fit for what is
+/// written there. `books.tsv` and `targets.txt` are read by the run.
 ///
 /// # Errors
 /// Fixed words, never a path.
@@ -106,7 +145,7 @@ pub fn folder(dir: &Path, home: Option<&Path>) -> Result<Folder, String> {
         return Err("the folder does not hold papers and signed.tsv".to_owned());
     }
     let out = crate::past_check::refuse_out(&dir.join("out"), home).map_err(|why| why.to_string())?;
-    Ok(Folder { papers, signed, out })
+    Ok(Folder { dir: dir.to_owned(), papers, signed, books: dir.join("books.tsv"), targets: dir.join("targets.txt"), out })
 }
 
 /// The number of the line, and nothing of what it says.
@@ -120,12 +159,20 @@ impl fmt::Display for BadLine {
 }
 
 /// What an exception is of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sign {
     /// A paper by the hash of its file.
     Paper,
     /// A break in the chain of balances, by the hash of the statement that opens after it.
     Chain,
+    /// A line of his workbook, by its mark.
+    Line,
+    /// A payment his workbook has no line for, by its mark.
+    Payment,
+    /// A class of lines of a year, by how many and what sum: held to exactly those.
+    Class,
+    /// That there is nothing for `overlap` to look at: no month that statements and lists both cover.
+    Nothing,
 }
 
 /// The exceptions he has signed, each with the reason.
@@ -156,9 +203,29 @@ impl Signed {
         let lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines().enumerate();
         for (n, line) in lines.filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
             let fields: Vec<&str> = line.split('\t').collect();
+            // The one thing signed by words and not by a hash, and for this one check only.
+            if let ["nothing", "overlap", reason] = fields[..] {
+                if reason.trim().is_empty() || out.iter().any(|(s, _, _)| *s == Sign::Nothing) {
+                    return Err(BadLine(n + 1));
+                }
+                out.push((Sign::Nothing, [0; 32], reason.to_owned()));
+                continue;
+            }
+            if let ["class", year, kind, count, cents, reason] = fields[..] {
+                let numbers = (year.len() == 4).then(|| year.parse::<i32>().ok()).flatten().zip(count.parse::<u64>().ok()).zip(cents.parse::<i64>().ok());
+                let (Some(((year, count), cents)), true) = (numbers, books::SIGNABLE.contains(&kind) && !reason.trim().is_empty()) else { return Err(BadLine(n + 1)) };
+                // A class of a year once: a second word about it would be another sum.
+                if out.iter().any(|(s, _, r)| *s == Sign::Class && r.starts_with(&format!("{year} {kind}: "))) {
+                    return Err(BadLine(n + 1));
+                }
+                out.push((Sign::Class, books::class_mark(year, kind, count, cents), format!("{year} {kind}: {reason}")));
+                continue;
+            }
             let sign = match fields[..] {
                 ["paper", ..] => Sign::Paper,
                 ["chain", ..] => Sign::Chain,
+                ["line", ..] => Sign::Line,
+                ["payment", ..] => Sign::Payment,
                 _ => return Err(BadLine(n + 1)),
             };
             let [_, hash, reason] = fields[..] else { return Err(BadLine(n + 1)) };
@@ -171,7 +238,7 @@ impl Signed {
         Ok(Signed(out))
     }
 
-    fn has(&self, sign: Sign, hash: &[u8; 32]) -> bool {
+    pub(crate) fn has(&self, sign: Sign, hash: &[u8; 32]) -> bool {
         self.0.iter().any(|(s, h, _)| *s == sign && h == hash)
     }
 }
@@ -249,6 +316,9 @@ pub struct Judged {
     pub class: Class,
     /// Whether the records took it, of a paper that proves.
     pub filed: bool,
+    /// What the records answered of a paper they did not take: `asks-which-account`, `asks-something-else`
+    /// or `refused`; empty where it is not known.
+    pub why: &'static str,
 }
 
 impl Judged {
@@ -256,7 +326,8 @@ impl Judged {
     fn problem(&self) -> Option<&'static str> {
         match self.class {
             Class::Proved if self.filed => None,
-            Class::Proved => Some("not-filed"),
+            Class::Proved if self.why.is_empty() => Some("not-filed"),
+            Class::Proved => Some(self.why),
             Class::Refused(name, _) | Class::Unknown(name) => Some(name),
             Class::Unopened => Some("unopened"),
             Class::Other => None,
@@ -325,14 +396,33 @@ pub fn papers(judged: &[Judged], signed: &Signed) -> [Check; 4] {
 /// of the chain. A line that fits nothing says what he signed is no more, and the list only shrinks. An
 /// empty list has nothing wrong in it.
 pub fn signed(judged: &[Judged], signed: &Signed, breaks: &BTreeSet<[u8; 32]>) -> Check {
+    signed_with(judged, signed, breaks, &BTreeSet::new())
+}
+
+/// [`signed`], with the lines of his workbooks and the payments that are left without a line, by their
+/// marks, as things that may be signed too.
+pub fn signed_with(judged: &[Judged], signed: &Signed, breaks: &BTreeSet<[u8; 32]>, marks: &BTreeSet<(Sign, [u8; 32])>) -> Check {
     let papers: BTreeSet<[u8; 32]> = judged.iter().filter(|j| j.problem().is_some() && j.class != Class::Unopened).map(|j| j.sha).collect();
-    let stale: Vec<&(Sign, [u8; 32], String)> = signed.0.iter().filter(|(sign, h, _)| !if *sign == Sign::Paper { &papers } else { breaks }.contains(h)).collect();
+    let fits = |sign: Sign, h: &[u8; 32]| match sign {
+        Sign::Paper => papers.contains(h),
+        Sign::Chain => breaks.contains(h),
+        Sign::Line | Sign::Payment | Sign::Class | Sign::Nothing => marks.contains(&(sign, *h)),
+    };
+    let stale: Vec<&(Sign, [u8; 32], String)> = signed.0.iter().filter(|(sign, h, _)| !fits(*sign, h)).collect();
+    let kind = |sign: Sign| match sign {
+        Sign::Paper => "paper",
+        Sign::Chain => "chain",
+        Sign::Line => "line",
+        Sign::Payment => "payment",
+        Sign::Class => "class",
+        Sign::Nothing => "nothing",
+    };
     Check {
         name: "signed",
         counts: vec![("lines", signed.0.len() as u64), ("fit", (signed.0.len() - stale.len()) as u64), ("stale", stale.len() as u64)],
         looked: 1,
         yes: stale.is_empty(),
-        table: tsv(&["kind", "sha256", "reason"], stale.iter().map(|(k, h, r)| vec![if *k == Sign::Paper { "paper" } else { "chain" }.to_owned(), hex(h), r.clone()]).collect()),
+        table: tsv(&["kind", "sha256", "reason"], stale.iter().map(|(k, h, r)| vec![kind(*k).to_owned(), if *k == Sign::Nothing { "overlap".to_owned() } else { hex(h) }, r.clone()]).collect()),
     }
 }
 
@@ -360,10 +450,20 @@ pub fn chain(stubs: &[Stub], signed: &Signed) -> (Check, BTreeSet<[u8; 32]>) {
     for stub in stubs {
         by_account.entry(&stub.account).or_default().push(stub);
     }
-    let (mut pairs, mut rows, mut breaks) = (0u64, vec![], BTreeSet::new());
+    let (mut pairs, mut again, mut rows, mut breaks) = (0u64, 0u64, vec![], BTreeSet::new());
     for list in by_account.values_mut() {
         list.sort_by_key(|s| (day_number(&s.closing), s.path.clone()));
-        for two in list.windows(2) {
+        // The same statement saved twice, in files of other bytes, is one: it is counted and goes on.
+        let mut kept: Vec<&Stub> = vec![];
+        for stub in list.iter().copied() {
+            let same = |k: &&Stub| day_number(&k.closing) == day_number(&stub.closing) && k.previous == stub.previous && k.new == stub.new;
+            if kept.last().is_some_and(same) {
+                again += 1;
+            } else {
+                kept.push(stub);
+            }
+        }
+        for two in kept.windows(2) {
             pairs += 1;
             if two[0].new != two[1].previous {
                 let (this, before) = (two[1], two[0]);
@@ -377,7 +477,7 @@ pub fn chain(stubs: &[Stub], signed: &Signed) -> (Check, BTreeSet<[u8; 32]>) {
     let signed_n = breaks.iter().filter(|h| signed.has(Sign::Chain, h)).count() as u64;
     let check = Check {
         name: "chain",
-        counts: vec![("statements", stubs.len() as u64), ("accounts", by_account.len() as u64), ("pairs", pairs), ("broken", broken), ("signed", signed_n), ("open", broken - signed_n)],
+        counts: vec![("statements", stubs.len() as u64), ("accounts", by_account.len() as u64), ("pairs", pairs), ("again", again), ("broken", broken), ("signed", signed_n), ("open", broken - signed_n)],
         looked: pairs,
         yes: pairs > 0 && broken == signed_n,
         table: tsv(&["file", "page", "expected", "found", "closing", "after", "sha256", "signed"], rows),
@@ -430,6 +530,13 @@ fn said((count, cents): (u32, i64)) -> String {
 /// the lists and from both together; one that only one of them covers has what that one says. `paper`
 /// gives a paper of the account, for the table.
 pub fn overlap(statements: &Side, lists: &Side, both: &Side, paper: &dyn Fn(&str) -> String) -> Check {
+    overlap_with(statements, lists, both, paper, &Signed::default())
+}
+
+/// [`overlap`], where `nothing<TAB>overlap<TAB>reason` in `signed.tsv` makes it a yes while there is truly
+/// nothing to look at (no month that both cover) and nothing differs. Once there is something, the line is
+/// stale (see [`signed_with`]) and the check is what it finds.
+pub fn overlap_with(statements: &Side, lists: &Side, both: &Side, paper: &dyn Fn(&str) -> String, signed: &Signed) -> Check {
     let months: BTreeSet<&(Key, i32, u8)> = [statements, lists, both].into_iter().flat_map(|s| s.totals.keys()).collect();
     let (mut accounts, mut compared, mut together, mut rows) = (BTreeSet::new(), 0u64, 0u64, vec![]);
     for (key, year, month) in months {
@@ -454,7 +561,7 @@ pub fn overlap(statements: &Side, lists: &Side, both: &Side, paper: &dyn Fn(&str
         name: "overlap",
         counts: vec![("accounts", accounts.len() as u64), ("months", compared), ("both", together), ("differ", differ)],
         looked: together,
-        yes: together > 0 && differ == 0,
+        yes: differ == 0 && (together > 0 || signed.0.iter().any(|s| s.0 == Sign::Nothing)),
         table: tsv(&["paper", "month", "statements", "lists", "both"], rows),
     }
 }
@@ -490,6 +597,14 @@ pub struct Look {
     /// What the place has to read as; money that leaves is positive and the sign is not looked at.
     pub expected: Money,
     pub seen: Seen,
+}
+
+/// What a place of a list prints, as the reader of the layout of that paper reads it (`read::printed`: the
+/// form of the layout, with or without decimals, sign and space); a text the reader does not take is told as
+/// it is. No second parser: the amount of a list is read in one place only.
+pub fn printed_as_read(layout: Option<&str>, text: &str) -> String {
+    let read = layout.and_then(|layout| [Printed::Amount, Printed::Net, Printed::Fee].into_iter().find_map(|cell| printed(layout, cell, text)));
+    read.map_or_else(|| text.to_owned(), |money| money.to_string())
 }
 
 /// Whether the printed text reads as the value.
