@@ -340,6 +340,9 @@ async function go(page, screen) {
 
 async function startSorting(page) {
   page.on('request', (request) => asked.push(request.url()));
+  // The window of a hosted runner is about 1030 wide; there a question takes the place of the list.
+  // The steps go through both side by side; `sizes` looks at the narrow ones.
+  await page.setViewportSize({ width: 1280, height: 720 });
   await heading(page, /^Overview, tax year \d{4}$/);
   const box = page.getByRole('combobox', { name: 'Tax year' });
   if ((await box.inputValue()) !== YEAR) await box.selectOption(YEAR);
