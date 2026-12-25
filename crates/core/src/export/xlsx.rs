@@ -4,14 +4,14 @@
 //! Every text goes in as a text, through `write_string`, never through a call that guesses; every
 //! formula carries the result the core worked out, so no program has to add again; nothing is written
 //! that a program could warn about (no macro, link, picture, comment, hidden part or protection).
-use super::{Area, At, Cell, ExportError, Plan, PlanSheet};
+use super::{Area, At, Cell, ExportError, Look, Plan, PlanSheet};
 use crate::{model::lit::MAX_CENTS, money::Money, read::Date};
-use rust_xlsxwriter::{DocProperties, ExcelDateTime, Format, Formula, Workbook, Worksheet};
-use std::collections::{BTreeMap, HashSet};
+use rust_xlsxwriter::{Color, DocProperties, ExcelDateTime, Format, FormatAlign, FormatBorder, Formula, Workbook, Worksheet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What `read::book::open` takes for the whole file.
-const MAX_SHEETS: usize = 60;
-const MAX_CONTENT: usize = 300_000;
+pub(super) const MAX_SHEETS: usize = 60;
+pub(super) const MAX_CONTENT: usize = 300_000;
 const MAX_ROW: u32 = 1_048_576;
 const MAX_COLUMN: u32 = 16_384;
 /// A cell holds at most this many characters; more is cut, with a mark.
@@ -124,26 +124,75 @@ fn first_character_is_a_trap(text: &str) -> bool {
     text.starts_with(['=', '+', '-', '@', '\t'])
 }
 
+/// What a cell holds, as far as its format goes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Text,
+    Money,
+    Count,
+    Day,
+}
+
+/// What a format is made of: the look of the row, whether the text wraps (and is set in from its
+/// neighbour), whether it stands to the right, whether it keeps a quote prefix, and what the cell holds.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Style {
+    look: Option<Look>,
+    wrap: bool,
+    /// Set in from the figure to its left: a wrapped text that is not in the first column.
+    indent: bool,
+    right: bool,
+    prefixed: bool,
+    kind: Kind,
+}
+
+impl Style {
+    fn of(look: Option<Look>, kind: Kind) -> Style {
+        Style { look, wrap: false, indent: false, right: false, prefixed: false, kind }
+    }
+}
+
+/// A format is made when a cell first needs it, and kept: every cell of one look shares one. The look
+/// is one accent on the font and thin lines, never a fill, so that it prints the same in black and white.
+#[derive(Default)]
 struct Formats {
-    plain: Format,
-    heading: Format,
-    prefixed: Format,
-    heading_prefixed: Format,
-    money: Format,
-    day: Format,
+    made: HashMap<Style, Format>,
 }
 
 impl Formats {
-    fn new() -> Formats {
-        Formats {
-            plain: Format::new(),
-            heading: Format::new().set_bold(),
-            prefixed: Format::new().set_quote_prefix(),
-            heading_prefixed: Format::new().set_bold().set_quote_prefix(),
-            // A negative amount has a minus.
-            money: Format::new().set_num_format("$#,##0.00"),
-            day: Format::new().set_num_format("mm/dd/yyyy"),
-        }
+    fn get(&mut self, style: Style) -> &Format {
+        self.made.entry(style).or_insert_with(|| {
+            let accent = Color::RGB(0x001F_5F3F);
+            // Every cell is aligned to the top, so that a line that wraps does not push its neighbours down.
+            let mut format = Format::new().set_align(FormatAlign::Top);
+            format = match style.look {
+                None => format,
+                Some(Look::Title) => format.set_bold().set_font_size(14).set_font_color(accent),
+                Some(Look::Status) => format.set_bold(),
+                Some(Look::Section) => format.set_bold().set_font_color(accent).set_border_bottom(FormatBorder::Thin),
+                Some(Look::Head) => format.set_bold().set_border_bottom(FormatBorder::Thin),
+                Some(Look::Total) => format.set_bold().set_border_top(FormatBorder::Thin),
+            };
+            if style.wrap {
+                format = format.set_text_wrap();
+            }
+            if style.indent {
+                format = format.set_align(FormatAlign::Left).set_indent(1);
+            }
+            if style.right {
+                format = format.set_align(FormatAlign::Right);
+            }
+            if style.prefixed {
+                format = format.set_quote_prefix();
+            }
+            match style.kind {
+                Kind::Text => format,
+                // A negative amount has a minus.
+                Kind::Money => format.set_num_format("$#,##0.00"),
+                Kind::Count => format.set_num_format("#,##0"),
+                Kind::Day => format.set_num_format("mm/dd/yyyy"),
+            }
+        })
     }
 }
 
@@ -307,11 +356,11 @@ fn no_ring(plan: &Plan) -> Result<(), ExportError> {
 /// holds what no workbook can.
 pub fn write(plan: &Plan) -> Result<Vec<u8>, ExportError> {
     check(plan)?;
-    let formats = Formats::new();
+    let mut formats = Formats::default();
     let mut book = Workbook::new();
     for sheet in &plan.sheets {
         let worksheet = book.add_worksheet();
-        write_sheet(worksheet, sheet, plan, &formats)?;
+        write_sheet(worksheet, sheet, plan, &mut formats)?;
     }
     let (y, m, d, hh, mm, ss) = civil(plan.made.0);
     let created = ExcelDateTime::from_ymd(y, m, d).and_then(|day| day.and_hms(hh, mm, ss)).map_err(library)?;
@@ -340,58 +389,84 @@ fn civil(seconds: i64) -> (u16, u8, u8, u16, u8, u8) {
     )
 }
 
-fn write_sheet(sheet: &mut Worksheet, planned: &PlanSheet, plan: &Plan, formats: &Formats) -> Result<(), ExportError> {
+fn write_sheet(sheet: &mut Worksheet, planned: &PlanSheet, plan: &Plan, formats: &mut Formats) -> Result<(), ExportError> {
     sheet.set_name(&planned.name).map_err(library)?;
     let mut cells: Vec<_> = planned.cells.iter().collect();
     // The order in the plan does not make the file.
     cells.sort_by_key(|c| c.at);
-    for planned_cell in cells {
+    let look_of = |row: u32| match planned.looks.iter().find(|l| l.0 == row) {
+        Some(l) => Some(l.1),
+        // A sheet that says nothing of its looks has its heading rows bold.
+        None if planned.looks.is_empty() && row <= planned.headings => Some(Look::Status),
+        None => None,
+    };
+    for planned_cell in &cells {
         let (row, column) = (planned_cell.at.row - 1, u16::try_from(planned_cell.at.column - 1).expect("checked"));
-        let heading = planned_cell.at.row <= planned.headings;
+        let look = look_of(planned_cell.at.row);
         match &planned_cell.cell {
             Cell::Text(text) => {
                 let text = clean(text);
-                let format = match (heading, first_character_is_a_trap(&text)) {
-                    (false, false) => &formats.plain,
-                    (true, false) => &formats.heading,
-                    (false, true) => &formats.prefixed,
-                    (true, true) => &formats.heading_prefixed,
-                };
+                // A text wraps in the last row of the headings, where there are two or more, and below
+                // them in the columns the sheet names. No height is set: the program sizes the row.
+                // The mark stands outside the print area and is never wrapped: its column is narrow.
+                let (row_no, col_no) = (planned_cell.at.row, planned_cell.at.column);
+                let in_print = planned.print_columns == 0 || col_no <= planned.print_columns;
+                let last_heading = planned.headings >= 2 && row_no == planned.headings && in_print;
+                let wrap = last_heading || (row_no > planned.headings && planned.wrap.contains(&col_no));
+                let right = look == Some(Look::Head) && planned.numbers.contains(&col_no);
+                let style = Style { look, wrap, indent: wrap && col_no > 1 && planned.wrap.contains(&col_no), right, prefixed: first_character_is_a_trap(&text), kind: Kind::Text };
+                let format = formats.get(style);
                 sheet.write_string_with_format(row, column, text, format).map_err(library)?;
             }
             Cell::Money(m) => {
-                sheet.write_number_with_format(row, column, as_number(*m), &formats.money).map_err(library)?;
+                sheet.write_number_with_format(row, column, as_number(*m), formats.get(Style::of(look, Kind::Money))).map_err(library)?;
             }
             Cell::Count(n) => {
-                sheet.write_number(row, column, f64::from(*n)).map_err(library)?;
+                sheet.write_number_with_format(row, column, f64::from(*n), formats.get(Style::of(look, Kind::Count))).map_err(library)?;
             }
             Cell::Day(d) => {
                 let serial = d.number() + UNIX_SERIAL;
-                sheet.write_number_with_format(row, column, serial as f64, &formats.day).map_err(library)?;
+                sheet.write_number_with_format(row, column, serial as f64, formats.get(Style::of(look, Kind::Day))).map_err(library)?;
             }
             Cell::Product { price, times, is } => {
                 let formula = format!("{}*{}", name_of(*price), name_of(*times));
-                formula_cell(sheet, row, column, &formula, *is, formats)?;
+                formula_cell(sheet, row, column, &formula, *is, formats.get(Style::of(look, Kind::Money)))?;
             }
             Cell::Sum { areas, is } => {
                 let formula = format!("SUM({})", areas.iter().map(|a| area_name(*a)).collect::<Vec<_>>().join(","));
-                formula_cell(sheet, row, column, &formula, *is, formats)?;
+                formula_cell(sheet, row, column, &formula, *is, formats.get(Style::of(look, Kind::Money)))?;
             }
             Cell::Link { sheet: other, at, is } => {
                 let formula = format!("{}!{}", quoted(&plan.sheets[*other].name), name_of(*at));
-                formula_cell(sheet, row, column, &formula, *is, formats)?;
+                formula_cell(sheet, row, column, &formula, *is, formats.get(Style::of(look, Kind::Money)))?;
             }
         }
     }
     for (column, width) in (0u16..).zip(&planned.widths) {
         sheet.set_column_width(column, f64::from(*width)).map_err(library)?;
     }
+    if planned.headings > 0 || planned.frozen_columns > 0 {
+        let columns = u16::try_from(planned.frozen_columns).map_err(|_| ExportError::Fault("too many columns"))?;
+        sheet.set_freeze_panes(planned.headings, columns).map_err(library)?;
+    }
     if planned.headings > 0 {
-        sheet.set_freeze_panes(planned.headings, 0).map_err(library)?;
         sheet.set_repeat_rows(0, planned.headings - 1).map_err(library)?;
     }
-    // Each sheet prints on the width of one page.
+    // Letter, across the page where the sheet is wide, on the width of one page; the print stops before
+    // the mark, which stands in the footer too.
+    sheet.set_paper_size(1);
+    if planned.landscape {
+        sheet.set_landscape();
+    }
     sheet.set_print_fit_to_pages(1, 0);
+    if planned.print_columns > 0 {
+        let last_row = cells.iter().map(|c| c.at.row).max().unwrap_or(1) - 1;
+        let last_column = u16::try_from(planned.print_columns - 1).map_err(|_| ExportError::Fault("too many columns"))?;
+        sheet.set_print_area(0, 0, last_row, last_column).map_err(library)?;
+    }
+    // "&" begins a code in a footer: one in a name is doubled.
+    let (mark, name) = (plan.mark.text().replace('&', "&&"), planned.name.replace('&', "&&"));
+    sheet.set_footer(format!("&L{mark}&CPage &P of &N&R{name}"));
     Ok(())
 }
 
@@ -401,8 +476,8 @@ fn as_number(amount: Money) -> f64 {
     amount.cents() as f64 / 100.0
 }
 
-fn formula_cell(sheet: &mut Worksheet, row: u32, column: u16, formula: &str, result: Money, formats: &Formats) -> Result<(), ExportError> {
+fn formula_cell(sheet: &mut Worksheet, row: u32, column: u16, formula: &str, result: Money, format: &Format) -> Result<(), ExportError> {
     let formula = Formula::new(formula).set_result(shortest(result));
-    sheet.write_formula_with_format(row, column, formula, &formats.money).map_err(library)?;
+    sheet.write_formula_with_format(row, column, formula, format).map_err(library)?;
     Ok(())
 }
