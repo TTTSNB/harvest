@@ -52,15 +52,20 @@ export const WB = {
   onlyIn: (n: number) => `${many(n, 'row')} only this one has`,
   doneYears: (n: number, years: number[], not: number) => `${many(n, 'workbook')}${years.length ? `, of ${joined(years)}` : ''}${not ? `; ${not} not yours` : ''}.`,
   storedYears: (n: number) => `The year of ${many(n, 'workbook')} stored.`,
-  storeYearsWhat: (n: number) => `Store the year of ${many(n, 'workbook')}`,
-  storeYears: (n: number, all: number) => (all === 1 ? 'Store this year' : n === all ? `Store all ${all}` : `Store ${n} of ${all}`),
+  storeYearsWhat: (n: number) => `Save the year of ${many(n, 'workbook')}`,
+  storeYears: (n: number, all: number) => (n === all ? `Save ${n} ${n === 1 ? 'year' : 'years'}` : `Save ${n} of ${all} ${all === 1 ? 'year' : 'years'}`),
   needYear: 'A workbook without a year is not stored until you choose one.',
 
   // Part two
   headTitle: 'Your categories',
   headWhy: 'Your workbooks have a heading over each column of costs. Say what each one means today, so that HARVEST can use how you filed then. Where it can guess, the answer is filled in and marked.',
-  means: 'Means',
-  meansOf: (name: string) => `What “${name}” means today`,
+  means: 'Today this is',
+  headingColumn: 'Heading',
+  pleaseChoose: 'Please choose',
+  suggests: 'HARVEST suggests',
+  answered: (n: number) => `${n} answered`,
+  answeredAre: 'Your answers',
+  meansOf: (name: string) => `${name}, today this is`,
   choose: 'Choose…',
   later: 'Leave for now',
   newCategory: (name: string) => `A new category: ${name}`,
@@ -71,10 +76,10 @@ export const WB = {
   payments: (n: number) => many(n, 'payment'),
   shops: (shops: string[]) => `Often at ${joined(shops)}`,
   together: (names: string[]) => `Becomes one category with ${joined(names.map((n) => `“${n}”`))}.`,
-  storeHeadings: (n: number, all: number) => (all === 1 ? 'Store this answer' : n === all ? `Store all ${all}` : `Store ${n} of ${all}`),
-  storeHeadingsWhat: (n: number) => `Store what ${many(n, 'heading')} ${n === 1 ? 'means' : 'mean'}`,
+  storeHeadings: (n: number, all: number) =>
+    n === all ? `Save ${n} ${n === 1 ? 'category' : 'categories'}` : `Save ${n} of ${all} ${all === 1 ? 'category' : 'categories'}`,
+  storeHeadingsWhat: (n: number) => `Save what ${many(n, 'heading')} ${n === 1 ? 'means' : 'mean'}`,
   storedHeadings: (n: number) => `What ${many(n, 'heading')} ${n === 1 ? 'means' : 'mean'} stored.`,
-  doneHeadings: (n: number) => `${many(n, 'heading')} stored.`,
   needMeaning: 'A heading without an answer is not stored until you choose one.',
 
   // Part three

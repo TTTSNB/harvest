@@ -1,13 +1,12 @@
 // "Your past workbooks": the page of what HARVEST read in his yearly workbooks and has to ask. It stands
 // by itself, not in the rail; its way back goes where he came from.
-import { useState } from 'react';
 import { useBook, useBooks, useHold } from '../../books';
 import { TEXT } from '../../messages';
 import { Heading } from '../../shell/Frame';
 import type { ScreenId } from '../../shell/Rail';
 import { Ready } from '../settings/Block';
 import { asksOf } from './ask';
-import { Headings, type Stored } from './Headings';
+import { Headings } from './Headings';
 import { Personal } from './Personal';
 import { Years } from './Years';
 import { WB } from './words';
@@ -20,8 +19,6 @@ export function Workbooks({ from, back, go }: Props) {
   const { waiting, show } = useBooks();
   // A page that he is working on does not move under his hand.
   useHold(true);
-  // What he stored in this visit, so that it can be changed.
-  const [stored, remember] = useState<Stored | null>(null);
   return (
     <div className="screen workbooks">
       <header className="screen-head">
@@ -70,7 +67,7 @@ export function Workbooks({ from, back, go }: Props) {
                 </div>
               )}
               {view.books.length > 0 && <Years view={view} />}
-              {(view.headings.length > 0 || stored) && <Headings lines={view.headings} stored={stored} remember={remember} />}
+              {view.headings.length > 0 && <Headings lines={view.headings} />}
               {view.reading === 0 && view.again.length > 0 && <Personal again={view.again} />}
             </>
           );

@@ -1,5 +1,5 @@
 // "Which year is it?": one line for each workbook, the year proposed and why, and one button for all.
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { Outcome, StoreButton, useClick, useForm } from '../../Click';
 import { dateOf } from '../../format';
 import * as ipc from '../../ipc';
@@ -23,6 +23,8 @@ export function Years({ view }: { view: PastView }) {
   const { chose, pick } = useDraft(KEY);
   const { year: today } = useToday();
   const [editing, setEditing] = useState(false);
+  // The workbooks whose list of sheets that are not used is open.
+  const [sheets, setSheets] = useState<string[]>([]);
   // What the app said about the rows that only one of two workbooks of a year has.
   const [told, setOnly] = useState<Only | null>(null);
 
@@ -118,12 +120,22 @@ export function Years({ view }: { view: PastView }) {
           const field = `${b.document}`;
           return (
             <li key={b.document} className="wb-line">
-              <p className="wb-name" title={b.name}>
-                {b.name}
-              </p>
-              <div className="wb-fields">
-                <div className="field">
-                  <label htmlFor={`y-${field}`}>{WB.year}</label>
+              <div className="wb-row">
+                <div className="wb-what">
+                  <p className="wb-name" title={b.name}>
+                    {b.name}
+                  </p>
+                  <p className="note wb-small">
+                    {b.rows > 0 && WB.rows(b.rows)}
+                    {b.rows > 0 && b.not_used.length > 0 && ', '}
+                    {b.not_used.length > 0 && (
+                      <button type="button" className="link wb-inline" aria-expanded={sheets.includes(b.document)} aria-controls={`sheets-${b.document}`} onClick={() => setSheets(sheets.includes(b.document) ? sheets.filter((d) => d !== b.document) : [...sheets, b.document])}>
+                        {WB.sheetsNotUsed(b.not_used.length)}
+                      </button>
+                    )}
+                  </p>
+                </div>
+                <div className="wb-choice">
                   <select id={`y-${field}`} aria-label={WB.yearOf(b.name)} disabled={busy || notMine(b)} value={notMine(b) ? '' : year} onChange={(e) => pick({ [`year:${b.document}`]: e.target.value })}>
                     <option value="" disabled>
                       {WB.chooseYear}
@@ -134,18 +146,17 @@ export function Years({ view }: { view: PastView }) {
                       </option>
                     ))}
                   </select>
+                  {suggested && proposal!.from && <span className="note">{proposal!.from === 'name' ? WB.fromName : WB.fromDates}</span>}
+                  <label className="choice">
+                    <input type="checkbox" aria-label={WB.notMineOf(b.name)} checked={notMine(b)} disabled={busy} onChange={(e) => pick({ [`mine:${b.document}`]: e.target.checked ? 'no' : 'yes' })} />
+                    <span>{WB.notMine}</span>
+                  </label>
                 </div>
-                <label className="choice">
-                  <input type="checkbox" aria-label={WB.notMineOf(b.name)} checked={notMine(b)} disabled={busy} onChange={(e) => pick({ [`mine:${b.document}`]: e.target.checked ? 'no' : 'yes' })} />
-                  <span>{WB.notMine}</span>
-                </label>
               </div>
-              {suggested && <p className="note">{proposal!.from === 'name' ? WB.fromName : WB.fromDates}</p>}
               {suggested && b.dates_say !== undefined && <p className="note">{TEXT.workbooks.datesSay(proposal!.year, b.dates_say)}</p>}
-              {b.rows > 0 && <p className="note">{WB.rows(b.rows)}</p>}
               {group && only === null && <p className="note">{WB.twoNote(Number(year))}</p>}
               {unused && <p className="note">{TEXT.workbooks.notUsedFor(Number(year))}</p>}
-              {b.not_used.length > 0 && <Sheets book={b} />}
+              {sheets.includes(b.document) && <SheetList book={b} />}
             </li>
           );
         })}
@@ -184,22 +195,13 @@ export function Years({ view }: { view: PastView }) {
   );
 }
 
-/** The sheets that were left out, each with the reason, behind one button. */
-function Sheets({ book }: { book: BookLine }) {
-  const [shown, setShown] = useState(false);
-  const list = useId();
+/** The sheets that were left out, each with the reason, under the line that asked for them. */
+function SheetList({ book }: { book: BookLine }) {
   return (
-    <div>
-      <button type="button" className="link" aria-expanded={shown} aria-controls={list} onClick={() => setShown(!shown)}>
-        {WB.sheetsNotUsed(book.not_used.length)}
-      </button>
-      {shown && (
-        <ul id={list} className="wb-sheets" aria-label={`Sheets of ${book.name} that are not used`}>
-          {book.not_used.map((s) => (
-            <li key={s.sheet}>{`${s.sheet}: ${TEXT.workbooks.notUsed[s.why]}`}</li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <ul id={`sheets-${book.document}`} className="wb-sheets note" aria-label={`Sheets of ${book.name} that are not used`}>
+      {book.not_used.map((s) => (
+        <li key={s.sheet}>{`${s.sheet}: ${TEXT.workbooks.notUsed[s.why]}`}</li>
+      ))}
+    </ul>
   );
 }

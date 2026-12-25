@@ -4,23 +4,20 @@ import type { BookLine, HeadingLine, PastView } from '../../ipc';
 /** A workbook that is still waiting for a year of his: it is his own word, and he has none yet. */
 export const unsettled = (book: BookLine) => book.year === undefined && !book.not_mine;
 
+/** A heading he has not answered: only these are a question. */
+export const unanswered = (line: HeadingLine) => line.said === undefined;
+
 /** Whether there is anything to ask. */
-export const asksOf = (past: PastView): boolean => past.books.some(unsettled) || past.headings.length > 0 || past.again.length > 0;
+export const asksOf = (past: PastView): boolean => past.books.some(unsettled) || past.headings.some(unanswered) || past.again.length > 0;
 
 /** "2019, 2020 and 2021". */
 export const joined = (all: (string | number)[]): string => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : String(all[0] ?? ''));
 
-/** The one four-digit year 20xx that a file name holds, if it holds exactly one. */
-export function yearInName(name: string): number | undefined {
-  const found = name.match(/(?<!\d)20\d\d(?!\d)/g);
-  return found?.length === 1 ? Number(found[0]) : undefined;
-}
-
-/** What a workbook's year is when he has said nothing: the proposal, and where it comes from. */
-export type Proposal = { year: number; from: 'name' | 'dates' } | null;
+/** What a workbook's year is when he has said nothing: the proposal, and where the app says it comes from. */
+export type Proposal = { year: number; from?: 'name' | 'dates' } | null;
 export function proposalOf(book: BookLine): Proposal {
   if (book.proposed === undefined) return null;
-  return { year: book.proposed, from: yearInName(book.name) === book.proposed ? 'name' : 'dates' };
+  return { year: book.proposed, from: book.proposed_from };
 }
 
 /** What a heading is to mean, as one text that a choice can hold. */
@@ -29,6 +26,9 @@ export const NEW = (name: string) => `new:${name}`;
 export const NONE = 'none';
 /** Left for now: nothing is stored for it. */
 export const LATER = 'later';
+
+/** The choice that his answer stands for. */
+export const saidChoice = (line: HeadingLine): string => (!line.said ? '' : 'category' in line.said ? OWN(line.said.category) : NONE);
 
 /** The choice a proposal stands for. `as`: the choice of another heading of the same screen. */
 export function proposedChoice(line: HeadingLine, lines: HeadingLine[], seen: string[] = []): string {
