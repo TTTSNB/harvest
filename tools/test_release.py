@@ -8,6 +8,7 @@ import contextlib, hashlib, importlib.util, io, json, os, pathlib, re, shutil, s
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
 spec = importlib.util.spec_from_file_location("release", HERE / "release.py")
 tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)
 
@@ -17,6 +18,10 @@ V = "0.1.2"
 HEAD = "a1" * 20
 MAIN_PUB, SPARE_PUB = b"invented main public key\n", b"invented spare public key\n"
 INSTALLER = b"invented installer " * 50
+# The address of the help mailbox. example.org is one the guard lets through, so a second one that
+# it does find is put together here: written out, it would be found in this file.
+HELP = "help@example.org"
+FOUND = "help@" + "example" + ".net"
 
 
 def sha(data):
@@ -219,6 +224,8 @@ class Base(unittest.TestCase):
         self.answers, self.asked = [], []
         self.releases = self.tmp / "harvest-releases"
         deny = [tool.re.compile(rb"(?i)forbiddenword")]
+        env = mock.patch.dict(os.environ, {tool.HELP_ENV: HELP})
+        env.start(); self.addCleanup(env.stop)
         for target, value in [("ROOT", self.root), ("RELEASES", self.releases), ("run", self.world.run),
                               ("ask", self.ask), ("sleep", lambda s: None), ("today", lambda: "2031-03-09"),
                               ("denied_words", lambda: deny)]:
@@ -479,6 +486,62 @@ class Fetch(Base):
         self.world.files = {"HARVEST-setup.exe": INSTALLER, "SHA256SUMS.txt": sums(INSTALLER)}
         with mock.patch.object(tool, "denied_words", lambda: []):
             self.refused("fetch", V, saying="word list")
+
+
+class HelpAddress(Base):
+    """docs/specs/W3-help.md section 2: the installer holds the one address of the maintainer, and no other."""
+
+    def setUp(self):
+        super().setUp()
+        self.tagged()
+
+    def fetch_with(self, *parts, address=FOUND, saying=None):
+        installer = INSTALLER + b" ".join(parts)
+        self.world.files = {"HARVEST-setup.exe": installer, "SHA256SUMS.txt": sums(installer)}
+        os.environ[tool.HELP_ENV] = address
+        if saying:
+            return self.refused("fetch", V, saying=saying)
+        self.done("fetch", V)
+
+    def test_the_one_address_is_allowed(self):
+        self.fetch_with(b"mail " + FOUND.encode() + b" now")
+        self.assertTrue((self.folder() / "HARVEST-setup.exe").is_file())
+
+    def test_the_one_address_is_allowed_as_utf_16_and_at_the_end_of_a_sentence(self):
+        self.fetch_with(("write to " + FOUND).encode("utf-16-le"), (FOUND + ".").encode())
+
+    def test_another_address_is_refused(self):
+        other = ("other@" + "example" + ".net").encode()
+        self.fetch_with(b"x " + other + b" y", saying="email address")
+
+    def test_the_one_and_another_are_refused(self):
+        self.fetch_with(FOUND.encode(), b"other@" + FOUND.split("@")[1].encode(), saying="email address")
+
+    def test_the_other_in_another_form_is_refused(self):
+        for other in [b"x" + FOUND.encode(), FOUND.encode() + b".au", b"x." + FOUND.encode(),
+                      FOUND.encode().upper(), ("other@" + "example" + ".net").encode("utf-16-le")]:
+            self.fetch_with(other, saying="email address")
+
+    def test_the_allowed_address_is_taken_out_whole(self):
+        # A near address inside a longer one must not be hidden by taking the allowed one out of it.
+        self.fetch_with(b"see " + FOUND.encode() + b" and a" + FOUND.encode(), saying="email address")
+
+    def test_none_set_or_not_plain_is_refused(self):
+        for address in ["", "not an address", FOUND + "\n", "a@b", FOUND + ",x@example.org", "<" + FOUND + ">"]:
+            os.environ[tool.HELP_ENV] = address
+            self.refused("fetch", V, saying=tool.HELP_ENV)
+            self.assertNotIn(address.strip() or "\0", self.out, "the value is never printed")
+        del os.environ[tool.HELP_ENV]
+        self.refused("fetch", V, saying=tool.HELP_ENV)
+
+    def test_the_rule_is_the_one_of_the_program_and_the_workflow(self):
+        rule = tool.PLAIN_ADDRESS.pattern
+        self.assertIn(rule, (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+        for good in [HELP, FOUND, "a@b.co", "first.last+tag@example.org"]:
+            self.assertTrue(tool.PLAIN_ADDRESS.fullmatch(good), good)
+        for bad in ["", "help", "help@example", "help@example.org\n", "help@-name.example", "help@example..org",
+                    "help@example.o", "a b@example.org", "<" + HELP + ">", "a@b@example.org", "x" * 65 + "@example.org"]:
+            self.assertFalse(tool.PLAIN_ADDRESS.fullmatch(bad), bad)
 
 
 class Again(Base):

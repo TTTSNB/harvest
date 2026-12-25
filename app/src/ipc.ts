@@ -204,6 +204,13 @@ export const restoreSide = (side: Side) => invoke<RestoreAnswer>('restore_side',
 export const restoreAgain = (without: boolean) => invoke<RestoreAnswer>('restore_again', { without });
 export const restoreStep = () => invoke<{ done: number; of: number }>('restore_step');
 
+// "Report a problem" (W3-help H1). `about` is only looked up in the app's own lists; what it names that is not in
+// them leaves no trace. The text is the whole email; no address is ever chosen or held by the page.
+export type ReportText = { address: string | null; subject: string; text: string };
+export type ReportOpened = { code?: 'report_long' | 'report_no_program' };
+export const reportText = (about: { screen: string; code?: string }) => invoke<ReportText>('report_text', { about });
+export const reportOpen = (text: string) => invoke<ReportOpened>('report_open', { text });
+
 // Filing (W2 part D). Amounts are text with two decimals, days `YYYY-MM-DD`.
 /** In `places`, the sign is the ledger's: money paid is positive, money received negative, so a
  *  category of income stands negative there while `YearView.income` is positive. */
