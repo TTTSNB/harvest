@@ -95,6 +95,8 @@ pub enum Layout {
 /// Everything the plan is made of, from one pass over the records (`Books::export_rows`, task A4).
 #[derive(Clone, PartialEq, Eq)]
 pub struct ExportRows {
+    /// The year of the rows: "2025 is not over yet" names it.
+    pub for_year: i32,
     pub pieces: Vec<Piece>,
     pub papers: Vec<YearPaper>,
     pub accounts: Vec<YearAccount>,
@@ -164,6 +166,9 @@ pub enum Group {
     Counted,
     NotCounted,
     NeedsAnswer,
+    /// A list that prints no total and that he has not said is complete (`not-proven`). It needs
+    /// an answer like the others of its group; the first sheet words it in a line of its own.
+    NotProven,
     Empty,
     NotRead,
 }
@@ -184,6 +189,9 @@ pub enum LeftOut {
 #[derive(Clone, PartialEq, Eq)]
 pub struct YearPaper {
     pub document: DocumentId,
+    /// Its paper number (section 5.1), if an export has given it one. The line of 7.1 that names a
+    /// file says "P7 april.pdf" only then; a file with none is named by its own name.
+    pub number: Option<u32>,
     /// His file name.
     pub name: String,
     pub group: Group,
@@ -232,7 +240,9 @@ impl fmt::Debug for YearAccount {
 #[derive(Clone, PartialEq, Eq)]
 pub struct QuietGap {
     pub account: AccountId,
-    /// Whether he was asked what the account is used for.
+    /// Whether the question what the account is used for is still open: he has said nothing of it
+    /// (`Open::Whose`). `false`: he said it is only personal, and HARVEST does not ask for its
+    /// statements.
     pub asked: bool,
     /// How many payments of the business stand on it, and their sum.
     pub costs: (u32, Money),

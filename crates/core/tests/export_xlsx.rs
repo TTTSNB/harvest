@@ -479,6 +479,7 @@ fn nothing_the_records_hold_shows_in_a_debug_line() {
     };
     let paper = YearPaper {
         document: document.clone(),
+        number: None,
         name: "Zorblat 12345678.pdf".to_owned(),
         group: Group::Counted,
         what: "Statement".to_owned(),
@@ -492,6 +493,7 @@ fn nothing_the_records_hold_shows_in_a_debug_line() {
     };
     let year_account = YearAccount { account: account.clone(), name: "Quuxville Checking".to_owned(), ending: "4417".to_owned(), personal_only: false, covered: vec![(day, day)] };
     let rows = ExportRows {
+        for_year: 2025,
         pieces: vec![piece.clone()],
         papers: vec![paper.clone()],
         accounts: vec![year_account.clone()],
