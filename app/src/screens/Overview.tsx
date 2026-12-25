@@ -343,7 +343,21 @@ function Steps({ year, cover, todo, checks, left, off, go, reading = false }: { 
           </button>
         </div>
       ))}
-      {T.steps.slice(2).map((step, i) => (
+      {T.steps.slice(2).map((step, i) =>
+        step.to === 'export' && year?.exported ? (
+          <div key={step.title} className="cell step">
+            <div className="step-head">
+              <span className="step-number">{i + 3}</span>
+              <b>{step.title}</b>
+              <span className="badge">{S.done}</span>
+            </div>
+            <div className="step-now">{S.exported(isoDate(year.exported))}</div>
+            <div className="note">{step.note}</div>
+            <button type="button" className="link" onClick={() => go('export')}>
+              {step.open}
+            </button>
+          </div>
+        ) : (
         <div key={step.title} className="cell step">
           <div className="step-head">
             <span className="step-number">{i + 3}</span>
@@ -353,7 +367,8 @@ function Steps({ year, cover, todo, checks, left, off, go, reading = false }: { 
           <div className="step-now">{S.comesLater}</div>
           <div className="note">{step.note}</div>
         </div>
-      ))}
+        ),
+      )}
     </section>
   );
 }

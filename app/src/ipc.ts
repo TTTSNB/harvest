@@ -165,7 +165,8 @@ export type Settings = {
   empty_inbox: boolean;
   code: Code | null;
 };
-export type Which = 'inbox' | 'watched' | 'backup';
+/** `exports`: where the export for his accountant is saved. */
+export type Which = 'inbox' | 'watched' | 'backup' | 'exports';
 export type Side = 'backup' | 'here';
 /** What is not known is absent. `made`: when a backup's file was made. */
 export type Figures = { rows: number; documents?: number; last?: number; made?: number };
@@ -230,6 +231,8 @@ export type YearView = {
   /** The business places by the kind of their category, refunds taken off. */
   income: string;
   expenses: string;
+  /** The day (`YYYY-MM-DD`) of the last export of the year that is in force; `null`: none, or it was taken back. */
+  exported: string | null;
   own_only: OutIn;
   share: number | null;
   papers: boolean;

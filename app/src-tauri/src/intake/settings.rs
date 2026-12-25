@@ -29,6 +29,29 @@ pub struct Settings {
     /// Where the rolling check of the backup goes on.
     pub next: String,
     pub empty_inbox: bool,
+    /// Where exports go; none: the default (W3-export 6.1).
+    pub exports: Option<PathBuf>,
+    /// The folders an export was written into and may have left parts in, each until nothing it speaks
+    /// of is left: a start, and the next export, look there. One folder that is away (a stick that is
+    /// not in) does not hold up another.
+    #[serde(deserialize_with = "notes")]
+    pub exporting: Vec<PathBuf>,
+}
+
+/// What was kept before there was a list: none, one folder, or the list.
+fn notes<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<PathBuf>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Kept {
+        None(()),
+        One(PathBuf),
+        Many(Vec<PathBuf>),
+    }
+    Ok(match Kept::deserialize(from)? {
+        Kept::None(()) => Vec::new(),
+        Kept::One(folder) => vec![folder],
+        Kept::Many(folders) => folders,
+    })
 }
 /// How a file that was looked at ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -195,11 +218,17 @@ pub fn place(chosen: &Path, others: &[&Path]) -> Result<PathBuf, Code> {
     fs::read_dir(&found).map_err(|_| Code::PlaceUnusable)?;
     for other in others {
         let other = fs::canonicalize(other).unwrap_or_else(|_| other.to_path_buf());
-        if found.starts_with(&other) || other.starts_with(&found) {
+        if found.starts_with(&other) || other.starts_with(&found) || same_below(&found, &other) || same_below(&other, &found) {
             return Err(Code::PlaceOverlap);
         }
     }
     Ok(found)
+}
+
+/// Whether `inner` or a folder above it is the very folder `outer`, by what the file system says and
+/// not by the spelling of the path: a drive letter mapped twice, or a link, names one folder twice.
+fn same_below(inner: &Path, outer: &Path) -> bool {
+    inner.ancestors().any(|folder| same_file::is_same_file(folder, outer).unwrap_or(false))
 }
 
 #[cfg(test)]
@@ -211,6 +240,7 @@ mod tests {
         Settings {
             inbox: Some("in".into()), watched: Some("drive".into()), paused: true, backup: Some("stick".into()),
             good: Some(LastGood { at: 5, length: 3, head: [7; 32] }), next: "ab".into(), empty_inbox: false,
+            exports: Some("papers".into()), exporting: vec!["papers/2025".into()],
         }
     }
 

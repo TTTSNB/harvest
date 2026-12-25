@@ -86,7 +86,7 @@ impl Model {
     ///
     /// # Errors
     /// The records are damaged.
-    pub(crate) fn answer_time(&self, answer: &AnswerId) -> Result<Option<Time>, QueryError> {
+    pub fn answer_time(&self, answer: &AnswerId) -> Result<Option<Time>, QueryError> {
         time_of(View(self.records().store(), None), &answer.node())
     }
 

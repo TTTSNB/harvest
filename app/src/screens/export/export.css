@@ -1,0 +1,71 @@
+/* "Export for accountant": the approved layout. Both columns from 1100 wide; below that, one column
+   in the order button, still open, options, workbook, papers. */
+.export-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 4px 24px; }
+.export-head > div { min-width: 0; flex: 1 1 320px; }
+.export-last { flex: none; text-align: right; }
+
+/* The moment: what he is told about the unsorted payments, the tick, and the button, together. */
+.export-ready { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 14px; background: var(--card); border: 1px solid var(--edge); border-radius: 4px; }
+.export-ask { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.export-ask p { margin: 0; }
+.export-ask .button { align-self: flex-start; }
+.export-ready .button { flex: none; }
+.export-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.export-state p { flex: 1 1 280px; margin: 0; }
+.export-question p { margin: 0 0 6px; }
+
+.export-running { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; background: var(--card); border: 1px solid var(--edge); border-radius: 4px; }
+.export-running h2 { font-size: 13px; line-height: 20px; font-weight: 700; }
+.export-bar { height: 8px; border-radius: 4px; background: var(--rule); overflow: hidden; }
+.export-bar span { display: block; height: 100%; background: var(--accent); }
+.export-step { font-weight: 600; }
+.export-said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.export-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.export-failed .error { min-height: 0; flex: 1 1 280px; max-width: none; margin: 0; }
+
+/* Both columns: the table scrolls in itself; the side is as wide as the approved page, narrower up to 1150. */
+.export-columns { display: flex; flex-direction: row-reverse; gap: 12px; align-items: flex-start; }
+.export-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.export-side { flex: none; width: 420px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.export-sheets { max-height: 300px; overflow: auto; }
+.export-sheets table { width: 100%; table-layout: fixed; }
+.export-sheets th, .export-sheets td { padding: 5px 10px; border-bottom: 1px solid var(--rule); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; text-align: left; vertical-align: middle; }
+.export-sheets thead th { font-size: 12px; line-height: 16px; padding: 7px 10px; border-bottom-color: var(--edge); }
+.export-sheets tbody th { font-weight: 600; background: none; color: var(--ink); }
+.export-sheets thead th { position: sticky; top: 0; z-index: 1; }
+.export-sheets th:nth-child(1) { width: 38%; }
+.export-sheets th:nth-child(2) { width: 26%; }
+.export-sheets th:nth-child(3) { width: 14%; }
+.export-sheets th:nth-child(4) { width: 22%; }
+.export-sheets .number, .export-sheets th.number { text-align: right; }
+.export-papers { display: flex; flex-direction: column; margin: 0; padding: 4px 12px 8px; }
+.export-papers div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.export-papers div:last-child { border-bottom: 0; }
+.export-papers dt { color: var(--ink-2); }
+.export-papers dd { margin: 0; font-weight: 600; }
+
+.export-open, .export-earlier { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.export-open li { display: flex; align-items: flex-start; gap: 4px 10px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--rule); }
+.export-open li:first-child { border-top: 0; padding-top: 2px; }
+.export-open li > div { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.export-open li .button { flex: none; }
+.export-open p { margin: 0; }
+.export-earlier li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 0; border-top: 1px solid var(--rule); }
+.export-earlier .told-what { flex: 1 1 140px; }
+.panel-body .error:empty { display: none; }
+
+/* The finished dialog. */
+.export-done { width: 520px; }
+.export-done h3:focus, .export-done h3:focus-visible { outline: none; }
+.export-done h4 { margin: 0; font-size: 13px; line-height: 20px; }
+.export-done p { margin: 0; }
+.export-file { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 4px; background: var(--tint); }
+.export-file .file-name { font-weight: 600; overflow-wrap: anywhere; }
+.export-done .buttons.end.reverse { flex-direction: row-reverse; justify-content: flex-start; }
+
+@media (max-width: 1150px) { .export-side { width: 340px; } }
+@media (max-width: 1099px) {
+  .export-columns { flex-direction: column; align-items: stretch; }
+  .export-side { width: auto; }
+  .export-last { text-align: left; }
+}

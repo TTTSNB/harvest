@@ -191,6 +191,8 @@ pub struct YearView {
     /// The business places by the kind of their category, refunds taken off.
     pub income: String,
     pub expenses: String,
+    /// The day (`YYYY-MM-DD`) of the last export of the year that is in force; none if there is none, or it was taken back.
+    pub exported: Option<String>,
     /// The same for categories that are only for his own overview.
     pub own_only: OutIn,
     pub share: Option<u8>,
@@ -238,6 +240,13 @@ pub(super) fn headline(ledger: &Ledger, year: i32, categories: &[(CategoryId, St
 
 /// # Errors
 /// `empty_year`: nothing is of this year.
+/// The day of the last export of a year that is in force: the day its name carries, else the day it was stored.
+fn exported_day(books: &Books, year: i32) -> Option<String> {
+    let said = books.ledger().answers().last_export(year)?;
+    let stored = books.model().answer_time(&said.id).ok().flatten().map(|t| t.0);
+    harvest_core::export::open::day_of(&said.kept.workbook_name, stored).map(super::day_text)
+}
+
 pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
     known_year(books, year)?;
     let names = Names::of(books)?;
@@ -271,6 +280,7 @@ pub fn year(books: &Books, year: i32) -> Result<YearView, Code> {
         open_sum: apart(totals.open),
         income: totals.income.to_string(),
         expenses: totals.expenses.to_string(),
+        exported: exported_day(books, year),
         own_only: apart(totals.own_only),
         share: sums.share,
         papers: complete.papers,

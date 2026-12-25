@@ -266,6 +266,23 @@ describe('the figures', () => {
     expect(within(steps).queryByRole('button', { name: /Open Tax forms|Open Export/ })).not.toBeInTheDocument();
   });
 
+  it('tells step 4 as done with the day of the last export, once the core gives one', async () => {
+    await overview({ year: { ...year({ papers: true, sorted: true, share: 100 }), exported: '2026-02-20' } });
+    const step = within(panel('Year-end process')).getByText('Export for accountant').closest('.step') as HTMLElement;
+    expect(within(step).getByText('Done')).toBeInTheDocument();
+    expect(within(step).getByText('Last export: Feb 20, 2026.')).toBeInTheDocument();
+    expect(within(step).queryByText('Comes with a later update')).not.toBeInTheDocument();
+    await userEvent.click(within(step).getByRole('button', { name: 'Open Export' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Export for accountant' })).toBeInTheDocument();
+  });
+
+  it('leaves step 4 as it was when no export was made', async () => {
+    await overview({ year: { ...year({ papers: true, sorted: true, share: 100 }), exported: null } });
+    const step = within(panel('Year-end process')).getByText('Export for accountant').closest('.step') as HTMLElement;
+    expect(within(step).getByText('Comes with a later update')).toBeInTheDocument();
+    expect(within(step).queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('says "Enough" at 90 on step 2', async () => {
     await overview({ year: year({ share: 90, sorted: false }) });
     expect(within(panel('Year-end process')).getByText('Enough')).toBeInTheDocument();

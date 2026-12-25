@@ -357,6 +357,9 @@ impl Docs {
     }
 
     /// Compares names only, and removes unfinished files. `known`: the hashes the records name.
+    /// The size of the stored file of a document, as it lies on the disk.
+    pub fn stored_len(&self, sha256: &[u8; 32]) -> Option<u64> { fs::metadata(self.path(&self.name(sha256))).ok().map(|m| m.len()) }
+
     pub fn look(&self, known: &[[u8; 32]]) -> Result<Look, DocError> {
         let folder = self.dir.join(FOLDER);
         let files = match (self.files.list)(&folder) {
@@ -436,6 +439,18 @@ mod tests {
         // The other way.
         let back = d.get(&hash(PDF)).unwrap();
         assert_eq!((back.bytes.as_slice(), back.name.as_str(), back.added), (PDF, "card 2025-01.pdf", 1_767_607_200));
+    }
+
+    /// Would fail if the size of a stored file were not the size of the sealed file on the disk, or one that is not there had one.
+    #[test]
+    fn the_size_of_a_stored_file_is_the_size_on_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = store(dir.path());
+        d.put(&hash(PDF), PDF.to_vec(), "card.pdf", 1_767_607_200).unwrap();
+        let on_disk = fs::metadata(dir.path().join(FOLDER).join(format!("{}.sealed", hex(&d.name(&hash(PDF)))))).unwrap().len();
+        assert_eq!(d.stored_len(&hash(PDF)), Some(on_disk));
+        assert!(on_disk > PDF.len() as u64, "sealed, with its head and tag");
+        assert_eq!(d.stored_len(&hash(b"another")), None);
     }
 
     #[test]

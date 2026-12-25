@@ -3,6 +3,8 @@
 
 mod clock;
 mod commands;
+mod export_commands;
+mod exporting;
 mod filing;
 mod filing_commands;
 mod intake;
@@ -86,6 +88,10 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
         std::process::exit(1);
     }
     updates_app::spawn(&updater);
+    let roots = exporting::files::Roots { documents: app.path().document_dir().ok(), home: app.path().home_dir().ok() };
+    let exporter = Arc::new(exporting::Exporter::new(roots, Arc::new(exporting::files::Pc)));
+    exporting::recover_when_open(&open, &exporter);
+    app.manage(exporter);
     app.manage(updater);
     app.manage(worker);
     app.manage(open);
@@ -173,6 +179,11 @@ fn main() {
         filing_commands::correct,
         filing_commands::certainty,
         filing_commands::set_certainty,
+        export_commands::export_look,
+        export_commands::export_start,
+        export_commands::export_status,
+        export_commands::export_stop,
+        export_commands::export_folder,
         updates_app::update_state,
         updates_app::update_check,
         updates_app::update_install,
@@ -209,6 +220,8 @@ fn main() {
         Ok(app) => app.run(|app, event| {
             // An ordinary close: the file in hand does not count against itself.
             if let RunEvent::Exit = event {
+                // Closing the window is a stop: what it leaves, the next start clears.
+                if let Some(exporter) = app.try_state::<Arc<exporting::Exporter>>() { exporter.stop(); }
                 if let Some(intake) = app.state::<intake_commands::Open>().get() { intake.close(); }
             }
         }),

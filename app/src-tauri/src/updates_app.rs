@@ -105,6 +105,9 @@ impl Around for InApp {
     fn rest(&self) -> bool {
         self.open.get().is_none_or(|intake| intake.rest(QUIET))
     }
+    fn exporting(&self) -> bool {
+        self.open.get().is_some_and(|intake| intake.is_exporting())
+    }
     fn backup(&self) -> Result<(), intake::Code> {
         self.open.get().map_or(Err(intake::Code::BackupFailed), |intake| intake.backup_before_update())
     }
@@ -228,6 +231,7 @@ const CHANGING: &[&str] = &[
     "choose_books",
     "set_headings",
     "say_again",
+    "export_start",
 ];
 /// The same, where the page expects a status and nothing else.
 const STATUS_ONLY: &[&str] = &[
@@ -309,6 +313,10 @@ mod tests {
         "detail",
         "certainty",
         "past",
+        "export_look",
+        "export_status",
+        "export_stop",
+        "export_folder",
         "past_year",
         "update_state",
         "update_check",

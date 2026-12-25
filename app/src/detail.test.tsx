@@ -30,7 +30,7 @@ const READ = 1770000000; // Feb 2, 2026
 
 const YEAR: YearView = {
   year: 2025, places: [], you_and_business: '0.00', on_the_way: '0.00', open_sum: { count: 0, out: '0.00', into: '0.00' },
-  income: '0.00', expenses: '0.00', own_only: { count: 0, out: '0.00', into: '0.00' }, share: 40, papers: true, sorted: false, open: [],
+  income: '0.00', expenses: '0.00', exported: null, own_only: { count: 0, out: '0.00', into: '0.00' }, share: 40, papers: true, sorted: false, open: [],
   categories: [
     { id: SUPPLIES, name: 'Supplies', kind: 'expense' },
     { id: RENT, name: 'Rent income', kind: 'income' },
