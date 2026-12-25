@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod again;
+mod again_commands;
 mod clock;
 mod commands;
 mod export_commands;
@@ -145,10 +146,10 @@ fn main() {
         commands::restore_step,
         commands::report_text,
         commands::report_open,
-        again::again_look,
-        again::again_start,
-        again::again_back,
-        again::again_waiting,
+        again_commands::again_look,
+        again_commands::again_start,
+        again_commands::again_back,
+        again_commands::again_waiting,
         intake_commands::intake_status,
         intake_commands::documents,
         intake_commands::add_files,

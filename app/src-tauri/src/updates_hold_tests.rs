@@ -477,7 +477,7 @@ fn start_over_makes_the_backup_writes_the_note_and_lets_go_and_every_failure_cha
     let note = records.join("start-over.txt");
 
     // No place for the backup: he is told, nothing has changed, everything goes on.
-    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin), "backup_none");
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin, Duration::from_secs(60)), "backup_none");
     assert!(!note.exists() && !gate.load(Ordering::SeqCst) && !real.intake().is_resting() && !real.worker.shut_for_tests());
     assert!(up.claim_for_again(), "the claim was let go");
     up.release_again();
@@ -486,19 +486,19 @@ fn start_over_makes_the_backup_writes_the_note_and_lets_go_and_every_failure_cha
     let stick = tempfile::tempdir().expect("a folder");
     real.intake().choose(Which::Backup, stick.path()).expect("a place");
     let (unproved, unproved_gate) = real.updated_with_gate();
-    assert_eq!(hand_over(&real.open, &real.worker, &unproved, &Wanted::Begin), "again_not_now");
+    assert_eq!(hand_over(&real.open, &real.worker, &unproved, &Wanted::Begin, Duration::from_secs(60)), "again_not_now");
     assert!(!note.exists() && !unproved_gate.load(Ordering::SeqCst) && !real.intake().is_resting());
 
     // A place that is gone.
     let gone = tempfile::tempdir().expect("a folder");
     real.intake().choose(Which::Backup, gone.path()).expect("a place");
     drop(gone);
-    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin), "backup_place_missing");
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin, Duration::from_secs(60)), "backup_place_missing");
     assert!(!note.exists() && !gate.load(Ordering::SeqCst));
     real.intake().choose(Which::Backup, stick.path()).expect("a place");
 
     // The way it goes: a backup that is kept, the note, the records and the lock let go; nothing opens them again here.
-    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin), "started");
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin, Duration::from_secs(60)), "started");
     assert!(note.exists());
     assert!(gate.load(Ordering::SeqCst), "commands that change something stay refused until the program has gone");
     fn kept(folder: &Path) -> bool {
@@ -544,6 +544,11 @@ fn the_look_before_start_over_counts_what_goes_and_what_stays() {
     drop(stick);
     assert_eq!(intake.again_look().expect("reads").backup, Some(crate::intake::Code::BackupPlaceMissing));
     assert_eq!(intake.earlier_by("00"), None);
+    // The records he left: shown by day and head, and found again by that head.
+    intake.list_earlier_for_tests(crate::intake::settings::LastGood { at: 7, length: 3, head: [0xab; 32] });
+    let look = intake.again_look().expect("reads");
+    assert_eq!(look.earlier, vec![crate::intake::Earlier { at: 7, head: "ab".repeat(32) }]);
+    assert_eq!(intake.earlier_by(&"ab".repeat(32)), Some((3, [0xab; 32])));
 }
 
 /// M: a note that was left over is "not now", asked before any backup is made.
@@ -557,7 +562,26 @@ fn a_note_that_was_left_over_is_not_now_and_no_backup_is_made() {
     let stick = tempfile::tempdir().expect("a folder");
     real.intake().choose(Which::Backup, stick.path()).expect("a place");
     fs::write(real.dir.path().join("records").join("start-over.txt"), "left over").expect("writes");
-    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin), "again_not_now");
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin, Duration::from_secs(60)), "again_not_now");
     assert_eq!(fs::read_dir(stick.path()).expect("lists").count(), 0, "no backup was made");
     assert!(!gate.load(Ordering::SeqCst) && up.claim_for_again(), "the claim was let go");
+}
+
+/// The refusals of the hand-over that come after the claim: each lets the claim go and leaves the note unwritten.
+#[test]
+fn a_hand_over_that_cannot_go_on_says_why_and_changes_nothing() {
+    use crate::again::hand_over;
+    use harvest_core::vault::Wanted;
+    let real = Real::new();
+    real.worker.release();
+    let (up, gate) = real.updater_of(State::default(), Box::new(Blocked), true);
+    let stick = tempfile::tempdir().expect("a folder");
+    real.intake().choose(Which::Backup, stick.path()).expect("a place");
+    let note = real.dir.path().join("records").join("start-over.txt");
+    // Intake cannot rest: a turn is in hand for longer than it may take.
+    real.intake().hold_a_turn_for_tests();
+    assert_eq!(hand_over(&real.open, &real.worker, &up, &Wanted::Begin, Duration::from_millis(50)), "still_busy");
+    real.intake().let_the_turn_go_for_tests();
+    assert!(!note.exists() && !gate.load(Ordering::SeqCst) && !real.intake().is_resting());
+    assert!(up.claim_for_again(), "the claim was let go");
 }

@@ -58,6 +58,18 @@ impl Intake {
         })
     }
 
+    /// For tests: a line on the list of records he left.
+    #[cfg(test)]
+    pub fn list_earlier_for_tests(&self, line: super::settings::LastGood) {
+        let _ = self.change(|s| s.earlier.push(line));
+    }
+
+    /// For tests: a turn that is in hand, which intake must wait for before it rests.
+    #[cfg(test)]
+    pub fn hold_a_turn_for_tests(&self) { self.turning.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+    #[cfg(test)]
+    pub fn let_the_turn_go_for_tests(&self) { self.turning.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); }
+
     /// A note of an exchange is waiting in the records folder.
     pub fn note_waits(&self) -> bool {
         self.records.join(harvest_core::vault::NOTE_NAME).exists()

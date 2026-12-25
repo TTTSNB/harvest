@@ -352,6 +352,7 @@ fn every_command_waits() {
         (notices, m.records().export().unwrap().contains("Category"), m.documents().len())
     })).expect("the worker runs");
     assert_eq!(answered, (vec![Code::StartedOver], false, 3), "answered from the new set");
+    assert!(!worker.putting_in_order(), "and the page is no longer told that the records are being put in order");
 }
 
 #[test]

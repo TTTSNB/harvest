@@ -809,9 +809,12 @@ fn the_steps_are_taken_in_their_order() {
     assert!(names.contains(&format!("{ASIDE}1")) && names.contains(&format!("{ASIDE}1-wal")), "{names:?}");
 }
 
-fn spoiled(change: fn(&Carried) -> Carried) -> Exchanged {
+/// What a test takes out of what the old records carry.
+type Change = fn(&Carried) -> Carried;
+
+fn spoiled(change: Change) -> Exchanged {
     // An other set that is built from less than the old records carry.
-    thread_local! { static CHANGE: std::cell::Cell<Option<fn(&Carried) -> Carried>> = const { std::cell::Cell::new(None) }; }
+    thread_local! { static CHANGE: std::cell::Cell<Option<Change>> = const { std::cell::Cell::new(None) }; }
     CHANGE.with(|c| c.set(Some(change)));
     let pc = Pc::new();
     ask(&pc, &Wanted::Begin);
@@ -829,7 +832,7 @@ fn spoiled(change: fn(&Carried) -> Carried) -> Exchanged {
 
 #[test]
 fn an_other_set_that_lacks_what_the_old_one_carries_is_not_taken() {
-    let lacking: [(&str, fn(&Carried) -> Carried); 5] = [
+    let lacking: [(&str, Change); 5] = [
         ("a file", |c| Carried { files: c.files[1..].to_vec(), ..c.clone() }),
         ("the numbers", |c| Carried { files: c.files.iter().map(|f| CarriedFile { number: None, ..f.clone() }).collect(), papers_above: 0, ..c.clone() }),
         ("an export", |c| Carried { exports: vec![], exports_above: 0, ..c.clone() }),

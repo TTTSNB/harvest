@@ -852,10 +852,11 @@ impl Vault {
         let (missing, unread) = self.bring_documents(&docs, &listed, from, step)?;
         // The file must be complete by itself before it gets the records' name.
         if !self.log_empty(copy) { return Err(VaultError::Io); }
-        if !save_key(s, &id, &key) { return Err(VaultError::Store(StoreError::Unavailable)); }
-        // He has named records: an exchange that was waiting has nothing left to do with them, and it
-        // ends before anything is renamed, so that a note that cannot go stops the restore with all as it was.
+        // He has named records: an exchange that was waiting has nothing left to do with them. It ends before
+        // anything is changed, the key in the credential store included, so that a note that cannot go stops the
+        // restore with his old records opening as they did.
         self.end_note()?;
+        if !save_key(s, &id, &key) { return Err(VaultError::Store(StoreError::Unavailable)); }
         self.set_aside()?;
         for name in LIVE {
             if self.has(name)? { return Err(VaultError::Io); }

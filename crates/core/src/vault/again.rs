@@ -191,9 +191,6 @@ impl Vault {
     fn try_note(&self, note: &Note) -> io::Result<()> {
         docs::place(&self.files(), &self.dir.join(NOTE), &[note.text().as_bytes()])
     }
-    fn put_note(&self, note: &Note) -> Result<(), VaultError> {
-        self.try_note(note).map_err(|_| VaultError::Held)
-    }
     /// What a note that cannot be written is: no room, or something else; never a held file.
     fn why_not_written(e: &io::Error) -> Gave {
         if e.kind() == io::ErrorKind::StorageFull { Gave::Full } else { Gave::Failed }

@@ -1,81 +1,43 @@
 //! "Start over" and "Go back": the four commands (W3-help sections 4.2 and 9). The running app only makes the
 //! backup, writes the note and closes; the next start exchanges the records (`harvest_core::vault`, `worker_again`).
 use crate::{
-    intake::{AgainLook, Code as IntakeCode},
-    intake_commands::{with, Open, Or},
+    intake::Code as IntakeCode,
+    intake_commands::Open,
     updates::{Code as UpdateCode, Updater},
     worker::{Code, Worker},
 };
 use harvest_core::vault::{VaultError, Wanted};
 use serde::Serialize;
-use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
-use tauri::{AppHandle, State};
+use std::time::Duration;
 
-/// How long intake may take to finish the file in hand.
-const QUIET: Duration = Duration::from_secs(60);
 /// The word he types before the records are cleared.
 const WORD: &str = "clear";
-
-/// Reads how much a start over clears and what the records he left are.
-#[tauri::command]
-pub async fn again_look(open: State<'_, Open>) -> Result<Or<AgainLook>, ()> {
-    with(&open, |intake| intake.again_look().map_or(Or::Code { code: IntakeCode::ListUnread }, Or::Answer)).await
-}
-
-/// Whether the records are being put in order at the start. It does not wait for the worker.
-#[tauri::command]
-pub async fn again_waiting(worker: State<'_, Worker>) -> Result<bool, ()> {
-    Ok(worker.putting_in_order())
-}
-
-#[tauri::command]
-pub async fn again_start(word: String, open: State<'_, Open>, worker: State<'_, Worker>, updater: State<'_, Arc<Updater>>, app: AppHandle) -> Result<Value, ()> {
-    if !word.trim().eq_ignore_ascii_case(WORD) {
-        return Ok(json!({ "code": said(Code::WrongState) }));
-    }
-    run(&open, &worker, &updater, Wanted::Begin, app).await
-}
-
-#[tauri::command]
-pub async fn again_back(head: String, open: State<'_, Open>, worker: State<'_, Worker>, updater: State<'_, Arc<Updater>>, app: AppHandle) -> Result<Value, ()> {
-    let Some((length, head)) = open.get().and_then(|intake| intake.earlier_by(&head)) else {
-        return Ok(json!({ "code": said(Code::EarlierGone) }));
-    };
-    run(&open, &worker, &updater, Wanted::Back { length, head }, app).await
-}
-
-async fn run(open: &Open, worker: &Worker, updater: &Arc<Updater>, wanted: Wanted, app: AppHandle) -> Result<Value, ()> {
-    let (open, worker, updater) = (Arc::clone(open), worker.clone(), Arc::clone(updater));
-    let code = tauri::async_runtime::spawn_blocking(move || hand_over(&open, &worker, &updater, &wanted)).await.map_err(|_| ())?;
-    if code == "started" {
-        // The answer reaches the page first, which says that HARVEST closes now.
-        let (restart, exit) = (app.clone(), app);
-        std::thread::spawn(move || close_for_restart(|| restart.request_restart(), || exit.exit(0), std::thread::sleep));
-    }
-    Ok(json!({ "code": code }))
-}
 
 /// Asks for the restart after the answer has reached the page, and if the program is still there some seconds
 /// later, ends it: the records are let go already, so it must not stay open, claimed. The next start (by itself
 /// or by his hand, as the page says) does the exchange.
-fn close_for_restart(restart: impl FnOnce(), exit: impl FnOnce(), sleep: impl Fn(Duration)) {
+pub fn close_for_restart(restart: impl FnOnce(), exit: impl FnOnce(), sleep: impl Fn(Duration)) {
     sleep(Duration::from_millis(1500));
     restart();
     sleep(RESTART_WAITS);
     exit();
 }
+/// Whether what he typed is the word, in any case and with spaces at the ends.
+pub fn word_is_clear(word: &str) -> bool {
+    word.trim().eq_ignore_ascii_case(WORD)
+}
+
 const RESTART_WAITS: Duration = Duration::from_secs(10);
 
 /// The word the page reads for a code.
-fn said(code: impl Serialize) -> String {
+pub fn said(code: impl Serialize) -> String {
     serde_json::to_value(code).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 /// Steps 1 to 4 of 4.2, for the app to close next. A word: what the page is told. Every failure before the
 /// note leaves everything as it was: updates may begin again, intake goes on. After the note, nothing opens the
 /// records again in this program.
-pub fn hand_over(open: &Open, worker: &Worker, updater: &Updater, wanted: &Wanted) -> String {
+pub fn hand_over(open: &Open, worker: &Worker, updater: &Updater, wanted: &Wanted, quiet: Duration) -> String {
     let Some(intake) = open.get() else { return said(Code::WrongState) };
     // Not beside an installer, an update that is not proved yet, or a step of an update.
     if intake.is_exporting() || !updater.claim_for_again() {
@@ -92,7 +54,7 @@ pub fn hand_over(open: &Open, worker: &Worker, updater: &Updater, wanted: &Wante
         intake.resume();
         code
     };
-    if !intake.rest(QUIET) {
+    if !intake.rest(quiet) {
         return undo(said(UpdateCode::StillBusy));
     }
     let kept = match intake.backup_before_again() {
@@ -103,18 +65,36 @@ pub fn hand_over(open: &Open, worker: &Worker, updater: &Updater, wanted: &Wante
     intake.give_up_page();
     worker.set_shut(true);
     let w = *wanted;
-    match tauri::async_runtime::block_on(worker.ask(move |s| s.leave_for_again(&w, kept))) {
-        Some(Ok(())) => "started".to_owned(),
-        Some(Err(VaultError::Full)) => undo(said(IntakeCode::DiskFull)),
+    match left(tauri::async_runtime::block_on(worker.ask(move |s| s.leave_for_again(&w, kept)))) {
+        Ok(()) => "started".to_owned(),
+        Err(code) => undo(code),
+    }
+}
+
+/// What the worker's answer to "leave the records now" means for him.
+fn left(answer: Option<Result<(), VaultError>>) -> Result<(), String> {
+    match answer {
+        Some(Ok(())) => Ok(()),
+        Some(Err(VaultError::Full)) => Err(said(IntakeCode::DiskFull)),
         // A change came in after the copy: it is not in the backup that is kept.
-        Some(Err(VaultError::WrongState)) => undo(said(Code::AgainNotNow)),
-        _ => undo(said(Code::AgainFailed)),
+        Some(Err(VaultError::WrongState)) => Err(said(Code::AgainNotNow)),
+        _ => Err(said(Code::AgainFailed)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_answer_of_the_worker_is_told_in_words() {
+        assert_eq!(left(Some(Ok(()))), Ok(()));
+        assert_eq!(left(Some(Err(VaultError::Full))), Err("disk_full".to_owned()));
+        assert_eq!(left(Some(Err(VaultError::WrongState))), Err("again_not_now".to_owned()));
+        assert_eq!(left(Some(Err(VaultError::Held))), Err("again_failed".to_owned()));
+        assert_eq!(left(None), Err("again_failed".to_owned()));
+    }
+
     use std::cell::RefCell;
 
     /// J: the restart is asked for, and if the program is still there after the wait, it ends itself.
@@ -125,7 +105,8 @@ mod tests {
         assert_eq!(*log.borrow(), ["wait 1500", "restart", "wait 10000", "exit"]);
     }
 
-    use crate::intake::Earlier;
+    use crate::intake::{AgainLook, Earlier};
+    use serde_json::json;
     use std::path::Path;
 
     /// The contract file is what the real types serialise, and the page's types are checked against it.
@@ -152,10 +133,10 @@ mod tests {
     #[test]
     fn the_word_is_clear_in_any_case_and_with_spaces() {
         for ok in ["CLEAR", " clear ", "Clear"] {
-            assert!(ok.trim().eq_ignore_ascii_case(WORD), "{ok}");
+            assert!(word_is_clear(ok), "{ok}");
         }
         for bad in ["clea", "clearr", "", "clear it"] {
-            assert!(!bad.trim().eq_ignore_ascii_case(WORD), "{bad}");
+            assert!(!word_is_clear(bad), "{bad}");
         }
     }
 }
