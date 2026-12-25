@@ -16,7 +16,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     fmt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -105,69 +105,8 @@ pub fn read_plan(text: &str) -> Result<Plan, BadLine> {
     Ok(plan)
 }
 
-/// Why the folder for `pairs.tsv` may not be used. The words hold no path.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Refused {
-    /// Not there, or no folder.
-    Unusable,
-    NotEmpty,
-    /// Others of this Mac can read it.
-    Readable,
-    /// A `.git` in it or in a folder above it.
-    Git,
-    /// In a folder that is copied to other places.
-    Synced,
-    /// Without his home folder the last cannot be told.
-    Home,
-}
-
-impl fmt::Display for Refused {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Refused::Unusable => "the output folder cannot be used",
-            Refused::NotEmpty => "the output folder is not empty",
-            Refused::Readable => "the output folder can be read by others",
-            Refused::Git => "the output folder is in a repository",
-            Refused::Synced => "the output folder is in a folder that is copied to other places",
-            Refused::Home => "the output folder cannot be checked without a home folder",
-        })
-    }
-}
-
-/// Folders of the home folder that are copied to other places.
-const SYNCED: [&str; 7] = ["Desktop", "Documents", "Library/Mobile Documents", "Library/CloudStorage", "Dropbox", "Google Drive", "OneDrive"];
-
-/// Whether `pairs.tsv` may be written into `out`, with links followed and before anything is
-/// written: an existing folder that is empty, that nobody else can use, with no `.git` in it or above
-/// it, and in none of [`SYNCED`] below `home`. Returns the folder with its links followed.
-///
-/// # Errors
-/// The first reason that applies.
-pub fn refuse_out(out: &Path, home: Option<&Path>) -> Result<PathBuf, Refused> {
-    use std::os::unix::fs::PermissionsExt;
-    let real = out.canonicalize().map_err(|_| Refused::Unusable)?;
-    let meta = std::fs::metadata(&real).ok().filter(std::fs::Metadata::is_dir).ok_or(Refused::Unusable)?;
-    let home = home.ok_or(Refused::Home)?;
-    let home_real = home.canonicalize().map_err(|_| Refused::Home)?;
-    for name in SYNCED {
-        // The folder as it stands under the real home, and where it leads if it is a link.
-        let under = [Some(home_real.join(name)), home.join(name).canonicalize().ok()];
-        if under.iter().flatten().any(|folder| real.starts_with(folder)) {
-            return Err(Refused::Synced);
-        }
-    }
-    if real.ancestors().any(|folder| folder.join(".git").symlink_metadata().is_ok()) {
-        return Err(Refused::Git);
-    }
-    if meta.permissions().mode() & 0o077 != 0 {
-        return Err(Refused::Readable);
-    }
-    let mut entries = std::fs::read_dir(&real).map_err(|_| Refused::Unusable)?;
-    if entries.next().is_some() {
-        return Err(Refused::NotEmpty);
-    }
-    Ok(real)
-}
+// The rules for an output folder are those of every command that writes one: `export` has them.
+pub use crate::export::{refuse_out, Refused};
 
 /// Days since 1970 of a date: for how far apart two days are.
 fn day_number(d: &Date) -> i64 {
