@@ -7,7 +7,7 @@
 use super::{Area, At, Cell, ExportError, Plan, PlanSheet};
 use crate::{model::lit::MAX_CENTS, money::Money, read::Date};
 use rust_xlsxwriter::{DocProperties, ExcelDateTime, Format, Formula, Workbook, Worksheet};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// What `read::book::open` takes for the whole file.
 const MAX_SHEETS: usize = 60;
@@ -20,16 +20,31 @@ const MAX_NAME: usize = 31;
 /// Excel's serial of 1970-01-01. From March 1900 on, the 1900 calendar's false leap day is behind.
 const UNIX_SERIAL: i64 = 25_569;
 const FIRST_DAY: i64 = 61 - UNIX_SERIAL;
+/// 9999-12-31, the last day Excel knows.
+const LAST_SERIAL: i64 = 2_958_465;
+const NAMES_ITSELF: &str = "a formula that names itself";
 
-/// A name for a sheet that every program accepts (section 2.1): at most 31 characters, none of
-/// `[ ] : \ / ? *` (each becomes a space), no apostrophe at an end, not "History", and different
-/// from each of `taken` without regard to capitals, else "(2)", "(3)" is added. A name that is
-/// already right stays as it is.
+/// The first characters of `text` that fit in `units` UTF-16 units: what Excel and the library count
+/// in a name, so a letter of four bytes is two.
+fn within_units(text: &str, units: usize) -> String {
+    let mut used = 0;
+    text.chars()
+        .take_while(|c| {
+            used += c.len_utf16();
+            used <= units
+        })
+        .collect()
+}
+
+/// A name for a sheet that every program accepts (section 2.1): at most 31 UTF-16 units, none of
+/// `[ ] : \ / ? *` (each becomes a space), none of the characters a text may not hold, no apostrophe
+/// at an end, not "History", and different from each of `taken` without regard to capitals, else
+/// "(2)", "(3)" is added. A name that is already right stays as it is.
 pub fn sheet_name(wanted: &str, taken: &[String]) -> String {
-    let spaced: String = wanted.chars().map(|c| if "[]:\\/?*".contains(c) || c.is_control() { ' ' } else { c }).collect();
+    let spaced: String = wanted.chars().filter(|&c| !forbidden(c)).map(|c| if "[]:\\/?*".contains(c) || c.is_control() { ' ' } else { c }).collect();
     let words = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
-    let base = words.trim_matches('\'');
-    let base: String = base.chars().take(MAX_NAME).collect::<String>().trim_matches('\'').trim().to_owned();
+    let base = within_units(words.trim_matches('\''), MAX_NAME);
+    let base = base.trim_matches('\'').trim().to_owned();
     let base = if base.is_empty() { "Sheet".to_owned() } else { base };
     let used = |name: &str| name.eq_ignore_ascii_case("history") || taken.iter().any(|t| t.to_lowercase() == name.to_lowercase());
     if !used(&base) {
@@ -38,9 +53,8 @@ pub fn sheet_name(wanted: &str, taken: &[String]) -> String {
     (2..)
         .map(|n| {
             let tail = format!(" ({n})");
-            let room = MAX_NAME - tail.chars().count();
             // The end of a cut name may be a space or an apostrophe again.
-            let head: String = base.chars().take(room).collect();
+            let head = within_units(&base, MAX_NAME - tail.len());
             format!("{}{tail}", head.trim_end_matches(['\'', ' ']))
         })
         .find(|name| !used(name))
@@ -56,7 +70,8 @@ fn forbidden(c: char) -> bool {
 /// A text as a cell holds it: forbidden characters taken out, and over 1,000 characters cut, the last
 /// being "…".
 pub fn clean(text: &str) -> String {
-    let kept: String = text.chars().filter(|&c| !forbidden(c)).collect();
+    // A line end of two characters reads as one in one program and as two in another: it is one.
+    let kept: String = text.chars().filter(|&c| !forbidden(c)).collect::<String>().replace("\r\n", "\n").replace('\r', "\n");
     if kept.chars().count() <= MAX_TEXT {
         return kept;
     }
@@ -104,8 +119,9 @@ fn quoted(sheet: &str) -> String {
     format!("'{}'", sheet.replace('\'', "''"))
 }
 
+/// (A carriage return begins no cleaned text: `clean` has made it a line feed.)
 fn first_character_is_a_trap(text: &str) -> bool {
-    text.starts_with(['=', '+', '-', '@', '\t', '\r'])
+    text.starts_with(['=', '+', '-', '@', '\t'])
 }
 
 struct Formats {
@@ -160,28 +176,60 @@ fn check(plan: &Plan) -> Result<(), ExportError> {
             if !places.insert(cell.at) {
                 return fault("two cells in one place");
             }
-            check_cell(&cell.cell, plan.sheets.len())?;
+            check_cell(cell.at, &cell.cell, plan.sheets.len())?;
         }
     }
-    Ok(())
+    no_ring(plan)
 }
 
-fn check_cell(cell: &Cell, sheets: usize) -> Result<(), ExportError> {
+fn check_cell(here: At, cell: &Cell, sheets: usize) -> Result<(), ExportError> {
     let amount = |m: &Money| (-MAX_CENTS..=MAX_CENTS).contains(&m.cents()).then_some(()).ok_or(ExportError::Fault("an amount the records cannot hold"));
     match cell {
         Cell::Text(_) | Cell::Count(_) => Ok(()),
         Cell::Money(m) => amount(m),
-        Cell::Day(d) => (d.number() >= FIRST_DAY).then_some(()).ok_or(ExportError::Fault("a day before March 1900")),
+        Cell::Day(d) => {
+            // A day that is none would be written as another: Feb 29 of 2025 as Mar 1.
+            let number = d.number();
+            if Date::from_number(number) != *d {
+                return fault("a day that does not exist");
+            }
+            if number < FIRST_DAY {
+                return fault("a day before March 1900");
+            }
+            if number + UNIX_SERIAL > LAST_SERIAL {
+                return fault("a day Excel cannot hold");
+            }
+            Ok(())
+        }
         Cell::Product { price, times, is } => {
             amount(is)?;
-            if on_sheet(*price) && on_sheet(*times) { Ok(()) } else { fault("a cell off the sheet") }
+            if !(on_sheet(*price) && on_sheet(*times)) {
+                return fault("a cell off the sheet");
+            }
+            // `price x times`, two cells of its own row.
+            if price.row != here.row || times.row != here.row {
+                return fault("a product outside its row");
+            }
+            if *price == here || *times == here {
+                return fault(NAMES_ITSELF);
+            }
+            Ok(())
         }
         Cell::Sum { areas, is } => {
             amount(is)?;
             if areas.is_empty() {
                 return fault("a sum of nothing");
             }
-            if areas.iter().all(|a| on_sheet(a.from) && on_sheet(a.to)) { Ok(()) } else { fault("a cell off the sheet") }
+            if !areas.iter().all(|a| on_sheet(a.from) && on_sheet(a.to)) {
+                return fault("a cell off the sheet");
+            }
+            if areas.iter().any(|a| a.from.row > a.to.row || a.from.column > a.to.column) {
+                return fault("an area runs backward");
+            }
+            if areas.iter().any(|a| holds(*a, here)) {
+                return fault(NAMES_ITSELF);
+            }
+            Ok(())
         }
         Cell::Link { sheet, at, is } => {
             amount(is)?;
@@ -191,6 +239,65 @@ fn check_cell(cell: &Cell, sheets: usize) -> Result<(), ExportError> {
             if on_sheet(*at) { Ok(()) } else { fault("a cell off the sheet") }
         }
     }
+}
+
+fn holds(area: Area, at: At) -> bool {
+    (area.from.row..=area.to.row).contains(&at.row) && (area.from.column..=area.to.column).contains(&at.column)
+}
+
+/// Excel adds everything again when it opens the file, so a formula that comes back to itself would
+/// show 0 where the plan says 1,250.00. No formula may name itself, directly or through others.
+fn no_ring(plan: &Plan) -> Result<(), ExportError> {
+    type Node = (usize, At);
+    let formulas: Vec<BTreeMap<At, &Cell>> = plan
+        .sheets
+        .iter()
+        .map(|s| s.cells.iter().filter(|c| matches!(c.cell, Cell::Product { .. } | Cell::Sum { .. } | Cell::Link { .. })).map(|c| (c.at, &c.cell)).collect())
+        .collect();
+    // The formulas a formula names: only those matter, a number leads nowhere.
+    let leads_to = |(sheet, at): Node| -> Vec<Node> {
+        match formulas[sheet][&at] {
+            Cell::Product { price, times, .. } => [*price, *times].into_iter().filter(|a| formulas[sheet].contains_key(a)).map(|a| (sheet, a)).collect(),
+            Cell::Sum { areas, .. } => areas
+                .iter()
+                .flat_map(|area| {
+                    let from = At { row: area.from.row, column: 0 };
+                    let to = At { row: area.to.row, column: u32::MAX };
+                    formulas[sheet].range(from..=to).map(|(a, _)| *a).filter(move |a| holds(*area, *a)).map(move |a| (sheet, a))
+                })
+                .collect(),
+            Cell::Link { sheet: other, at, .. } => formulas[*other].contains_key(at).then_some((*other, *at)).into_iter().collect(),
+            _ => Vec::new(),
+        }
+    };
+    // Depth first, without recursion: a long chain must not fill the stack.
+    let mut done: HashSet<Node> = HashSet::new();
+    for (sheet, cells) in formulas.iter().enumerate() {
+        for &start in cells.keys() {
+            if done.contains(&(sheet, start)) {
+                continue;
+            }
+            let mut on_path: HashSet<Node> = HashSet::from([(sheet, start)]);
+            let mut stack: Vec<(Node, std::vec::IntoIter<Node>)> = vec![((sheet, start), leads_to((sheet, start)).into_iter())];
+            while let Some((node, next)) = stack.last_mut() {
+                let node = *node;
+                match next.next() {
+                    Some(n) if on_path.contains(&n) => return fault(NAMES_ITSELF),
+                    Some(n) if done.contains(&n) => {}
+                    Some(n) => {
+                        on_path.insert(n);
+                        stack.push((n, leads_to(n).into_iter()));
+                    }
+                    None => {
+                        on_path.remove(&node);
+                        done.insert(node);
+                        stack.pop();
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The workbook, as the bytes of the file. The same plan gives the same bytes.

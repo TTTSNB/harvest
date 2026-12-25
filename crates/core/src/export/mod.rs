@@ -6,12 +6,14 @@
 //! over it, so the screen, the files and the tests read one thing.
 //!
 //! No type here shows a text, a name, an amount or an id in its `Debug`: counts and places only.
-mod builtin;
-mod open;
-mod packet;
-mod plan;
-mod prove;
-mod start;
+// Each later task writes its own file and none edits this one: A4 `open`, A5 `plan`, `start` and
+// `builtin`, A6 `prove`, A7 `packet`. They are `pub`, so a task reaches the others by path.
+pub mod builtin;
+pub mod open;
+pub mod packet;
+pub mod plan;
+pub mod prove;
+pub mod start;
 pub mod xlsx;
 
 use crate::{
@@ -67,7 +69,8 @@ impl Mark {
     pub fn parse(text: &str) -> Option<Mark> {
         let (year, rest) = text.strip_prefix(Self::WORDS)?.split_once('-')?;
         let (number, check) = rest.split_once(", ")?;
-        let whole = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        // One text for one mark: no leading zero.
+        let whole = |s: &str| !s.is_empty() && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit());
         let (year, number) = (whole(year).then(|| year.parse().ok())??, whole(number).then(|| number.parse().ok())??);
         let lower_hex = check.len() == 8 && check.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
         let check = lower_hex.then(|| u32::from_str_radix(check, 16).ok())??;
@@ -165,6 +168,18 @@ pub enum Group {
     NotRead,
 }
 
+/// Why a stored file is never in the packet (section 5.2 point 3). The index of the complete packet
+/// lists it with this reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftOut {
+    PastWorkbook,
+    OwnExport,
+    TakenOut,
+    Replaced,
+    /// Its stored copy is known to be missing (`Asked.gone`).
+    Gone,
+}
+
 /// A stored file that belongs to the year (section 5.2).
 #[derive(Clone, PartialEq, Eq)]
 pub struct YearPaper {
@@ -174,6 +189,10 @@ pub struct YearPaper {
     pub group: Group,
     /// What it is, in words: "Statement", "List", "Not read by HARVEST".
     pub what: String,
+    /// The stored media type: it gives the ending a name lacks, and how the packet stores the bytes.
+    pub media: String,
+    /// Why it never goes into the packet (5.2 point 3); `None`: it may.
+    pub left_out: Option<LeftOut>,
     pub account: Option<AccountId>,
     pub first: Option<Date>,
     pub last: Option<Date>,
@@ -227,12 +246,25 @@ impl fmt::Debug for QuietGap {
     }
 }
 
-/// The last export of the year that is in force (section 7.3).
+/// The last export of the year that is in force (section 7.3). It holds what `model::ExportKept`
+/// keeps, with the answer and the day it was made on, so that one is made from the other with
+/// nothing lost.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PastExport {
+    pub answer: AnswerId,
+    pub year: i32,
+    /// 1, 2, 3 of that year.
     pub number: u32,
     /// His local day of it.
     pub day: Date,
+    /// What the two files hashed to.
+    pub workbook: [u8; 32],
+    pub packet: [u8; 32],
+    /// The names he saw: `.xlsx` and `.zip`. They may hold his business's.
+    pub workbook_name: String,
+    pub packet_name: String,
+    /// The tick of "only sums".
+    pub only_sums: bool,
     pub figures: Vec<Figure>,
 }
 
@@ -242,11 +274,65 @@ impl fmt::Debug for PastExport {
     }
 }
 
-/// What a figure is of.
+/// The places a figure can stand for that are no category of the business: the names `h:place`
+/// is stored under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PlaceKind {
+    Personal,
+    SetAside,
+    Moved,
+    Twin,
+    OtherBooks,
+    NotFinal,
+    Waiting,
+    Held,
+    NotFiled,
+}
+
+impl PlaceKind {
+    pub const ALL: [(PlaceKind, &'static str); 9] = [
+        (PlaceKind::Personal, "personal"),
+        (PlaceKind::SetAside, "set-aside"),
+        (PlaceKind::Moved, "moved"),
+        (PlaceKind::Twin, "twin"),
+        (PlaceKind::OtherBooks, "other-books"),
+        (PlaceKind::NotFinal, "not-final"),
+        (PlaceKind::Waiting, "waiting"),
+        (PlaceKind::Held, "held"),
+        (PlaceKind::NotFiled, "not-filed"),
+    ];
+
+    /// The stored name.
+    pub fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(kind, _)| *kind == self).map_or("", |(_, name)| name)
+    }
+
+    pub fn from_name(name: &str) -> Option<PlaceKind> {
+        Self::ALL.iter().find(|(_, n)| *n == name).map(|(kind, _)| *kind)
+    }
+
+    /// What a place is counted under; `None` for a place of a category.
+    pub fn of(place: &Place) -> Option<PlaceKind> {
+        Some(match place {
+            Place::Business(_) => return None,
+            Place::Personal => PlaceKind::Personal,
+            Place::SetAside => PlaceKind::SetAside,
+            Place::Moved => PlaceKind::Moved,
+            Place::Twin => PlaceKind::Twin,
+            Place::OtherBooks => PlaceKind::OtherBooks,
+            Place::NotFinal => PlaceKind::NotFinal,
+            Place::Waiting(_) => PlaceKind::Waiting,
+            Place::Held(_) => PlaceKind::Held,
+            Place::NotFiled => PlaceKind::NotFiled,
+        })
+    }
+}
+
+/// What a figure is of: a category, or a place that is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Of {
     Category(CategoryId),
-    Place(Place),
+    Place(PlaceKind),
 }
 
 /// How many payments, and what sum, stand under one heading: what `h:Export` stores to say what
@@ -372,14 +458,28 @@ impl fmt::Debug for PlanSheet {
     }
 }
 
-/// A paper of the packet, as the sheet "Papers" and the zip name it.
+/// Whether a paper goes into the complete packet. "In, with a reason" cannot be said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// With its number: "P12" is 12 (section 5.1).
+    In(u32),
+    /// Never in (5.2) or not to be had; the index names it with the reason. A paper that once had a
+    /// number keeps it.
+    Out { why: LeftOut, number: Option<u32> },
+}
+
+/// A paper of the packet, as the sheet "Papers", the zip and its index name it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PlanPaper {
-    /// "P12" is 12 (section 5.1).
-    pub number: u32,
     pub document: DocumentId,
-    /// His file name; none for a paper that is only named by its number.
-    pub name: Option<String>,
+    pub entry: Entry,
+    /// His file name, as he gave it: the packet names the file by it.
+    pub name: String,
+    /// Whether the sheet "Papers" may show `name`. A paper HARVEST has not read, or that he marked,
+    /// is only named by its number there, since the name may say whose it is (section 4).
+    pub named_in_workbook: bool,
+    /// The stored media type: the ending of a name that has none, and how the bytes are stored.
+    pub media: String,
     pub what: String,
     pub account: Option<String>,
     pub first: Option<Date>,
@@ -391,7 +491,31 @@ pub struct PlanPaper {
 
 impl fmt::Debug for PlanPaper {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "PlanPaper({} payments)", self.payments)
+        write!(f, "PlanPaper({:?}, {} payments)", self.entry, self.payments)
+    }
+}
+
+/// What the screen links an open line to (section 9).
+#[derive(Clone, PartialEq, Eq)]
+pub enum About {
+    /// The list of payments that are not sorted.
+    Unsorted,
+    Account(AccountId),
+    Documents(Vec<DocumentId>),
+    /// The year as a whole: "2025 is not over yet".
+    Year,
+    Nothing,
+}
+
+impl fmt::Debug for About {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            About::Unsorted => f.write_str("About::Unsorted"),
+            About::Account(_) => f.write_str("About::Account"),
+            About::Documents(d) => write!(f, "About::Documents({})", d.len()),
+            About::Year => f.write_str("About::Year"),
+            About::Nothing => f.write_str("About::Nothing"),
+        }
     }
 }
 
@@ -402,13 +526,12 @@ pub struct OpenItem {
     pub says: String,
     /// What it touches.
     pub touches: Option<String>,
-    /// The files it is about, for the screen's link.
-    pub papers: Vec<DocumentId>,
+    pub about: About,
 }
 
 impl fmt::Debug for OpenItem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "OpenItem({} papers)", self.papers.len())
+        write!(f, "OpenItem({:?})", self.about)
     }
 }
 
@@ -481,6 +604,12 @@ pub enum ExportError {
     /// He pressed Stop.
     #[error("stopped")]
     Stopped,
+    /// No room left on the disk (`export_full`).
+    #[error("there is no room left on the disk")]
+    Full,
+    /// The folder cannot be written to (`export_place`).
+    #[error("the folder cannot be written to")]
+    Place,
 }
 
 impl ExportError {
@@ -491,6 +620,8 @@ impl ExportError {
             ExportError::Fault(_) => "export_fault",
             ExportError::Check(_) => "export_check",
             ExportError::Stopped => "export_stopped",
+            ExportError::Full => "export_full",
+            ExportError::Place => "export_place",
         }
     }
 }
