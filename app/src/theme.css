@@ -215,8 +215,8 @@ progress { display: block; width: 100%; height: 6px; margin: 2px 0 4px; accent-c
 .list { flex: 1 1 auto; min-width: 0; overflow: clip; }
 .files th, .files td { font-size: 13px; line-height: 18px; vertical-align: middle; padding: 5px 10px; border-bottom: 1px solid var(--rule); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .files thead th { position: sticky; top: 0; z-index: 1; font-size: 12px; line-height: 16px; border-bottom-color: var(--edge); padding: 7px 10px; }
-.files thead th:nth-child(1) { width: 25%; }
-.files thead th:nth-child(2) { width: 9%; }
+.files thead th:nth-child(1) { width: 22%; }
+.files thead th:nth-child(2) { width: 12%; }
 .files thead th:nth-child(3) { width: 22%; }
 .files thead th:nth-child(4) { width: 13%; }
 .files thead th:nth-child(5) { width: 14%; }
@@ -265,8 +265,8 @@ progress { display: block; width: 100%; height: 6px; margin: 2px 0 4px; accent-c
 
 /* Beside the panel, which says both, the list leaves out when a file came and how many lines it has. */
 .picked .files th:nth-child(4), .picked .files td:nth-child(4), .picked .files th:nth-child(5), .picked .files td:nth-child(5) { display: none; }
-.picked .files thead th:nth-child(1) { width: 34%; }
-.picked .files thead th:nth-child(2) { width: 11%; }
+.picked .files thead th:nth-child(1) { width: 32%; }
+.picked .files thead th:nth-child(2) { width: 13%; }
 .picked .files thead th:nth-child(3) { width: 33%; }
 .picked .files thead th:nth-child(6) { width: 22%; }
 

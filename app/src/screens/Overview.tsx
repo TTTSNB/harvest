@@ -14,7 +14,7 @@ import { Icon } from '../shell/Emblem';
 import { Heading } from '../shell/Frame';
 import type { ScreenId } from '../shell/Rail';
 import { needs } from './Documents';
-import { categoriesOf, dayAfter, ENOUGH, lacking, marksOf, missingOf, monthsHere, namedAccounts, outsideOf, type CategoryRow, type Mark, type Missing } from './overviewFigures';
+import { assumedUntil, categoriesOf, dayAfter, ENOUGH, lacking, marksOf, missingOf, monthsHere, namedAccounts, outsideOf, type CategoryRow, type Mark, type Missing } from './overviewFigures';
 import { filesOf, type Files } from './overviewFiles';
 import { WORDS } from './overviewWords';
 import { accountName } from './review/order';
@@ -771,7 +771,7 @@ function MissingLine({ missing, names, year, go, add, show }: LineProps) {
     case 'list_ends': {
       const from = dayAfter(missing.day);
       const name = names(missing.account);
-      const end = `${year.year}-12-31`;
+      const end = assumedUntil(year.year, missing.day);
       text = A.listEnds(name, isoDate(missing.day));
       // Days that have not happened are not answered for.
       const over = !year.open.some((r) => r.kind === 'not_over');

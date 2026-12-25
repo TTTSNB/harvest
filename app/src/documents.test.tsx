@@ -1,4 +1,5 @@
 // U1: the Documents screen, driven by the contract files the real types wrote.
+import { readFileSync } from 'node:fs';
 import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -411,5 +412,36 @@ describe('the inbox and a cloud', () => {
     await userEvent.click(within(question).getByRole('button', { name: 'Use it anyway' }));
     expect(sent(calls, 'use_place_anyway')).toEqual([{}]);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+});
+
+// "Workbook" was cut to "Work…": the column of the type had 9% of the table (11% beside the panel), and
+// the word needs 83 px with its padding in the table of a 1024 window (741 px at the narrowest, with a
+// scrollbar) and in the list beside the panel at 1280 (667 px). Measured in a browser; the style sheet is
+// read here because a test run loads no styles.
+describe('the column of the type has the room of its longest word', () => {
+  const css = readFileSync(`${process.cwd()}/src/theme.css`, 'utf8');
+  const share = (prefix: string, column: number) => Number(new RegExp(`${prefix}\\.files thead th:nth-child\\(${column}\\) \\{ width: (\\d+)%`).exec(css)![1]);
+  // The least a share of a table must be: 83 px of its narrowest width, rounded up to a whole percent.
+  const least = (table: number) => Math.ceil((83 / table) * 100);
+
+  it('names every word it can hold, and the longest is Workbook', () => {
+    const words = Object.values(TEXT.documents.kinds);
+    expect([...words].sort()).toEqual(['File', 'PDF', 'Photo', 'Table', 'Text', 'Workbook']);
+    expect(words.reduce((a, b) => (b.length > a.length ? b : a))).toBe('Workbook');
+  });
+
+  it('gives it the room beside no panel and beside the panel', () => {
+    expect(share('(?<!picked )', 2)).toBeGreaterThanOrEqual(least(741));
+    expect(share('\\.picked ', 2)).toBeGreaterThanOrEqual(least(667));
+  });
+
+  it('leaves the other columns what they had, and takes it from the name', () => {
+    expect([3, 4, 5, 6].map((c) => share('(?<!picked )', c))).toEqual([22, 13, 14, 17]);
+    expect([3, 6].map((c) => share('\\.picked ', c))).toEqual([33, 22]);
+    for (const prefix of ['(?<!picked )', '\\.picked '] as const) {
+      const columns = prefix === '\\.picked ' ? [1, 2, 3, 6] : [1, 2, 3, 4, 5, 6];
+      expect(columns.reduce((n, c) => n + share(prefix, c), 0)).toBe(100);
+    }
   });
 });

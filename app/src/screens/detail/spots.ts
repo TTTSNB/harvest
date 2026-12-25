@@ -33,6 +33,36 @@ export function markOf([left, top, right, bottom]: [number, number, number, numb
   return { left: percent(l, pageWidth), top: percent(t, pageHeight), width: percent(Math.max(0, r - l), pageWidth), height: percent(Math.max(0, b - t), pageHeight) };
 }
 
+/** The rings drawn round a marked box, in CSS pixels. They are outlines, so they lie outside the box
+    (a border would lie over the print): `offset` is the clear space between print and ring. */
+export const RING = { line: { width: 2, offset: 1 }, amount: { width: 2, offset: 1 } } as const;
+
+/** The pointer stands left of the page, in the gutter that the frame keeps for it, level with the line:
+    there is no print there at any zoom. All in CSS pixels. */
+export const POINTER = { width: 64, height: 18, gap: 6 } as const;
+export const GUTTER = POINTER.width + POINTER.gap + 4;
+
+export type Rect = { left: number; top: number; right: number; bottom: number };
+
+/** A mark as a box in CSS pixels on a frame of this size. */
+export function rectOf(mark: Mark, frame: { width: number; height: number }): Rect {
+  const of = (share: string, whole: number) => (parseFloat(share) / 100) * whole;
+  const left = of(mark.left, frame.width);
+  const top = of(mark.top, frame.height);
+  return { left, top, right: left + of(mark.width, frame.width), bottom: top + of(mark.height, frame.height) };
+}
+
+/** Where the pointer of a mark stands on a frame of this size: left of the page, level with the box's middle. */
+export function pointerRect(mark: Mark, frame: { width: number; height: number }): Rect {
+  const box = rectOf(mark, frame);
+  const middle = (box.top + box.bottom) / 2;
+  const right = -POINTER.gap;
+  return { left: right - POINTER.width, top: middle - POINTER.height / 2, right, bottom: middle + POINTER.height / 2 };
+}
+
+/** The mark's left edge as a share of the frame, which the style turns into pixels with container units. */
+export const reachOf = (mark: Mark) => Number((parseFloat(mark.left) / 100).toFixed(5));
+
 export const pageOf = (spot: Spot | undefined): number | null => (spot && 'page' in spot ? spot.page : null);
 
 /** The page with the printed line, else with the amount, else the first. */

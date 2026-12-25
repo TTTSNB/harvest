@@ -51,7 +51,7 @@ export const WB = {
   added: (day: string) => `Added ${day}`,
   onlyIn: (n: number) => `${many(n, 'row')} only this one has`,
   doneYears: (n: number, years: number[], not: number) => `${many(n, 'workbook')}${years.length ? `, of ${joined(years)}` : ''}${not ? `; ${not} not yours` : ''}.`,
-  storedYears: (n: number) => `The year of ${many(n, 'workbook')} stored.`,
+  storedYears: (n: number) => `Saved: the year of ${many(n, 'workbook')}.`,
   storeYearsWhat: (n: number) => `Save the year of ${many(n, 'workbook')}`,
   storeYears: (n: number, all: number) => (n === all ? `Save ${n} ${n === 1 ? 'year' : 'years'}` : `Save ${n} of ${all} ${all === 1 ? 'year' : 'years'}`),
   needYear: 'A workbook without a year is not stored until you choose one.',
@@ -79,7 +79,7 @@ export const WB = {
   storeHeadings: (n: number, all: number) =>
     n === all ? `Save ${n} ${n === 1 ? 'category' : 'categories'}` : `Save ${n} of ${all} ${all === 1 ? 'category' : 'categories'}`,
   storeHeadingsWhat: (n: number) => `Save what ${many(n, 'heading')} ${n === 1 ? 'means' : 'mean'}`,
-  storedHeadings: (n: number) => `What ${many(n, 'heading')} ${n === 1 ? 'means' : 'mean'} stored.`,
+  storedHeadings: (n: number) => `Saved: what ${many(n, 'heading')} ${n === 1 ? 'means' : 'mean'}.`,
   needMeaning: 'A heading without an answer is not stored until you choose one.',
 
   // Part three

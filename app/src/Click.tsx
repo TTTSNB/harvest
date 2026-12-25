@@ -3,6 +3,7 @@
 // said, with Undo. Every command that changes a record is sent from here.
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { questionsOf, useBook, useBooks } from './books';
+import { accountNamed } from './accountName';
 import { cents, dollars, money } from './format';
 import * as ipc from './ipc';
 import type { Change, Code, DocumentRow, PlaceRef, Said, Sorting, System, Told, TodoView } from './ipc';
@@ -710,10 +711,7 @@ function MovedLine({ line }: { line: Told }) {
   const [sure, setSure] = useState(false);
   const form = movedForm(line);
   const name = files?.find((f) => f.id === line.document)?.name ?? T.aFile;
-  const account = (id: string) => {
-    const found = data?.accounts.find((a) => a.id === id);
-    return found?.name ? [found.name, found.ending].filter(Boolean).join(' ') : found?.ending ? T.accountEnding(found.ending) : T.anAccount;
-  };
+  const account = (id: string) => accountNamed(data?.accounts, id);
   const seen = () => keeper.dismiss(line);
   const remove = () =>
     void send({

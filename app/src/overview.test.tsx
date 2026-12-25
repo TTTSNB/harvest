@@ -523,6 +523,15 @@ describe('what needs him', () => {
     ]);
   });
 
+  it('settles every year the assumed days lie in, when a list ends so late in the year that they run over', async () => {
+    // Ends on Dec 24: the days that follow, up to ten, reach Jan 3. "No, nothing more" must cover them,
+    // or the next year asks the same question again.
+    const ends = coverage({ list_ends: [{ code: 'list_ends', account: A1, day: '2031-12-24' }] });
+    const { calls } = await overview({ coverage: ends, year: open() }, { no_statement: () => ({ click: 'c', changed: [] }) });
+    await press('No, not in 2031');
+    expect(sent(calls, 'no_statement')).toEqual([{ account: A1, from: '2031-12-25', to: '2032-01-03', on: { year: 2031 } }]);
+  });
+
   it('takes a list that ends on New Year’s Eve into the next day', async () => {
     const ends = coverage({ list_ends: [{ code: 'list_ends', account: A1, day: '2031-12-31' }] });
     const { calls } = await overview({ coverage: ends, year: open() }, { no_statement: () => ({ click: 'c', changed: [] }) });

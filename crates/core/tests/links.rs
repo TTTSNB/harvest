@@ -862,6 +862,27 @@ fn lists_that_chain_cover_the_days_between() {
     assert_eq!(gaps(&c, 2025), vec![Missing::Days(account(0), date(2, 3), date(4, 19))]);
 }
 
+/// The days that are only assumed begin the day after the last row, so a list asks about the year or the
+/// years that those days lie in, never about days that no year has left.
+#[test]
+fn a_list_is_asked_about_in_the_year_of_the_days_it_assumes() {
+    let new_year = |day| Date { year: 2026, month: 1, day };
+    // Ends on 31 December: the days assumed are all in 2026, and no day of 2025 is left to ask about.
+    let c = cover(&[list(0, date(1, 3), date(12, 31), [0, 100])], &[], &[], new_year(15));
+    assert_eq!(c.list_ends(2025), vec![], "no day of 2025 follows 31 December");
+    assert_eq!(c.list_ends(2026), vec![(account(0), date(12, 31))], "the days that follow are of 2026");
+    // Ends on 25 December and the assumed days run into January: both years are asked.
+    let c = cover(&[list(0, date(1, 3), date(12, 25), [0, 100])], &[], &[], new_year(12));
+    assert_eq!((c.list_ends(2025), c.list_ends(2026)), (vec![(account(0), date(12, 25))], vec![(account(0), date(12, 25))]));
+    // Ends on 25 December and the assumed days stop within December: 2025 only.
+    let c = cover(&[list(0, date(1, 3), date(12, 25), [0, 100])], &[], &[], new_year(8));
+    assert_eq!((c.list_ends(2025), c.list_ends(2026)), (vec![(account(0), date(12, 25))], vec![]));
+    // His answer, "No, nothing more", settles every year at once.
+    let no_more = NoPaper { account: account(0), from: date(12, 26), to: None };
+    let c = cover(&[list(0, date(1, 3), date(12, 25), [0, 100])], &[no_more], &[], new_year(12));
+    assert_eq!((c.list_ends(2025), c.list_ends(2026)), (vec![], vec![]));
+}
+
 #[test]
 fn a_list_that_ends_early_is_noted_up_to_ten_days_and_a_gap_beyond() {
     // Today less 10 days is 29 December: nine days after the last row, which count.

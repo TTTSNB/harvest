@@ -1507,7 +1507,9 @@ impl Ledger {
     /// The charges of a year, by day.
     pub fn rows(&self, year: i32) -> Vec<&Row> {
         let mut out: Vec<&Row> = self.input.rows.values().map(|r| &**r).filter(|r| r.date.year == year).collect();
-        out.sort_by(|a, b| (a.date, &a.id).cmp(&(b.date, &b.id)));
+        // The payments of one day by amount, and last by id: the ids are random, and an order by id alone
+        // would stand differently from one run to the next.
+        out.sort_by(|a, b| (a.date, a.amount, &a.id).cmp(&(b.date, b.amount, &b.id)));
         out
     }
 
