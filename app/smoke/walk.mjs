@@ -573,6 +573,8 @@ async function sorting() {
   // What he searched for is there again after a start: the rows to come are to be all of them.
   await go(view, 'Transactions');
   await search.fill('');
+  // It opens where he left: not on the screen whose opening is timed.
+  await go(view, 'Overview');
   await settle();
   await view.addInitScript(houseScript(HOUSE));
   await view.reload();
