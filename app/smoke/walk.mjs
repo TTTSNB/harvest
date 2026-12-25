@@ -410,9 +410,11 @@ async function sorting() {
     await under.selectOption({ label: 'Add a category' });
     await pane(page).getByRole('textbox', { name: 'Name', exact: true }).fill(CATEGORY);
     await pane(page).getByRole('radio', { name: 'A cost' }).check();
+    await settle();
     await pane(page).getByRole('button', { name: 'Add', exact: true }).click();
     await note(page, `New category: ${CATEGORY}`).waitFor();
     await under.selectOption({ label: CATEGORY });
+    await settle();
     await pane(page).getByRole('button', { name: /^File \d+ payments?$/ }).click();
     const said = await note(page, /Filed \d+ payments?/).innerText();
     assert.equal(await page.getByRole('heading', { name: /^This also changes/ }).count(), 0, 'a block of 5.1 came up');

@@ -60,6 +60,12 @@
 .last li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; border-top: 1px solid var(--rule); }
 .last li span { flex: 1 1 260px; }
 
+/* List and question side by side in a window under 1480 (a screen of 1920 at 150% is 1280): there is no
+   room for "Why it is here", which the question says anyway. The shop gets it. */
+@media (min-width: 1151px) and (max-width: 1480px) {
+  .queue-table .col-why, .queue-table td:nth-child(7) { display: none; }
+  .queue-table .col-shop { width: auto; }
+}
 /* The pane takes the place of the table. */
 @media (max-width: 1150px) {
   .pane { flex: 1 1 auto; width: auto; position: static; max-height: none; }
