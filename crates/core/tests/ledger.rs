@@ -680,6 +680,20 @@ fn a_transfer_filed_as_a_cost_is_held() {
 }
 
 #[test]
+fn charges_of_one_shop_have_one_number_and_a_check_has_none() {
+    let mut c = Case::new();
+    let [one, again] = [2, 9].map(|day| c.shop((2025, 6, day), 5_000));
+    let other = c.row(CHECK, (2025, 6, 3), 5_000, Kind::Paid, "BIRCH HARDWARE");
+    let check = c.row(CHECK, (2025, 6, 4), 5_000, Kind::Paid, "CHECK 101");
+    let l = ledger(&c.input);
+    assert!(l.merchant(&one).is_some());
+    assert_eq!(l.merchant(&one), l.merchant(&again));
+    assert!(l.merchant(&other).is_some_and(|m| Some(m) != l.merchant(&one)));
+    assert_eq!(l.merchant(&check), None);
+    assert_eq!(l.merchant(&charge_id(9_999)), None, "no such charge");
+}
+
+#[test]
 fn a_rule_for_the_bank_text_does_not_file_the_app_row() {
     let mut c = Case::new();
     let earlier = c.row(CHECK, (2025, 5, 10), 5_000, Kind::Paid, "PAYAPP PURCHASE");

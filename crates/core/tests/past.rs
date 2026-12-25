@@ -312,6 +312,8 @@ fn his_answer_replaces_the_label() {
     // He files the very charge as Candles: his word replaces the label, once.
     let filing = s.say(Decision::File(one.clone(), Filing::Whole(Use::Business(candles.clone()))));
     let merchant = labels[0].merchant;
+    let LabelId::Charge(joined) = &labels[0].id else { panic!("a row that joined no payment") };
+    assert_eq!(s.books.ledger().merchant(joined), Some(merchant), "the label and the payment name one shop");
     let filed = |t: &TransactionId| s.books.ledger().row(t).is_some_and(|r| r.filing.is_some());
     assert!(s.books.ledger().labels().of(merchant, &filed).is_empty(), "the label of a charge he filed is left out");
     assert_eq!(suggested(&s, &two), Suggestion::Once { side: Side::Business(candles) }, "his filing counts once, the label not at all");
