@@ -363,21 +363,57 @@ pub fn settle(all: &[Charge], said: &Said, cover: &Cover) -> HashMap<Transaction
     // with the app's text or where none is known, is in no pair.
     let paired: BTreeSet<TransactionId> =
         out.iter().filter(|x| matches!(x.1, Link::Pair { .. })).map(|x| x.0.clone()).collect();
+    // The payments of an app without a partner: a part of one of them is not the whole of another.
+    let loose: Vec<&Charge> = speakers
+        .iter()
+        .copied()
+        .filter(|r| r.speaks == Some(Relation::Behind) && !paired.contains(&r.id) && usable(r) && !unknown.contains(&r.id))
+        .collect();
+    let part_of = |r: &Charge, t: &Charge| {
+        let Some((x, total)) = source(said, r).zip(amount(all, r)) else { return false };
+        let bank = t.printed.cents();
+        bank.signum() == total.signum()
+            && bank.unsigned_abs() < total.unsigned_abs()
+            && x.known.contains(&t.account)
+            && t.account != r.account
+            && apart(r, t).is_some_and(|d| d <= 15)
+            && (is_taught(&taught, r, t) || !knows(&taught, r, t))
+            && !group(all, r).iter().any(|c| is_not_same(said, c, t))
+    };
+    let his_of = |s: &Charge, with: &Option<TransactionId>| {
+        with.as_ref().is_some_and(|w| {
+            let same = |x: &TransactionId| group(all, s).iter().any(|c| c.id == *x);
+            said.same.iter().any(|[a, b]| (same(a) && b == w) || (same(b) && a == w))
+        })
+    };
+    let asks = |s: &Charge, with: &Option<TransactionId>| {
+        s.speaks == Some(Relation::Behind) && !his_of(s, with) && !unknown.contains(&s.id) && usable(s)
+    };
+    // A pair by amount whose bank row a rival may claim is contested, and is a rival itself: one at
+    // a time, until none is left.
+    let mut rivals: Vec<&Charge> = loose.clone();
+    let mut widened: BTreeSet<TransactionId> = BTreeSet::new();
+    while let Some(s) = speakers.iter().copied().find(|s| {
+        let Some(Link::Pair { with, .. }) = out.get(&s.id) else { return false };
+        let Some(t) = all.iter().find(|c| c.id == *with) else { return false };
+        !widened.contains(&s.id)
+            && asks(s, &Some(with.clone()))
+            && rivals.iter().any(|r| r.account == s.account && r.id != s.id && part_of(r, t))
+    }) {
+        widened.insert(s.id.clone());
+        rivals.push(s);
+    }
     for s in &speakers {
         let with = match out.get(&s.id) {
             Some(Link::Pair { with, .. }) => Some(with.clone()),
             Some(_) => continue,
             None => None,
         };
-        let his = with.as_ref().is_some_and(|w| {
-            let same = |x: &TransactionId| group(all, s).iter().any(|c| c.id == *x);
-            said.same.iter().any(|[a, b]| (same(a) && b == w) || (same(b) && a == w))
-        });
-        if s.speaks != Some(Relation::Behind) || his || unknown.contains(&s.id) || !usable(s) {
+        if !asks(s, &with) {
             continue;
         }
         let partner = with.as_ref().and_then(|w| all.iter().find(|c| c.id == *w));
-        let limit = partner.and_then(|t| apart(s, t)).unwrap_or(15);
+        let limit = if widened.contains(&s.id) { 15 } else { partner.and_then(|t| apart(s, t)).unwrap_or(15) };
         let Some((x, total)) = source(said, s).zip(amount(all, s)) else { continue };
         let mut near: Vec<&Charge> = all
             .iter()

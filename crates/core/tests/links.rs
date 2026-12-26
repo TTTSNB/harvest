@@ -213,9 +213,9 @@ fn run(charges: &[Charge], said: &Said) -> HashMap<TransactionId, Link> {
     got
 }
 
-/// As `run`, after he has once said which row at each bank was a payment of the app: the rows
-/// that teach it stand in May, numbered from 900.
-fn run_taught(charges: &[Charge], said: &Said, app: usize, banks: &[usize]) -> HashMap<TransactionId, Link> {
+/// The charges and answers of `run_taught`: he has once said which row at each bank was a payment
+/// of the app, and the rows that teach it stand in May, numbered from 900.
+fn taught_input(charges: &[Charge], said: &Said, app: usize, banks: &[usize]) -> (Vec<Charge>, Said) {
     let (mut charges, mut said) = (charges.to_vec(), said.clone());
     for &on in banks {
         let (s, t) = (900 + 2 * on, 901 + 2 * on);
@@ -223,7 +223,31 @@ fn run_taught(charges: &[Charge], said: &Said, app: usize, banks: &[usize]) -> H
         charges.push(Charge { account: account(on), day: Some(date(5, 3)), ..bank(t, 1, 7_777) });
         said.same.push([charge_id(s), charge_id(t)]);
     }
+    (charges, said)
+}
+
+/// As `run`, after he has once said which row at each bank was a payment of the app.
+fn run_taught(charges: &[Charge], said: &Said, app: usize, banks: &[usize]) -> HashMap<TransactionId, Link> {
+    let (charges, said) = taught_input(charges, said, app, banks);
     run(&charges, &said)
+}
+
+/// `settle` alone, so that a test fails by its own lines; `agrees` then holds the slow version to it.
+struct Fast(Vec<(Vec<Charge>, Said)>);
+
+impl Fast {
+    fn taught(&mut self, charges: &[Charge], said: &Said, app: usize, banks: &[usize]) -> HashMap<TransactionId, Link> {
+        let (charges, said) = taught_input(charges, said, app, banks);
+        let got = settle(&charges, &said, &all_covered());
+        self.0.push((charges, said));
+        got
+    }
+
+    fn agrees(self) {
+        for (charges, said) in self.0 {
+            run(&charges, &said);
+        }
+    }
 }
 
 fn of(got: &HashMap<TransactionId, Link>, n: usize) -> Option<Link> {
@@ -461,6 +485,141 @@ fn a_full_pair_is_asked_when_a_smaller_row_stands_as_near() {
     told.same.push([charge_id(1), charge_id(2)]);
     let got = run_taught(&[app, full, bank(3, 3, 1_250)], &told, 9, &[0]);
     assert_eq!(of(&got, 1), pair(2, Relation::Behind, true));
+}
+
+/// What a row is offered while it is held.
+fn offered(got: &HashMap<TransactionId, Link>, n: usize) -> Vec<TransactionId> {
+    let Some(Link::Open(list)) = of(got, n) else { panic!("row {n} is not held: {:?}", of(got, n)) };
+    let mut list = list.to_vec();
+    list.sort();
+    list
+}
+
+/// Two payments of 50.00 and 100.00 within days, each half from the app's balance: the part of the
+/// larger (rows 4) equals the whole of the smaller (row 3 is its part). Under the taught carrier the
+/// 50.00 pair by amount alone must not stand, for it may be the part of the 100.00.
+#[test]
+fn a_part_is_not_taken_for_the_whole_of_another_payment() {
+    let mut fast = Fast(vec![]);
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    // 1: 50.00 app, 3: its part, 25.00; 2: 100.00 app, 4: its part, 50.00.
+    let rows = [app_paid(1, 16, 5_000, "x-1010"), app_paid(2, 17, 10_000, "x-1010"), bank(3, 24, 2_500), bank(4, 19, 5_000)];
+    let got = fast.taught(&rows, &said, 9, &[0]);
+    assert!(open(&got, 1), "the 50.00 app row is asked: {:?}", of(&got, 1));
+    assert_ne!(of(&got, 1), pair(4, Relation::Behind, true));
+    assert_ne!(of(&got, 4), pair(1, Relation::Behind, false));
+    assert_eq!(offered(&got, 1), vec![charge_id(3), charge_id(4)]);
+    // The 100.00 is offered only the free row: offering it the contested 50.00 row too, to say the
+    // truth in one go, holds 14.08 in 100 rows once taught, over the ceiling of 14.
+    assert_eq!(offered(&got, 2), vec![charge_id(3)]);
+    // The truth in one go: each part with its payment.
+    let mut told = said.clone();
+    told.same = vec![[charge_id(1), charge_id(3)], [charge_id(2), charge_id(4)]];
+    let got = fast.taught(&rows, &told, 9, &[0]);
+    assert_eq!((of(&got, 1), of(&got, 2)), (pair(3, Relation::Behind, true), pair(4, Relation::Behind, true)));
+    // The small one first: the 100.00 is then offered the row that is left.
+    let mut first = said.clone();
+    first.same = vec![[charge_id(1), charge_id(3)]];
+    let got = fast.taught(&rows, &first, 9, &[0]);
+    assert_eq!(of(&got, 1), pair(3, Relation::Behind, true));
+    assert_eq!(offered(&got, 2), vec![charge_id(4)]);
+    // The large one first: the 50.00 is then asked about the part that is left.
+    let mut large = said.clone();
+    large.same = vec![[charge_id(2), charge_id(4)]];
+    let got = fast.taught(&rows, &large, 9, &[0]);
+    assert_eq!(of(&got, 2), pair(4, Relation::Behind, true));
+    assert_eq!(offered(&got, 1), vec![charge_id(3)]);
+    fast.agrees();
+}
+
+/// The result of a row with a held list sorted, to compare runs.
+fn norm(got: &HashMap<TransactionId, Link>, n: usize) -> Option<Link> {
+    match of(got, n) {
+        Some(Link::Open(list)) => {
+            let mut list = list.to_vec();
+            list.sort();
+            Some(Link::Open(list.into()))
+        }
+        other => other,
+    }
+}
+
+/// X, 2X and 4X: the 200.00 is too far from the 50.00 pair's bank row to rival it, but it rivals the
+/// 100.00 pair, whose 50.00 part is then the whole of the smallest. The rivals grow: the 100.00 is one.
+fn chain() -> Vec<Charge> {
+    vec![
+        app_paid(1, 1, 20_000, "x-1010"),
+        app_paid(2, 12, 10_000, "x-1010"),
+        app_paid(3, 18, 5_000, "x-1010"),
+        bank(4, 9, 10_000),
+        bank(5, 20, 5_000),
+        bank(6, 26, 2_500),
+    ]
+}
+
+#[test]
+fn a_chain_of_parts_is_asked_to_its_end() {
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    let mut fast = Fast(vec![]);
+    let got = fast.taught(&chain(), &said, 9, &[0]);
+    assert!(open(&got, 2), "the 100.00 is asked: {:?}", of(&got, 2));
+    assert!(open(&got, 3), "the 50.00 is asked: {:?}", of(&got, 3));
+    assert_eq!(offered(&got, 3), vec![charge_id(5), charge_id(6)]);
+    let want: Vec<_> = (1..=6).map(|n| norm(&got, n)).collect();
+    // The same in any order of the rows.
+    for seed in 1..=12 {
+        let mut rows = chain();
+        shuffle(&mut rows, seed);
+        let got = fast.taught(&rows, &said, 9, &[0]);
+        assert_eq!((1..=6).map(|n| norm(&got, n)).collect::<Vec<_>>(), want, "order {seed}");
+    }
+    // His word on the 100.00 pair ends the chain there: the 200.00 is 19 days from the 50.00's bank row.
+    let mut told = said.clone();
+    told.same.push([charge_id(2), charge_id(4)]);
+    let got = fast.taught(&chain(), &told, 9, &[0]);
+    assert_eq!((of(&got, 2), of(&got, 3)), (pair(4, Relation::Behind, true), pair(5, Relation::Behind, true)));
+    fast.agrees();
+}
+
+/// A payment that is itself in an open cluster is a rival too, and a third payment does not
+/// hide the hole.
+#[test]
+fn a_rival_in_an_open_cluster_counts() {
+    let mut fast = Fast(vec![]);
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    // Two 100.00 app rows and one bank row of 100.00: their cluster is open; the 50.00 pair is asked.
+    let rows = [
+        app_paid(1, 16, 5_000, "x-1010"),
+        app_paid(2, 17, 10_000, "x-1010"),
+        app_paid(5, 17, 10_000, "x-1010"),
+        bank(3, 24, 2_500),
+        bank(4, 19, 5_000),
+        bank(6, 18, 10_000),
+    ];
+    let got = fast.taught(&rows, &said, 9, &[0]);
+    assert!(open(&got, 2) && open(&got, 5), "the equal payments are asked");
+    assert!(open(&got, 1), "the 50.00 is asked: {:?}", of(&got, 1));
+    assert_ne!(of(&got, 1), pair(4, Relation::Behind, true));
+    fast.agrees();
+}
+
+/// "It was paid another way" about the 100.00 is his word, and then it has no bank row to
+/// rival: the 50.00 pair stands, and so does the 25.00 row that is 8 days off. That is 175.00 for
+/// payments of 150.00 and nothing is shown, as with any false word (W2-filing.md section 5); what
+/// the mend gives is that he is first asked.
+#[test]
+fn a_false_word_about_the_larger_is_his_own() {
+    let mut fast = Fast(vec![]);
+    let said = Said { endings: vec![("1010".to_owned(), account(0))], ..Said::default() };
+    let rows = [app_paid(1, 16, 5_000, "x-1010"), app_paid(2, 17, 10_000, "x-1010"), bank(3, 24, 2_500), bank(4, 19, 5_000)];
+    // Before his word both are asked.
+    let got = fast.taught(&rows, &said, 9, &[0]);
+    assert!(open(&got, 1) && open(&got, 2));
+    let mut other = said;
+    other.paid_from.push(PaidFrom { number: 77, about: Err(charge_id(2)), through: None, to: vec![], not_from: (0..10).map(account).collect() });
+    let got = fast.taught(&rows, &other, 9, &[0]);
+    assert_eq!((of(&got, 1), of(&got, 2), of(&got, 3)), (pair(4, Relation::Behind, true), None, None));
+    fast.agrees();
 }
 
 // ---- F3: sources and routes

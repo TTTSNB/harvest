@@ -527,10 +527,29 @@ impl<'a> Table<'a> {
         self.taught.range((app, bank, 0)..=(app, bank, u32::MAX)).next().is_some()
     }
 
+    /// Whether `u` may be the part of the payment `s` paid in part from the app's balance: smaller,
+    /// of its sign, within 15 days, on a possible source, under the carrier taught there or where
+    /// none is, and not ruled out.
+    fn part_of(&self, s: usize, u: usize) -> bool {
+        let Some((source, total)) = self.source(s).zip(self.amount(s)) else { return false };
+        let amount = self.all[u].printed.cents();
+        amount.signum() == total.signum()
+            && amount.unsigned_abs() < total.unsigned_abs()
+            && source.known.contains(&self.account[u])
+            && self.account[u] != self.account[s]
+            && self.apart(s, u).is_some_and(|d| d <= CONSIDERED)
+            && (self.is_taught(s, u) || !self.knows(s, u))
+            && !self.rows(s).any(|i| self.not_same.binary_search(&(i, u)).is_ok())
+    }
+
     /// An app payment without a partner may have been paid in part from the app's balance, the
     /// rest by a smaller bank row near it. While such a row stands unexplained, he is asked: one
     /// under the app's carrier, or any on an account where no carrier of the app is known. One
-    /// paired by its amount is asked too, if such a row is as near to it as its partner or nearer.
+    /// paired by its amount is asked too, if such a row is as near to it as its partner or nearer,
+    /// or, up to 15 days, if its bank row may be the part of another payment of the app that has no
+    /// partner (held in a cluster or not): two payments of X and 2X, each half from the balance,
+    /// would else have the part of the larger for the whole of the smaller. The larger is not
+    /// offered that row: it would hold 14.08 in 100 rows once taught, over the ceiling of 14.
     fn part_left_open(&self, found: &mut [Option<Found>], lists: &mut Vec<Vec<usize>>, unknown: &[bool]) {
         let mut bank: Vec<(usize, i64, usize)> = (0..self.all.len())
             .filter(|&i| usable(self.all[i]) && silent(Relation::Behind, self.all[i]))
@@ -541,15 +560,50 @@ impl<'a> Table<'a> {
             .iter()
             .map(|f| if let Some(Found::Pair { with, .. }) = f { Some(*with) } else { None })
             .collect();
+        let behind = |s: usize| self.all[s].speaks == Some(Relation::Behind) && self.head[s] == s;
+        // The payments without a partner that may be the whole of a part, by app and day.
+        let mut loose: Vec<(usize, i64, usize)> = (0..self.all.len())
+            .filter(|&s| behind(s) && paired[s].is_none() && usable(self.all[s]) && !unknown[s])
+            .map(|s| (self.account[s], self.day[s], s))
+            .collect();
+        loose.sort_unstable();
+        // His word on a pair stands.
+        let his = |s: usize| paired[s].is_some_and(|t| self.rows(s).any(|i| self.his_pair(i, t)));
+        // A pair by amount is contested when its bank row may be the part of a rival. A contested
+        // payment is a rival too: its own part may be the whole of the next smaller one (X, 2X, 4X).
+        // From the snapshot, round by round, so that no order of rows matters.
+        let mut contested = vec![false; self.all.len()];
+        let mut left: Vec<usize> = (0..self.all.len())
+            .filter(|&s| behind(s) && paired[s].is_some() && !his(s) && usable(self.all[s]) && !unknown[s])
+            .collect();
+        let mut fresh: Option<Vec<usize>> = None;
+        while !left.is_empty() {
+            let claims = |s: usize| {
+                let t = paired[s].unwrap_or(s);
+                match &fresh {
+                    None => {
+                        let from = loose.partition_point(|&(a, d, _)| (a, d) < (self.account[s], self.day[t] - CONSIDERED));
+                        let span = loose[from..].iter().take_while(|&&(a, d, _)| a == self.account[s] && d <= self.day[t] + CONSIDERED);
+                        span.into_iter().any(|&(_, _, r)| self.part_of(r, t))
+                    }
+                    Some(rivals) => rivals.iter().any(|&r| self.account[r] == self.account[s] && self.part_of(r, t)),
+                }
+            };
+            let (hit, rest): (Vec<usize>, Vec<usize>) = left.into_iter().partition(|&s| claims(s));
+            if hit.is_empty() {
+                break;
+            }
+            hit.iter().for_each(|&s| contested[s] = true);
+            (fresh, left) = (Some(hit), rest);
+        }
         for s in 0..self.all.len() {
-            let c = self.all[s];
-            let behind = c.speaks == Some(Relation::Behind) && self.head[s] == s && !matches!(found[s], Some(Found::Open(_)));
-            // His word on a pair stands.
-            let his = paired[s].is_some_and(|t| self.rows(s).any(|i| self.his_pair(i, t)));
-            if !behind || his || !usable(c) || unknown[s] {
+            if !behind(s) || matches!(found[s], Some(Found::Open(_))) || his(s) || !usable(self.all[s]) || unknown[s] {
                 continue;
             }
-            let limit = paired[s].and_then(|t| self.apart(s, t)).unwrap_or(CONSIDERED);
+            let limit = match paired[s] {
+                Some(t) if !contested[s] => self.apart(s, t).unwrap_or(CONSIDERED),
+                _ => CONSIDERED,
+            };
             let Some((source, total)) = self.source(s).zip(self.amount(s)) else { continue };
             let day = self.day[s];
             let mut near: Vec<usize> = Vec::new();
