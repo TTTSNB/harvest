@@ -17,6 +17,7 @@ import { How } from './screens/help/How';
 import { Here, ReportLink, ReportProvider } from './screens/help/Report';
 import { Workbooks } from './screens/workbooks/Workbooks';
 import { NotReady } from './screens/NotReady';
+import { Opening, useSlow } from './screens/Opening';
 import { Problem } from './screens/Problem';
 import { Recover } from './screens/Recover';
 import { Setup } from './screens/Setup';
@@ -58,6 +59,9 @@ export default function App() {
     return () => clearInterval(timer);
   }, [state]);
 
+  // A start that waits for a held file takes seconds: after a second without an answer, one line says so.
+  const slow = useSlow(!state);
+
   useEffect(() => {
     const cancel = (event: Event) => event.preventDefault();
     document.addEventListener('contextmenu', cancel);
@@ -94,7 +98,7 @@ export default function App() {
   );
 
   function view() {
-    if (!state) return waiting ? <PuttingInOrder /> : null;
+    if (!state) return waiting ? <PuttingInOrder /> : slow ? <Opening /> : null;
     switch (state.screen) {
       case 'first_run':
         return (

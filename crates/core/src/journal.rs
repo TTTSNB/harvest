@@ -73,6 +73,17 @@ pub struct Journal {
     waited: Option<i64>,
 }
 
+/// A connection that can write. When SQLite cannot get a file for writing (another program holds it)
+/// it opens it read-only without an error (`winOpen` on Windows, `unixOpen` elsewhere), and the first
+/// write fails with READONLY. Asking here, at the open, names that cause where it happens, before
+/// anything is read through the connection, and does not leave it to whichever statement writes first.
+fn writing(path: &Path) -> Result<Connection, Error> {
+    let db = Connection::open(path)?;
+    if db.is_readonly(rusqlite::MAIN_DB)? {
+        return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_READONLY), None).into());
+    }
+    Ok(db)
+}
 /// How a connection that writes is set, and the tables it writes to.
 fn set_up(db: &Connection) -> Result<(), Error> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;
@@ -126,7 +137,7 @@ fn link(aad: &[u8], nonce: &[u8], sealed: &[u8]) -> Hash {
 impl Journal {
     /// Opens or creates the file and checks every row before returning.
     pub fn open(path: &Path, key: &DataKey) -> Result<Self, Error> {
-        let db = Connection::open(path)?;
+        let db = writing(path)?;
         let found: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if found > FORMAT { return Err(Error::Newer(found)); }
         set_up(&db)?;
@@ -171,7 +182,7 @@ impl Journal {
     }
     /// Takes a connection that can write, for a file that `read_only` has just checked.
     pub(crate) fn writable(&mut self, path: &Path) -> Result<(), Error> {
-        let db = Connection::open(path)?;
+        let db = writing(path)?;
         set_up(&db)?;
         self.db = db;
         Ok(())

@@ -620,8 +620,11 @@ fn v19_a_locked_file_is_not_called_damaged() {
     let holder = db(d.path());
     holder.execute_batch("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE store SET one=1; COMMIT;").unwrap();
     let v = vault(d.path());
-    assert_eq!(failed(v.start(&s)), VaultError::Io);
-    assert_eq!(failed(v.recover(&typed, &s)), VaultError::Io);
+    // The start waits three seconds for a file that is held, then says so in its own error.
+    let began = std::time::Instant::now();
+    assert_eq!(failed(v.start(&s)), VaultError::InUse);
+    assert!(began.elapsed() >= std::time::Duration::from_secs(2), "it waited");
+    assert_eq!(failed(v.recover(&typed, &s)), VaultError::InUse);
     drop(holder);
     assert!(opened(v.start(&s)).sheet_ok);
 }

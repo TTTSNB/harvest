@@ -36,6 +36,7 @@ export const CODES: Record<Code, string> = {
   part_stopped: 'Part of HARVEST has stopped, so new files may not be added. Your stored documents and records are safe. Close HARVEST and open it again. If this comes back, tell the person who looks after HARVEST.',
   sheet_damaged: 'Your recovery sheet can no longer open these records. They still open normally on this PC. Do not reset Windows or remove your Windows account.',
   key_not_saved: 'HARVEST will ask for the sheet next time.',
+  records_held: 'HARVEST cannot open your records right now, because another program is using a file. Wait a moment, then press Try again. If this is still so after you restart the PC, tell the person who looks after HARVEST. Nothing has been deleted.',
   records_gone: 'HARVEST cannot find its records file, but your stored documents are here. Restore the records from a backup. Nothing has been deleted.',
   restored_live: 'Your records were still here and are open again, with everything in them.',
   restored_missing: 'Your records are back. {n} documents were not in the backup.',
@@ -646,6 +647,8 @@ export const TEXT = {
     },
   } as const,
   tryAgain: 'Try again',
+  /** One calm line while the app has not answered for a second (a file of the records is held for a moment). */
+  opening: 'HARVEST is opening your records.',
   art: (season: Season) => `${SEASON_NAMES[season]}, from The Seasons by Alphonse Mucha, 1896`,
   caption: (season: Season) => `${SEASON_NAMES[season]}. Alphonse Mucha, 1896`,
   bar: {

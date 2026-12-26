@@ -70,6 +70,7 @@ fn a2_the_contract_files_are_what_the_real_types_serialise() {
         state(Screen::Problem, Some(Code::NoKeyPossible), None, vec![]),
         state(Screen::Problem, Some(Code::Io), None, vec![]),
         state(Screen::Problem, Some(Code::RecordsGone), None, vec![]),
+        state(Screen::Problem, Some(Code::RecordsHeld), None, vec![]),
         state(Screen::Open, None, None, vec![Code::RestoredLive]),
         state(Screen::Open, None, None, vec![Code::RestoredMissing, Code::RecordsFault, Code::RestoredUnread]),
         AppState::new(Build { system: System::Macos, ..BUILD }, Screen::FirstRun, None, None, vec![]),
