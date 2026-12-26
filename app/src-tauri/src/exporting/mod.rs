@@ -462,12 +462,14 @@ fn sheet_lines(rows: &ExportRows) -> Vec<SheetLine> {
     for kind in [CategoryKind::Income, CategoryKind::Expense, CategoryKind::NotCounted] {
         for (id, name, _) in rows.categories.iter().filter(|c| c.2 == kind) {
             if let Some((count, sum)) = rows.year.places.get(&Place::Business(id.clone())).filter(|(count, _)| *count > 0) {
+                let kind_of = kind;
                 let kind = match kind {
                     CategoryKind::Income => "income",
                     CategoryKind::Expense => "cost",
                     CategoryKind::NotCounted => "own",
                 };
-                lines.push(SheetLine { cents: sum.cents(), count: *count, kind, name: name.clone() });
+                // As the workbook's sheet adds it up: received money is positive on a sheet of income.
+                lines.push(SheetLine { cents: export::builtin::shown(kind_of, *sum).cents(), count: *count, kind, name: name.clone() });
             }
         }
     }

@@ -27,6 +27,8 @@ mod kept_tests;
 #[cfg(test)]
 mod keeper_tests;
 #[cfg(test)]
+mod family_tests;
+#[cfg(test)]
 mod back_tests;
 #[cfg(test)]
 mod book_tests;

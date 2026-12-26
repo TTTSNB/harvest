@@ -1,6 +1,7 @@
 // The list of payments as the screen draws it (W3 section 6): one row for each payment, made once
 // for each load of the records, then searched, filtered, sorted and added up. The page never works
 // out where a payment stands: it reads that from the pieces the core sends, and only words it.
+import { accountNames, UNNAMED } from '../../accountName';
 import { cents, dollars, isoDate } from '../../format';
 import type { CategoryKind, PlaceRef, TxView, YearView } from '../../ipc';
 import { TEXT } from '../../messages';
@@ -40,12 +41,11 @@ export type Row = {
 };
 
 export function namesOf(year: number, data: Pick<YearView, 'accounts' | 'categories'> | null): Names {
-  const accounts = new Map<string, string>();
-  for (const a of data?.accounts ?? []) accounts.set(a.id, a.name ?? WORDS.account(a.ending));
+  const accounts = accountNames(data?.accounts);
   return { year, accounts, categories: new Map((data?.categories ?? []).map((c) => [c.id, { name: c.name, kind: c.kind }])) };
 }
 
-export const accountName = (names: Names, id: string | undefined) => (id && names.accounts.get(id)) || WORDS.account(null);
+export const accountName = (names: Names, id: string | undefined) => (id && names.accounts.get(id)) || UNNAMED;
 
 /** `Dec 5`, with the year where it is not the one at the top. */
 export function shortDay(iso: string, year: number): string {

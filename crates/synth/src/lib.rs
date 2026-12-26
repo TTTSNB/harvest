@@ -4,6 +4,7 @@
 //! Every merchant, account ending, amount and position here is invented. Label wording and which totals
 //! exist are typed by hand to match the reader's lists.
 mod pdf;
+pub mod family;
 pub mod household;
 pub mod table;
 pub mod workbook;
@@ -1557,10 +1558,58 @@ fn hide(flaws: &[Flaw], pages: &mut [Vec<Item>]) {
 /// # Panics
 /// On a flaw that does not fit the shape.
 pub fn make(plan: &Plan) -> Made {
+    finish(plan, None)
+}
+
+/// One line of a one-date card statement that the caller gives: the day it was made, the words
+/// printed for it, and its amount, positive for a purchase and negative for a payment or a credit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Charge {
+    pub day: (i32, u8, u8),
+    pub text: String,
+    pub cents: i64,
+}
+
+/// A one-date card statement closing on `closing` (its period is the 31 days that end there), for the
+/// card ending `ending`, that opens with `opening` owed and holds exactly these lines, in this order.
+pub fn statement_of(seed: u64, closing: (i32, u8, u8), ending: u16, opening: i64, charges: &[Charge]) -> Made {
+    let plan = Plan {
+        shape: Shape::OneDateCard,
+        seed,
+        closing,
+        lines: charges.len(),
+        flaws: vec![],
+        traits: vec![Trait::Chained(ending, opening)],
+    };
+    let mut given: Vec<Entry> = charges
+        .iter()
+        .map(|c| Entry {
+            kind: if c.cents < 0 { "PaymentOrCredit" } else { "Purchase" },
+            made: Some(c.day),
+            posted: None,
+            description: vec![(c.text.clone(), 0)],
+            cents: c.cents,
+            reference: None,
+            code: None,
+            card: None,
+            // Printed in its section: the payments first, then the purchases.
+            group: usize::from(c.cents >= 0),
+        })
+        .collect();
+    given.sort_by_key(|e| e.group);
+    finish(&plan, Some(given))
+}
+
+/// The first day of the period that [`statement_of`] prints for a closing day.
+pub fn period_start(closing: (i32, u8, u8)) -> (i32, u8, u8) {
+    start(Shape::OneDateCard, closing)
+}
+
+fn finish(plan: &Plan, given: Option<Vec<Entry>>) -> Made {
     for flaw in &plan.flaws {
         assert!(fits(plan.shape, flaw), "{flaw:?} does not fit {:?}", plan.shape);
     }
-    let (mut pages, truth) = draw(plan, None);
+    let (mut pages, truth) = draw(plan, given);
     restyle(plan, &mut pages);
     hide(&plan.flaws, &mut pages);
     for t in &plan.traits {

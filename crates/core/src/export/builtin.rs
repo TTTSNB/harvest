@@ -28,8 +28,10 @@ pub(super) struct Block<'a> {
     pub total: Money,
 }
 
-/// The money of a piece as its sheet shows it.
-fn shown(kind: CategoryKind, amount: Money) -> Money {
+/// The money of a piece, or the sum of a sheet, as the sheet shows it: money received is positive on a
+/// sheet of income. The Export screen shows each sheet's sum through this, so that it is the workbook's.
+#[must_use]
+pub fn shown(kind: CategoryKind, amount: Money) -> Money {
     if kind == CategoryKind::Income { -amount } else { amount }
 }
 

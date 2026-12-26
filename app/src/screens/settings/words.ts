@@ -71,12 +71,16 @@ export const SET = {
       : then.asks
         ? `they are asked about again in Needs review: your rule from ${then.since} says to ask each time.`
         : `your rule from ${then.since} files them again, as ${then.as}.${then.upTo ? ` It asks about a payment above ${then.upTo}.` : ''}`;
-    if (!years.length) return `It has filed no payment yet. It files later ones of this shop by itself. Without it, ${without}`;
+    // Nothing filed by the rule itself: his own answer filed them, or both sides of a payment were found without it. The words say
+    // what the rule does, and nothing that sounds as if it did not work.
+    if (!years.length) return `The rule files later payments of this shop by itself. Without it, ${without}`;
     const each = years.map((y) => `${many(y.count, 'payment')} in ${y.year} (${y.amount})`);
     return `It files ${joined(each)}, and later ones by itself. Without it, ${without}`;
   },
   upTo: (amount: string) => `A payment above ${amount} is still asked about.`,
   otherwise: (n: number) => `You filed ${many(n, 'payment')} of this shop yourself. They stay as you filed them when the rule goes.`,
+  /** Where the rule itself has filed nothing: all that he filed of the shop he filed with the answer that made it. */
+  withAnswer: (n: number) => `You filed ${many(n, 'payment')} of this shop yourself with this answer. ${n === 1 ? 'It stays as you filed it' : 'They stay as you filed them'} when the rule goes.`,
   remove: 'Remove',
   removeOf: (shop: string, since: string) => `Remove the rule for ${shop} from ${since}`,
   removeWhat: (shop: string, filing: string) => `Remove your rule: always ${filing}, for ${shop}`,

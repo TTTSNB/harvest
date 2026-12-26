@@ -7,6 +7,7 @@ use super::{
 use crate::{
     model::{ids::*, Row},
     money::Money,
+    read::Date,
 };
 use std::{
     cmp::Reverse,
@@ -129,6 +130,12 @@ impl Ledger {
         unanswered.then(|| card.to_owned())
     }
 
+    /// Payments newest first, those of one day by id: the ids are random, and a list in the order of the
+    /// ids would stand differently from one run to the next.
+    fn newest_first(&self, charges: &mut [TransactionId]) {
+        charges.sort_by_key(|t| (Reverse(self.input.rows.get(t).map(|r| r.date)), t.clone()));
+    }
+
     fn sources(&self, y: i32, covered: &mut BTreeSet<TransactionId>) -> Vec<Source> {
         let mut found: BTreeMap<(AccountId, Option<String>), Vec<TransactionId>> = BTreeMap::new();
         for (t, stand) in self.stands.iter().filter(|s| s.1.year == y) {
@@ -138,8 +145,14 @@ impl Ledger {
                 covered.insert(t.clone());
             }
         }
-        let mut out: Vec<Source> = found.into_iter().map(|((account, through), charges)| Source { account, through, charges }).collect();
-        out.sort_by_key(|s| Reverse(s.charges.len()));
+        let mut out: Vec<Source> = found
+            .into_iter()
+            .map(|((account, through), mut charges)| {
+                self.newest_first(&mut charges);
+                Source { account, through, charges }
+            })
+            .collect();
+        out.sort_by_key(|s| (Reverse(s.charges.len()), Reverse(s.charges.first().and_then(|t| self.input.rows.get(t)).map(|r| r.date))));
         out
     }
 
@@ -180,8 +193,9 @@ impl Ledger {
         let told: BTreeSet<_> = same.flat_map(|[a, b]| [key(a, b), key(b, a)]).flatten().collect();
         let not_same = self.input.answers.not_same.iter();
         let refused: Refused = not_same.flat_map(|[a, b]| [(a, b), (b, a)]).collect();
-        // For each: the pairs that could be asked, the likeliest first, and what an answer frees.
-        type Asked = (BTreeSet<(bool, i64, TransactionId, TransactionId)>, BTreeSet<TransactionId>);
+        // For each: the pairs that could be asked, the likeliest first and of equally likely ones the newest
+        // (ids are random and no order), and what an answer frees.
+        type Asked = (BTreeSet<(bool, i64, Reverse<Date>, TransactionId, TransactionId)>, BTreeSet<TransactionId>);
         let mut found: BTreeMap<(AccountId, AccountId, u32), Asked> = BTreeMap::new();
         for (t, stand) in self.stands.iter().filter(|s| s.1.year == y && s.1.speaks) {
             let asked = stand.pieces.iter().any(|p| p.0 == Place::Held(Why::WhichPayment));
@@ -192,7 +206,7 @@ impl Ledger {
                 let Some(other) = self.input.rows.get(o) else { continue };
                 let apart = (r.date.number() - other.date.number()).abs();
                 let entry = found.entry(k).or_default();
-                entry.0.insert((other.amount != r.amount, apart, t.clone(), o.clone()));
+                entry.0.insert((other.amount != r.amount, apart, Reverse(r.date), t.clone(), o.clone()));
                 entry.1.insert(t.clone());
                 // Held for another reason, it has a question of its own; with an app row of its own
                 // year, it is asked there.
@@ -205,10 +219,11 @@ impl Ledger {
         found.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.first().cmp(&b.0.first())));
         let mut out = Vec::new();
         for (pairs, frees) in found {
-            let frees: Vec<TransactionId> = frees.into_iter().filter(|t| !covered.contains(t)).collect();
+            let mut frees: Vec<TransactionId> = frees.into_iter().filter(|t| !covered.contains(t)).collect();
+            self.newest_first(&mut frees);
             // Where only unequal amounts are left, each payment is asked singly.
             let equal = pairs.iter().next().is_some_and(|p| !p.0);
-            let pairs: Vec<[TransactionId; 2]> = pairs.into_iter().map(|p| [p.2, p.3]).collect();
+            let pairs: Vec<[TransactionId; 2]> = pairs.into_iter().map(|p| [p.3, p.4]).collect();
             let Some(example) = pairs.first().cloned().filter(|_| equal && !frees.is_empty()) else { continue };
             covered.extend(frees.iter().cloned());
             out.push(AppText { example, pairs, frees });
@@ -234,9 +249,12 @@ impl Ledger {
         }
         let mut out: Vec<Route> = found
             .into_iter()
-            .map(|((account, _), (charges, to))| Route { account, charges, to: to.into_iter().collect() })
+            .map(|((account, _), (mut charges, to))| {
+                self.newest_first(&mut charges);
+                Route { account, charges, to: to.into_iter().collect() }
+            })
             .collect();
-        out.sort_by_key(|r| Reverse(r.charges.len()));
+        out.sort_by_key(|r| (Reverse(r.charges.len()), Reverse(r.charges.first().and_then(|t| self.input.rows.get(t)).map(|r| r.date))));
         out
     }
 
@@ -288,9 +306,19 @@ impl Ledger {
                 None => held.push(t.clone()),
             }
         }
+        // The charges of a shop stand newest first, those of one day by amount, and last by id: the
+        // ids are random and the map is in their order, so without this the order would change from one
+        // run to the next.
+        let day = |t: &TransactionId| self.input.rows.get(t).map(|r| r.date);
+        for charges in merchants.values_mut() {
+            charges.sort_by_key(|(t, money)| (Reverse(day(t)), money.cents(), t.clone()));
+        }
         let mut groups: Vec<Group> = merchants.into_iter().map(|((_, card), charges)| self.group(card, charges)).collect();
-        // The first charge settles ties: merchant numbers are no order.
-        groups.sort_by_key(|g| (Reverse(g.weight()), g.charges.first().map(|c| c.0.clone())));
+        // Of two shops of one weight the one with the newer payment comes first, then by its name:
+        // merchant numbers and ids are no order.
+        let first = |g: &Group| g.charges.first().map(|c| c.0.clone());
+        let name = |g: &Group| first(g).and_then(|t| self.input.rows.get(&t).and_then(|r| r.texts.first().cloned()));
+        groups.sort_by_key(|g| (Reverse(g.weight()), Reverse(first(g).as_ref().and_then(day)), name(g), first(g)));
         let (suggested, groups) = groups.into_iter().partition(|g| matches!(g.suggestion, Suggestion::Usual { .. }));
         Todo { whose, own_return, sources, apps, routes, suggested, groups, held, checks }
     }

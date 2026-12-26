@@ -1,0 +1,47 @@
+{
+  "filing": {
+    "PRAIRIE GAS": "Fuel",
+    "GREENFIELD POWER AND LIGHT": "Utilities",
+    "CLEARWATER WATER DEPT": "Utilities",
+    "KESTREL INTERNET": "Utilities",
+    "DUNMORE CLEANING": "Cleaning",
+    "BRIGHT PINE CLEANING SUPPLY": "Cleaning",
+    "MARTA QUILL LINEN SERVICE": "Cleaning",
+    "TOMAS RIDLEY": "Repairs",
+    "EASTSIDE ELECTRIC": "Repairs",
+    "TIDEWATER PLUMBING SUPPLY": "Repairs",
+    "SUNNYBROOK PAINT": "Repairs",
+    "PEARL HOME INSURANCE": "Insurance and taxes",
+    "COUNTY PROPERTY TAX": "Insurance and taxes",
+    "EVERGREEN LAWN CO": "Grounds",
+    "MEADOWVIEW GARDEN CENTER": "Grounds",
+    "SIGNPOST ADS": "Advertising",
+    "STAYWELL BOOKINGS": "Rent received",
+    "LAKESIDE GUEST RENTAL": "Rent received"
+  },
+  "income": [
+    "Rent received"
+  ],
+  "personal": [
+    "WILLOW AND WREN COFFEE",
+    "OAKMONT PHARMACY",
+    "BIRCH LANE BAKERY"
+  ],
+  "open": [
+    "FIELDWAY MARKET",
+    "COTTAGE LINENS",
+    "CITY PARKING",
+    "CORNERSTONE PRINT SHOP",
+    "STONEBRIDGE BOOKS"
+  ],
+  "rule": "PRAIRIE GAS",
+  "split": {
+    "shop": "PIERCE ROOFING",
+    "category": "Repairs",
+    "share": "60",
+    "why": "The roof covers the rental and the house"
+  },
+  "also": [
+    "RIVER HARDWARE"
+  ]
+}

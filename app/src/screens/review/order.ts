@@ -5,6 +5,7 @@ import { cents, dollars } from '../../format';
 import type { Shown, Suggest, YearView } from '../../ipc';
 import type { KeptKey } from '../../keptIpc';
 import { TEXT } from '../../messages';
+import { accountNamed } from '../../accountName';
 import { WORDS } from './words';
 
 export const idOf = (key: KeptKey) => `${key.code}:${key.first}`;
@@ -45,11 +46,7 @@ export function moneyOf(charges: Shown[]) {
 
 export const categoryName = (year: YearView | null, id?: string) => year?.categories.find((c) => c.id === id)?.name ?? '';
 
-export function accountName(year: YearView | null, id: string): string {
-  const found = year?.accounts.find((a) => a.id === id);
-  if (found?.name) return [found.name, found.ending].filter(Boolean).join(' ');
-  return found?.ending ? TEXT.click.accountEnding(found.ending) : WORDS.someAccount;
-}
+export const accountName = (year: YearView | null, id: string): string => accountNamed(year?.accounts, id);
 
 /** What he filed this shop as before, as a word. */
 export const filingName = (year: YearView | null, used?: string, category?: string): string =>

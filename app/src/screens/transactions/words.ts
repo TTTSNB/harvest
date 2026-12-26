@@ -8,8 +8,6 @@ export const WORDS = {
   searched: (words: string) => ` for “${words}”`,
   nothingFound: (words: string) => `Nothing found for “${words}”.`,
   noName: 'No name on the statement',
-  /** An account the records name only by its ending, or not at all. */
-  account: (ending: string | null) => (ending ? `Account ${ending}` : 'Another account'),
   thatCategory: 'that category',
   someoneElse: 'someone else',
   panel: 'Payment details',

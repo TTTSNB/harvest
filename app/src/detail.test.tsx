@@ -921,7 +921,7 @@ describe('when something goes wrong', () => {
 
   it('tells by looking that a filing was saved, for a category, for moved money and for money counted elsewhere', async () => {
     const as = (kind: PlaceRef['kind'], id?: string) => () => ({ ...open, pieces: [piece({ kind, ...(id ? { id, name: 'Rent income' } : {}) }, '91.37')] });
-    for (const [choice, to, shown] of [['Rent income', '', as('business', RENT)], ['Moved between my accounts', 'Card 8820 8820', as('moved')], ['Not counted again', '', as('set_aside')]] as const) {
+    for (const [choice, to, shown] of [['Rent income', '', as('business', RENT)], ['Moved between my accounts', 'Card 8820', as('moved')], ['Not counted again', '', as('set_aside')]] as const) {
       let saved = false;
       id = 0;
       open = view();

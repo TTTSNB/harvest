@@ -1346,6 +1346,76 @@ fn the_screen_counts_by_the_folders_of_the_packet() {
     assert_eq!(lines.iter().map(|l| (l.kind, l.name.as_str())).collect::<Vec<_>>(), vec![("income", "Income"), ("cost", "Costs"), ("own", "Own")]);
 }
 
+/// Would fail if the screen showed a sheet of income with the sign of the records (a minus on money
+/// received), or any sheet with a sum other than the one written into the workbook.
+#[test]
+fn every_sheet_line_is_what_the_workbook_sheet_adds_up_to() {
+    use harvest_core::{
+        export::{Asked, At, Cell, Layout, Mark, Piece},
+        file::ledger::{OutIn, Place, Totals},
+        model::ids::{CategoryId, TransactionId},
+        money::Money,
+    };
+    use std::collections::BTreeMap;
+    let w = world();
+    let mut rows = w.home.look(|b| b.export_rows(2025).expect("rows"));
+    let proto = rows.pieces[0].clone();
+    for (n, p) in rows.papers.iter_mut().enumerate() {
+        p.number = Some(u32::try_from(n + 1).expect("small"));
+    }
+    let cat = |n: u8| CategoryId::parse(&format!("{}c/{}", harvest_core::model::vocab::ID, format!("{n:02x}").repeat(16))).expect("an id");
+    let (rent, notes, unused) = (cat(1), cat(2), cat(3));
+    let supplies = rows.categories.iter().find(|c| c.2 == CategoryKind::Expense).expect("a cost").0.clone();
+    rows.categories.extend([(rent.clone(), "Rent".to_owned(), CategoryKind::Income), (notes.clone(), "My notes".to_owned(), CategoryKind::NotCounted), (unused, "Nothing yet".to_owned(), CategoryKind::Income)]);
+    // Received money is negative in the records; the paid-back 40.00 is positive on a sheet of income, and
+    // the money back of 2.00 is negative on a sheet of costs.
+    for (n, (place, cents)) in [(&rent, -150_000), (&rent, -150_000), (&rent, 4_000), (&supplies, 12_500), (&supplies, -200), (&notes, 3_300), (&notes, -300)].into_iter().enumerate() {
+        let n = u128::try_from(n + 100).expect("small");
+        let charge = TransactionId::parse(&format!("{}t/{n:032x}", harvest_core::model::vocab::ID)).expect("an id");
+        rows.pieces.push(Piece { charge, place: Place::Business(place.clone()), amount: Money::from_cents(cents), whole: Money::from_cents(cents), shop: format!("SHOP {n}"), on: vec![], ..proto.clone() });
+    }
+    // The ledger's own figures of all the pieces, as the plan checks them.
+    let mut places: BTreeMap<Place, (u32, Money)> = BTreeMap::new();
+    let mut totals = Totals::default();
+    let count = |o: &mut OutIn, m: Money| {
+        o.count += 1;
+        if m.cents() < 0 { o.into = o.into + -m } else { o.out = o.out + m }
+    };
+    for p in &rows.pieces {
+        let held = places.entry(p.place.clone()).or_insert((0, Money::ZERO));
+        *held = (held.0 + 1, held.1 + p.amount);
+        match &p.place {
+            Place::Business(c) => match rows.categories.iter().find(|x| x.0 == *c).map_or(CategoryKind::NotCounted, |x| x.2) {
+                CategoryKind::Income => totals.income = totals.income - p.amount,
+                CategoryKind::Expense => totals.expenses = totals.expenses + p.amount,
+                CategoryKind::NotCounted => count(&mut totals.own_only, p.amount),
+            },
+            Place::NotFiled | Place::Held(_) | Place::Waiting(_) => count(&mut totals.open, p.amount),
+            _ => {}
+        }
+    }
+    rows.year.places = places;
+    rows.totals = totals;
+    let lines = sheet_lines(&rows);
+    let asked = Asked { year: 2025, now: harvest_core::model::lit::Time(NOW), today: harvest_core::read::Date { year: 2026, month: 3, day: 1 }, only_sums: false, mark: Mark { year: 2025, number: 1, check: 1 }, gone: Default::default() };
+    let plan = export::plan(&rows, &Layout::Own, &asked).expect("a plan");
+    let total_of = |name: &str| {
+        let sheet = plan.sheets.iter().find(|s| s.name == name).expect("a sheet");
+        match &sheet.cells.iter().find(|c| c.at == At { row: 1, column: 6 }).expect("a total").cell {
+            Cell::Sum { is, .. } => is.cents(),
+            other => panic!("not a sum: {other:?}"),
+        }
+    };
+    assert_eq!(lines.len(), 3, "a line for every category that has a payment, and none for the one without");
+    for line in &lines {
+        assert_eq!(line.cents, total_of(&line.name), "{}: the screen and the workbook say the same", line.name);
+    }
+    let by = |name: &str| lines.iter().find(|l| l.name == name).map(|l| (l.kind, l.cents, l.count)).expect("a line");
+    assert_eq!(by("Rent"), ("income", 296_000, 3), "received money is positive, what was paid back is taken off");
+    assert_eq!(by("Supplies"), ("cost", 1_250 + 12_300, 3));
+    assert_eq!(by("My notes"), ("own", 3_000, 2), "what is kept apart is as the records have it");
+}
+
 /// Would fail if a line of "still open" lost what it is about.
 #[test]
 fn every_open_line_says_what_it_is_about() {

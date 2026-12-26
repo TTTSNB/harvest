@@ -1,0 +1,8 @@
+{
+  "name": "harvest-guide",
+  "private": true,
+  "description": "What print.mjs and pictures.mjs need, and nothing else. The same version as in app/package.json.",
+  "type": "module",
+  "scripts": { "print": "node print.mjs" },
+  "devDependencies": { "playwright-core": "1.66.1" }
+}

@@ -3,10 +3,15 @@ on:
   push: { branches: [main] }
   pull_request:
   workflow_dispatch:
+    inputs:
+      # The pictures of the program (docs/specs/W4-release.md, T9) are made by this run and nothing else runs with them.
+      pictures: { description: "Only take the pictures of the program (job pictures)", type: boolean, default: false }
+      clock: { description: "Pictures: move the clock of the runner to a fixed day while the program runs", type: boolean, default: true }
 permissions: { contents: read }
 concurrency: { group: "app-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   web:
+    if: ${{ !inputs.pictures }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -17,6 +22,7 @@ jobs:
       - run: npm --prefix app run build
       - run: npm --prefix app run test
   windows:
+    if: ${{ !inputs.pictures }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -103,6 +109,7 @@ jobs:
         env: { HARVEST_HELP_ADDRESS: "help@example.org" }
   # Whether the update itself can have changed.
   changes:
+    if: ${{ !inputs.pictures }}
     runs-on: ubuntu-latest
     outputs:
       update: ${{ steps.look.outputs.update }}
@@ -191,6 +198,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
   macos:
+    if: ${{ !inputs.pictures }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -222,7 +230,7 @@ jobs:
       - run: npm --prefix app run tauri -- build --bundles app
   # I3, all 200 seeds, in parts that run side by side. By hand and on main, not on pull requests.
   windows-kills:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.pictures
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -247,3 +255,47 @@ jobs:
       - run: cargo test --locked -p harvest-app i3_a_process
         timeout-minutes: 5
         env: { HARVEST_I3_FROM: "${{ matrix.from }}", HARVEST_I3_SEEDS: "25" }
+  # The pictures of the installed program with an invented household (docs/specs/W4-release.md, T9): by hand only, with the input
+  # `pictures`. Nothing else of this workflow runs then. Fetch the artifact and run `node docs/guide/pictures.mjs <folder>`.
+  pictures:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pictures }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: rustup toolchain install
+      # Read only: no build of this job reaches the cache of the others.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: app-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: app-windows-
+      - run: if (Test-Path target/release/bundle) { Remove-Item -Recurse -Force target/release/bundle }
+      - run: npm --prefix app ci
+      - run: npm --prefix app run build
+      - run: python tools/fetch_pdfium.py
+      # The installer as the `windows` job builds it.
+      - run: npm --prefix app run tauri -- build --bundles nsis
+        env: { HARVEST_HELP_ADDRESS: "help@example.org" }
+      # One invented household over a whole year: the same files for the same seed and year.
+      - run: cargo run --locked --release -p harvest-synth --bin synth -- --family "$env:RUNNER_TEMP\family" --seed 2025 --year 2025
+      - name: Take the pictures
+        timeout-minutes: 25
+        run: |
+          $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)
+          if ($built.Count -ne 1) { throw "expected one installer, found $($built.Count)" }
+          $with = @{ Installer = $built[0].FullName; Family = "$env:RUNNER_TEMP\family"; Out = "$env:RUNNER_TEMP\pictures" }
+          if ('${{ inputs.clock }}' -ne 'true') { $with.Day = '' }
+          ./app/smoke/pictures.ps1 @with
+      # Whatever happened: what was taken, and the list of what is wrong with it.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: harvest-pictures
+          path: ${{ runner.temp }}\pictures
+          if-no-files-found: ignore
+          retention-days: 30

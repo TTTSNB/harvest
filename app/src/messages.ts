@@ -287,7 +287,6 @@ const CLICK = {
   sameAccount: (account: string, other: string, count: number) =>
     `HARVEST asks whether ${account} and ${other} are the same. Until you answer, ${payments(count)} ${count === 1 ? 'waits' : 'wait'}.`,
   accountEnding: (ending: string) => `account ending ${ending}`,
-  anAccount: 'one account',
   openDocuments: 'Open it in Documents',
   remove: 'Do not count this statement',
   removeSure: 'This takes the whole statement out, not only this change.',

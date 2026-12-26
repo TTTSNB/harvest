@@ -13,7 +13,30 @@ jobs:
         with: { fetch-depth: 0 }
       - run: python3 tools/test_privacy_guard.py
       - run: python3 tools/test_fetch_pdfium.py
+      - run: python3 tools/test_site.py
       - run: python3 tools/privacy_guard.py --history
+  # The guide as the page will have it: ten pages, nothing too full. To read it, take the artifact.
+  guide:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { fetch-depth: 0 }
+      - id: touched
+        run: git diff --quiet "origin/$BASE...HEAD" -- docs/guide site .github/workflows || echo "yes=1" >> "$GITHUB_OUTPUT"
+        env: { BASE: "${{ github.base_ref }}" }
+      - if: steps.touched.outputs.yes
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 24, package-manager-cache: false }
+      - if: steps.touched.outputs.yes
+        run: npm ci --prefix docs/guide --ignore-scripts
+      - if: steps.touched.outputs.yes
+        run: node docs/guide/print.mjs site/guide.pdf
+      - if: steps.touched.outputs.yes
+        run: python3 tools/test_site.py --release
+      - if: ${{ !cancelled() && steps.touched.outputs.yes }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: { name: guide, path: site/guide.pdf, retention-days: 7, if-no-files-found: ignore }
   core:
     strategy:
       fail-fast: false
