@@ -186,7 +186,6 @@ fn the_family_is_sorted_as_a_person_sorts_it() {
     assert!(left.contains(&"FIELDWAY MARKET".to_owned()), "the shop of the review picture is open: {left:?}");
     assert!(todo(&intake)["first"].as_array().unwrap().iter().all(|f| f["code"] == "past_books"));
     assert!((70.0..=85.0).contains(&share(&y)), "share {}", y["share"]);
-    std::fs::write("/private/tmp/claude-501/s/930162157816/scratchpad/past.json", serde_json::to_string_pretty(&intake.look_up(Look::Past {})).unwrap()).unwrap();
     // For the stand-in of the pictures: what the page would be told (`FAMILY_DUMP=<folder>`).
     if let Ok(folder) = std::env::var("FAMILY_DUMP") {
         let one = |name: &str, v: Value| std::fs::write(format!("{folder}/{name}.json"), serde_json::to_string(&v).unwrap()).unwrap();
