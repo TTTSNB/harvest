@@ -352,7 +352,13 @@ fn one_month(m: &mut Make, start: i64, span: u64) {
                 (CHECKING, Type::Paid)
             };
             let on = m.later(day);
-            // Sometimes the app pays part from its balance, and the bank shows the rest.
+            // Sometimes the app pays part from its balance, and the bank shows the rest. Of the layouts
+            // HARVEST reads (W1-exports section 5) only `app-list` could print it: `app-running` has
+            // no `through` and shows a part as a payment plus a transfer row ("General Card Deposit")
+            // of the bank's amount, and `app-month` proves "beginning balance + lines without
+            // `through` = ending balance", which a `through` row that also took from the balance
+            // breaks. Real papers: 6 `through` rows in 3 years, none a part. It stays, 1 in 8, so
+            // that the promise (nothing counted twice, what is not sure asked) is held there too.
             let balance = if account == CHECKING && cents > 200 && m.rng.below(8) == 0 { cents / 2 } else { 0 };
             let text = m.app_text(e);
             m.row(account, on, cents + fee - balance, kind, &text, e);

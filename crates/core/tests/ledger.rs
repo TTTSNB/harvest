@@ -68,6 +68,13 @@ fn none_of(failures: &[String]) {
     assert!(failures.is_empty(), "{} failures, the first:\n{}", failures.len(), first.join("\n"));
 }
 
+/// The households 0 to `households()`, and two that 200 do not reach: seeds 2100 and 3904 each
+/// have two payments of X and 2X within days, both half from the app's balance.
+fn seeds() -> impl Iterator<Item = u64> {
+    let n = households();
+    (0..n).chain([2_100, 3_904].into_iter().filter(move |&s| s >= n))
+}
+
 fn home(seed: u64) -> Household {
     household(seed, 2025, 3, 1)
 }
@@ -155,7 +162,7 @@ struct Alike {
 #[test]
 fn every_filing_and_first_answers_count_each_payment_once_or_show_it() {
     let mut failures = vec![];
-    for seed in 0..households() {
+    for seed in seeds() {
         let h = home(seed);
         let mut input = taught(&h);
         for (n, r) in h.rows.iter().enumerate() {
@@ -249,7 +256,7 @@ fn careless(input: &mut Input) -> Ledger {
 #[test]
 fn a_careless_owner_counts_nothing_twice() {
     let mut failures = vec![];
-    for seed in 0..households() {
+    for seed in seeds() {
         let h = home(seed);
         for state in STATES {
             let mut input = start(&h, state);
@@ -674,6 +681,100 @@ impl Case {
         self.input.answers.rules.push(AlwaysRule { id: id.clone(), number: self.answers, on: on.clone(), always });
         id
     }
+}
+
+/// Two payments of 50.00 and 100.00 within days, each half from the app's balance under the text
+/// he has taught: the part of the larger is as much as the whole of the smaller, and must not be
+/// taken for it.
+fn two_halves() -> (Case, [TransactionId; 4]) {
+    let mut c = Case::new();
+    let small = c.app_paid((2025, 6, 16), 5_000);
+    let large = c.app_paid((2025, 6, 17), 10_000);
+    let part = c.row(CHECK, (2025, 6, 24), 2_500, Kind::Paid, "PAYAPP PURCHASE");
+    let whole = c.row(CHECK, (2025, 6, 19), 5_000, Kind::Paid, "PAYAPP PURCHASE");
+    (c, [small, large, part, whole])
+}
+
+fn is_held(l: &Ledger, t: &TransactionId) -> bool {
+    places(l, t).iter().any(|p| matches!(p, Place::Held(_)))
+}
+
+/// What a careless owner counts of the four rows, and whether any is held.
+fn counted_and_held(c: &Case, rows: &[TransactionId]) -> (i64, bool) {
+    let mut input = c.input.clone();
+    let l = careless(&mut input);
+    (total(&l, 2025, &business()).1, rows.iter().any(|t| is_held(&l, t)))
+}
+
+#[test]
+fn a_part_of_one_payment_is_not_the_whole_of_another() {
+    let (mut c, rows) = two_halves();
+    let [small, large, part, whole] = rows.clone();
+    let l = ledger(&c.input);
+    assert!(is_held(&l, &small), "the 50.00 is asked: {:?}", places(&l, &small));
+    assert!(!places(&l, &whole).contains(&Place::Twin), "the 50.00 bank row is no twin of it");
+    let (counted, held) = counted_and_held(&c, &rows);
+    assert!(counted <= 15_000 && (counted == 15_000 || held), "{counted} counted for 150.00, held: {held}");
+    // He says what is true: each part with its payment.
+    c.input.answers.same.push([small.clone(), part.clone()]);
+    c.input.answers.same.push([large.clone(), whole.clone()]);
+    let l = ledger(&c.input);
+    assert!(rows.iter().all(|t| !is_held(&l, t)));
+    assert_eq!(counted_and_held(&c, &rows), (15_000, false));
+    assert_eq!((places(&l, &part), places(&l, &whole)), (vec![Place::Twin], vec![Place::Twin]));
+}
+
+/// What the owner counts of some rows: the cents of their pieces placed as business.
+fn counted_of(l: &Ledger, rows: &[TransactionId]) -> i64 {
+    rows.iter().flat_map(|t| l.why(t)).filter(|p| p.0 == business()).map(|p| p.1.cents()).sum()
+}
+
+/// Payments of 200.00, 100.00 and 50.00, each half from the app's balance: the 200.00 is 19 days
+/// from the bank row of 50.00, yet the 50.00 bank row is the part of the 100.00, whose 100.00 bank
+/// row is the part of the 200.00. A careless owner must not count more than the 50.00 for the
+/// smallest, unless a row of it is held.
+#[test]
+fn a_chain_of_halves_is_not_taken_for_whole_payments() {
+    let mut c = Case::new();
+    let apps = [c.app_paid((2025, 6, 1), 20_000), c.app_paid((2025, 6, 12), 10_000), c.app_paid((2025, 6, 18), 5_000)];
+    let banks = [
+        c.row(CHECK, (2025, 6, 9), 10_000, Kind::Paid, "PAYAPP PURCHASE"),
+        c.row(CHECK, (2025, 6, 20), 5_000, Kind::Paid, "PAYAPP PURCHASE"),
+        c.row(CHECK, (2025, 6, 26), 2_500, Kind::Paid, "PAYAPP PURCHASE"),
+    ];
+    let smallest = [apps[2].clone(), banks[1].clone(), banks[2].clone()];
+    let mut input = c.input.clone();
+    let l = careless(&mut input);
+    let (counted, held) = (counted_of(&l, &smallest), smallest.iter().any(|t| is_held(&l, t)));
+    assert!(counted <= 5_000 || held, "{counted} counted for 50.00, none of its rows held");
+    // He says what is true.
+    for (app, bank) in apps.iter().zip(&banks) {
+        c.input.answers.same.push([app.clone(), bank.clone()]);
+    }
+    let mut input = c.input.clone();
+    let l = careless(&mut input);
+    assert_eq!(total(&l, 2025, &business()).1, 35_000);
+    assert!(apps.iter().chain(&banks).all(|t| !is_held(&l, t)));
+}
+
+/// "It was paid another way" about the 100.00 is his word: no bank row is left for it to rival, the
+/// 50.00 pair stands, and a careless owner who files the 25.00 row as a cost counts it (W2-filing.md
+/// section 5). Before his word, both payments are held.
+#[test]
+fn a_false_word_about_the_larger_is_his_own_by_hand() {
+    let (mut c, rows) = two_halves();
+    let l = ledger(&c.input);
+    assert!(is_held(&l, &rows[0]) && is_held(&l, &rows[1]));
+    c.input.answers.paid_from.push(links::PaidFrom {
+        number: 77,
+        about: Err(rows[1].clone()),
+        through: None,
+        to: vec![],
+        not_from: vec![account(CHECK)],
+    });
+    let l = ledger(&c.input);
+    assert!(!is_held(&l, &rows[0]) && !is_held(&l, &rows[3]));
+    assert_eq!(counted_and_held(&c, &rows), (17_500, false));
 }
 
 fn personal_rule() -> AlwaysUse {
