@@ -24,7 +24,7 @@ Memory is the heap, counted by the test's own allocator only while a figure is t
 
 ## The figures of the Windows runner
 
-From run 51861191208 on `main` (bc6cb79), 2026-12-25. One figure is over its budget: the plan on the records' thread. That is with 12,000 payments in one year; it takes the year's rows twice (`export_rows` before and after `seen`), and in that time another click waits. The owner has not decided yet; see the note below the table.
+From run 51861191208 on `main` (bc6cb79), 2026-12-25. One figure is over its budget: the plan on the records' thread. That is with 12,000 payments in one year; it takes the year's rows twice (`export_rows` before and after `seen`), and in that time another click waits. See the note below the table.
 
 | What | Budget | Runner |
 |---|---|---|
@@ -38,7 +38,7 @@ From run 51861191208 on `main` (bc6cb79), 2026-12-25. One figure is over its bud
 | Memory, workbook read back | 250 MB | 8.7 MB |
 | Memory, packet | 20 MB + 60 MB | 19.1 MB |
 
-The plan: taking the rows once would bring it to about 0.7 s; that is the first thing to do if a year of his ever comes near this size. Until then the figure is only reported (from B7 on a missed budget is red).
+The plan needs the rows twice, before and after the numbers of new papers are stored. Making the second time cheaper (only the numbers have changed) is the first thing to try if a year of his ever comes near this size. Until then the figure is only reported (from B7 on a missed budget is red).
 
 ## The smoke test, in the installed app (E11 to E15)
 
