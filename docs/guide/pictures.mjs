@@ -22,7 +22,7 @@ const MADE = [
   ['site/detail.png', 'site/pictures/email/detail.jpg', [488, 840, 1756, 1260], MAIL],
   ['site/export.png', 'site/pictures/email/export.jpg', [464, 104, 2510, 1016], MAIL],
   // Without the menu, so that its words print large enough; the menu is a picture of its own.
-  ['guide/documents.png', 'docs/guide/pictures/documents.png', [450, 0, 0, 808], GUIDE],
+  ['guide/documents.png', 'docs/guide/pictures/documents.png', [464, 0, 2266, 808], GUIDE],
   ['guide/documents.png', 'docs/guide/pictures/menu.png', [0, 160, 440, 422], GUIDE],
   ['guide/backup.png', 'docs/guide/pictures/backup.png', [0, 0, 0, 0], GUIDE],
   ['guide/review.png', 'docs/guide/pictures/review.png', [0, 72, 0, 0], GUIDE],
