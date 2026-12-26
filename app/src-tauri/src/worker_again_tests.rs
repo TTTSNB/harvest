@@ -332,6 +332,17 @@ fn a_file_that_is_held_is_the_problem_screen_with_try_again() {
 }
 
 #[test]
+fn records_that_stayed_held_through_the_wait_of_the_start_are_the_problem_screen_with_try_again() {
+    let pc = Pc::new();
+    let mut s = pc.session();
+    let state = s.problem(&VaultError::InUse);
+    assert_eq!((state.screen, state.code), (Screen::Problem, Some(Code::RecordsHeld)));
+    assert_eq!(serde_json::to_value(Code::RecordsHeld).unwrap(), "records_held");
+    // Try again runs the same start, since nothing is open.
+    assert_eq!(s.retry().screen, Screen::Open);
+}
+
+#[test]
 fn every_command_waits() {
     let pc = Pc::new();
     let mut run = pc.start();

@@ -1,5 +1,5 @@
 // W3-help H4: "Start over" and "Go back" in Settings, every sentence of section 6, driven by the contract file.
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import contract from './contract/again.json';
@@ -227,6 +227,36 @@ describe('the start and the notices', () => {
     backend(opened({ app_state: () => state('open', { notices: [code] }) }));
     start();
     expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  it('says nothing at a normal start, and one calm line after a second without an answer, until the state comes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answer: (value: unknown) => void = () => {};
+    backend({ app_state: () => new Promise((resolve) => (answer = resolve)) });
+    start();
+    await act(() => vi.advanceTimersByTimeAsync(900));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(screen.getByRole('status')).toHaveTextContent('HARVEST is opening your records.');
+    await act(async () => answer(state('open')));
+    expect(await screen.findByRole('button', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.queryByText('HARVEST is opening your records.')).not.toBeInTheDocument();
+  });
+
+  it('says the same beside the grey Try again, after a second, and not before', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answer: (value: unknown) => void = () => {};
+    backend({ app_state: () => state('problem', { code: 'records_held' }), retry: () => new Promise((resolve) => (answer = resolve)) });
+    start();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    expect(screen.getByRole('status')).toHaveTextContent('HARVEST is opening your records.');
+    await act(async () => answer(state('problem', { code: 'records_held' })));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
   });
 
   it.each(['again_waits', 'again_room'] as const)('says %s on the problem screen, with Try again', async (code) => {

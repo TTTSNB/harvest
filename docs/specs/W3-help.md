@@ -168,6 +168,7 @@ The word is compared without regard to capitals and spaces at the ends. Cancel h
 | `still_busy`; `disk_full` | "HARVEST is still reading a file. Try again in a few minutes. Nothing has changed." / "There is not enough room on this disk. Nothing has changed." |
 | `again_failed` | "HARVEST could not do this. Your records are as they were." **Report this** |
 | `again_waits` | "HARVEST has not finished putting your records in order, because another program is using a file. Press Try again. Nothing has been deleted." |
+| `records_held` (problem screen at the start, with **Try again**) | "HARVEST cannot open your records right now, because another program is using a file. Wait a moment, then press Try again. If this is still so after you restart the PC, tell the person who looks after HARVEST. Nothing has been deleted." |
 | `earlier_gone` | "HARVEST cannot find or open those records on this PC. They should also be in the backup made on Dec 25, 2026, in the backup place you had then. Please tell the person who looks after HARVEST." **Report this** |
 
 # Part 3: How it works
