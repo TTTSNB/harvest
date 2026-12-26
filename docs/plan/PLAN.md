@@ -10,10 +10,10 @@ A Windows app for one non-technical owner of a small rental business. He drops d
 |---|---|
 | D1 | Windows PC is the target. Real-data testing on the maintainer's Mac first, then the owner's PC. |
 | D2 | All reading happens on the device. A local model is opt-in. There is no cloud AI path. |
-| D3 | v0.1 covers the whole checklist, personal tax forms included. |
+| D3 | v0.1 covers the whole checklist, personal tax forms included. *Changed 2026-12-25:* the first version does not read tax forms; they come in a later update. |
 | D4 | Acceptance uses 2023, 2024 and 2025 together. |
 | D5 | Near-certain items are filed at once, marked, and undoable in one click. The rest goes to triage, grouped by merchant. |
-| D6 | Export: workbook in his layout, document packet with source index, and a copy of both in his Google Drive that he starts himself (see D15). |
+| D6 | Export: workbook in his layout, document packet with source index, and a copy of both in his Google Drive that he starts himself (see D15). *Changed 2026-12-25:* the first version has stage A alone (HARVEST's own layout, the complete packet); his layout, the packet made for sending and the Drive copy come with the first update. |
 | D7 | Intake: watched inbox folder, plus drag and drop of files and folders. |
 | D8 | Public repo under TTTSNB, synthetic fixtures only. |
 | D9 | Records encrypted, opened by the Windows sign-in, encrypted backups, printed recovery code. |
@@ -83,10 +83,10 @@ Protocol: gates cite a frozen corpus snapshot; rules for a year are learned only
 | G5 trace | Every exported number resolves to a region whose text reads back as that value, to an entry he made with a reason, or to a sum of those |
 | G6 records | 1,000 killed writes lose nothing committed; the recovery code alone reopens the store; a restore gives the same graph hash and document hashes; Mac and Windows backups open on each other |
 | G7 privacy | Fixtures come only from the seeded generator; every push and release is scanned on the maintainer's machine, including text inside PDFs, workbooks, images and installers; logs hold no names, text or amounts; the network test sees only the allowed uses |
-| G8 windows | Install without administrator rights, first run, drop, triage, export and update pass on a clean GitHub Windows machine with synthetic files, and on a Windows 11 virtual machine with real ones |
+| G8 windows | Install without administrator rights, first run, drop, triage, export and update pass on a clean GitHub Windows machine with synthetic files, and on a Windows 11 x64 PC that is not his (the test PC, not a virtual machine; decided 2026-12-25). Whether real papers also go there is open (`W4-release` 7, question 2) |
 | G9 design | the maintainer approves the mockups |
 | G10 coverage | 95% on the core, on Windows and Mac |
-| G11 export | Same tabs, columns and total cells as the 2024 workbook; formula results equal computed totals; one real copy through his Drive folder |
+| G11 export | Same tabs, columns and total cells as the 2024 workbook; formula results equal computed totals; one real copy through his Drive folder. First version (stage A of `W3-export`): his totals are formulas and are read back. The rest is stage B, with the first update (decided 2026-12-25) |
 | G12 effort | Decisions needed to sort 90% of a held-out year's money is reported and under a target the maintainer sets after the first run |
 
 ## 6. Spikes, each with a pass line

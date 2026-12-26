@@ -20,6 +20,8 @@ One builder takes one part. Tests come first and are seen to fail on their asser
 
 **First steps on GitHub's Windows machine.** Each runs before the code that rests on it, by hand-started workflow. Results go to `docs/measurements/intake-on-windows.md`.
 
+**What was kept (2026-12-25).** That file was never written, and the figures of this table were not kept. The workflow runs of 2026-12-23 and 2026-12-24 were read (`gh run list`, `gh run view --log`, read only): the runs of the branches `probe/*` (screens, ledger, workbook generator, list of work, pictures, exports, the stopped installer) and `spike/*` did other work, and the logs of three `app` runs of `w1/intake-engine` and `w1/intake-screens` hold no line of a backup cycle, a read-only or FAT32 or exFAT disk, a drag, or the Recycle Bin. No time, memory or wait of this table is known from them, and nothing is written down here that was not seen. What exists on Windows: the store at 500,000 triples (`docs/measurements/store-and-shapes.md`). Backup and restore in the installed app: `app/smoke/backup.mjs` (`W4-release` T4). The rows above are still to be run, or dropped by a decision.
+
 | Part | Try | If it fails |
 |---|---|---|
 | A | one backup cycle at the S1 size (500,000 triples) while another connection commits: time, peak memory, longest wait of a commit | over 10 seconds: backups every 15 minutes instead of 2 minutes after a change |

@@ -4,7 +4,7 @@ Plan: `docs/plan/PLAN.md` D3, D6, D8, D10, D15, D24, section 4 (behaviours 1, 7,
 
 **Goal.** At the end of a year he clicks once and has two files: a workbook for his accountant, and one zip with the papers behind it. It works from statements and lists alone. Tax forms, receipts, mileage and the Reports screen do not exist yet; what would come from them is left out, and the first sheet says so. Nothing is invented to fill a place.
 
-**Two stages.** Both come before the release. What a stage does not do is not on the screen, or says so.
+**Two stages.** Stage A comes before the first release; stage B comes with the first update (decided 2026-12-25; before, both were to come before the release). What a stage does not do is not on the screen, or says so.
 
 | Stage A: he can try it | Stage B |
 |---|---|
