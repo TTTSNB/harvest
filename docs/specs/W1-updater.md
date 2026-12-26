@@ -343,7 +343,7 @@ After a failure in steps 3 to 7 the records are opened again if they were closed
 | Power fails while it writes; the new program is blocked or removed | HARVEST does not open: by hand |
 | The new app draws nothing, or the records no longer open | section 6: the message box, or the button |
 
-**By hand.** These words are in the getting-started email, which he is asked to print and keep with his recovery sheet, and on the download page:
+**By hand.** These words are on the download page (`site/index.html`, held word for word by `tools/test_site.py`) and on page 10 of the guide (`docs/guide/guide.html`), which he gets printed. The email only points to it. The words:
 > If HARVEST does not open after an update, your records are safe. They are kept in another place.
 > 1. Press the Windows key and R together. Type `%LOCALAPPDATA%\HARVEST Updates` and press Enter.
 > 2. Open the file whose name **begins with "HARVEST"**. Press the button that is already marked each time (Next, and if asked Uninstall and Close). Change nothing and tick nothing. Press Finish at the end. HARVEST then opens.
@@ -412,13 +412,7 @@ The E tests run in `app.yml` after the existing smoke test. **Done when** the co
 # Part C: download page
 
 ## 14. The page
-`site/index.html`, one plain page without scripts, cookies or counters, put on GitHub Pages at `https://tttsnb.github.io/harvest/` by `.github/workflows/pages.yml` (only when `site/` changes on `main`; the maintainer turns Pages on). Its button is `https://github.com/TTTSNB/harvest/releases/latest/download/HARVEST-setup.exe`, so it needs no change for a release. In this order:
-1. "HARVEST for Windows. It keeps the papers of a small rental business in order. Your records stay on your PC." Button: "Download HARVEST".
-2. "Please install HARVEST together with the person who looks after it for you. They can check that the file is the right one." Then: "Open the downloaded file. No administrator password is needed."
-3. "**Windows may say 'Windows protected your PC'.** Windows shows this for programs that few people have downloaded. HARVEST is new and does not have a paid certificate yet. The message does not mean that Windows found something wrong, and it does not mean that Windows has checked it. Go on only when the person who looks after HARVEST says so: choose 'More info', then 'Run anyway'. If you are not sure, stop and ask them."
-4. "**If Windows says that Smart App Control blocked it,** HARVEST cannot be installed on this PC for now. Please leave Smart App Control as it is and tell them. HARVEST will need a certificate first."
-5. "By hand", the words of section 10.
-6. Small print: "To check the file: its SHA-256 is in `SHA256SUMS.txt` beside each release", with a link to all versions.
+`site/index.html`, one plain page without scripts, cookies or counters, put on GitHub Pages at `https://tttsnb.github.io/harvest/` by `.github/workflows/pages.yml` (only when `site/` changes on `main`; the maintainer turns Pages on). Its button is `https://github.com/TTTSNB/harvest/releases/latest/download/HARVEST-setup.exe`, so it needs no change for a release. What stands on it, and in which order, is in `W4-release` T10; `tools/test_site.py` holds the sentences that matter.
 
 It never advises switching off a protection. The maintainer compares `Get-FileHash` on the PC with `~/harvest-releases/<version>/` on his Mac, not with the page.
 

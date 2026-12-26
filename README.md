@@ -1,6 +1,6 @@
 # HARVEST
 
-A Windows desktop app for the owner of a small rental business. Drop in statements, receipts and tax forms through the year. HARVEST reads them on your own PC, files each charge, asks when it is not sure, shows the page behind every number, and builds the yearly workbook for your accountant.
+A Windows desktop app for the owner of a small rental business. Drop in card statements (PDF) and lists of payments (CSV) through the year. HARVEST reads the layouts it knows on your own PC, asks where each shop belongs, shows the page or row behind every payment, and builds the yearly workbook for your accountant. It keeps bank statements as PDF, photos, receipts, invoices and tax forms safely, but does not read them.
 
 **Status:** early development. There is nothing to install yet.
 

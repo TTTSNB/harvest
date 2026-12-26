@@ -12,3 +12,5 @@ __pycache__/
 # Written by the app build on every run.
 /app/src-tauri/gen/
 app/coverage/
+# Printed from docs/guide when the page goes out (pages.yml).
+/site/guide.pdf
