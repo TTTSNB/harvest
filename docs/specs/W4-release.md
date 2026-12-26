@@ -26,7 +26,7 @@ Plan: `docs/plan/PLAN.md` waves W4 and W5, gates G1 to G12. Builds on `W1-update
 | G8 windows | install without rights, first run, intake, sorting and update on a hosted server. Export in the installed app: pull request 81, not merged | **no run on Windows 11, none with SmartScreen, none by an ordinary user who then updates.** Section 5 |
 | G9 design | approved | nothing |
 | G10 coverage | 95% on both systems in `ci.yml` and `app.yml` | nothing |
-| G11 export | his totals are formulas and are read back | the layout of his workbook and the Drive copy are stage B of `W3-export`. Not in the first version (question 1) |
+| G11 export | his totals are formulas and are read back | the layout of his workbook and the Drive copy are stage B of `W3-export`. Not in the first version (question 1, answered 2026-12-25) |
 | G12 effort | `harvest-cli effort` | a target you wrote down before the run. **T7** |
 
 ### 1.2 The way to him
@@ -40,7 +40,7 @@ Plan: `docs/plan/PLAN.md` waves W4 and W5, gates G1 to G12. Builds on `W1-update
 | Installer | icon, name and version of the *program* are right | Windows' list of apps would name the publisher **"github"** (the default is the second part of the identifier). The installer file has the plain icon of its toolkit. No check of shortcuts. **T2** |
 | Inbox | made in `Documents` | if OneDrive copies Documents, his statements go to the internet without a word. The export keeps out of it (`exporting/files.rs`), the inbox does not. **T8** |
 | Download page | built (T10), never published | the browser's words (trial 3) |
-| `README.md` and the repository's description | "Drop in statements, receipts and tax forms ... HARVEST reads them", "nothing to install yet" | untrue for the first version. **T10** |
+| `README.md` and the repository's description | `README.md` is right about what is read (T10); it still says "nothing to install yet", true until step 20. The description on GitHub says "turns a year of statements, receipts and tax forms into an organized workbook", which is untrue of the first version | after step 20, change the sentence in `README.md`; you change the description: `gh repo edit TTTSNB/harvest --description "..."` |
 | Email | written (T12), outside the repository | the names, the telephone number and the address of HARVEST; it goes out in step 25 |
 | Google's Drive app | never tried (`W1-intake` 9, trials a to g). `docs/measurements/drive-on-windows.md` does not exist | section 5. **Trial 2 can change code, so it comes first** |
 
@@ -55,7 +55,7 @@ Each is one builder, one branch from `main`, tests first, an independent review.
 | # | Task | Size | Files | Needs |
 |---|---|---|---|---|
 | **T1** | `main` is green and stays so | S | `crates/core/tests/model_exports.rs`, `app/src-tauri/src/filing/speed_tests.rs`, and the code they time | nothing |
-| **T2** | The installer as he meets it | S | `app/src-tauri/tauri.conf.json`, `app/smoke/windows.ps1`, `app/src-tauri/src/webview.rs` | question 3 |
+| **T2** | The installer as he meets it | S | `app/src-tauri/tauri.conf.json`, `app/smoke/windows.ps1`, `app/src-tauri/src/webview.rs` | question 3 (answered: `TTTSNB`) |
 | **T3** | The rehearsal goes through (built) | S | `tools/release.py`, `tools/test_release.py`, `docs/specs/W1-updater.md` 7 | nothing |
 | **T4** | Backup, Recycle Bin and restore in the installed app | M | new `app/smoke/backup.mjs`; `app/smoke/windows.ps1` | pull request 81 (`choose.ps1` picks a folder in the system's window), T2 |
 | **T5** | What the program connects to | S | new `app/smoke/network.ps1`, `app/smoke/windows.ps1`, new `docs/measurements/network.md` | T4 |
@@ -124,13 +124,14 @@ Each is one builder, one branch from `main`, tests first, an independent review.
 
 **T12.** *Written.* It asks for one thing, a day. It says what HARVEST does, what you bring (the stick for the backup, one with the installer, the printed guide), what he could have ready, and what the two of you do that day, in the order of section 4. It says to wait with the download. Its three pictures and two links come from the page, so it goes out only after step 24 (step 25), and before section 4. Hold its sentences against the program once more that day.
 
-**T13.** `W3-export`, "Both come before the release": stage A only. G8, "with real ones": question 2. G11: with stage B. `W1-updater` 13: which trials are dropped (section 5). `W1-intake`: the first steps on Windows ran on branches on 2026-12-24, but `intake-on-windows.md` was never written; write the figures down from those logs, or run them again.
+**T13.** *Done 2026-12-25.* `W3-export`, "Both come before the release": stage A only, stage B with the first update. `PLAN.md` G8: a Windows 11 x64 PC that is not his, in place of a virtual machine; "with real ones" stays open (question 2). G11, D3 and D6: stage B and the reading of tax forms come with updates. `W1-updater` 13: which trials are dropped (section 5), and the virtual machine is the test PC. `W1-intake`: `intake-on-windows.md` was never written, and the logs of the runs of 2026-12-23 and 2026-12-24 do not hold the figures of its table; the spec now says so, and the rows are still to be run or dropped by a decision.
 
 ## 3. Release day
 All commands run on your Mac. Use a clone of its own, because the worktrees hold `main` already:
 ```
 gh repo clone TTTSNB/harvest ~/harvest-release && cd ~/harvest-release && git config core.hooksPath tools/hooks
 ```
+A fresh clone has no address for commits of its own. Before the first commit set your GitHub no-reply address, the one that ends in `@users.noreply.github.com`: `git config user.email <that address>`. The privacy guard stops a commit or a push made from another one.
 **`draft` and `publish` are yours alone.** `python3 tools/release.py --dry-run <command> <version>` shows what a command would do.
 
 ### A. Once: keys and settings
@@ -140,7 +141,7 @@ gh repo clone TTTSNB/harvest ~/harvest-release && cd ~/harvest-release && git co
 | 2 | Make a mailbox only for HARVEST. `gh secret set HARVEST_HELP_ADDRESS -R TTTSNB/harvest`, and type the address. On the Mac, in each terminal for a release: `export HARVEST_HELP_ADDRESS=<the address>` | `gh secret list -R TTTSNB/harvest` names it | without it `release.yml` and `fetch` stop |
 | 3 | `mkdir -m 700 ~/harvest-keys`; `npm --prefix app ci`; in `app/`: `npm run tauri signer generate -- -w ~/harvest-keys/main.key`, then with a USB stick `npm run tauri signer generate -- -w /Volumes/<stick>/spare.key` | each asks for a password; use two long ones, kept in the password manager and on paper | nothing is lost: make them again |
 | 4 | Copy the spare to a second stick, the main key to a stick kept elsewhere | three sticks, none beside its password | do not go on. With both keys lost he can never update again without a visit |
-| 5 | Copy only `main.key.pub` to `crates/update/keys/main.pub` and `spare.key.pub` to `crates/update/keys/spare.pub`; pull request | in its `app` run the proof no longer says "skipped: keys" | the file is empty, or not the `.pub` one |
+| 5 | Copy only `main.key.pub` to `crates/update/keys/main.pub` and `spare.key.pub` to `crates/update/keys/spare.pub`; pull request | in its `app` run the log has `ok  proof: a release build` and no line `skipped: keys/main.pub is empty` (or `spare.pub`) | the file is empty, or not the `.pub` one |
 | 6 | GitHub, Settings, General, Releases: **Enable release immutability** | ticked | |
 | 7 | Settings, Rules, Rulesets, New **tag** ruleset: active, target `v*`, no bypass, "Restrict updates" and "Restrict deletions" | `python3 tools/release.py --dry-run prepare 0.1.0` refuses nothing | it names the setting that is missing |
 | 8 | Two-factor sign-in for you and the second contributor, who can also write to `main` and so to the download page | you both say so | the signature protects updates, not the page |
@@ -150,20 +151,19 @@ gh repo clone TTTSNB/harvest ~/harvest-release && cd ~/harvest-release && git co
 |---|---|---|---|
 | 9 | In the terminal with `HARVEST_HELP_ADDRESS` exported: `gh repo create <your account>/harvest-rehearsal --public`, then `python3 tools/release.py rehearse <your account>/harvest-rehearsal`. Before it makes anything it checks that `git`, `gh`, `npm`, `node` (22.22.2 or newer) and `cargo` are there, that the address is in the environment, and that the repository is public and empty | **First stop:** it prints the two settings and the one command for the secret, `printf %s "$HARVEST_HELP_ADDRESS" | gh secret set HARVEST_HELP_ADDRESS -R <repository>` (the address is never shown). After Enter it asks GitHub for the secret's name and for the two settings, and says "Not yet: ..." and waits again until all are there. Then it runs `prepare`, and stops for `ci` and `app`, and later for the installer on the test PC | it names the step, the folder of its files and the command to go on by hand from there (`python3 tools/release.py <step>` in its `src` folder), or to begin again: delete the repository, move the two folders it names away |
 | 10 | Install its first file on the test PC in a Windows account made only for this, so that nothing of it is there when 0.1.0 comes. Open it; remove the account afterwards | HARVEST opens. (It asks the real address for updates; that is expected) | stop: this is a finding |
-| 11 | Then, with no more from you than three Enters, `rehearse` makes a second version, publishes it, and says in one sentence each what GitHub answered: that the newest address gives the second list; then the way back of E: `gh release edit v<first> --latest`, and that the newest address gives the first list again. If GitHub refuses (nobody knew whether immutable releases allow it), it says so, tries `gh release edit v<second> --prerelease` instead, and says that this is how the row of E must be answered; if that is refused too, it says that only the next version number is left | the sentences. A way that is not the row of E: write it into E, and into `W1-updater` 7 | |
-| 12 | At the end: "The rehearsal went through, and the way back of 3 E is: ..." Delete the repository and the two folders it names | | |
+| 11 | Then `rehearse` makes a second version, publishes it, and says in one sentence each what GitHub answered: that the newest address gives the second list; then the way back of E: `gh release edit v<first> --latest`, and that the newest address gives the first list again. From you it wants, for each version: an Enter when `ci` and `app` are green, an Enter at the installer, the version typed (`draft` asks for it), and an Enter at the signer's password (the key of the rehearsal has none). If GitHub refuses (nobody knew whether immutable releases allow it), it says so, tries `gh release edit v<second> --prerelease` instead, and says that this is how the row of E must be answered; if that is refused too, it says that only the next version number is left. At the end it says "The rehearsal went through, and the way back of 3 E is: ..."; then delete the repository and the two folders it names | the sentences. A way that is not the row of E: write it into E, and into `W1-updater` 7 | |
 
 ### C. Each release. First 0.1.0, for the test PC only
 | # | Do | You should see | If not |
 |---|---|---|---|
 | 12 | Say "no merges" to everybody. `git switch main && git pull` | `git status` is clean | |
 | 13 | `git switch -c release-0.1.0`; `python3 tools/release.py prepare 0.1.0`; write 1 to 8 plain sentences in `docs/releases/0.1.0.json`; commit, push, pull request, merge | "Now write the notes ..." | it says which setting or number is wrong |
-| 14 | `git switch main && git pull`. Wait: `gh run list -R TTTSNB/harvest --branch main -L 4` | `ci` and `app` green for this commit | cancelled: `gh run rerun <number>`. Red: mend it by a pull request, and wait again |
-| 15 | `python3 tools/release.py tag 0.1.0` | the tag is pushed, `release` runs | "is not green": step 14 |
+| 14 | `git switch main && git pull`. Wait: `gh run list -R TTTSNB/harvest --branch main -L 4`. On 25 December `ci` on `main` took 37 to 39 minutes, so plan for that | `ci` and `app` green for this commit | cancelled: `gh run rerun <number>`. Red: mend it by a pull request, and wait again |
+| 15 | `python3 tools/release.py tag 0.1.0` | nothing is printed when it worked. `git ls-remote --tags origin v0.1.0` shows the tag, and `gh run list -R TTTSNB/harvest --workflow release.yml -L 1` shows a run of `release` | "is not green": step 14 |
 | 16 | `git fetch origin tag v0.1.0 && git switch --detach v0.1.0`; `python3 tools/release.py fetch 0.1.0` | it waits, then prints the SHA-256 | build failed by chance: `gh run rerun`. For a reason: this number is used up; go on with the next |
 | 17 | Bring `~/harvest-releases/0.1.0/HARVEST-setup.exe` to the test PC on a stick. PowerShell: `Get-FileHash HARVEST-setup.exe`. Install, open, make a sheet, add an invented statement, close, open | the same SHA-256; Settings says 0.1.0; it opens without a question | stop. Do not sign. The next number carries the repair |
 | 18 | `python3 tools/release.py draft 0.1.0`; type the version; path `~/harvest-keys/main.key`; its password | "A draft of v0.1.0 is on GitHub." | it says what does not fit. Nothing is public |
-| 19 | `python3 tools/release.py publish 0.1.0`. **It cannot be undone** | "Now: release.py confirm" | nothing is public: do what it says |
+| 19 | `python3 tools/release.py publish 0.1.0`. **It cannot be undone, and it does not ask again:** the version is public as soon as the command runs | "Now: release.py confirm" | nothing is public: do what it says |
 | 20 | `python3 tools/release.py confirm 0.1.0`, then `git switch main` | "public and right" | wait some minutes, repeat. If it stays: section E |
 
 **Release check (G7).** "How it works" says that HARVEST asks GitHub for updates, which is true only of a build with the keys. `release.py tag` and `draft` refuse empty keys (`keys()`), so every released version has them; `prepare` does not look. On the test PC of step 17, the installed 0.1.0 must show the Updates screen in Settings: if it does not, that build had updates off and the page is untrue of it. A run of `network.ps1 -Updates` over the release build (`docs/measurements/network.md`) is the measured form of this check.
@@ -175,7 +175,7 @@ gh repo clone TTTSNB/harvest ~/harvest-release && cd ~/harvest-release && git co
 | 22 | Test PC, first account, HARVEST 0.1.0: Settings, "Check now", read the notes, "Update now" | within a few minutes 0.1.1 opens with its note, the same records, no question. In `%LOCALAPPDATA%\HARVEST Updates` is one program | **he does not get HARVEST until this works.** Mend; 0.1.2 is then his |
 | 23 | GitHub, Settings, Pages, Source: **GitHub Actions**. `gh variable set PAGES_ON --body yes -R TTTSNB/harvest`; `gh workflow run pages.yml -R TTTSNB/harvest` | https://tttsnb.github.io/harvest/ shows the page | `gh run list --workflow pages.yml -R TTTSNB/harvest` |
 | 24 | On the test PC, download from that page and go through every warning (trial 3) | the words are those on the page; the SHA-256 is that of your Mac | correct the page first |
-| 25 | Now send the email (T12): fill in the marked places, open its two links and look at its three pictures, and send it from the address he knows | he answers with a day; then section 4 | a link or picture is dead: step 23, and `python3 tools/test_site.py --release` |
+| 25 | Now send the email (T12): fill in the marked places, open its two links and look at its three pictures, and send it from the address he knows | he answers with a day; then section 4 | a link or picture is dead: step 23, and `python3 tools/test_site.py --release`, which needs the printed guide: first `npm ci --prefix docs/guide --ignore-scripts && node docs/guide/print.mjs site/guide.pdf` |
 | 26 | Say "merges are open again" | | |
 
 ### E. Taking back a bad release
@@ -184,7 +184,7 @@ A published version is never deleted: installed copies fetch their own installer
 | State | Do |
 |---|---|
 | A tag, no draft | Nothing. The number is used up; the repair gets the next one |
-| A draft | `gh release delete v0.1.2 -R TTTSNB/harvest`. The tag stays; the number is used up |
+| A draft | `gh release delete v0.1.2 -R TTTSNB/harvest`. The tag stays. If only the draft was wrong, run `draft` again with the same number: it is not used up. If the installer was bad, the number is used up |
 | Published, he has not updated | Call him: "Please do not press Update now." Then `gh release edit v0.1.1 -R TTTSNB/harvest --latest`: the page's button gives the good one again, and HARVEST ignores a list older than one it has seen. **Not tried with immutable releases; T3 tries it.** An offer HARVEST already shows may stay until it is started again |
 | Published, he has updated, it does not open | The message box offers "Go back". If not: "By hand", with you on the phone |
 | Published, he has updated, it opens but is wrong | There is no way back once it has proved itself. Publish the repair as the next version, today. Until then he waits; his records and the backup made before the update are there |
@@ -198,7 +198,7 @@ A published version is never deleted: installed copies fetch their own installer
 | 1 | Look at the PC: Windows has no update waiting; Smart App Control is still off; right-click Documents, Properties: is it in OneDrive? | with OneDrive: the inbox must be outside it (T8) |
 | 2 | He opens the download page and downloads. You compare `Get-FileHash` with your paper, **not with the page** | equal. If not: stop, and find out why |
 | 3 | He goes through the warnings himself, you beside him, and installs | HARVEST in the Start menu; Settings shows the version |
-| 4 | He prints the recovery sheet and types the pair back | one page, all eight words readable. It goes to where his important papers are, **not beside the stick**. You take no photo of it |
+| 4 | He prints the recovery sheet **twice** (HARVEST cannot print it again) and types the pair back | two pages, all eight words readable on both. One goes to where his important papers are, one to another building, **neither beside the stick**. You take no photo of it |
 | 5 | Backup: the new stick stays in the PC. Settings, Choose a place, "Back up now", "Check backup" | "Last backup" with the time of now, and no fault |
 | 6 | His past workbooks first. He says which year each is and what each heading means today | each is named with its year. An old `.xls` is saved again in Excel first |
 | 7 | The papers of 2023 to 2026, by "Choose files" | the counts are those of your paper. If not: look for the file, do not guess |
@@ -242,8 +242,8 @@ The worst first. All with invented papers, on the test PC. Each is under ten min
 ## 6. What waits
 | Left out | When |
 |---|---|
-| The layout of his past workbook, the packet made for sending, the copy to Drive, the tax-form line (`W3-export` stage B) | first update, layout and packet to send first (question 1) |
-| Tax forms typed beside their page, Reports (`W3-forms` stage A) | first or second update. If you decide that forms are read in the first version, only 1.3 grows; sections 3 to 5 stay as they are |
+| The layout of his past workbook, the packet made for sending, the copy to Drive, the tax-form line (`W3-export` stage B) | first update, layout and packet to send first (question 1, answered 2026-12-25) |
+| Reading tax forms; tax forms typed beside their page, Reports (`W3-forms` stage A) | a later update (decided 2026-12-25: the first version does not read tax forms) |
 | Reading photos and receipts; reading forms by itself | later, each with its own spec |
 | Filing by itself from history (G4) | after his answers of a year and a signed measurement |
 | The local model; a reader process of its own; unpacking zip files | not before somebody misses them. The second is worth it if a file ever closes HARVEST |
@@ -253,13 +253,17 @@ The worst first. All with invented papers, on the test PC. Each is under ten min
 **Not left out, though it would be quicker:** the acceptance (T6, T7), the restore (T4 and trial 1), the update from a real 0.1.0 (step 22). They are what "he can trust it" means.
 
 ## 7. Questions for the maintainer
-| # | Question | Recommendation |
-|---|---|---|
-| 1 | `W3-export` puts its stage B before the release: his own workbook's layout and a packet made for sending. May the first version go out with stage A alone? | Yes. The figures are the same and each leads to its paper. Until B5, one rule stands on the screen and in the guide: send the workbook, keep the packet. T13 then changes `W3-export` and G11 |
-| 2 | On which Windows 11 x64 PC are section 5 and steps 10, 17 and 22 done? And G8 asks for real papers there: may that go? | A borrowed or rented one with a user that is no administrator, wiped afterwards; never his. An Arm machine on your Mac does for the pages, not for this list. Invented papers only: a rented PC is no place for his bank statements, and real ones meet Windows first on his own PC, in section 4, against the counts of your Mac |
-| 3 | Which name does Windows show as the publisher of HARVEST? It cannot well be changed after 0.1.0 | `TTTSNB`: it is the name in the licence and in the address of the download, and tells nobody more than they can see already |
+Answered by the maintainer on 2026-12-25 unless it says open.
 
-Still open from other specs, and not asked again here: the tax forms (`W3-forms` 12, question 1) and the mailbox (`W3-help` 11; step 2).
+| # | Question | Recommendation | Answer |
+|---|---|---|---|
+| 1 | `W3-export` puts its stage B before the release: his own workbook's layout and a packet made for sending. May the first version go out with stage A alone? | Yes. The figures are the same and each leads to its paper. Until B5, one rule stands on the screen and in the guide: send the workbook, keep the packet. T13 then changes `W3-export` and G11 | **Yes, 2026-12-25.** Stage A alone; stage B with the first update. T13 made the changes |
+| 2 | On which Windows 11 x64 PC are section 5 and steps 10, 17 and 22 done? And G8 asks for real papers there: may that go? | A borrowed or rented one with a user that is no administrator, wiped afterwards; never his. An Arm machine on your Mac does for the pages, not for this list. Invented papers only: a rented PC is no place for his bank statements, and real ones meet Windows first on his own PC, in section 4, against the counts of your Mac | **The PC: answered, 2026-12-25.** A Windows 11 x64 PC with an Intel or AMD processor, own or borrowed, is there for the test before he gets anything. **Real papers on it: open;** the recommendation stands until it is answered |
+| 3 | Which name does Windows show as the publisher of HARVEST? It cannot well be changed after 0.1.0 | `TTTSNB`: it is the name in the licence and in the address of the download, and tells nobody more than they can see already | **`TTTSNB`, 2026-12-25** |
+| 4 | The mailbox for "Report a problem" (`W3-help` 11; step 2) | A mailbox made only for HARVEST | **A new mailbox used only for HARVEST, 2026-12-25.** Its address is a secret: it stands nowhere in the repository, only in the secret `HARVEST_HELP_ADDRESS` and in your environment |
+| 5 | Does the first version read tax forms? (`W3-forms` 12, question 1) | F1b alone; typing in the next update, reading after it | **No, 2026-12-25.** They come in a later update. 1.3 stays as it is |
+
+Still open from other specs, and not asked again here: the rest of `W3-forms` 12 and the other open questions of `W3-help`.
 
 ## 8. Risks
 - *The acceptance finds a real fault late.* So T6 starts now, beside the last pages, and T7 at once after it.
