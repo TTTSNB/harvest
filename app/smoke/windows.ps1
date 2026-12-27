@@ -51,7 +51,12 @@ function Start-Watcher {
   if (Test-Path $watchDir) { Remove-Item -Recurse -Force $watchDir }
   New-Item -ItemType Directory $watchDir | Out-Null
   $pwsh = (Get-Process -Id $PID).Path
-  $script:watcher = Start-Process $pwsh -ArgumentList @('-NoProfile', '-File', "$PSScriptRoot\network.ps1", '-Out', "`"$watchDir`"", '-Folder', "`"$program`"") -PassThru -WindowStyle Hidden -RedirectStandardOutput "$watchDir\stdout.txt" -RedirectStandardError "$watchDir\stderr.txt"
+  $watchArguments = @('-NoProfile', '-File', "$PSScriptRoot\network.ps1", '-Out', "`"$watchDir`"", '-Folder', "`"$program`"")
+  # A build that holds the public keys has updates on, and asks GitHub for a new version. Without them it connects to nothing.
+  $keys = @(Get-ChildItem "$PSScriptRoot\..\..\crates\update\keys\*.pub")
+  Assert ($keys.Count -eq 2) 'the two public keys of the updater are not where the test looks for them'
+  if (@($keys | Where-Object Length -gt 0).Count -gt 0) { $watchArguments += '-Updates' }
+  $script:watcher = Start-Process $pwsh -ArgumentList $watchArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput "$watchDir\stdout.txt" -RedirectStandardError "$watchDir\stderr.txt"
   # Without this the exit code of a process that was not waited for can come back empty.
   $null = $script:watcher.Handle
   Wait-Until 'the network watcher to take its first sample' { (Test-Path "$watchDir\ready") -or $script:watcher.HasExited } 60

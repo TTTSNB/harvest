@@ -266,7 +266,7 @@ function Get-Report($crashed) {
       continue
     }
     if ($s.Class -eq 'app' -and -not $Updates) {
-      $faults += "harvest.exe connected, and the ordinary build connects to nothing: $where"
+      $faults += "harvest.exe connected, and a build with updates off connects to nothing: $where"
       continue
     }
     $allowed = $GitHub
