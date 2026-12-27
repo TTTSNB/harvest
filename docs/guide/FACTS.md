@@ -30,7 +30,7 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 3 | Then HARVEST cannot be installed on this PC for now. | `site/index.html`, "Installing it", warning 3 |
 | 3 | HARVEST shows eight words when you first open it. Press Print recovery sheet, and print it twice. | `app/src/screens/Setup.tsx:1`, `app/src/messages.ts:987`, `app/src/screens/Setup.tsx:97` |
 | 3 | Press Continue. Type the two words it asks for, from your paper. Press Finish and open Overview. | `app/src/messages.ts:988`, `app/src/messages.ts:990`, `app/src/messages.ts:992` |
-| 3 | Keep both sheets away from the PC and the stick, one of them in another building. | `app/src/messages.ts:981`, `docs/specs/W4-release.md` 4, step 4 |
+| 3 | Keep both sheets away from the PC, one of them in another building. | `app/src/messages.ts:981`, `docs/specs/W4-release.md` 4, step 4 |
 | 3 | Nobody can replace this sheet, and HARVEST cannot print it again. | `app/src/messages.ts:981`, `app/src/screens/Setup.tsx:1`, `docs/specs/W1-intake.md:201` |
 | 3 | Without a sheet, your records end with this PC. If it breaks or is stolen, if Windows is reset or your Windows account is removed, they are gone. | `app/src/messages.ts:37`, `docs/specs/W1-intake.md:182` |
 | 3 | Do not keep the words in a file or a photo. | `app/src/messages.ts:985` |
@@ -40,13 +40,13 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 4 | all of it back, on a new PC | `app/src/messages.ts:897` |
 | 4 | its copies are locked | `app/src/messages.ts:894` |
 | 4 | alone, opens your | `app/src/messages.ts:980` |
-| 4 | Under Backup, press Choose a place and pick the stick. | `app/src/messages.ts:897`, `app/src/screens/Settings.tsx:98` |
+| 4 | Install Google’s Drive app and sign in. In Drive, make a folder called HARVEST backup, apart from your papers. Under Backup, press Choose a place and pick that folder. | `app/src/messages.ts:897`, `app/src/screens/Settings.tsx:98`, `docs/specs/W4-release.md` 4 |
 | 4 | Press Back up now. The line Last backup shows the day and time. | `app/src/messages.ts:903`, `app/src/messages.ts:117` |
 | 4 | HARVEST makes a folder called HARVEST Inbox. As a rule it is in Documents. | `app/src-tauri/src/exporting/files.rs:255` |
 | 4 | Photos are kept, not read. | `app/src/screens/help/how.json:21` |
-| 4 | Lose any one of the three, and you still have your records. Lose the PC together with the stick, or the PC together with every sheet, and they are gone. | `app/src/messages.ts:897`, `app/src/messages.ts:37` |
+| 4 | Lose any one of the three, and you still have your records. Lose the PC together with the backup, or the PC together with every sheet, and they are gone. | `app/src/messages.ts:897`, `app/src/messages.ts:37` |
 | 4 | HARVEST makes a backup a few minutes after a change. | `app/src-tauri/src/intake/backups.rs:11`, `docs/specs/W1-intake.md:197` |
-| 4 | The line at the bottom of the window says if the stick is missing. | `app/src/messages.ts:684` |
+| 4 | Leave Google’s Drive app running. HARVEST backs up a few minutes after a change, and Google uploads the copy when the PC is online. The copies use your Drive storage. They are encrypted and open only with your sheet. | `app/src/messages.ts:905`, `docs/specs/W1-intake.md` 6 (Where), `docs/specs/W1-intake.md` 4 |
 | 4 | Save a statement there, and HARVEST adds it. The file stays in the inbox. | `app/src/messages.ts:703`, `docs/specs/W1-intake.md:400` |
 | 4 | A statement then goes there once it is read, counted and backed up. | `app/src/messages.ts:914` |
 | 4 | You can skip this. It needs Google’s Drive app. | `app/src/messages.ts:917`, `docs/specs/W1-intake.md:324` |
@@ -115,7 +115,7 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 9 | In Settings, choose the place for the backup and your Drive folder again. | `docs/specs/W1-intake.md:333` |
 | 9 | Set Tax year to the old year. | `app/src/messages.ts:281` |
 | 9 | The old files stay as they are. | `app/src-tauri/src/exporting/files.rs:28` |
-| 9 | The line at the bottom says Update ready. Have the stick in. | `app/src/updateMessages.ts:65`, `app/src/updateMessages.ts:25` |
+| 9 | The line at the bottom says Update ready. Have Google’s Drive running. | `app/src/updateMessages.ts:65`, `app/src/updateMessages.ts:25` |
 | 9 | HARVEST saves your records, closes, installs and opens again. This takes a few minutes. | `app/src/updateMessages.ts:38` |
 | 9 | Start over, at the end of Settings, clears all your answers. Your files stay and are read again. | `app/src/screens/settings/againWords.ts:26` |
 | 9 | HARVEST makes a backup, closes and opens again. Go back to these brings your earlier records back. | `app/src/screens/settings/againWords.ts:46`, `app/src/screens/settings/againWords.ts:66`, `app/src/screens/settings/againWords.ts:33` |
@@ -123,7 +123,7 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 9 | It shows eight new words. Do not print them, and do not press Continue. | `app/src/screens/Setup.tsx:103`, `app/src-tauri/src/worker_restore.rs:99` |
 | 9 | If you did, Show the words again takes you back. | `app/src/messages.ts:991`, `app/src/screens/Setup.tsx:122` |
 | 9 | If you already pressed Finish and open Overview, stop and call the person who looks after HARVEST. | `app/src-tauri/src/worker_restore.rs:101` (a restore is no longer offered then) |
-| 9 | Put in the stick. Press I have a backup, then Choose the backup folder, and pick the stick. | `app/src/messages.ts:924`, `app/src/messages.ts:927` |
+| 9 | Install Google’s Drive app and sign in with the same account. Press I have a backup, then Choose the backup folder, and pick HARVEST backup. | `app/src/messages.ts:924`, `app/src/messages.ts:927`, `docs/specs/W4-release.md` 4 |
 | 9 | Type the eight words from your old sheet and press Restore. That sheet stays good. | `app/src/messages.ts:936`, `docs/specs/W3-help.md:89`, `docs/specs/W1-intake.md:206` |
 | 9 | If you read HARVEST is opening your records, wait. | branch w4/open, `app/src/messages.ts:651` (not in w4/pictures) |
 | 10 | Download a fresh copy and add it. If that fails, report it. | `app/src/messages.ts:881` |
@@ -138,7 +138,7 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 10 | HARVEST adds its version, the Windows build, the screen, the message, the state of the backup and how many files wait. It adds none of your amounts, names or file names. | `app/src-tauri/src/report.rs:105`, `app/src-tauri/src/report.rs:106` |
 | 10 | For a bank statement, add the bank’s list (CSV). For a card statement or a list, report it. | `app/src/screens/help/how.json:21`, `app/src/messages.ts:81` |
 | 10 | Add the statement, or say There is none on Overview. | `app/src/screens/overviewWords.ts:117`, `app/src/screens/overviewWords.ts:75` |
-| 10 | Put the stick in. Press Back up now in Settings. | `app/src/messages.ts:684`, `app/src/messages.ts:903` |
+| 10 | Start Google’s Drive app and go online. Press Back up now. | `app/src/messages.ts:687`, `app/src/messages.ts:903` |
 | 10 | HARVEST still opens on this PC. If both are lost, nobody can open your backup. | `app/src/messages.ts:37`, `docs/specs/W1-intake.md:206` |
 | 10 | It goes out only when you press Send. | `app/src/screens/help/words.ts:16` |
 | 10 | If no email opens, press Copy the text and paste it into an email to that person. | `app/src/screens/help/words.ts:22` |

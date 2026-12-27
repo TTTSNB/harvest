@@ -30,7 +30,7 @@ PROTECTS = (
     ("Keep the file only when that person says so", "If you are not sure, stop"),
     ("Sit down together with the person who looks after HARVEST", "check that the file is the right one"),
     ("Print this recovery sheet twice", "HARVEST cannot print it again", "Nobody can replace this sheet",
-     "away from the PC and the USB stick"),
+     "away from the PC, one of them in another building"),
 )
 CONDITION = "when the person who looks after HARVEST sits beside you."
 WARNINGS = ("1. Your browser may warn", "2. Windows may say \"Windows protected your PC\"", "3. Smart App Control may block it")
@@ -290,7 +290,7 @@ class EachRuleFails(unittest.TestCase):
                             ("Print this recovery sheet twice", "Print this recovery sheet"),
                             ("HARVEST cannot print it again", "keep it"),
                             (" Nobody can replace this sheet.", ""),
-                            (" and the USB stick, one", ", one")):
+                            ("away from the PC, one of them in another building", "keep them near the PC")):
             self.one("what protects him", words, less)
         self.add("what protects him", "<p>Choose Run anyway.</p>")
         block = re.search(r'<div class="card warn">.*?</div>', self.shown, re.S)[0]

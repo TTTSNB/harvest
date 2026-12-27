@@ -195,7 +195,7 @@ describe('after an update and while it is unproved', () => {
 describe('the words of the review', () => {
   it.each([
     ['backup_none', 'You have not chosen a place for backups yet.', 'status'],
-    ['backup_place_missing', 'Your backup drive is not connected.', 'alert'],
+    ['backup_place_missing', 'Your backup folder cannot be reached.', 'alert'],
   ] as const)('words a backup that %s', async (reason, words, role) => {
     app(() => with_({ ...READY, code: 'backup_needed', reason }));
     await toSettings();
