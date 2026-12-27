@@ -191,12 +191,12 @@ pub fn judge(running: &Version, screen: &str, state: &mut State) -> bool;      /
 
 ## 7. Making a release
 **Once, by the maintainer, before the first release:**
-1. Make two keys, from `app/` after `npm ci`, each with its own long password. The spare goes straight to a USB stick, because Time Machine and disk snapshots keep what was once on the Mac:
+1. Make two keys, from `app/` after `npm ci`, each with its own long password. The spare goes straight to an encrypted drive, because Time Machine and disk snapshots keep what was once on the Mac:
    ```
    npm run tauri signer generate -- -w ~/harvest-keys/main.key
-   npm run tauri signer generate -- -w /Volumes/<stick>/spare.key
+   npm run tauri signer generate -- -w /Volumes/<encrypted drive>/spare.key
    ```
-2. Copy the spare to a second stick and the main key to a stick kept elsewhere. The main key is also in the Mac's backups; its password is what protects it. Passwords in the password manager and on paper, never beside a key. Never in the repository, a GitHub secret, a message or a log.
+2. Keep a second copy of the spare elsewhere, and the main key apart from both. The main key is also in the Mac's backups; its password is what protects it. Passwords in the password manager and on paper, never beside a key. Never in the repository, a GitHub secret, a message or a log.
 3. Hand over only the two `.pub` files; they become `crates/update/keys/`.
 4. On GitHub: turn on immutable releases (a published release and its tag can then not be changed) and add a rule that protects tags `v*`. The script checks both. For his own account and every collaborator: two-factor sign-in, which the script cannot check.
 5. The rehearsal, below.

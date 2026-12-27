@@ -122,7 +122,7 @@ Each is one builder, one branch from `main`, tests first, an independent review.
 
 **T11.** *Built.* The ten-page guide in `docs/guide` takes the place of the two sheets planned here: what it is, setting it up, using it, how it works, year after year; "By hand" is on page 10. `FACTS.md` names the source of each sentence; `print.mjs` makes the PDF and says FAULT if a page is too full. The PDF is not in the repository: `pages.yml` prints it to `site/guide.pdf` when the page goes out, and `ci.yml` on a pull request that touches the guide or the page (artifact `guide`). You bring it on paper.
 
-**T12.** *Written.* It asks for one thing, a day. It says what HARVEST does, what you bring (the stick for the backup, one with the installer, the printed guide), what he could have ready, and what the two of you do that day, in the order of section 4. It says to wait with the download. Its three pictures and two links come from the page, so it goes out only after step 24 (step 25), and before section 4. Hold its sentences against the program once more that day.
+**T12.** *Written.* It asks for one thing, a day. It says what HARVEST does, what you bring (the installer's checksum on paper, the printed guide) and that he needs a Google account for his Drive, what he could have ready, and what the two of you do that day, in the order of section 4. It says to wait with the download. Its three pictures and two links come from the page, so it goes out only after step 24 (step 25), and before section 4. Hold its sentences against the program once more that day.
 
 **T13.** *Done 2026-12-25.* `W3-export`, "Both come before the release": stage A only, stage B with the first update. `PLAN.md` G8: a Windows 11 x64 PC that is not his, in place of a virtual machine; "with real ones" stays open (question 2). G11, D3 and D6: stage B and the reading of tax forms come with updates. `W1-updater` 13: which trials are dropped (section 5), and the virtual machine is the test PC. `W1-intake`: `intake-on-windows.md` was never written, and the logs of the runs of 2026-12-23 and 2026-12-24 do not hold the figures of its table; the spec now says so, and the rows are still to be run or dropped by a decision.
 
@@ -139,8 +139,8 @@ A fresh clone has no address for commits of its own. Before the first commit set
 |---|---|---|---|
 | 1 | `gh auth status` | the account TTTSNB is the active one | `gh auth switch`, then `gh auth setup-git` |
 | 2 | Make a mailbox only for HARVEST. `gh secret set HARVEST_HELP_ADDRESS -R TTTSNB/harvest`, and type the address. On the Mac, in each terminal for a release: `export HARVEST_HELP_ADDRESS=<the address>` | `gh secret list -R TTTSNB/harvest` names it | without it `release.yml` and `fetch` stop |
-| 3 | `mkdir -m 700 ~/harvest-keys`; `npm --prefix app ci`; in `app/`: `npm run tauri signer generate -- -w ~/harvest-keys/main.key`, then with a USB stick `npm run tauri signer generate -- -w /Volumes/<stick>/spare.key` | each asks for a password; use two long ones, kept in the password manager and on paper | nothing is lost: make them again |
-| 4 | Copy the spare to a second stick, the main key to a stick kept elsewhere | three sticks, none beside its password | do not go on. With both keys lost he can never update again without a visit |
+| 3 | `mkdir -m 700 ~/harvest-keys`; `npm --prefix app ci`; in `app/`: `npm run tauri signer generate -- -w ~/harvest-keys/main.key`, then on an encrypted drive `npm run tauri signer generate -- -w /Volumes/<encrypted drive>/spare.key` | each asks for a password; use two long ones, kept in the password manager and on paper | nothing is lost: make them again |
+| 4 | Keep a second copy of the spare elsewhere, and the main key apart from both | each key in two places, none beside its password | do not go on. With both keys lost he can never update again without a visit |
 | 5 | Copy only `main.key.pub` to `crates/update/keys/main.pub` and `spare.key.pub` to `crates/update/keys/spare.pub`; pull request | in its `app` run the log has `ok  proof: a release build` and no line `skipped: keys/main.pub is empty` (or `spare.pub`) | the file is empty, or not the `.pub` one |
 | 6 | GitHub, Settings, General, Releases: **Enable release immutability** | ticked | |
 | 7 | Settings, Rules, Rulesets, New **tag** ruleset: active, target `v*`, no bypass, "Restrict updates" and "Restrict deletions" | `python3 tools/release.py --dry-run prepare 0.1.0` refuses nothing | it names the setting that is missing |
@@ -161,7 +161,7 @@ A fresh clone has no address for commits of its own. Before the first commit set
 | 14 | `git switch main && git pull`. Wait: `gh run list -R TTTSNB/harvest --branch main -L 4`. On 25 December `ci` on `main` took 37 to 39 minutes, so plan for that | `ci` and `app` green for this commit | cancelled: `gh run rerun <number>`. Red: mend it by a pull request, and wait again |
 | 15 | `python3 tools/release.py tag 0.1.0` | nothing is printed when it worked. `git ls-remote --tags origin v0.1.0` shows the tag, and `gh run list -R TTTSNB/harvest --workflow release.yml -L 1` shows a run of `release` | "is not green": step 14 |
 | 16 | `git fetch origin tag v0.1.0 && git switch --detach v0.1.0`; `python3 tools/release.py fetch 0.1.0` | it waits, then prints the SHA-256 | build failed by chance: `gh run rerun`. For a reason: this number is used up; go on with the next |
-| 17 | Bring `~/harvest-releases/0.1.0/HARVEST-setup.exe` to the test PC on a stick. PowerShell: `Get-FileHash HARVEST-setup.exe`. Install, open, make a sheet, add an invented statement, close, open | the same SHA-256; Settings says 0.1.0; it opens without a question | stop. Do not sign. The next number carries the repair |
+| 17 | Put `~/harvest-releases/0.1.0/HARVEST-setup.exe` into the maintainer's Google Drive and download it on the test PC (the user's PC gets it from the download page, step 2 of section 4). PowerShell: `Get-FileHash HARVEST-setup.exe`. Install, open, make a sheet, add an invented statement, close, open | the same SHA-256 as on the Mac (`shasum -a 256`); Settings says 0.1.0; it opens without a question | stop. Do not sign. The next number carries the repair |
 | 18 | `python3 tools/release.py draft 0.1.0`; type the version; path `~/harvest-keys/main.key`; its password | "A draft of v0.1.0 is on GitHub." | it says what does not fit. Nothing is public |
 | 19 | `python3 tools/release.py publish 0.1.0`. **It cannot be undone, and it does not ask again:** the version is public as soon as the command runs | "Now: release.py confirm" | nothing is public: do what it says |
 | 20 | `python3 tools/release.py confirm 0.1.0`, then `git switch main` | "public and right" | wait some minutes, repeat. If it stays: section E |
@@ -191,21 +191,21 @@ A published version is never deleted: installed copies fetch their own installer
 | The main key may be stolen | `W1-updater` 7, "If a key is lost or stolen" |
 
 ## 4. Beside him at the PC
-**Bring:** a new USB stick for the backup; a second one with the installer and its SHA-256; paper; from your Mac, on paper, the *counts* of T6 for his papers (files, statements that count, files not read); the printed guide.
+**Bring:** the SHA-256 of the installer on paper; paper; from your Mac, on paper, the *counts* of T6 for his papers (files, statements that count, files not read); the printed guide.
 
 | # | Step | Check before you go on |
 |---|---|---|
 | 1 | Look at the PC: Windows has no update waiting; Smart App Control is still off; right-click Documents, Properties: is it in OneDrive? | with OneDrive: the inbox must be outside it (T8) |
 | 2 | He opens the download page and downloads. You compare `Get-FileHash` with your paper, **not with the page** | equal. If not: stop, and find out why |
 | 3 | He goes through the warnings himself, you beside him, and installs | HARVEST in the Start menu; Settings shows the version |
-| 4 | He prints the recovery sheet **twice** (HARVEST cannot print it again) and types the pair back | two pages, all eight words readable on both. One goes to where his important papers are, one to another building, **neither beside the stick**. You take no photo of it |
-| 5 | Backup: the new stick stays in the PC. Settings, Choose a place, "Back up now", "Check backup" | "Last backup" with the time of now, and no fault |
+| 4 | He prints the recovery sheet **twice** (HARVEST cannot print it again) and types the pair back | two pages, all eight words readable on both. One goes to where his important papers are, one to another building, **neither beside the PC**. You take no photo of it |
+| 5 | Backup in his own Google Drive. First Google's Drive app: he installs it and signs in himself. In Drive he makes a folder "HARVEST backup", apart from the folder with his papers. Settings, Choose a place, "Back up now", "Check backup" | "Last backup" with the time of now, no fault, and Google's app shows the files uploaded. Say that it needs the internet and uses his Drive storage |
 | 6 | His past workbooks first. He says which year each is and what each heading means today | each is named with its year. An old `.xls` is saved again in Excel first |
 | 7 | The papers of 2023 to 2026, by "Choose files" | the counts are those of your paper. If not: look for the file, do not guess |
 | 8 | "Your accounts and cards": he answers, you only listen | no account is missing, none stands twice |
 | 9 | He sorts one shop, undoes it, sorts it again, and opens the page behind one amount | he did it without your hand on the mouse |
 | 10 | Export 2024. Compare three totals with his own workbook | what differs is unsorted or on the list you signed. Show him which file he sends and which he keeps |
-| 11 | Google's Drive app: he signs in himself; the default setting (streaming); a new folder "HARVEST". HARVEST, Settings, Choose folder | a file put in from his phone stands under Documents a little later, and is still in Drive. **Say that photos are kept but not read yet** |
+| 11 | Google's Drive app (already in since step 5): the default setting (streaming); a new folder "HARVEST", not the one of the backup. HARVEST, Settings, Choose folder | a file put in from his phone stands under Documents a little later, and is still in Drive. **Say that photos are kept but not read yet** |
 | 12 | "Report a problem": he opens it, reads it, sends one to try | it arrives in the mailbox |
 | 13 | Restart the PC. He opens HARVEST alone | it opens without a question, with everything there; the backup has a newer time |
 
@@ -214,7 +214,7 @@ If the hour is short: 1 to 7 and 13 today, the rest next time.
 **Do not leave him alone with it if** the sheet is not printed and typed back, "Check backup" found a fault, the counts of step 7 are not explained, or a total he knows is wrong without a reason. Then let him look, but say: "Do not send anything to your accountant yet."
 
 **After a week,** a call, he reads aloud, no pictures by email:
-- *Status bar:* the day of the last backup, and whether the stick is still in. *Settings:* the version, the last check for updates.
+- *Status bar:* the day of the last backup, and whether the backup folder can be reached. *Settings:* the version, the last check for updates.
 - *Documents:* is there anything under "Needs you", or "Not counted"? *Overview:* is a month missing that he has?
 - *Google Drive:* did the last file from the phone arrive?
 - Ask: "What did you do that you were not sure about?" and "Where is your sheet?"
@@ -225,9 +225,9 @@ The worst first. All with invented papers, on the test PC. Each is under ten min
 
 | # | Try | Passed when |
 |---|---|---|
-| 1 | **The PC is lost.** Backup on a real USB stick; pull it in the middle of one backup, put it back, "Back up now". Then a second Windows account, stick and printed sheet only: "I have a backup" | the same totals and files; the pulled stick was named, and the next backup is good |
+| 1 | **The PC is lost.** Backup in a Drive folder; quit Google's app in the middle of one backup, start it again, "Back up now". Then a second Windows account with Google's app signed in, and the printed sheet only: "I have a backup" | the same totals and files; the broken backup was named, "Check backup" finds no fault, and the next backup is good. This one must pass before the release |
 | 2 | **Drive stops answering.** Streaming; quit Google's app during a download, then again with the network off; start it again. **Do this one now,** with the installer of a green `app` run on `main`: `gh run download <number> -R TTTSNB/harvest -n harvest-windows-installer` | HARVEST answers all the time and says that Drive is missing; afterwards every file is there once. *If a read hangs for good:* a way to give it up must be built before the release (`W1-intake` 9 c) |
-| 3 | **Download as he does,** in Edge, from the real page, as a user without administrator rights | you reach the first screen with only the words on the page. Write each warning down |
+| 3 | **Download as he does,** in Edge, from the real page (not from the maintainer's Drive), as a user without administrator rights | you reach the first screen with only the words on the page. Write each warning down |
 | 4 | **Drive is only read.** 20 files from a phone or another PC; rename, edit and delete some on the web while HARVEST reads | the list and the version history in Drive show only your changes; each file is stored once |
 | 5 | **The real update,** step 22, with the virus protection of Windows on | as there; no new warning. If one appears, the text at "Update now" must say so |
 | 6 | **An update breaks off.** End the installer in Task Manager while it writes; open HARVEST by hand in between; then the page's "By hand", word for word | HARVEST opens with everything in it, and no word was missing |
@@ -237,7 +237,7 @@ The worst first. All with invented papers, on the test PC. Each is under ten min
 | 10 | **Report a problem** with Gmail in a browser, and with no email program | the whole text arrives; without a program the words of `report_no_program`, or "Copy the text" is found |
 | 11 | **Windows display at 150%, text size at 200%:** Overview, one question, the detail of a payment | nothing is cut off; every button can be reached |
 
-**Dropped for the first release:** Narrator and high contrast (he uses neither, as far as is known: ask him); a real power cut (6 breaks the program file in the same way); `harvest.exe` held open by another program (trial 5 of `W1-updater`; what he would see is not known, but the way out is "By hand", which 6 tries); a backup *in* Drive (e: his goes to a stick); mirroring (b: he gets streaming); 400 files at once (g); "Controlled folder access" (off unless somebody turned it on); a packet over 4 GB; Outlook; a full disk while sorting (tests hold it).
+**Dropped for the first release:** Narrator and high contrast (he uses neither, as far as is known: ask him); a real power cut (6 breaks the program file in the same way); `harvest.exe` held open by another program (trial 5 of `W1-updater`; what he would see is not known, but the way out is "By hand", which 6 tries); mirroring (b: he gets streaming); 400 files at once (g); "Controlled folder access" (off unless somebody turned it on); a packet over 4 GB; Outlook; a full disk while sorting (tests hold it).
 
 ## 6. What waits
 | Left out | When |
@@ -248,7 +248,7 @@ The worst first. All with invented papers, on the test PC. Each is under ten min
 | Filing by itself from history (G4) | after his answers of a year and a signed measurement |
 | The local model; a reader process of its own; unpacking zip files | not before somebody misses them. The second is worth it if a file ever closes HARVEST |
 | A code signing certificate | when Smart App Control is on, or a second person uses HARVEST |
-| A backup in Drive; several watched folders; the film on "How it works" | on request |
+| Several watched folders; the film on "How it works" | on request |
 
 **Not left out, though it would be quicker:** the acceptance (T6, T7), the restore (T4 and trial 1), the update from a real 0.1.0 (step 22). They are what "he can trust it" means.
 

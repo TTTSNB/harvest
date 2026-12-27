@@ -22,7 +22,7 @@ export const UPDATE_CODES: Record<UpdateCode, string> = {
 /** `backup_needed`, where the reason asks for other words. */
 export const NO_BACKUP: Partial<Record<string, string>> = {
   backup_none: 'You have not chosen a place for backups yet. You can choose one in Settings first, or update now with a copy of your records, made on this PC in the folder HARVEST Updates.',
-  backup_place_missing: 'Your backup drive is not connected. Connect it and try again, or update now with a copy of your records kept on this PC.',
+  backup_place_missing: 'Your backup folder cannot be reached. Check that Google Drive is running, or that the drive is connected, and try again, or update now with a copy of your records kept on this PC.',
 };
 
 export const UPDATE_TEXT = {
