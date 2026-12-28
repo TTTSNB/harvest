@@ -28,10 +28,10 @@ const invoke = (page, command, args = {}) => page.evaluate(([c, a]) => window.__
 export async function openSettings(page) {
   await rail(page, 'Settings').click();
   await page.getByRole('heading', { level: 1, name: 'Settings' }).waitFor();
-  await panel(page).locator('p.state').waitFor();
+  await panel(page).locator('p.state:not(.check-line)').waitFor();
 }
 
-export const backupLine = async (page) => squeeze(await panel(page).locator('p.state').innerText());
+export const backupLine = async (page) => squeeze(await panel(page).locator('p.state:not(.check-line)').innerText());
 export const placeText = async (page) => squeeze(await panel(page).locator('dl dd').first().innerText());
 
 /** Clicks "Choose a place" (or "Change"); `window` then drives the system's own window. Waits for the page to name the folder. */
@@ -41,6 +41,13 @@ export async function choosePlace(page, folder, window) {
   await until(`the page to name ${basename(folder)} as the place`, async () => (await placeText(page)).toLowerCase().includes(basename(folder).toLowerCase()), 30)
     .catch(async (error) => { throw new Error(`${error.message}; the page names "${await placeText(page)}"`); });
 }
+
+/** The line that says what the last check found, once it says `text`. */
+const checkLine = async (page, text) => {
+  const line = panel(page).locator('p.check-line').filter({ hasText: text });
+  await line.waitFor();
+  return squeeze(await line.innerText());
+};
 
 /**
  * "Back up now" or "Check backup", and the wait until the line says "Last backup" again. The line is read
@@ -189,7 +196,8 @@ export async function backupSteps(env) {
     const before = sealedIn(backupFolder(place)).length;
     const done = await press(here(), 'Check backup');
     assert.equal(sealedIn(backupFolder(place)).length, before, 'the check changed the number of papers in the backup');
-    return `"${done.line}" after ${Math.round(done.took / 1000)} s, ${done.ran ? 'the page showed it running' : 'a run too short to be seen'}`;
+    const found = await checkLine(here(), 'No fault found.');
+    return `"${found}", "${done.line}" after ${Math.round(done.took / 1000)} s, ${done.ran ? 'the page showed it running' : 'a run too short to be seen'}`;
   });
 
   await soft('B4', 'one damaged file in a copy of the backup folder is found by "Check backup"', async () => {
@@ -210,6 +218,7 @@ export async function backupSteps(env) {
       assert.notEqual(sha(victim), createHash('sha256').update(good).digest('hex'), 'the file was not damaged');
       await press(here(), 'Check backup');
       await until('the damaged paper to be mended by the check', () => readFileSync(victim).equals(good), 120);
+      await checkLine(here(), '1 document was missing or damaged and was copied again. The backup is whole.');
       return `one byte of a paper of ${sealedIn(copy).length} was changed (size and time kept); after "Check backup" it is the good paper again`;
     } finally {
       await use(place).catch(() => {});
