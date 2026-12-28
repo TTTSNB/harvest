@@ -58,9 +58,11 @@
   .overview-screen .strip .cell { flex: 1 1 220px; border-left: 0; border-top: 1px solid var(--rule); }
   /* The account has a line of its own above two rows of six months, each with its name: a row of
      twelve has no room for "Missing". */
-  .overview-screen .categories th { padding-left: 4px; padding-right: 4px; font-size: 11px; }
-  .overview-screen .categories th:nth-child(1) { width: 26%; }
-  .overview-screen .categories th:nth-child(2) { width: 24%; }
+  /* An amount is not cut: the columns take the width of what is in them, and the names wrap. */
+  .overview-screen .categories { table-layout: auto; }
+  .overview-screen .categories th:nth-child(n) { width: auto; }
+  .overview-screen .categories th, .overview-screen .categories td { padding-left: 4px; padding-right: 4px; font-size: 11px; }
+  .overview-screen .categories .link { font-size: 12px; overflow-wrap: anywhere; }
   .overview-screen .coverage, .overview-screen .coverage tbody { display: block; }
   .overview-screen .coverage thead { display: none; }
   .overview-screen .coverage tbody tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 4px 10px 8px; border-bottom: 1px solid var(--rule); }

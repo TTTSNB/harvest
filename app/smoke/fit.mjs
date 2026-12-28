@@ -35,6 +35,11 @@ export const squeezed = (page) =>
       .map((cell) => `${cell.textContent.trim().slice(0, 40)} (${cell.getAttribute('class')})`),
   );
 
+async function cells(page, what, width) {
+  const found = await squeezed(page);
+  assert.deepEqual(found, [], `${what}: text lies over the next cell at ${width} wide: ${found.slice(0, 5).join('; ')}`);
+}
+
 async function tabs(page) {
   await page.evaluate(() => {
     document.activeElement?.blur();
@@ -63,13 +68,13 @@ export async function sizes(page, what) {
   for (const width of [1920, 1440, 1280, 1241, 1100, 900, 761]) {
     await page.setViewportSize({ width, height: 720 });
     await sleep(100);
-    assert.deepEqual(await squeezed(page), [], `${what}: text lies over the next cell at ${width} wide`);
+    await cells(page, what, width);
   }
   for (const width of [1024, 512]) {
     await page.setViewportSize({ width, height: 700 });
     await sleep(300);
     assert.deepEqual(await overflowing(page), [], `${what} is too wide at ${width} by 700`);
-    assert.deepEqual(await squeezed(page), [], `${what}: text lies over the next cell at ${width} wide`);
+    await cells(page, what, width);
     buttons.push(await tabs(page));
   }
   await page.setViewportSize({ width: 1280, height: 720 });

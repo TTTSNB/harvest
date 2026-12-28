@@ -34,10 +34,13 @@ const answers = {
   years: [YEAR],
   rules: [],
   answers: [],
+  // Long names and long amounts, one of them a refund: the tables must hold them in the narrowest window.
   year: {
-    year: YEAR, places: [], you_and_business: '0.00', on_the_way: '0.00', open_sum: { count: 0, out: '0.00', into: '0.00' },
+    year: YEAR,
+    places: [['Supplies', '48193.23'], ['Repairs and maintenance', '-12114.23'], ['Advertising', '880.50']]
+      .map(([name, amount], n) => ({ place: { kind: 'business', id: `urn:invented:category/${n}`, name }, count: 1240 + n, amount })), you_and_business: '0.00', on_the_way: '0.00', open_sum: { count: 0, out: '0.00', into: '0.00' },
     income: '0.00', expenses: '0.00', own_only: { count: 0, out: '0.00', into: '0.00' }, share: null, papers: true, sorted: false, open: [],
-    categories: [],
+    categories: ['Supplies', 'Repairs and maintenance', 'Advertising'].map((name, n) => ({ id: `urn:invented:category/${n}`, name, kind: 'expense' })),
     accounts: Array.from({ length: 8 }, (_, n) => ({ id: `urn:invented:account/${n}`, name: null, ending: String(1000 + n), layout: null })),
   },
   todo: { year: YEAR, app_names: [], first: [], suggested: [], groups: [], then: [], also_changed: [] },
