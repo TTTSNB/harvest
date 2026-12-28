@@ -27,7 +27,7 @@ On every call, whatever went well, ask about the two sheets (2.1 to 2.4).
 - **3.3** (not ready): nothing to do but sign in. After two minutes the screen offers **Open Settings**; do not use it unless the wait does not end. Then: Settings, Backup, Choose a place, and a folder `HARVEST backup` in his Drive; Google Drive folder, Choose folder, `HARVEST papers`.
 - **3.8** (not set up): read the sentence back and match it.
   - *Could not tell which folder is your main Google Drive folder*: he presses **Open Settings** and chooses both folders as under 3.3.
-  - *There is already a backup here, of sheet {n}*: stop, and he presses **Back**. If the sheet is his own, he is on a PC that needs **I have a backup** (R.1). **Use it anyway** only for a backup that is not his.
+  - *There is already a backup here, of sheet {n}*: stop, and he presses **Back**. If the sheet is his own and he has added no papers here yet: he closes HARVEST, presses the Windows key and R, types `%LOCALAPPDATA%`, and renames the folder `HARVEST Records` there to `HARVEST Records old`. He opens HARVEST again and presses **I have a backup** on 1.1. The two sheets he just printed open nothing: he destroys them. If he has added papers, change nothing and look at it later. **Use it anyway** only for a backup that is not his.
   - *A file called {name} where the folder should be*, *did not let HARVEST make a folder*, *did not answer*: he fixes the one thing it says and presses **Try again**.
   - *The folders are there. The backup is not.*: **Try again** makes the backup.
   - Any 3.8: the link **Report a problem** stands beside the number.
