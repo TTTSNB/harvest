@@ -83,15 +83,17 @@ const block = (page) => page.getByRole('region', { name: 'Updates' });
 const settings = (page) => page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
 
 async function setUp(page) {
+  await button(page, 'Start').click();
   await page.locator('.sheet .words li').first().waitFor();
-  const words = await page.$$eval('.sheet .words li', (lines) => lines.map((line) => line.lastChild.textContent));
-  await button(page, 'Continue').click();
+  const words = await page.$$eval('.sheet:not(.sheet-copy) .words li', (lines) => lines.map((line) => line.lastChild.textContent));
+  await button(page, 'I have no printer').click();
+  await button(page, 'I have written them').click();
   try {
     await page.locator('#words').fill(words.join(' '));
   } catch {
     throw new Error('could not type into the field');
   }
-  await button(page, 'Finish and open Overview').click();
+  await button(page, 'Go on').click();
   await overview(page);
 }
 
