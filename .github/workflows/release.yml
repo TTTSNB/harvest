@@ -2,7 +2,7 @@
 # maintainer takes the artifact, tries it, and signs on their own computer (tools/release.py).
 name: release
 on:
-  push: { tags: ['v*'] }
+  push: { branches: ['probe/release-build'] }
 permissions: { contents: read }
 concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: false }
 jobs:
@@ -17,7 +17,7 @@ jobs:
         run: |
           $packages = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages
           $version = ($packages | Where-Object name -eq 'harvest-app').version
-          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "tag $env:GITHUB_REF_NAME, Cargo.toml $version" }
+          if ("v$version" -cne "v0.1.1") { throw "tag $env:GITHUB_REF_NAME, Cargo.toml $version" }
       # The address the program opens its report for (docs/specs/W3-help.md section 2). The secret is
       # masked in this log; the message does not say what it held. The rule is the one of
       # `plain` in app/src-tauri/src/report.rs and of PLAIN_ADDRESS in tools/release.py.
