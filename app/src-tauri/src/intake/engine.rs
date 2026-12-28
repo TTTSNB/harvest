@@ -75,7 +75,8 @@ pub struct BackupState {
     pub at: Option<i64>,
     pub late: bool,
     pub missing: u32,
-    /// What the last check found, if it ended without a fault and since then nothing has ended it again.
+    /// What the last check found, if it ended without a fault. It stays until another check ends, another
+    /// place is chosen, or a backup shows that the newest copy opens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked: Option<Checked>,
 }

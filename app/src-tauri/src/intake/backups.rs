@@ -6,7 +6,7 @@ use harvest_core::{
     slot::StoreId,
 };
 use serde::Serialize;
-use std::{cell::Cell, sync::{atomic::Ordering, Mutex}};
+use std::{cell::Cell, path::{Path, PathBuf}, sync::{atomic::Ordering, Mutex}};
 
 /// After the last change, when nothing is being taken in or read.
 const QUIET: i64 = 120;
@@ -31,6 +31,15 @@ pub struct Checked {
     pub damaged: bool,
 }
 
+/// A backup that was made and could not be noted in the settings: the next turn notes it again, if the
+/// records are still what it holds, and does not make another.
+#[derive(Debug, Clone)]
+struct Finished { place: PathBuf, last: LastGood, next: String }
+
+/// What noting a finished backup came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Noted { Kept, Moved, Unsaved }
+
 #[derive(Default)]
 struct State {
     asked: Option<Asked>,
@@ -44,6 +53,7 @@ struct State {
     /// Whether what is backed up is what is here.
     current: bool,
     checked: Option<Checked>,
+    pending: Option<Finished>,
 }
 
 pub struct Backups {
@@ -88,12 +98,19 @@ impl Backups {
     pub fn forget(&self) {
         let mut state = locked(&self.state);
         (state.failed, state.current, state.length, state.tried) = (None, false, None, 0);
-        (state.asked, state.checked) = (None, None);
+        (state.asked, state.checked, state.pending) = (None, None, None);
     }
     /// A backup that did not come to its end.
     pub fn stopped(&self) {
         let mut state = locked(&self.state);
-        if state.running { (state.running, state.failed) = (false, Some(Code::BackupFailed)); }
+        if state.running { (state.running, state.failed, state.checked) = (false, Some(Code::BackupFailed), None); }
+    }
+    /// A backup that is good was made and noted. The line of a check that says the newest copy did not
+    /// open is out of date then.
+    fn made(&self, now: i64) {
+        let mut state = locked(&self.state);
+        (state.made, state.current, state.failed, state.pending) = (now, true, None, None);
+        if state.checked.is_some_and(|c| c.damaged) { state.checked = None; }
     }
     pub fn ask(&self, what: Asked) {
         let mut state = locked(&self.state);
@@ -133,17 +150,30 @@ impl Intake {
         self.backup_good().map(drop)
     }
 
+    /// Notes a finished backup in the settings, if the place is still the one it was made in.
+    fn note_good(&self, place: &Path, last: LastGood, next: String) -> Noted {
+        let held = Cell::new(false);
+        let saved = self.change(|s| {
+            held.set(s.backup.as_deref() == Some(place));
+            if held.get() { (s.good, s.next) = (Some(last), next); }
+        }).is_ok();
+        match (held.get(), saved) {
+            (false, _) => Noted::Moved,
+            (true, false) => Noted::Unsaved,
+            (true, true) => Noted::Kept,
+        }
+    }
+
     /// The backup before the records are exchanged (start over, go back): the same, and marked as one that
     /// is never thinned (W3-help 4.4).
     /// The length and head of the records the backup holds.
     pub fn backup_before_again(&self) -> Result<(i64, [u8; 32]), Code> {
-        let good = self.backup_good()?;
-        let place = locked(&self.settings).backup.clone().ok_or(Code::BackupNone)?;
+        let (good, place) = self.backup_good()?;
         Backup::at(&place, &self.backups.id).keep(&good).map_err(|_| Code::BackupFailed)?;
         Ok((good.length, good.head))
     }
 
-    fn backup_good(&self) -> Result<harvest_core::backup::Good, Code> {
+    fn backup_good(&self) -> Result<(harvest_core::backup::Good, PathBuf), Code> {
         let settings = locked(&self.settings).clone();
         let Some(place) = settings.backup.clone() else { return Err(Code::BackupNone) };
         if !place.is_dir() { return Err(Code::BackupPlaceMissing); }
@@ -156,16 +186,10 @@ impl Intake {
         // With files unread it is not complete.
         if good.unread > 0 { return Err(Code::BackupFailed); }
         let last = LastGood { at: good.at, length: good.length, head: good.head };
-        // The place was changed while it was made: it is not the backup of the place that is set now.
-        let held = Cell::new(false);
-        let _ = self.change(|s| {
-            held.set(s.backup.as_deref() == Some(place.as_path()));
-            if held.get() { (s.good, s.next) = (Some(last), good.next.clone()); }
-        });
-        if !held.get() { return Err(Code::BackupFailed); }
-        let mut state = locked(&self.backups.state);
-        (state.made, state.current, state.failed) = (now, true, None);
-        Ok(good)
+        // A place changed while it was made, or a note that cannot be kept, is not a backup that is good.
+        if self.note_good(&place, last, good.next.clone()) != Noted::Kept { return Err(Code::BackupFailed); }
+        self.backups.made(now);
+        Ok((good, place))
     }
 
     /// Makes or checks a backup if one is due. `false`: nothing was done.
@@ -199,20 +223,34 @@ impl Intake {
             (state.running, state.tried) = (true, now);
             state.asked.take().unwrap_or(Asked::Backup)
         };
+        // A backup of these very records that was made and not noted: it is noted, not made again.
+        let finished = {
+            let mut state = locked(&self.backups.state);
+            let same = state.pending.as_ref().is_some_and(|f| f.place == place && f.last.length == length && Some(f.last.head) == head);
+            if !same { state.pending = None; }
+            if asked == Asked::Backup { state.pending.take() } else { None }
+        };
         let records = self.records.join("records.harvest");
         let backup = Backup::at(&place, &self.backups.id);
         let live = Worker { shared, gone: Cell::new(false) };
         // Stops too once the list has not been given.
         let go_on = || !self.resting.load(Ordering::SeqCst) && !live.gone.get();
         // The place is his to make; one that is gone is not made again.
-        let (mut checked, mut made) = (None, false);
+        let (mut checked, mut made, mut unsaved) = (None, false, None);
         let failed = if !place.is_dir() {
             Some(Code::BackupPlaceMissing)
+        } else if let Some(done) = finished {
+            let noted = self.note_good(&place, done.last.clone(), done.next.clone());
+            made = noted == Noted::Kept;
+            if noted == Noted::Unsaved { unsaved = Some(done); }
+            (noted == Noted::Unsaved).then_some(Code::BackupFailed)
         } else if asked == Asked::Check {
             match backup.check(&records, &shared.docs, &live, &go_on) {
                 Ok(found) if !found.findings.is_empty() => Some(Code::RecordsFault),
                 Ok(found) if found.missing > 0 => Some(Code::DocumentsMissing),
                 Ok(found) if found.unread > 0 => Some(Code::BackupFailed),
+                // Without the list of documents nothing was compared.
+                Ok(_) if live.gone.get() => Some(Code::BackupFailed),
                 Ok(found) => {
                     checked = Some(Checked { at: shared.now(), mended: found.mended, damaged: !found.damaged.is_empty() });
                     None
@@ -226,13 +264,10 @@ impl Intake {
                 Ok(good) => {
                     let last = LastGood { at: good.at, length: good.length, head: good.head };
                     // Noted only if the place is still the one it was made in.
-                    let held = Cell::new(false);
-                    let saved = self.change(|s| {
-                        held.set(s.backup.as_deref() == Some(place.as_path()));
-                        if held.get() { (s.good, s.next) = (Some(last), good.next); }
-                    }).is_ok();
-                    made = held.get() && saved;
-                    (held.get() && !saved).then_some(Code::BackupFailed)
+                    let noted = self.note_good(&place, last.clone(), good.next.clone());
+                    made = noted == Noted::Kept;
+                    if noted == Noted::Unsaved { unsaved = Some(Finished { place: place.clone(), last, next: good.next }); }
+                    (noted == Noted::Unsaved).then_some(Code::BackupFailed)
                 }
                 Err(e) => Some(code(e)),
             }
@@ -250,8 +285,14 @@ impl Intake {
         let mut state = locked(&self.backups.state);
         state.running = false;
         if settings.backup.as_deref() == Some(place.as_path()) {
-            (state.failed, state.checked) = (failed, checked);
-            if made { (state.made, state.current) = (now, true); }
+            state.failed = failed;
+            // Only the end of a check, and a backup that shows the newest copy opens, change the line of a check.
+            if asked == Asked::Check { state.checked = checked; }
+            if unsaved.is_some() { state.pending = unsaved; }
+            if made {
+                (state.made, state.current) = (now, true);
+                if state.checked.is_some_and(|c| c.damaged) { state.checked = None; }
+            }
         } else {
             // What this turn has seen of the length is of the old place: the new one is due at once.
             (state.length, state.tried, state.current) = (None, 0, false);
@@ -270,6 +311,20 @@ mod tests {
         assert_eq!(code(BackupError::Full), Code::BackupFull);
         assert_eq!(code(BackupError::NoSheet), Code::BackupNoSheet);
         assert_eq!(code(BackupError::Stopped), Code::BackupFailed);
+    }
+
+    #[test]
+    fn a_backup_that_did_not_come_to_its_end_leaves_no_line_of_a_check() {
+        let home = crate::intake::fixture::Home::new();
+        let backups = Backups::new(home.id);
+        let line = Checked { at: 5, mended: 0, damaged: false };
+        locked(&backups.state).checked = Some(line);
+        backups.stopped();
+        assert_eq!(locked(&backups.state).checked, Some(line), "nothing was running");
+        (locked(&backups.state).running, locked(&backups.state).checked) = (true, Some(line));
+        backups.stopped();
+        let state = locked(&backups.state);
+        assert_eq!((state.running, state.failed, state.checked), (false, Some(Code::BackupFailed), None));
     }
 
     #[test]

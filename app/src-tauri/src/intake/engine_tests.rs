@@ -1685,21 +1685,29 @@ fn f3_a_save_that_fails_changes_nothing() {
 
 type Once = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 /// The records, with a job to do once, in the middle of a turn of the backup.
-struct Stirs { held: Held, once: Once }
+struct Stirs { held: Held, once: Once, skip: Arc<AtomicUsize> }
 impl Books for Stirs {
     fn run(&self, job: Job) -> bool {
-        let then = self.once.lock().expect("free").take();
+        let skipped = self.skip.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+        let then = if skipped { None } else { self.once.lock().expect("free").take() };
         if let Some(then) = then { then(); }
         self.held.run(job)
     }
 }
+/// The records, that answer only so many more jobs: after that the list of documents is not given.
+struct Cuts { held: Held, allow: Arc<AtomicUsize> }
+impl Books for Cuts {
+    fn run(&self, job: Job) -> bool {
+        self.allow.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() && self.held.run(job)
+    }
+}
 /// Intake whose next turn of the backup does `then` after it has taken the place it makes the backup in.
-fn stirred(home: &Home) -> (Arc<Intake>, Once) {
-    let once = Once::default();
+fn stirred(home: &Home) -> (Arc<Intake>, Once, Arc<AtomicUsize>) {
+    let (once, skip) = (Once::default(), Arc::new(AtomicUsize::new(0)));
     let now = Arc::clone(&home.now);
-    let desk = Desk::new(Box::new(Stirs { held: home.held.clone(), once: Arc::clone(&once) }));
+    let desk = Desk::new(Box::new(Stirs { held: home.held.clone(), once: Arc::clone(&once), skip: Arc::clone(&skip) }));
     let shared = Shared::new(Arc::clone(&home.docs), desk, Box::new(move || now.load(Ordering::SeqCst)));
-    (open_with(home, shared, engine::on_disk(), Box::new(engine())), once)
+    (open_with(home, shared, engine::on_disk(), Box::new(engine())), once, skip)
 }
 
 #[test]
@@ -1707,14 +1715,18 @@ fn f4_a_backup_that_ends_late_does_not_count_for_the_new_place() {
     for check in [false, true] {
         let home = Home::new();
         let (old, new) = (folder(&home, "old"), folder(&home, "new"));
-        let (intake, once) = stirred(&home);
+        let (intake, once, skip) = stirred(&home);
         intake.choose(Which::Backup, &old).expect("chosen");
+        // What a check looks at.
+        if check { assert!(intake.turn_backup()); }
         let weak = Arc::downgrade(&intake);
         let to_new = new.clone();
         *once.lock().expect("free") = Some(Box::new(move || { weak.upgrade().expect("open").choose(Which::Backup, &to_new).expect("chosen"); }));
-        if check { intake.check_backup(); }
+        // The first job of a turn asks for the length; a check then asks for the documents, a backup for the head.
+        if check { skip.store(1, Ordering::SeqCst); intake.check_backup(); }
+        let before = entries(&old);
         assert!(intake.turn_backup());
-        assert!(entries(&old) > 0 || check, "it was made where it was begun");
+        assert_eq!(entries(&old) > before, !check, "a backup was made where it was begun, a check made nothing");
         let settings = super::locked(&intake.settings).clone();
         assert_eq!((settings.backup.as_deref(), settings.good, settings.next.as_str()), (Some(fs::canonicalize(&new).expect("resolves").as_path()), None, ""), "good stays empty");
         let state = intake.status().backup;
@@ -1722,6 +1734,7 @@ fn f4_a_backup_that_ends_late_does_not_count_for_the_new_place() {
         assert_eq!(entries(&new), 0);
 
         assert!(intake.turn_backup(), "the next turn makes one in the new place");
+        if check { assert_eq!(intake.status().backup.checked, None); }
         assert!(entries(&new) > 0);
         assert_eq!(intake.status().backup.code, Code::BackupGood);
         assert!(super::locked(&intake.settings).good.is_some());
@@ -1732,7 +1745,7 @@ fn f4_a_backup_that_ends_late_does_not_count_for_the_new_place() {
 fn f4_a_backup_before_an_update_that_ends_late_is_refused() {
     let home = Home::new();
     let (old, new) = (folder(&home, "old"), folder(&home, "new"));
-    let (intake, once) = stirred(&home);
+    let (intake, once, _) = stirred(&home);
     intake.choose(Which::Backup, &old).expect("chosen");
     let weak = Arc::downgrade(&intake);
     *once.lock().expect("free") = Some(Box::new(move || { weak.upgrade().expect("open").choose(Which::Backup, &new).expect("chosen"); }));
@@ -1782,6 +1795,8 @@ fn f5_first_stands_where_it_was_written_and_otherwise_where_the_settings_say() {
         intake.choose(which, &folder(&home, &format!("place-{which:?}"))).expect("chosen");
         assert_eq!(super::locked(&intake.settings).first, Some(3), "{which:?} leaves it");
     }
+    // Absent, a place set, and the records emptied of documents: finished, never led through step 3 again.
+    assert_eq!(Settings { backup: Some("stick".into()), ..Settings::default() }.first_step(false), 0);
     // "Start over" keeps the settings: a 0 stays.
     intake.change(|s| s.first = Some(0)).expect("kept");
     assert!(settings::after_exchange(&home.docs, harvest_core::vault::Wanted::Begin, None));
@@ -1822,14 +1837,18 @@ fn f6_the_check_answers_what_it_found_and_a_fault_another_place_and_a_restart_le
 
     // A restart does not know it.
     assert_eq!(open(&home).status().backup.checked, None);
-    // A backup made since ends it.
+    // A backup made since ends the line only when it says that the newest copy did not open.
     intake.backup_now();
     assert!(intake.turn_backup());
     assert_eq!(intake.status().backup.checked, None);
+    fs::remove_file(backup.join("records 2031-01-01 000000 00000001 abcdef12.harvest")).expect("removes");
+    let line = checked(&intake).checked;
+    assert_eq!(line.map(|c| (c.mended, c.damaged)), Some((0, false)));
+    intake.backup_now();
+    assert!(intake.turn_backup());
+    assert_eq!(intake.status().backup.checked, line, "a backup does not end the line of a check");
 
     // A fault, a check that could not end, and another place.
-    checked(&intake);
-    assert!(intake.status().backup.checked.is_some());
     let documents = sealed(&home.dir.path().join("records"));
     let held = sealed(&backup);
     assert!(!documents.is_empty() && !held.is_empty());
@@ -1845,4 +1864,78 @@ fn f6_the_check_answers_what_it_found_and_a_fault_another_place_and_a_restart_le
     fs::rename(home.dir.path().join("away"), &old).expect("renames");
     intake.choose(Which::Backup, &other).expect("chosen");
     assert_eq!(intake.status().backup.checked, None);
+}
+
+fn records_files(place: &Path) -> usize {
+    let folder = fs::read_dir(place).expect("lists").map(|e| e.expect("entry").path()).find(|p| p.is_dir()).expect("a backup folder");
+    fs::read_dir(folder).expect("lists").filter(|e| e.as_ref().expect("entry").file_name().to_string_lossy().starts_with("records ")).count()
+}
+
+#[test]
+fn f7_a_backup_whose_note_cannot_be_kept_is_not_made_again_but_noted_once_it_can() {
+    let home = Home::new();
+    let place = folder(&home, "place");
+    let intake = open(&home);
+    intake.choose(Which::Backup, &place).expect("chosen");
+    assert!(intake.turn_backup());
+    let begun = records_files(&place);
+    put(&home.inbox(), "a.txt", b"one");
+    work(&home, &intake);
+    let good = super::locked(&intake.settings).good.clone();
+    let broken = Unkeepable::at(&home);
+    intake.backup_now();
+    assert!(intake.turn_backup());
+    assert_eq!(intake.status().backup.code, Code::BackupFailed);
+    let made = records_files(&place);
+    assert!(made > begun, "one more was made");
+    for _ in 0..5 {
+        home.pass(61);
+        intake.backup_now();
+        assert!(intake.turn_backup());
+        assert_eq!(records_files(&place), made, "the note is tried again, not the backup");
+    }
+    broken.mend();
+    home.pass(61);
+    assert!(intake.turn_backup());
+    let now = super::locked(&intake.settings).good.clone();
+    assert!(now.is_some() && now != good, "noted");
+    assert_eq!(records_files(&place), made);
+    assert_eq!(intake.status().backup.code, Code::BackupGood);
+    home.pass(61);
+    assert!(!intake.turn_backup(), "and nothing more is due");
+    assert_eq!(records_files(&place), made);
+}
+
+#[test]
+fn f8_a_check_whose_list_of_documents_was_not_given_does_not_find_no_fault() {
+    let home = Home::new();
+    let place = folder(&home, "place");
+    let allow = Arc::new(AtomicUsize::new(usize::MAX));
+    let desk = Desk::new(Box::new(Cuts { held: home.held.clone(), allow: Arc::clone(&allow) }));
+    let now = Arc::clone(&home.now);
+    let shared = Shared::new(Arc::clone(&home.docs), desk, Box::new(move || now.load(Ordering::SeqCst)));
+    let intake = open_with(&home, shared, engine::on_disk(), Box::new(engine()));
+    intake.choose(Which::Backup, &place).expect("chosen");
+    assert!(intake.turn_backup());
+    // The length is given, the list of documents is not.
+    allow.store(1, Ordering::SeqCst);
+    intake.check_backup();
+    assert!(intake.turn_backup());
+    let state = intake.status().backup;
+    assert_eq!((state.code, state.checked), (Code::BackupFailed, None));
+}
+
+#[test]
+fn f9_a_backup_before_an_update_or_a_start_over_that_cannot_be_noted_is_refused() {
+    let home = Home::new();
+    let place = folder(&home, "place");
+    let intake = open(&home);
+    assert_eq!(intake.backup_before_again(), Err(Code::BackupNone), "no start over without a place");
+    intake.choose(Which::Backup, &place).expect("chosen");
+    let broken = Unkeepable::at(&home);
+    assert_eq!(intake.backup_before_update(), Err(Code::BackupFailed));
+    assert_eq!(intake.backup_before_again(), Err(Code::BackupFailed));
+    broken.mend();
+    assert_eq!(intake.backup_before_update(), Ok(()));
+    assert!(intake.backup_before_again().is_ok());
 }

@@ -91,8 +91,8 @@ describe('with the places chosen', () => {
 
   it.each([
     [{ at: 1_900_000_100, mended: 0, damaged: false }, /^Checked Mar \d+, 2030 at .*\. No fault found\.$/],
-    [{ at: 1_900_000_100, mended: 3, damaged: false }, /^Checked Mar \d+, 2030 at .*\. 3 documents were copied again\. The backup is whole\.$/],
-    [{ at: 1_900_000_100, mended: 1, damaged: false }, /^Checked Mar \d+, 2030 at .*\. 1 document was copied again\. The backup is whole\.$/],
+    [{ at: 1_900_000_100, mended: 3, damaged: false }, /^Checked Mar \d+, 2030 at .*\. 3 documents were missing or damaged and were copied again\. The backup is whole\.$/],
+    [{ at: 1_900_000_100, mended: 1, damaged: false }, /^Checked Mar \d+, 2030 at .*\. 1 document was missing or damaged and was copied again\. The backup is whole\.$/],
     [{ at: 1_900_000_100, mended: 0, damaged: true }, /^Checked Mar \d+, 2030 at .*\. The newest copy of your records did not open, an earlier one did\. Press Back up now, then Check backup again\.$/],
     [{ at: 1_900_000_100, mended: 2, damaged: true }, /^Checked Mar \d+, 2030 at .*\. The newest copy of your records did not open, an earlier one did\. Press Back up now, then Check backup again\.$/],
   ])('says what the check found: %j', async (checked, text) => {
