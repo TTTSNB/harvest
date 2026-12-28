@@ -129,7 +129,7 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     app.manage(updater);
     app.manage(worker);
     app.manage(open);
-    app.manage(Arc::new(first::Drive::new(Arc::new(first::windows::Pc), Arc::new(first::make::Real))));
+    app.manage(Arc::new(first::Drive::new(Arc::new(first::windows::Pc))));
     app.manage(Arc::<worker::restoring::Steps>::default());
     open_window(app)
 }

@@ -243,7 +243,14 @@ fn makes_two_folders_and_nothing_else(id: Id) {
     let find = |name: &str| files.iter().find(|(file, _)| file == name).map(|(_, source)| source.as_str()).expect(name);
     let make = find("first/make.rs");
     holds(id, "it is given anything but the two names", make.contains("Papers => \"HARVEST papers\"") && make.contains("Backup => \"HARVEST backup\"") && make.matches("fs::create_dir(path)").count() == 1);
-    holds(id, "the folders are made by a function that is given a name", make.contains("pub fn prepare(disk: &dyn Disk, place: &Path, plan: &DrivePlan, anyway: bool)"));
+    holds(id, "the folders are made by a function that is given a name", make.contains("pub(super) fn prepare(disk: &dyn Disk, place: &Path, plan: &DrivePlan, anyway: bool, stop: &AtomicBool)"));
+    // It reaches no settings and no intake: a call that comes back late can change nothing but an empty folder.
+    for reach in ["Intake", "settings::save", "change("] {
+        holds(id, &format!("first/make.rs holds {reach}"), !make.contains(reach));
+    }
+    let makers: Vec<&str> = files.iter().filter(|(_, source)| source.contains("disk.make(") || source.contains("fn make(&self")).map(|(name, _)| name.as_str()).collect();
+    holds(id, &format!("{makers:?} make a folder through the disk"), makers == ["first/make.rs"]);
+    holds(id, "the disk and the real one are public beyond the first start", make.contains("pub(super) trait Disk") && make.contains("pub(super) struct Real;") && !make.contains("pub trait") && !make.contains("pub struct"));
     let callers: Vec<&str> = files.iter().filter(|(_, source)| source.contains("make::prepare(")).map(|(name, _)| name.as_str()).collect();
     holds(id, &format!("{callers:?} call what makes the folders"), callers == ["first/mod.rs"]);
     holds(id, "something but the press of Use my Google Drive reaches it", find("first/mod.rs").matches("pub fn use_drive(").count() == 1 && find("first_commands.rs").matches("use_drive(").count() == 1);

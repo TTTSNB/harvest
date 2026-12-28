@@ -88,7 +88,7 @@ impl Rig {
     }
     fn my_drive(&self) -> PathBuf { self.cloud.path().join("G").join("My Drive") }
     fn drive(&self, disk: impl Disk + 'static) -> Drive {
-        let mut drive = Drive::new(Arc::new(self.pc.clone()), Arc::new(disk));
+        let mut drive = Drive::with(Arc::new(self.pc.clone()), Arc::new(disk));
         drive.limits.settle = Duration::ZERO;
         drive
     }
@@ -188,7 +188,7 @@ fn f9_makes_no_folder_unless_the_state_is_ready_and_nothing_is_in_the_way() {
     ];
     let before = tree(rig.cloud.path());
     for (what, pc, answer) in cases {
-        let drive = Drive::new(Arc::new(pc), Arc::new(Real));
+        let drive = Drive::with(Arc::new(pc), Arc::new(Real));
         assert_eq!(drive.use_drive(&rig.intake, false), answer, "{what}");
         assert_eq!(tree(rig.cloud.path()), before, "{what}: the tree is the same");
         assert_eq!(rig.settings(), rig.base, "{what}: nothing was set");
@@ -230,7 +230,7 @@ fn f9_a_backup_of_another_sheet_and_a_drive_that_moves_stop_it_before_anything_i
     }
     let (g, h) = (rig.cloud.path().join("G"), rig.cloud.path().join("H"));
     fs::create_dir_all(h.join("My Drive")).expect("makes");
-    let mut drive = Drive::new(Arc::new(Moves(Mutex::new(0), g, h)), Arc::new(Real));
+    let mut drive = Drive::with(Arc::new(Moves(Mutex::new(0), g, h)), Arc::new(Real));
     drive.limits.settle = Duration::ZERO;
     let before = tree(rig.cloud.path());
     assert_eq!(drive.use_drive(&rig.intake, true), Used::State { state: Looked::NotReady });
@@ -291,7 +291,7 @@ fn f10_the_two_folders_are_made_or_used_and_what_was_in_them_stays() {
     }
     let rig = Rig::new();
     fs::remove_dir(rig.my_drive()).expect("takes it away");
-    let mut drive = Drive::new(Arc::new(Ghost(rig.cloud.path().join("G"))), Arc::new(Real));
+    let mut drive = Drive::with(Arc::new(Ghost(rig.cloud.path().join("G"))), Arc::new(Real));
     drive.limits.settle = Duration::ZERO;
     assert_eq!(drive.use_drive(&rig.intake, false), refused(Code::DriveNoFolder));
     assert!(tree(rig.cloud.path()).keys().all(|path| path.as_os_str() == "G"), "not even My Drive was made");
@@ -367,14 +367,14 @@ fn f11_a_panic_in_the_press_lets_go_of_it() {
     let rig = Rig::new();
     let drive = rig.drive(Real);
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _taken = drive.take().expect("free");
-        assert!(drive.take().is_none(), "one at a time");
+        let _taken = drive.take(super::PRESSING).expect("free");
+        assert!(drive.take(super::PRESSING).is_none(), "one at a time");
         panic!("a press that fails");
     }));
     assert!(caught.is_err());
     assert_eq!(drive.look(), Looked::Ready, "a third call works");
     // Google's app failing inside a call of the gate is a state, not a stop.
-    let failing = Drive::new(Arc::new(Pc { panics: true, ..rig.pc.clone() }), Arc::new(Real));
+    let failing = Drive::with(Arc::new(Pc { panics: true, ..rig.pc.clone() }), Arc::new(Real));
     assert_eq!(failing.look(), Looked::NotReady);
     assert_eq!(failing.look(), Looked::NotReady);
 }
@@ -394,10 +394,10 @@ fn f11_a_call_that_comes_back_late_changes_no_setting() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(rig.settings(), rig.base, "the late call changed no setting");
     assert_eq!((rig.intake.settings().backup, rig.intake.settings().watched), (None, None));
-    assert!(rig.in_my_drive().contains(&PAPERS.to_owned()), "an empty folder is all it made");
+    assert_eq!(rig.in_my_drive(), [PAPERS], "the call that came back late made its one folder and no other");
     // The next press finds what is there and ends.
     let ends = Instant::now() + Duration::from_secs(5);
-    let mut again = Drive::new(Arc::new(rig.pc.clone()), Arc::new(Real));
+    let mut again = Drive::with(Arc::new(rig.pc.clone()), Arc::new(Real));
     again.limits.settle = Duration::ZERO;
     assert_eq!(again.use_drive(&rig.intake, false), Used::Done);
     assert!(Instant::now() < ends);
@@ -490,4 +490,144 @@ fn the_one_address_is_google_s_page_and_the_step_is_three_or_nothing() {
     assert_eq!(first_commands::view(&rig.intake).step, 3);
     assert_eq!(rig.intake.first_at(0), Ok(()));
     assert_eq!(rig.intake.first_step(), 0);
+}
+
+/// A disk that cannot tell, at its `at`th answer about `HARVEST backup`.
+struct Unsure { at: usize, asked: AtomicUsize }
+impl Disk for Unsure {
+    fn kind(&self, path: &Path) -> Kind {
+        if path.ends_with(BACKUP) && self.asked.fetch_add(1, Ordering::SeqCst) + 1 == self.at { Kind::Unknown } else { Real.kind(path) }
+    }
+    fn make(&self, path: &Path) -> io::Result<()> { Real.make(path) }
+}
+
+/// Item 1: an answer that is not "gone" is never taken for "no backup here": the other sheet's backup is not passed over.
+#[test]
+fn an_answer_that_cannot_tell_is_never_taken_for_no_backup_here() {
+    for at in [1, 2] {
+        let rig = Rig::new();
+        fs::create_dir_all(rig.my_drive().join(BACKUP).join("HARVEST backup 1111-1111")).expect("makes");
+        let before = tree(rig.cloud.path());
+        assert_eq!(rig.drive(Unsure { at, asked: AtomicUsize::new(0) }).use_drive(&rig.intake, false), refused(Code::DriveNoFolder), "answer {at}");
+        assert_eq!(tree(rig.cloud.path()), before, "answer {at}");
+        assert_eq!(rig.settings(), rig.base);
+    }
+}
+
+/// Item 2: both names are looked at before the first folder is made.
+#[test]
+fn a_file_in_the_way_of_the_second_folder_stops_the_press_before_the_first_is_made() {
+    let rig = Rig::new();
+    fs::write(rig.my_drive().join(BACKUP), b"a file").expect("writes");
+    let before = tree(rig.cloud.path());
+    assert_eq!(rig.drive(Real).use_drive(&rig.intake, false), Used::Refused { code: Code::DriveNameTaken, about: Some(BACKUP.to_owned()) });
+    assert_eq!(tree(rig.cloud.path()), before, "byte for byte, and nothing new");
+    // The same where the system cannot say what the second name is.
+    let rig = Rig::new();
+    let before = tree(rig.cloud.path());
+    assert_eq!(rig.drive(Unsure { at: 1, asked: AtomicUsize::new(0) }).use_drive(&rig.intake, false), refused(Code::DriveNoFolder));
+    assert_eq!(tree(rig.cloud.path()), before);
+}
+
+/// Item 3: a look is made once at each step: not ready at the first, ready at the next, is "not ready".
+#[test]
+fn a_drive_that_is_ready_only_at_the_second_look_is_not_ready() {
+    struct Later(AtomicUsize, PathBuf);
+    impl Google for Later {
+        fn drives(&self) -> Vec<Volume> { vec![Volume { root: self.1.clone(), name: "Google Drive".to_owned(), file_system: "FAT32".to_owned() }] }
+        fn folders(&self, root: &Path) -> Option<Vec<String>> { Pc { drives: vec![], installed: true, running: true, panics: false }.folders(root) }
+        fn installed(&self) -> bool { true }
+        fn running(&self) -> bool { self.0.fetch_add(1, Ordering::SeqCst) > 0 }
+    }
+    let rig = Rig::new();
+    let mut drive = Drive::with(Arc::new(Later(AtomicUsize::new(0), rig.cloud.path().join("G"))), Arc::new(Real));
+    drive.limits.settle = Duration::ZERO;
+    let before = tree(rig.cloud.path());
+    assert_eq!(drive.use_drive(&rig.intake, false), Used::State { state: Looked::NotReady });
+    assert_eq!(tree(rig.cloud.path()), before);
+}
+
+/// Item 5: the places are set only if what the plan was made of is what the settings are now.
+#[test]
+fn places_changed_since_the_plan_are_not_set() {
+    let rig = Rig::new();
+    let plan = rig.intake.drive_plan();
+    let (papers, backup) = (rig.my_drive().join(PAPERS), rig.my_drive().join(BACKUP));
+    for folder in [&papers, &backup] { fs::create_dir(folder).expect("makes"); }
+    for (which, name) in [(engine::Which::Watched, "w"), (engine::Which::Inbox, "i"), (engine::Which::Exports, "e")] {
+        let chosen = rig.home.dir.path().join(name);
+        fs::create_dir(&chosen).expect("makes");
+        rig.intake.choose(which, &chosen).expect("chosen");
+        let kept = rig.settings();
+        assert_eq!(rig.intake.use_places(&plan, Some(papers.clone()), backup.clone()), Err(Code::WrongState), "{which:?} changed");
+        assert_eq!(rig.settings(), kept, "{which:?}: nothing was set");
+    }
+    let rig = Rig::new();
+    let plan = rig.intake.drive_plan();
+    for folder in [rig.my_drive().join(PAPERS), rig.my_drive().join(BACKUP)] { fs::create_dir(folder).expect("makes"); }
+    assert_eq!(rig.intake.use_places(&plan, Some(rig.my_drive().join(PAPERS)), rig.my_drive().join(BACKUP)), Ok(()), "as it was");
+}
+
+/// Item 9: his own papers folder that holds the place of the backup folder is refused, before anything is made.
+#[test]
+fn a_papers_folder_of_his_that_holds_the_new_backup_folder_stops_the_press_before_anything_is_made() {
+    for holder in [".", ".."] {
+        let rig = Rig::new();
+        let chosen = rig.my_drive().join(holder);
+        rig.intake.choose(engine::Which::Watched, &chosen).expect("chosen");
+        let before = tree(rig.cloud.path());
+        assert_eq!(rig.drive(Real).use_drive(&rig.intake, false), refused(Code::PlaceOverlap), "{holder}");
+        assert_eq!(tree(rig.cloud.path()), before, "{holder}: nothing was made");
+    }
+}
+
+/// Item 6: a restore that could not keep the end of the first steps leaves no press that makes folders.
+#[test]
+fn a_press_after_a_restore_that_could_not_keep_its_end_makes_nothing() {
+    let rig = Rig::new();
+    let broken = Unkeepable::at(&rig.home);
+    rig.intake.first_after_restore();
+    broken.mend();
+    assert_eq!(rig.intake.first_step(), 0);
+    let before = tree(rig.cloud.path());
+    assert_eq!(rig.drive(Real).use_drive(&rig.intake, false), refused(Code::WrongState));
+    assert_eq!(tree(rig.cloud.path()), before);
+}
+
+/// A Google whose `running` waits until the test lets it go: a look that holds the press.
+struct Slow { pc: Pc, open: Arc<Waits> }
+impl Google for Slow {
+    fn drives(&self) -> Vec<Volume> { self.pc.drives() }
+    fn folders(&self, root: &Path) -> Option<Vec<String>> { self.pc.folders(root) }
+    fn installed(&self) -> bool { true }
+    fn running(&self) -> bool {
+        if self.open.begun.fetch_add(1, Ordering::SeqCst) == 0 {
+            let mut open = self.open.open.lock().unwrap();
+            while !*open { open = self.open.changed.wait(open).unwrap(); }
+        }
+        true
+    }
+}
+
+/// Item 8: a press that comes while a look holds the flag waits for it; two presses still make one change.
+#[test]
+fn a_press_that_comes_during_a_look_is_not_lost_and_two_presses_make_one_change() {
+    let rig = Rig::new();
+    let waits = Arc::new(Waits::default());
+    let mut drive = Drive::with(Arc::new(Slow { pc: rig.pc.clone(), open: Arc::clone(&waits) }), Arc::new(Real));
+    drive.limits.settle = Duration::ZERO;
+    let drive = Arc::new(drive);
+    let looking = { let drive = Arc::clone(&drive); std::thread::spawn(move || drive.look()) };
+    waits.until_begun();
+    let presses: Vec<_> = (0..2).map(|_| {
+        let (drive, intake) = (Arc::clone(&drive), Arc::clone(&rig.intake));
+        std::thread::spawn(move || drive.use_drive(&intake, false))
+    }).collect();
+    std::thread::sleep(Duration::from_millis(200));
+    waits.release();
+    assert_eq!(looking.join().expect("ends"), Looked::Ready);
+    let answers: Vec<Used> = presses.into_iter().map(|p| p.join().expect("ends")).collect();
+    assert_eq!(answers.iter().filter(|a| **a == Used::Done).count(), 1, "one press makes the change: {answers:?}");
+    assert!(answers.iter().all(|a| matches!(a, Used::Done | Used::State { state: Looked::Working } | Used::Refused { code: Code::WrongState, .. })), "{answers:?}");
+    assert_eq!(rig.in_my_drive(), [BACKUP, PAPERS]);
 }

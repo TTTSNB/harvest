@@ -87,6 +87,11 @@ async fn restoring(window: WebviewWindow, worker: &Worker, open: &Open, job: imp
     if let RestoreAnswer::State(state) = &answer {
         protect(&window, state, Asked::Form);
     }
+    restored(open, answer).await
+}
+
+/// The answer of a restore step, once the first steps are finished if it restored records.
+async fn restored(open: &Open, answer: RestoreAnswer) -> RestoreAnswer {
     let held = answer.clone();
     let _ = with(open, move |intake| restored_first(intake, &held)).await;
     answer
@@ -96,7 +101,7 @@ async fn restoring(window: WebviewWindow, worker: &Worker, open: &Open, job: imp
 /// Settings as before (W5-first-start 5.2). Any other answer leaves them as they are.
 fn restored_first(intake: &Intake, answer: &RestoreAnswer) {
     if matches!(answer, RestoreAnswer::State(state) if state.restored.is_some()) {
-        let _ = intake.first_at(0);
+        intake.first_after_restore();
     }
 }
 
@@ -196,5 +201,28 @@ mod tests {
         restored_first(&intake, &RestoreAnswer::State(done));
         assert_eq!(intake.first_step(), 0);
         assert_eq!(crate::intake::settings::load(&home.docs).expect("settings").first, Some(0), "kept, not only said");
+    }
+
+    /// F14, item 6: a restore that finishes the first steps does it before its answer is given, and when that cannot be kept
+    /// the press that makes folders is not offered on this run either.
+    #[test]
+    fn f14_restoring_finishes_the_first_steps_also_when_they_cannot_be_kept() {
+        let home = Home::new();
+        let intake = Intake::open(Arc::new(home.shared()), &home.dir.path().join("records"), home.id, Some(&home.inbox()), Box::new(Pdfium::load(std::path::Path::new("nowhere"))), engine::on_disk());
+        let open: Open = Arc::default();
+        assert!(open.set(Arc::clone(&intake)).is_ok());
+        let state = AppState::new(build(), Screen::Open, None, None, Vec::new());
+        let done = RestoreAnswer::State(AppState { restored: Some(Report { used: Some(1), missing: 0, unread: 0, passed_over: Vec::new(), leapt: None }), ..state });
+        let settings = home.dir.path().join("records").join("settings.sealed");
+        let kept = std::fs::read(&settings).expect("kept");
+        std::fs::remove_file(&settings).expect("takes it away");
+        std::fs::create_dir(&settings).expect("in its place");
+        assert_eq!(tauri::async_runtime::block_on(restored(&open, done.clone())), done, "the answer is the same");
+        assert_eq!(intake.first_step(), 0, "not led into step 3 when 0 cannot be kept");
+        assert!(intake.drive_plan().restored, "and a press would be refused");
+        std::fs::remove_dir(&settings).expect("takes it away");
+        std::fs::write(&settings, kept).expect("puts it back");
+        assert_eq!(tauri::async_runtime::block_on(restored(&open, done.clone())), done);
+        assert_eq!(crate::intake::settings::load(&home.docs).expect("settings").first, Some(0), "kept when it can be");
     }
 }

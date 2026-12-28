@@ -3,7 +3,7 @@
 //! and the settings are changed only on this side of it.
 pub mod limit;
 pub mod look;
-pub mod make;
+mod make;
 pub mod windows;
 
 use crate::{first_commands::{Looked, Used}, intake::{engine::Intake, Code}};
@@ -11,7 +11,7 @@ use limit::{Gate, Outcome};
 use std::path::PathBuf;
 use look::{Google, State};
 use make::{Disk, Stopped};
-use std::{sync::{atomic::{AtomicBool, Ordering}, Arc}, time::Duration};
+use std::{sync::{atomic::{AtomicBool, AtomicU8, Ordering}, Arc}, time::{Duration, Instant}};
 
 /// The one page of Google that HARVEST opens: "Use Google Drive for desktop", with the download and the steps.
 #[cfg(any(windows, test))]
@@ -30,30 +30,49 @@ pub struct Drive {
     disk: Arc<dyn Disk>,
     looks: Gate,
     makes: Gate,
-    busy: Arc<AtomicBool>,
+    /// `FREE`, or what holds the drive: a look or a press.
+    busy: Arc<AtomicU8>,
     limits: Limits,
 }
 
-/// Lets go of the press when it ends, also by a panic.
-struct Taken(Arc<AtomicBool>);
+const FREE: u8 = 0;
+const LOOKING: u8 = 1;
+const PRESSING: u8 = 2;
+
+/// Lets go of the drive when a look or a press ends, also by a panic.
+struct Taken(Arc<AtomicU8>);
 
 impl Drop for Taken {
-    fn drop(&mut self) { self.0.store(false, Ordering::SeqCst); }
+    fn drop(&mut self) { self.0.store(FREE, Ordering::SeqCst); }
 }
 
 impl Drive {
-    pub fn new(google: Arc<dyn Google>, disk: Arc<dyn Disk>) -> Drive {
+    pub fn new(google: Arc<dyn Google>) -> Drive { Drive::with(google, Arc::new(make::Real)) }
+
+    /// With a disk of its own, which a test makes fail, wait or race.
+    fn with(google: Arc<dyn Google>, disk: Arc<dyn Disk>) -> Drive {
         let limits = Limits { looking: limit::LOOKING, making: limit::MAKING, settle: SETTLE };
         Drive { google, disk, looks: Gate::default(), makes: Gate::default(), busy: Arc::default(), limits }
     }
 
-    fn take(&self) -> Option<Taken> {
-        self.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| Taken(Arc::clone(&self.busy)))
+    fn take(&self, by: u8) -> Option<Taken> {
+        self.busy.compare_exchange(FREE, by, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| Taken(Arc::clone(&self.busy)))
+    }
+
+    /// A press takes the drive. One that comes while a look holds it waits for the look, as long as a look may take; one that comes
+    /// while another press holds it is not taken.
+    fn take_for_press(&self) -> Option<Taken> {
+        let ends = Instant::now() + self.limits.looking;
+        loop {
+            if let Some(taken) = self.take(PRESSING) { return Some(taken); }
+            if self.busy.load(Ordering::SeqCst) == PRESSING || Instant::now() >= ends { return None; }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// One look. While a press is at work: `working`.
     pub fn look(&self) -> Looked {
-        let Some(_taken) = self.take() else { return Looked::Working };
+        let Some(_taken) = self.take(LOOKING) else { return Looked::Working };
         Self::said(&self.state())
     }
 
@@ -62,7 +81,10 @@ impl Drive {
 
     /// "Ready" must be seen twice, a moment apart, at the same root, before anything is made.
     fn ready(&self) -> Result<PathBuf, Looked> {
-        let State::Ready(root) = self.state() else { return Err(Self::said(&self.state())) };
+        let root = match self.state() {
+            State::Ready(root) => root,
+            other => return Err(Self::said(&other)),
+        };
         std::thread::sleep(self.limits.settle);
         match self.state() {
             State::Ready(again) if again == root => Ok(root),
@@ -82,21 +104,26 @@ impl Drive {
 
     /// 5.4: the press of "Use my Google Drive". `anyway`: he said yes to the backup of another sheet.
     pub fn use_drive(&self, intake: &Intake, anyway: bool) -> Used {
-        let Some(_taken) = self.take() else { return Used::State { state: Looked::Working } };
+        let Some(_taken) = self.take_for_press() else { return Used::State { state: Looked::Working } };
         let root = match self.ready() {
             Ok(root) => root,
             Err(state) => return Used::State { state },
         };
         let plan = intake.drive_plan();
-        if plan.backup_set { return refused(Code::WrongState); }
-        let (disk, my_drive) = (Arc::clone(&self.disk), root.join("My Drive"));
-        let made = self.makes.run(self.limits.making, move || make::prepare(disk.as_ref(), &my_drive, &plan, anyway));
+        if plan.backup_set || plan.restored { return refused(Code::WrongState); }
+        let (disk, my_drive, stop, job_plan) = (Arc::clone(&self.disk), root, Arc::new(AtomicBool::new(false)), plan.clone());
+        let asked = Arc::clone(&stop);
+        let made = self.makes.run(self.limits.making, move || make::prepare(disk.as_ref(), &my_drive, &job_plan, anyway, &asked));
         let prepared = match made {
             Outcome::Done(Ok(prepared)) => prepared,
             Outcome::Done(Err(Stopped { code, about })) => return Used::Refused { code, about },
-            Outcome::Hung | Outcome::Refused => return refused(Code::DriveNoAnswer),
+            Outcome::Hung | Outcome::Refused => {
+                // The call that did not return makes nothing more, when it does.
+                stop.store(true, Ordering::SeqCst);
+                return refused(Code::DriveNoAnswer);
+            }
         };
-        match intake.use_places(prepared.papers, prepared.backup) {
+        match intake.use_places(&plan, prepared.papers, prepared.backup) {
             Ok(()) => {
                 intake.backup_now();
                 Used::Done
