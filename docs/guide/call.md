@@ -6,6 +6,8 @@ He sets HARVEST up himself, in another city, with the page `site/setup.html`, an
 - The setup page open in front of you, and this sheet. The SHA-256 of the installer, and the counts of his papers from your Mac (files, statements that count, files not read).
 - He has: a printer with paper, his phone, and the sign-in of his Google account with its second factor. You cannot do these for him.
 
+Some things happen for the first time on his PC. `docs/measurements/not-yet-seen.md` lists them, with the question to ask at each: have it open too, and write down what he saw.
+
 ## Before HARVEST opens
 - **Edge or Windows warns about the file:** the setup page, part 1, steps 2 to 5. Those warnings are expected; anything else is not.
 - **A virus or a threat was found, or Smart App Control blocked it:** he stops. He switches nothing off and makes no exception. Ask for the name Windows gives it, and do what `docs/specs/W4-release.md` section 5 says at its end.

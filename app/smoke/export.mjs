@@ -2,6 +2,7 @@
 // the page's part of each step, shared by `walk.mjs` (the installed app on Windows) and `standin.mjs`
 // (the built page in a browser on a Mac, with the stand-in of the commands below).
 // Every step that fails says what the page showed. All data is invented.
+// The file in his own Excel is first seen when he exports a finished year (G10 in docs/measurements/not-yet-seen.md).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';

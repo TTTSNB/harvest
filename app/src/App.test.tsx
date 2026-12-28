@@ -374,6 +374,7 @@ const PAIRS = ['abandon amount', 'liar amount', 'expire adjust', 'cage coach'];
 const sheets = () => [...document.querySelectorAll('.sheet')];
 const words = () => [...document.querySelectorAll('.words')];
 
+// `print` is a stand-in: a real printer is first seen when he sets HARVEST up (G3 in docs/measurements/not-yet-seen.md).
 describe('F7: two sheets from one press', () => {
   it('draws the sheet twice, each copy numbered and with all eight words, and the words nowhere else', async () => {
     backend(FIRST_RUN);
