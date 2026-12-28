@@ -154,6 +154,8 @@ A fresh clone has no address for commits of its own. Before the first commit set
 | 11 | Then `rehearse` makes a second version, publishes it, and says in one sentence each what GitHub answered: that the newest address gives the second list; then the way back of E: `gh release edit v<first> --latest`, and that the newest address gives the first list again. From you it wants, for each version: an Enter when `ci` and `app` are green, an Enter at the installer, the version typed (`draft` asks for it), and an Enter at the signer's password (the key of the rehearsal has none). If GitHub refuses (nobody knew whether immutable releases allow it), it says so, tries `gh release edit v<second> --prerelease` instead, and says that this is how the row of E must be answered; if that is refused too, it says that only the next version number is left. At the end it says "The rehearsal went through, and the way back of 3 E is: ..."; then delete the repository and the two folders it names | the sentences. A way that is not the row of E: write it into E, and into `W1-updater` 7 | |
 
 ### C. Each release. First 0.1.0, for the test PC only
+**2026-12-28:** the tag v0.1.0 was made, but its build failed: the smoke test of `release.yml` did not know the help address. A number is not used twice, so read 0.1.1 for 0.1.0 and 0.1.2 for 0.1.1 below.
+
 | # | Do | You should see | If not |
 |---|---|---|---|
 | 12 | Say "no merges" to everybody. `git switch main && git pull` | `git status` is clean | |
