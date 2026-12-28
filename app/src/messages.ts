@@ -902,6 +902,11 @@ export const TEXT = {
     noPlace: 'No backup yet. Choose a place for it below.',
     stopNote: 'Pause: HARVEST adds nothing new from this folder until you start it again. Stop using this folder: HARVEST forgets the folder. Files already added stay in your records, and nothing in Google Drive is changed.',
     fault: 'The check of the backup found a fault. Please tell the person who looks after HARVEST.',
+    checked: {
+      none: (when: string) => `Checked ${when}. No fault found.`,
+      mended: (when: string, n: number) => `Checked ${when}. ${n === 1 ? '1 document was' : `${n} documents were`} missing or damaged and ${n === 1 ? 'was' : 'were'} copied again. The backup is whole.`,
+      damaged: (when: string) => `Checked ${when}. The newest copy of your records did not open, an earlier one did. Press Back up now, then Check backup again.`,
+    },
     inDrive: 'Google Drive uploads it when you are online. The copies use your Drive storage.',
     now: 'Back up now',
     check: 'Check backup',

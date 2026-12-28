@@ -1,6 +1,7 @@
 //! C1: what the page is told, written by the real types to the files the page is tested with.
 //! `HARVEST_WRITE_CONTRACT=1` rewrites them.
 use super::{
+    backups::Checked,
     engine::{label, BackupState, NotTaken, Place, SettingsView, Status},
     listing::DocumentRow,
     questions::{AccountChoice, Alike, Asked, Charge, Complete, Done, End, FileReply, ListFile, Question, Reply, LineReply, OnlyHere, OnlyOne},
@@ -30,7 +31,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
     let quiet = Status {
         found: 0, stored: 0, to_read: 0, read: 0, repeated: 0, adding: false, now: None, not_taken: vec![], questions: 0, workbooks: 0,
         inbox: place("Documents \u{203a} HARVEST Inbox", Code::Watching, 0), watched: None,
-        backup: BackupState { label: None, code: Code::BackupNone, at: None, late: false, missing: 0 }, pause: None,
+        backup: BackupState { label: None, code: Code::BackupNone, at: None, late: false, missing: 0, checked: None }, pause: None,
     };
     let refused = |name: &str, code| NotTaken { name: name.to_owned(), code, dismiss: None, folder: None };
     let codes = [
@@ -44,7 +45,7 @@ fn c1_the_contract_files_are_what_the_real_types_serialise() {
         not_taken,
         questions: 3, workbooks: 2, inbox: place("Documents \u{203a} HARVEST Inbox", Code::Watching, 1),
         watched: Some(place(&drive, Code::DriveWaiting, 2)),
-        backup: BackupState { label: Some("Backups \u{203a} Stick".to_owned()), code: Code::BackupGood, at: Some(1_900_000_000), late: false, missing: 1 },
+        backup: BackupState { label: Some("Backups \u{203a} Stick".to_owned()), code: Code::BackupGood, at: Some(1_900_000_000), late: false, missing: 1, checked: Some(Checked { at: 1_900_000_100, mended: 2, damaged: true }) },
         pause: None,
     };
     let places = [Code::Watching, Code::Paused, Code::DriveWaiting, Code::DriveSlow, Code::FolderMissing, Code::TooManyFiles, Code::PartStopped];

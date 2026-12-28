@@ -71,7 +71,9 @@ export const isSetup = (answer: object): answer is Setup => 'words' in answer;
 
 // Files, folders, questions and backups.
 export type Place = { label: string; state: Code; waiting: number };
-export type BackupState = { label: string | null; code: Code; at: number | null; late: boolean; missing: number };
+/** What the last check found, when it ended without a fault: when, how many documents it copied again, whether a newer copy of the records did not open. */
+export type Checked = { at: number; mended: number; damaged: boolean };
+export type BackupState = { label: string | null; code: Code; at: number | null; late: boolean; missing: number; checked?: Checked };
 export type Status = {
   found: number;
   stored: number;

@@ -40,6 +40,21 @@ pub struct Settings {
     /// The records he left when he started over or went back, each with its day and its head (W3-help
     /// 4.1). They stay on this PC, set aside, and each can be gone back to. Lost with the settings.
     pub earlier: Vec<LastGood>,
+    /// Where the first steps stand: 3, or 0 for finished. Absent in older files (`first_step`).
+    pub first: Option<u8>,
+}
+
+impl Settings {
+    /// Where the first steps stand now: 3, or 0 for finished (W5-first-start 5.2). Where it was never
+    /// written, a backup place that is set wins, so that nobody who already uses HARVEST is led through it;
+    /// then no document in the records means the first steps are still to come.
+    pub fn first_step(&self, has_documents: bool) -> u8 {
+        match self.first {
+            Some(step) => if step == 3 { 3 } else { 0 },
+            None if self.backup.is_none() && !has_documents => 3,
+            None => 0,
+        }
+    }
 }
 
 /// What was kept before there was a list: none, one folder, or the list.
@@ -328,7 +343,7 @@ mod tests {
             inbox: Some("in".into()), watched: Some("drive".into()), paused: true, backup: Some("stick".into()),
             good: Some(LastGood { at: 5, length: 3, head: [7; 32] }), next: "ab".into(), empty_inbox: false,
             exports: Some("papers".into()), exporting: vec!["papers/2025".into()],
-            earlier: vec![LastGood { at: 9, length: 2, head: [8; 32] }],
+            earlier: vec![LastGood { at: 9, length: 2, head: [8; 32] }], first: Some(3),
         }
     }
 

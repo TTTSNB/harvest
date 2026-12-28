@@ -3,7 +3,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { daysSince, moment } from '../format';
 import * as ipc from '../ipc';
-import type { BackupState, Code, Status, System, Which } from '../ipc';
+import type { BackupState, Checked, Code, Status, System, Which } from '../ipc';
 import { TEXT, codeText, say } from '../messages';
 import { useAsk } from '../poll';
 import { Heading } from '../shell/Frame';
@@ -83,6 +83,11 @@ export function Settings({ system, status, refresh, workbooks, how }: Props) {
               <p className={backup && TROUBLE.includes(backup.code) && !(backup.code === 'backup_none' && backup.label) ? 'state warn' : 'state'} role="status">
                 {backup && backupText(backup, system)}
               </p>
+              {backup?.checked && (
+                <p className="state check-line" role="status">
+                  {checkedText(backup.checked)}
+                </p>
+              )}
               <dl>
                 <Row name={T.place}>{settings.backup ?? T.notChosen}</Row>
               </dl>
@@ -192,6 +197,12 @@ function backupText(b: BackupState, system: System): string {
     days: b.at === null ? undefined : daysSince(b.at),
     n: b.missing,
   });
+}
+
+function checkedText(c: Checked): string {
+  const when = moment(c.at);
+  if (c.damaged) return T.checked.damaged(when);
+  return c.mended > 0 ? T.checked.mended(when, c.mended) : T.checked.none(when);
 }
 
 function Panel({ title, note, children }: { title: string; note: string; children: ReactNode }) {
