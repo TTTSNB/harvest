@@ -117,6 +117,25 @@ fn both_folders_are_taken_in_and_the_status_counts_the_batch() {
     assert_eq!((status.found, status.stored), (1, 1), "{status:?}");
 }
 
+/// The page asks once a second. One paper after another, each read between two looks, gives the same counts each time;
+/// `changes` must still say that there is something new (seen on 2026-12-28: Overview kept the old figures).
+#[test]
+fn a_paper_read_between_two_looks_is_seen_by_its_number_of_changes() {
+    let home = Home::new();
+    let intake = open(&home);
+    let mut before = intake.status().changes;
+    for month in 3..6 {
+        put(&home.inbox(), &format!("card {month}.pdf"), &statement(1, month, 5).pdf);
+        work(&home, &intake);
+        let status = intake.status();
+        assert_eq!((status.read, status.to_read, status.adding), (1, 0, false), "the counts are those of the last batch: {status:?}");
+        assert!(status.changes > before, "nothing says that a paper was read: {status:?}");
+        before = status.changes;
+    }
+    work(&home, &intake);
+    assert_eq!(intake.status().changes, before, "nothing new, and the page would read its lists again");
+}
+
 #[test]
 fn a_watched_folder_can_be_paused_stopped_and_lost() {
     let home = Home::new();

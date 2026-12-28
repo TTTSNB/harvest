@@ -87,7 +87,7 @@ class World:
                            {t: [r["draft"], {n: sha(d) for n, d in r["assets"].items()}]
                             for t, r in self.releases.items()}], sort_keys=True)
 
-    def run(self, args, *, cwd, env=None, capture=True):
+    def run(self, args, *, cwd, env=None, capture=True, quiet=False):
         args = [str(a) for a in args]
         self.calls.append((args, env, capture))
         ok = lambda out=b"": (0, out if isinstance(out, bytes) else out.encode())
@@ -488,6 +488,15 @@ class Tag(Base):
         del self.world.tags[f"v{V}"]
         self.world.push_fails = True
         self.refused("tag", V, saying="push")
+
+
+class Show(unittest.TestCase):
+    def test_a_file_that_is_not_there_is_an_answer_and_prints_no_error(self):
+        """The real git: its "fatal: path ... does not exist" stood on the maintainer's screen at each step."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertIsNone(tool.Release.show(None, "HEAD", "no/such/file"))
+        self.assertEqual(err.getvalue(), "")
 
 
 class Rehearsal(Base):

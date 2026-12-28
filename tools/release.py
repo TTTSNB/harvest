@@ -36,13 +36,14 @@ class Refused(Exception):
     pass
 
 
-def run(args, *, cwd, env=None, capture=True):
-    """The one place that starts a program. Without `capture` it talks to the terminal."""
+def run(args, *, cwd, env=None, capture=True, quiet=False):
+    """The one place that starts a program. Without `capture` it talks to the terminal; `quiet` keeps an
+    expected failure off it."""
     try:
         done = subprocess.run([str(a) for a in args], cwd=cwd, env=env, capture_output=capture)
     except OSError as e:
         raise Refused(f"{args[0]} did not start: {e}") from e
-    if capture and done.returncode:
+    if capture and done.returncode and not quiet:
         sys.stderr.write(done.stderr.decode(errors="replace"))
     return done.returncode, done.stdout or b""
 
@@ -205,7 +206,7 @@ class Release:
         return base / version
 
     def show(self, commit, path):
-        code, out = run(["git", "show", f"{commit}:{path}"], cwd=ROOT)
+        code, out = run(["git", "show", f"{commit}:{path}"], cwd=ROOT, quiet=True)
         return None if code else out
 
     def remote_tags(self):

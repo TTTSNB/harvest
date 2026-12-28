@@ -34,10 +34,23 @@
 .here.welcome h2 { font-size: 22px; line-height: 30px; }
 .here.welcome p { max-width: 64ch; }
 /* Where the two columns would squeeze the months, the second goes below the first. */
-@media (max-width: 1180px) {
+@media (max-width: 1240px) {
   .overview-screen .columns { flex-direction: column; align-items: stretch; }
   .overview-screen .column { flex: none; width: 100%; }
   .overview-screen .column.side, .overview-screen .column.wide { order: 0; }
+}
+/* A row of twelve months has room for the word "Missing" only in a wide panel. In a narrower one a sign stands for it, in
+   the row and in the line below the table that explains it; the word itself stays for a screen reader. */
+.overview-screen .panel:has(> .coverage) { container-type: inline-size; }
+@media (min-width: 761px) {
+  @container (max-width: 860px) {
+    .coverage .gap { font-size: 0; }
+    .coverage .gap::before { content: '✕'; font-size: 13px; line-height: 16px; }
+    .legend .gap::before { content: '✕ '; }
+  }
+  @container (max-width: 560px) {
+    .coverage tbody .month { font-size: 11px; }
+  }
 }
 /* Text at 200% (a window about 512 wide): the steps and figures wrap, nothing scrolls sideways. */
 @media (max-width: 760px) {
@@ -45,10 +58,15 @@
   .overview-screen .strip .cell { flex: 1 1 220px; border-left: 0; border-top: 1px solid var(--rule); }
   /* The account has a line of its own above two rows of six months, each with its name: a row of
      twelve has no room for "Missing". */
+  /* An amount is not cut: the columns take the width of what is in them, and the names wrap. */
+  .overview-screen .categories { table-layout: auto; }
+  .overview-screen .categories th:nth-child(n) { width: auto; }
+  .overview-screen .categories th, .overview-screen .categories td { padding-left: 4px; padding-right: 4px; font-size: 11px; }
+  .overview-screen .categories .link { font-size: 12px; overflow-wrap: anywhere; }
   .overview-screen .coverage, .overview-screen .coverage tbody { display: block; }
   .overview-screen .coverage thead { display: none; }
   .overview-screen .coverage tbody tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 4px 10px 8px; border-bottom: 1px solid var(--rule); }
   .overview-screen .coverage tbody .first, .overview-screen .coverage .empty { grid-column: 1 / -1; width: auto; padding-left: 0; border-bottom: 0; }
-  .overview-screen .coverage tbody .month { min-width: 0; padding: 3px 0; border: 0; font-size: 11px; line-height: 16px; }
+  .overview-screen .coverage tbody .month { width: auto; min-width: 0; padding: 3px 0; border: 0; font-size: 11px; line-height: 16px; }
   .overview-screen .coverage .month::before { content: attr(data-month); display: block; color: var(--ink-3); font-weight: 400; }
 }

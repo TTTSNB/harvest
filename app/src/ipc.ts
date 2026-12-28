@@ -82,6 +82,8 @@ export type Status = {
   to_read: number;
   read: number;
   repeated: number;
+  /** Goes up when a paper was read or its accounts were compared; the counts above start again with each batch. */
+  changes: number;
   adding: boolean;
   now: string | null;
   /** `dismiss`: what "Dismiss" sends back, where the line can be dismissed. */
