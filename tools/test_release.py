@@ -809,6 +809,14 @@ class HelpAddress(Base):
         del os.environ[tool.HELP_ENV]
         self.refused("fetch", V, saying=tool.HELP_ENV)
 
+    def test_each_step_that_meets_the_built_program_knows_its_help_address(self):
+        """The build puts the address in; a step that looks at the program without it takes it for a fault (2026-12-28, v0.1.0)."""
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        steps = [step for step in re.split(r"\n      - ", text) if re.search(r"tauri -- build|smoke/(windows|proof)\.ps1", step)]
+        self.assertEqual(len(steps), 3)
+        for step in steps:
+            self.assertIn('HARVEST_HELP_ADDRESS: "${{ secrets.HARVEST_HELP_ADDRESS }}"', step)
+
     def test_the_rule_is_the_one_of_the_program_and_the_workflow(self):
         rule = tool.PLAIN_ADDRESS.pattern
         self.assertIn(rule, (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
