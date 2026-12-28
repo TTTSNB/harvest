@@ -138,10 +138,13 @@ fn records_time(name: &str) -> Option<i64> {
 /// # Errors
 /// The place cannot be listed.
 pub fn sheets_in(place: &Path) -> io::Result<Vec<String>> {
-    let mut found: Vec<String> = names(&FILES, place)?.iter()
-        .filter(|name| place.join(name).is_dir())
-        .filter_map(|name| sheet_of(name).map(str::to_owned))
-        .collect();
+    let mut found = Vec::new();
+    for name in names(&FILES, place)? {
+        // A name that is no sheet's is not looked at. One that is, and cannot be told from a folder, is an error: never "no backup".
+        if let Some(sheet) = sheet_of(&name) {
+            if std::fs::metadata(place.join(&name))?.is_dir() { found.push(sheet.to_owned()); }
+        }
+    }
     found.sort_unstable();
     Ok(found)
 }
@@ -769,6 +772,19 @@ mod tests {
         }
         std::fs::write(place.path().join("HARVEST backup 2222-2222"), b"a file").unwrap();
         assert_eq!(sheets_in(place.path()).unwrap(), ["1111-1111", "3F9A-C1B2"]);
+    }
+
+    /// An entry that cannot be told from a folder is an error, never "not a folder": the answer of a place that cannot be read is no answer.
+    #[cfg(unix)]
+    #[test]
+    fn a_sheet_folder_that_cannot_be_looked_at_is_an_error() {
+        let place = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(place.path().join("nowhere"), place.path().join("HARVEST backup 1111-1111")).unwrap();
+        assert!(sheets_in(place.path()).is_err());
+        // A name that is no sheet's is not looked at: a link that leads nowhere, under another name, is passed by.
+        let other = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(other.path().join("nowhere"), other.path().join("Other")).unwrap();
+        assert_eq!(sheets_in(other.path()).unwrap(), Vec::<String>::new());
     }
 
     use crate::model::{store_change, Context, File as Doc, Random};

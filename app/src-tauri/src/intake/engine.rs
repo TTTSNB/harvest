@@ -130,8 +130,13 @@ pub struct DrivePlan {
     pub backup_set: bool,
     /// The papers folder he chose in Settings, if any: it stays.
     pub watched: Option<PathBuf>,
+    /// The inbox and the folder of exports he chose, as they were when the plan was taken.
+    pub inbox: Option<PathBuf>,
+    pub exports: Option<PathBuf>,
     /// The records, the inbox and the exports, which no new folder may lie in or around.
     pub kept: Vec<PathBuf>,
+    /// A restore ended the first steps on this run, and the end could not be kept: no folder is made.
+    pub restored: bool,
     /// The number of this PC's recovery sheet.
     pub sheet: String,
 }
@@ -249,6 +254,8 @@ pub struct Intake {
     exporting: AtomicBool,
     pub(super) resting: AtomicBool,
     closed: AtomicBool,
+    /// A restore ended the first steps on this run, and the end could not be kept.
+    first_held: AtomicBool,
     wake: (Mutex<u64>, Condvar),
 }
 
@@ -267,7 +274,7 @@ impl Intake {
             ahead: Mutex::default(), turning: AtomicUsize::new(0), hurt: AtomicBool::new(false), aside: AtomicBool::new(false),
             counts: Mutex::default(), inbox_waits: Mutex::default(), inbox_next: Mutex::new(0), watched_waits: Mutex::default(),
             watched: Mutex::default(), handled: Mutex::default(), reader: Mutex::default(), backups: Backups::new(id), emptying: Emptying::default(),
-            questions: Questions::default(), busy: AtomicUsize::new(0), exporting: AtomicBool::new(false), resting: AtomicBool::new(false), closed: AtomicBool::new(false),
+            questions: Questions::default(), busy: AtomicUsize::new(0), exporting: AtomicBool::new(false), resting: AtomicBool::new(false), closed: AtomicBool::new(false), first_held: AtomicBool::new(false),
             wake: (Mutex::new(0), Condvar::new()),
         });
         // Before anything can be written over them.
@@ -940,9 +947,14 @@ impl Intake {
     /// Where the first steps stand: 3, or 0 for finished. Records that cannot be looked into now count as finished,
     /// so that nobody is led through them again by a failure.
     pub fn first_step(&self) -> u8 {
+        if self.first_held.load(Ordering::SeqCst) { return 0; }
         let settings = locked(&self.settings).clone();
         let has_documents = self.shared.desk.his(|m| !m.documents().is_empty());
         has_documents.map_or(0, |has| settings.first_step(has))
+    }
+    /// A restore ended the first steps: written, and when that cannot be kept, held for this run, so that no press makes folders.
+    pub fn first_after_restore(&self) {
+        if self.first_at(0).is_err() { self.first_held.store(true, Ordering::SeqCst); }
     }
     /// Writes where the first steps stand: 3 or 0, nothing else.
     ///
@@ -957,19 +969,21 @@ impl Intake {
         let s = locked(&self.settings).clone();
         let mut kept = vec![self.records.clone()];
         kept.extend([&s.inbox, &s.exports].into_iter().flatten().cloned());
-        DrivePlan { backup_set: s.backup.is_some(), watched: s.watched, kept, sheet: self.backups.id.sheet() }
+        DrivePlan { backup_set: s.backup.is_some(), watched: s.watched, inbox: s.inbox, exports: s.exports, kept, restored: self.first_held.load(Ordering::SeqCst), sheet: self.backups.id.sheet() }
     }
     /// Sets the places of "Use my Google Drive" in one saved change: the papers folder (none: the one he chose stays) and the
-    /// backup folder, with the first steps at 3. Nothing is changed if the settings cannot be kept, or if a backup place was set meanwhile.
+    /// backup folder, with the first steps at 3. Nothing is changed if the settings cannot be kept, or if a place the plan was made of
+    /// or a backup place is not as it was.
     ///
     /// # Errors
     /// `wrong_state`, `io` or `disk_full`.
-    pub fn use_places(&self, papers: Option<PathBuf>, backup: PathBuf) -> Result<(), Code> {
+    pub fn use_places(&self, plan: &DrivePlan, papers: Option<PathBuf>, backup: PathBuf) -> Result<(), Code> {
         let refused = std::cell::Cell::new(false);
         let (new_papers, held) = (papers.is_some(), &refused);
         self.change_then(
             |s| {
-                if s.backup.is_some() { held.set(true); return; }
+                // What the plan was made of is not what the settings are now: nothing is set.
+                if s.backup.is_some() || s.watched != plan.watched || s.inbox != plan.inbox || s.exports != plan.exports { held.set(true); return; }
                 if papers.is_some() { s.watched = papers; }
                 (s.paused, s.backup, s.good, s.next, s.first) = (false, Some(backup), None, String::new(), Some(3));
             },
