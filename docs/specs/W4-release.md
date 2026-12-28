@@ -122,7 +122,7 @@ Each is one builder, one branch from `main`, tests first, an independent review.
 
 **T11.** *Built.* The ten-page guide in `docs/guide` takes the place of the two sheets planned here: what it is, setting it up, using it, how it works, year after year; "By hand" is on page 10. `FACTS.md` names the source of each sentence; `print.mjs` makes the PDF and says FAULT if a page is too full. The PDF is not in the repository: `pages.yml` prints it to `site/guide.pdf` when the page goes out, and `ci.yml` on a pull request that touches the guide or the page (artifact `guide`). You bring it on paper.
 
-**T12.** *Written.* It asks for one thing, a day. It says what HARVEST does, what you bring (the installer's checksum on paper, the printed guide) and that he needs a Google account for his Drive, what he could have ready, and what the two of you do that day, in the order of section 4. It says to wait with the download. Its three pictures and two links come from the page, so it goes out only after step 24 (step 25), and before section 4. Hold its sentences against the program once more that day.
+**T12.** *Written.* It asks for one thing, a time for a call. It says what HARVEST does, that he needs a Google account for his Drive, what to have ready (the guide, printed; paper in the printer; his phone), and what the two of you do on the call, in the order of section 4. It says to wait with the download. Its three pictures and two links come from the page, so it goes out only after step 24 (step 25), and before section 4. Hold its sentences against the program once more that day.
 
 **T13.** *Done 2026-12-25.* `W3-export`, "Both come before the release": stage A only, stage B with the first update. `PLAN.md` G8: a Windows 11 x64 PC that is not his, in place of a virtual machine; "with real ones" stays open (question 2). G11, D3 and D6: stage B and the reading of tax forms come with updates. `W1-updater` 13: which trials are dropped (section 5), and the virtual machine is the test PC. `W1-intake`: `intake-on-windows.md` was never written, and the logs of the runs of 2026-12-23 and 2026-12-24 do not hold the figures of its table; the spec now says so, and the rows are still to be run or dropped by a decision.
 
@@ -190,28 +190,33 @@ A published version is never deleted: installed copies fetch their own installer
 | Published, he has updated, it opens but is wrong | There is no way back once it has proved itself. Publish the repair as the next version, today. Until then he waits; his records and the backup made before the update are there |
 | The main key may be stolen | `W1-updater` 7, "If a key is lost or stolen" |
 
-## 4. Beside him at the PC
-**Bring:** the SHA-256 of the installer on paper; paper; from your Mac, on paper, the *counts* of T6 for his papers (files, statements that count, files not read); the printed guide.
+## 4. On the call
+He sets HARVEST up himself, in another city; you are on the phone and see nothing of his screen. Each screen has a number (`W5-first-start` 3); he says it, and you ask what is in `W5-first-start` 8. The sheet for you is `docs/guide/call.md`.
 
-| # | Step | Check before you go on |
-|---|---|---|
-| 1 | Look at the PC: Windows has no update waiting; Smart App Control is still off; right-click Documents, Properties: is it in OneDrive? | with OneDrive: the inbox must be outside it (T8) |
-| 2 | He opens the download page and downloads. You compare `Get-FileHash` with your paper, **not with the page** | equal. If not: stop, and find out why |
-| 3 | He goes through the warnings himself, you beside him, and installs | HARVEST in the Start menu; Settings shows the version |
-| 4 | He prints the recovery sheet **twice** (HARVEST cannot print it again) and types the pair back | two pages, all eight words readable on both. One goes to where his important papers are, one to another building, **neither beside the PC**. You take no photo of it |
-| 5 | Backup in his own Google Drive. First Google's Drive app: he installs it and signs in himself. In Drive he makes a folder "HARVEST backup", apart from the folder with his papers. Settings, Choose a place, "Back up now", "Check backup" | "Last backup" with the time of now, no fault, and Google's app shows the files uploaded. Say that it needs the internet and uses his Drive storage |
-| 6 | His past workbooks first. He says which year each is and what each heading means today | each is named with its year. An old `.xls` is saved again in Excel first |
-| 7 | The papers of 2023 to 2026, by "Choose files" | the counts are those of your paper. If not: look for the file, do not guess |
-| 8 | "Your accounts and cards": he answers, you only listen | no account is missing, none stands twice |
-| 9 | He sorts one shop, undoes it, sorts it again, and opens the page behind one amount | he did it without your hand on the mouse |
-| 10 | Export 2024. Compare three totals with his own workbook | what differs is unsorted or on the list you signed. Show him which file he sends and which he keeps |
-| 11 | Google's Drive app (already in since step 5): the default setting (streaming); a new folder "HARVEST", not the one of the backup. HARVEST, Settings, Choose folder | a file put in from his phone stands under Documents a little later, and is still in Drive. **Say that photos are kept but not read yet** |
-| 12 | "Report a problem": he opens it, reads it, sends one to try | it arrives in the mailbox |
-| 13 | Restart the PC. He opens HARVEST alone | it opens without a question, with everything there; the backup has a newer time |
+**Before the call.** You have: the SHA-256 of the installer on paper; paper; `call.md`; from your Mac, on paper, the *counts* of T6 for his papers (files, statements that count, files not read). He has: the printed guide, a printer with paper, his phone, and the sign-in of his Google account with its second factor. Ask him the day before to have these ready.
 
-If the hour is short: 1 to 7 and 13 today, the rest next time.
+**During it.** Say each step; he does it; you ask what the check says.
 
-**Do not leave him alone with it if** the sheet is not printed and typed back, "Check backup" found a fault, the counts of step 7 are not explained, or a total he knows is wrong without a reason. Then let him look, but say: "Do not send anything to your accountant yet."
+| # | He says | Step | Check before you go on |
+|---|---|---|---|
+| 1 | | Ask: is a Windows update waiting? Is Smart App Control still off? Right-click Documents, Properties: is it in OneDrive? | with OneDrive: the inbox must be outside it (T8) |
+| 2 | | He opens the download page and downloads. He reads you `Get-FileHash`; you compare it with your paper, **not with the page** | equal. If not: stop, and find out why |
+| 3 | | He reads you each warning. He presses More info and Run anyway only when you say so, and installs | HARVEST in the Start menu; Settings shows the version |
+| 4 | 1.1 to 2.4 | He presses Start, prints two sheets, types two words back. Ask: "Two sheets in your hand, all eight words on both? Where will each be tonight?" He never reads the words aloud | all eight words readable on both. One goes where his important papers are, one to another building, **neither beside the PC**. No photo |
+| 5 | 3.1 to 3.7 | He presses Use my Google Drive. 3.2 or 3.3: Google's app, installed and signed in by him. 3.6: wait | 3.7. "Open HARVEST backup on your phone: is there a folder?" |
+| 6 | 3.7 | Check backup. "What does the line say?" | `No fault found.` Say that the backup needs the internet and uses his Drive storage |
+| 7 | | His past workbooks first. He says which year each is and what each heading means today | each is named with its year. An old `.xls` is saved again in Excel first |
+| 8 | | The papers of 2023 to 2026, by "Choose files" | the counts are those of your paper. If not: look for the file, do not guess |
+| 9 | | "Your accounts and cards": he answers, you only listen | no account is missing, none stands twice |
+| 10 | | He sorts one shop, undoes it, sorts it again, and opens the page behind one amount | he tells you what he sees at each press, and the undo brought it back |
+| 11 | | Export 2024. He reads you three totals; compare with his own workbook | what differs is unsorted or on the list you signed. He says which file he sends and which he keeps |
+| 12 | | A file put into HARVEST papers from his phone | it stands under Documents a little later, and is still in Drive. **Say that photos are kept but not read yet** |
+| 13 | | "Report a problem": he opens it, reads it, sends one to try | it arrives in the mailbox |
+| 14 | | Restart the PC. He opens HARVEST alone | it opens without a question, with everything there; the backup has a newer time |
+
+If the hour is short: 1 to 8 and 14 today, the rest next time. If he says 3.8, 3.2 or 3.3 and the table in `call.md` does not help, stop there and look at it on the next call.
+
+**Do not end the call before:** 3.7 is reached; "Check backup" says `No fault found.`; he has seen HARVEST backup with a folder in it on his phone; both sheets are put away. Otherwise do not let him go on alone; if a total he knows is wrong, or the counts of step 8 are not explained, say: "Do not send anything to your accountant yet."
 
 **After a week,** a call, he reads aloud, no pictures by email:
 - *Status bar:* the day of the last backup, and whether the backup folder can be reached. *Settings:* the version, the last check for updates.
