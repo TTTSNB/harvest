@@ -1,4 +1,5 @@
-/* Printing gives one page with the recovery sheet and nothing else. */
+/* Printing gives two pages, the recovery sheet twice and nothing else. The second copy is for printing only. */
+@media screen { .sheet.sheet-copy { display: none; } }
 @media print {
   @page { margin: 18mm; }
   html, body, #root { height: auto; overflow: visible; background: #fff; }
@@ -7,7 +8,9 @@
     display: block; width: auto; height: auto; min-height: 0; margin: 0; padding: 0;
     border: 0; background: none; overflow: visible;
   }
-  .sheet { max-width: none; border: 1pt solid #000; background: #fff; padding: 24pt; color: #000; }
+  .sheet { max-width: none; border: 1pt solid #000; background: #fff; padding: 24pt; color: #000; break-inside: avoid; }
+  .sheet-copy { break-before: page; }
+  .sheet > .print-only:first-child { margin: 0 0 10pt; font-size: 12pt; font-weight: 700; }
   .sheet-title { font-size: 16pt; color: #000; }
   .words { font-size: 18pt; line-height: 30pt; margin: 18pt 0; }
   .sheet-number { font-size: 12pt; }

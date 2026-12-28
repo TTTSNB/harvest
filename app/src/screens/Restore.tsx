@@ -8,6 +8,7 @@ import type { Refusal, RestoreAnswer, System } from '../ipc';
 import { TEXT, codeText, say } from '../messages';
 import { usePoll } from '../poll';
 import { Frame, Heading } from '../shell/Frame';
+import { Phone } from './first/Step';
 import { ReportLink } from './help/Report';
 import { QUIET } from './quiet';
 
@@ -95,6 +96,8 @@ export function Restore({ system, apply, lost, back }: Props) {
   if (choose && picked) title = picked === 'backup' ? T.confirmBackup : say(again ? T.confirmTry : T.confirmHere, system);
   else if (choose) title = T.choose;
   else if (file) title = T.fileTitle;
+  // The number he says on the phone: R.1 the folder, R.2 the words, R.3 two versions, R.4 a file, R.5 working.
+  const number = busy === 'restore' ? 'R.5' : choose ? 'R.3' : file ? 'R.4' : look ? 'R.2' : 'R.1';
 
   return (
     <Frame season="winter">
@@ -194,6 +197,7 @@ export function Restore({ system, apply, lost, back }: Props) {
           </div>
         </>
       )}
+      <Phone number={number} screen="restore" />
       {refusal && busy !== 'restore' && <ReportLink code={refusal.code} screen="restore" />}
       </div>
     </Frame>

@@ -169,7 +169,7 @@ function credentials() {
 
 async function firstRun() {
   const { page } = await launch();
-  await heading(page, 'Print your recovery sheet');
+  await heading(page, 'Welcome to HARVEST');
   const command = webViewCommand();
   assert.ok(command.includes(`--user-data-dir="${join(data, 'EBWebView')}"`), 'the web view does not keep its data in the app folder');
   assert.ok(command.includes('--edge-webview-disable-crash-reporting=1'), 'the web view still sends its own crash reports');
@@ -182,12 +182,20 @@ async function firstRun() {
   const warned = [];
   page.on('console', (message) => { if (message.text().includes(FALLBACK)) warned.push(message.text()); });
   await page.reload();
+  await heading(page, 'Welcome to HARVEST');
+  // Step 1 has no word of the code on it.
+  assert.equal(await page.locator('.sheet').count(), 0, 'E1: the words are on the page before step 2');
+  await narrow(page, 'the welcome');
+  await button(page, 'Start').click();
+  await heading(page, 'Print your recovery sheet');
   await page.locator('.sheet .words li').first().waitFor();
-  const pairs = await page.$$eval('.sheet .words li', (lines) => lines.map((line) => line.lastChild.textContent));
+  // The sheet is on the page twice; the second copy is for the printer.
+  assert.equal(await page.locator('.sheet').count(), 2, 'E1: the sheet is not drawn twice');
+  const pairs = await page.$$eval('.sheet:not(.sheet-copy) .words li', (lines) => lines.map((line) => line.lastChild.textContent));
   const words = pairs.flatMap((pair) => pair.split(' '));
   secrets.push(...words);
   assert.equal(words.length, 8);
-  const sheet = (await page.locator('.sheet-number').textContent()).replace('Sheet number ', '');
+  const sheet = (await page.locator('.sheet-number').first().textContent()).replace('Sheet number ', '');
   await narrow(page, 'the words');
 
   await page.emulateMedia({ media: 'print' });
@@ -195,31 +203,36 @@ async function firstRun() {
     [...document.querySelectorAll('body *')]
       .filter((el) => !el.closest('.sheet') && !el.querySelector('.sheet') && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
       .map((el) => `${el.tagName}.${el.getAttribute('class')}`));
-  assert.deepEqual(printed, [], 'E1: more than the sheet would be printed');
-  assert.ok(await page.locator('.sheet').isVisible(), 'E1: the sheet would not be printed');
+  assert.deepEqual(printed, [], 'E1: more than the sheets would be printed');
+  assert.equal(await page.locator('.sheet:visible').count(), 2, 'E1: both copies would not be printed');
+  const copies = await page.$$eval('.sheet', (sheets) => sheets.map((sheet) => [sheet.querySelector('.print-only').textContent, getComputedStyle(sheet).breakBefore]));
+  assert.deepEqual(copies, [['Copy 1 of 2', 'auto'], ['Copy 2 of 2', 'page']], 'E1: the copies are not numbered, each on its page');
   await page.emulateMedia({ media: null });
-  step('E1 only the sheet shows in print');
+  step('E1 only the two copies of the sheet show in print, each on its own page');
 
   // The real preview would wait for a person.
   await page.evaluate(() => {
     window.prints = 0;
     window.print = () => { window.prints += 1; };
   });
-  await button(page, 'Print recovery sheet').click();
+  await button(page, 'Print two sheets').click();
   assert.equal(await page.evaluate(() => window.prints), 1);
+  // What the system's window does when it ends; whether the installed app reports it is trial E8.
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await heading(page, 'Look at your two sheets');
+  assert.equal(await page.locator('.sheet').count(), 0, 'E1: the words are still on the page after printing');
   const fonts = await page.evaluate(async () => {
     await document.fonts.ready;
     return [...document.fonts].filter((font) => font.status === 'loaded').map((font) => font.family.replaceAll('"', ''));
   });
-  await button(page, 'Continue').click();
   const label = await page.locator('label[for=words]').textContent();
-  const ask = ['first', 'second', 'third', 'fourth'].findIndex((n) => label.includes(`the ${n} pair`));
+  const ask = ['first', 'second', 'third', 'fourth'].findIndex((n) => label.includes(`The ${n} pair`));
   assert.ok(ask >= 0, 'E1: after a print one pair is asked for');
   await narrow(page, 'the typing form');
-  await refused(page, pairs[(ask + 1) % 4], 'Finish and open Overview', 'That does not match.');
+  await refused(page, pairs[(ask + 1) % 4], 'Go on', 'That does not match.');
   step('E1 printed, a wrong pair refused');
   await type(page, pairs[ask]);
-  await button(page, 'Finish and open Overview').click();
+  await button(page, 'Go on').click();
   await heading(page, /^Overview, tax year \d{4}$/);
   step('E1 the asked pair opens Overview');
 
