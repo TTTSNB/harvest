@@ -84,7 +84,7 @@ export function Settings({ system, status, refresh, workbooks, how }: Props) {
                 {backup && backupText(backup, system)}
               </p>
               {backup?.checked && (
-                <p className="state" role="status">
+                <p className="state check-line" role="status">
                   {checkedText(backup.checked)}
                 </p>
               )}
