@@ -302,27 +302,27 @@ export async function backupSteps(env) {
     }
   });
 
-  // W5-first-start 10 A: the place of the backup comes back with the restore, and the backup that follows lies in the same
-  // folder beside the older files. (`HARVEST papers` is not beside this folder, so no papers folder is set.)
-  await soft('B7b', 'after the restore the backup place is set again, a backup is made in the same folder, and the older files are still there', async () => {
+  // W5-first-start 10 A: the place of the backup comes back with a restore only when it lies in Google's My Drive. The runner has
+  // none, so here the page says to choose a place and none is set; he sets it by hand, and the backup that follows lies in the same
+  // folder beside the older files. The real Drive case is tried by hand on a PC with Google's app.
+  await soft('B7b', 'after the restore on a PC without Google Drive no place is set and the page says so; set by hand, a backup is made in the same folder and the older files are still there', async () => {
     assert.ok(outcome.restored && outcome.older.size > 0, 'the restore did not happen');
     const page = env.app().page;
     await startSorting(page);
+    await page.getByText('Choose a place for the backup in Settings.', { exact: false }).first().waitFor({ timeout: 10_000 });
     await openSettings(page);
-    assert.ok((await placeText(page)).toLowerCase().includes(basename(place).toLowerCase()), `Settings names "${await placeText(page)}", not the place of the backup`);
+    assert.match(await placeText(page), /Not chosen/, `Settings names "${await placeText(page)}": a place was set though no Google Drive is here`);
+    await choosePlace(page, place, window(place));
     const folder = backupFolder(place);
-    await until('a backup to be noted after the restore', async () => /^Last backup/.test(await backupLine(page)) && !/none yet/.test(await backupLine(page)), 120);
     await press(page, 'Back up now');
     const now = recordsIn(folder);
     const gone = [...outcome.older.keys()].filter((name) => !now.includes(name));
     assert.deepEqual(gone, [], `${gone.length} records files of the backup are gone`);
     const changed = [...outcome.older].filter(([name, hash]) => sha(join(folder, name)) !== hash);
     assert.equal(changed.length, 0, `${changed.length} records files of the backup changed`);
-    // The restore marked the file it used (the newest, here), so that no later backup thins it away.
-    assert.ok(readdirSync(folder).some((name) => name.endsWith('.harvest.keep')), 'no records file of the backup is marked to be kept');
     assert.ok(now.length > outcome.older.size, `${now.length} records files, ${outcome.older.size} before: no later backup was made in the same folder`);
     assert.equal(backupFolder(place), folder, 'a second folder was made');
-    return `Settings names the place again; ${outcome.older.size} older records files are the same bytes, ${now.length - outcome.older.size} newer in the same folder`;
+    return `no place was set, the page said so; set by hand, ${outcome.older.size} older records files are the same bytes and ${now.length - outcome.older.size} newer lie in the same folder`;
   });
 
   await soft('B8', 'what came back is the same: totals, every payment\'s filing, the files, one paper byte for byte, the certainty, the key', async () => {

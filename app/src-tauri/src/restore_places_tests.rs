@@ -46,11 +46,16 @@ struct Rig {
     intake: Arc<Intake>,
     /// Holds `My Drive`.
     cloud: tempfile::TempDir,
+    /// Where Google's app says My Drive is; none: it is not ready.
+    root: Option<PathBuf>,
 }
 
 impl Rig {
     /// `n` backups of this PC's records, one after the other, in `My Drive/HARVEST backup`.
-    fn new(n: usize) -> Rig {
+    fn new(n: usize) -> Rig { Rig::build(n, false) }
+    /// The same, on a PC that kept its backup place: a restore on the PC it was made on.
+    fn with_place(n: usize) -> Rig { Rig::build(n, true) }
+    fn build(n: usize, keeps_place: bool) -> Rig {
         let home = Home::new();
         let cloud = tempfile::tempdir().expect("a folder");
         fs::create_dir_all(cloud.path().join("My Drive").join("HARVEST backup")).expect("makes");
@@ -63,11 +68,14 @@ impl Rig {
         }
         drop(old);
         // The places are not in what the restore brought: as on a new PC.
-        let mut none = settings::load(&home.docs).expect("settings");
-        (none.backup, none.good, none.next) = (None, None, String::new());
-        settings::save(&home.docs, &none).expect("keeps");
+        if !keeps_place {
+            let mut none = settings::load(&home.docs).expect("settings");
+            (none.backup, none.good, none.next) = (None, None, String::new());
+            settings::save(&home.docs, &none).expect("keeps");
+        }
         let intake = open(&home);
-        Rig { home, intake, cloud }
+        let root = Some(cloud.path().join("My Drive"));
+        Rig { home, intake, cloud, root }
     }
     fn drive(&self) -> PathBuf { self.cloud.path().join("My Drive") }
     fn backup(&self) -> PathBuf { self.drive().join("HARVEST backup") }
@@ -92,8 +100,12 @@ impl Rig {
             assert!(self.intake.turn_backup(), "a backup was made");
         }
     }
-    fn step(&self, used: Option<&Found>) -> Places { self.step_on(used, Arc::new(OnDisk)) }
-    fn step_on(&self, used: Option<&Found>, reach: Arc<dyn Reach>) -> Places { places_after(&self.intake, used, &Gate::default(), LONG, &reach) }
+    fn disk(&self) -> OnDisk {
+        let root = self.root.clone();
+        OnDisk(Arc::new(move || root.clone()))
+    }
+    fn step(&self, used: Option<&Found>) -> Places { self.step_on(used, Arc::new(self.disk())).expect("the drive answered") }
+    fn step_on(&self, used: Option<&Found>, reach: Arc<dyn Reach>) -> Option<Places> { places_after(&self.intake, used, &Gate::default(), LONG, &reach) }
 }
 
 fn canonical(path: &Path) -> PathBuf { fs::canonicalize(path).expect("is there") }
@@ -219,22 +231,152 @@ fn when_the_settings_cannot_be_kept_nothing_is_set_and_no_backup_is_asked() {
 }
 
 /// A drive whose notes cannot be written.
-struct Refuses;
+struct Refuses(OnDisk);
 impl Reach for Refuses {
-    fn is_folder(&self, path: &Path) -> bool { OnDisk.is_folder(path) }
-    fn newest(&self, folder: &Path) -> Option<Found> { OnDisk.newest(folder) }
+    fn is_folder(&self, path: &Path) -> bool { self.0.is_folder(path) }
+    fn newest(&self, folder: &Path) -> Result<Option<Found>, ()> { self.0.newest(folder) }
+    fn my_drive(&self) -> Option<PathBuf> { self.0.my_drive() }
     fn keep(&self, _: &Found) -> bool { false }
+}
+
+/// A drive that cannot say which file is the newest.
+struct Unlisted(OnDisk);
+impl Reach for Unlisted {
+    fn is_folder(&self, path: &Path) -> bool { self.0.is_folder(path) }
+    fn newest(&self, _: &Path) -> Result<Option<Found>, ()> { Err(()) }
+    fn my_drive(&self) -> Option<PathBuf> { self.0.my_drive() }
+    fn keep(&self, found: &Found) -> bool { self.0.keep(found) }
+}
+
+/// A drive that fails by a panic where Google's app is asked.
+struct Panics(OnDisk);
+impl Reach for Panics {
+    fn is_folder(&self, path: &Path) -> bool { self.0.is_folder(path) }
+    fn newest(&self, folder: &Path) -> Result<Option<Found>, ()> { self.0.newest(folder) }
+    fn my_drive(&self) -> Option<PathBuf> { panic!("a stand-in that fails") }
+    fn keep(&self, found: &Found) -> bool { self.0.keep(found) }
 }
 
 #[test]
 fn when_a_note_cannot_be_written_the_backup_place_is_not_set_but_the_papers_folder_is() {
     let rig = Rig::new(3);
     fs::create_dir(rig.papers()).expect("makes");
-    let done = rig.step_on(rig.found().last(), Arc::new(Refuses));
+    let done = rig.step_on(rig.found().last(), Arc::new(Refuses(rig.disk()))).expect("answered");
     assert_eq!((rig.settings().backup, done.backup), (None, None), "the backup would thin what he did not agree to lose");
     assert_eq!((rig.settings().watched, done.papers.as_deref()), (Some(canonical(&rig.papers())), Some(PAPERS_LABEL)));
     assert!(!rig.intake.turn_backup(), "and no backup is made");
     assert_eq!(rig.records().len(), 3);
+}
+
+#[test]
+fn a_drive_that_cannot_say_which_file_is_the_newest_counts_as_not_marked() {
+    let rig = Rig::new(3);
+    let done = rig.step_on(rig.found().last(), Arc::new(Unlisted(rig.disk()))).expect("answered");
+    assert_eq!((rig.settings().backup, done.backup, rig.notes().len()), (None, None, 0), "the newest could not be told, so nothing counts as marked and no place is set");
+}
+
+#[test]
+fn he_has_a_place_and_the_file_used_lies_in_it_so_the_files_are_marked_too() {
+    let rig = Rig::with_place(12);
+    assert_eq!(rig.settings().backup, Some(canonical(&rig.backup())), "the place was kept with the settings");
+    let found = rig.found();
+    let (used, newest) = (&found[5], &found[0]);
+    let (used_bytes, newest_bytes) = (fs::read(used.path()).expect("reads"), fs::read(newest.path()).expect("reads"));
+    let done = rig.step(Some(used));
+    assert_eq!(rig.notes().len(), 2, "the file used and the newest are marked");
+    assert_eq!(done.backup.as_deref(), Some(BACKUP_LABEL));
+    rig.back_up(12);
+    assert_eq!(fs::read(used.path()).expect("the used file is there"), used_bytes);
+    assert_eq!(fs::read(newest.path()).expect("the newest unchosen file is there"), newest_bytes);
+}
+
+#[test]
+fn backups_wait_until_the_marks_are_there_and_go_on_after_them_however_the_step_ends() {
+    let rig = Rig::with_place(12);
+    let found = rig.found();
+    // The automatic turn can run before the restore has marked anything: it is held.
+    rig.intake.hold_backups(Instant::now() + Duration::from_secs(60));
+    rig.intake.backup_now();
+    assert!(!rig.intake.turn_backup(), "no backup while the restore is not in order");
+    assert_eq!(rig.records().len(), 10, "and nothing was thinned");
+    rig.step(found.get(5));
+    assert_eq!(rig.notes().len(), 2, "the marks are there");
+    assert!(rig.intake.turn_backup(), "the step lets the turn go");
+    assert_eq!(rig.records().len(), 11);
+    // A step that fails by a panic lets it go too.
+    let rig = Rig::with_place(2);
+    rig.intake.hold_backups(Instant::now() + Duration::from_secs(60));
+    let done = rig.step_on(rig.found().last(), Arc::new(Panics(rig.disk())));
+    assert_eq!(done, None);
+    rig.intake.backup_now();
+    assert!(rig.intake.turn_backup(), "a panic does not leave the turn resting");
+    // And a hold nobody lets go of ends by itself.
+    let rig = Rig::with_place(1);
+    rig.intake.hold_backups(Instant::now() - Duration::from_secs(1));
+    rig.intake.backup_now();
+    assert!(rig.intake.turn_backup());
+}
+
+#[test]
+fn when_the_files_of_a_place_he_has_cannot_be_marked_the_place_stays_and_no_backup_thins_them_until_he_chooses_it_again() {
+    let rig = Rig::with_place(12);
+    let before = rig.settings();
+    let done = rig.step_on(rig.found().get(5), Arc::new(Refuses(rig.disk()))).expect("answered");
+    assert_eq!((rig.settings().backup, done.backup), (before.backup.clone(), None), "the place stays, and the page does not say that backups go there");
+    rig.intake.backup_now();
+    assert!(!rig.intake.turn_backup(), "no backup is made, which would thin them");
+    assert_eq!(rig.records().len(), 10);
+    rig.intake.choose(Which::Backup, &rig.backup()).expect("chosen again");
+    rig.intake.backup_now();
+    assert!(rig.intake.turn_backup(), "choosing the place again lets backups go on");
+}
+
+#[test]
+fn a_copy_that_does_not_lie_in_google_drive_sets_nothing() {
+    let rig = Rig::new(2);
+    fs::create_dir(rig.papers()).expect("makes");
+    let mut elsewhere = rig;
+    // Downloads, a stick, another disk: Google's My Drive is somewhere else.
+    let other = elsewhere.cloud.path().join("Elsewhere");
+    fs::create_dir(&other).expect("makes");
+    elsewhere.root = Some(other);
+    let before = (elsewhere.settings(), tree(elsewhere.cloud.path()));
+    let done = elsewhere.step(elsewhere.found().first());
+    assert_eq!((elsewhere.settings(), tree(elsewhere.cloud.path())), before, "nothing is set and nothing is marked");
+    assert_eq!(done, Places::default(), "the page says to choose a place");
+}
+
+#[test]
+fn my_drive_itself_and_a_folder_deeper_in_it_are_in_google_drive_and_a_drive_that_is_not_ready_sets_nothing() {
+    let rig = Rig::new(2);
+    fs::create_dir(rig.papers()).expect("makes");
+    let mut itself = Rig::new(2);
+    itself.root = Some(itself.backup());
+    assert!(itself.step(itself.found().first()).backup.is_some(), "the place is My Drive itself");
+    assert!(rig.step(rig.found().first()).backup.is_some(), "the place is a folder in My Drive");
+    assert!(rig.settings().watched.is_some());
+    let mut waiting = Rig::new(2);
+    fs::create_dir(waiting.papers()).expect("makes");
+    waiting.root = None;
+    let done = waiting.step(waiting.found().first());
+    assert_eq!((waiting.settings().backup, waiting.settings().watched, done, waiting.notes().len()), (None, None, Places::default(), 0));
+    // A place he has stays, in Google's drive or not.
+    let had = Rig::with_place(2);
+    let mut had_it = had;
+    had_it.root = None;
+    assert_eq!(had_it.step(had_it.found().first()).backup.as_deref(), Some(BACKUP_LABEL));
+}
+
+#[test]
+fn a_papers_folder_outside_google_drive_is_not_set() {
+    let mut rig = Rig::new(2);
+    let apart = rig.cloud.path().join("Elsewhere");
+    fs::create_dir(&apart).expect("makes");
+    fs::create_dir(rig.papers()).expect("makes");
+    // The backup place lies in the drive, the papers folder beside it does not: the drive is only the place of the backup.
+    rig.root = Some(rig.backup());
+    let done = rig.step(rig.found().first());
+    assert_eq!((done.backup.is_some(), done.papers, rig.settings().watched), (true, None, None));
 }
 
 /// A drive that does not answer until the test lets it.
@@ -245,34 +387,56 @@ impl Hangs {
         *self.open.lock().unwrap() = true;
         self.changed.notify_all();
     }
-}
-impl Reach for Hangs {
-    fn is_folder(&self, path: &Path) -> bool {
+    fn wait(&self) {
         let mut open = self.open.lock().unwrap();
         while !*open { open = self.changed.wait(open).unwrap(); }
-        OnDisk.is_folder(path)
     }
-    fn newest(&self, folder: &Path) -> Option<Found> { OnDisk.newest(folder) }
-    fn keep(&self, found: &Found) -> bool { OnDisk.keep(found) }
+}
+struct Waits(Arc<Hangs>, OnDisk);
+impl Reach for Waits {
+    fn is_folder(&self, path: &Path) -> bool {
+        self.0.wait();
+        self.1.is_folder(path)
+    }
+    fn newest(&self, folder: &Path) -> Result<Option<Found>, ()> { self.1.newest(folder) }
+    fn my_drive(&self) -> Option<PathBuf> {
+        self.0.wait();
+        self.1.my_drive()
+    }
+    fn keep(&self, found: &Found) -> bool { self.1.keep(found) }
 }
 
 #[test]
-fn a_drive_that_does_not_answer_holds_up_nothing_and_a_call_that_comes_back_late_writes_no_note() {
+fn a_drive_that_does_not_answer_holds_up_nothing_sets_nothing_and_a_call_that_comes_back_late_writes_no_note() {
     let rig = Rig::new(3);
     fs::create_dir(rig.papers()).expect("makes");
     let (hangs, gate) = (Arc::new(Hangs::default()), Gate::default());
-    let reach: Arc<dyn Reach> = Arc::clone(&hangs) as Arc<dyn Reach>;
+    let reach: Arc<dyn Reach> = Arc::new(Waits(Arc::clone(&hangs), rig.disk()));
     let before = (rig.settings(), tree(rig.cloud.path()));
     let began = Instant::now();
     let done = places_after(&rig.intake, rig.found().last(), &gate, Duration::from_millis(100), &reach);
     assert!(began.elapsed() < Duration::from_secs(3), "the restore is not held up");
-    assert_eq!(done, Places::default());
+    assert_eq!(done, Some(Places::default()), "no place is set, and the page says so");
     // The call that did not return keeps the next one away, as at the first start.
-    assert_eq!(places_after(&rig.intake, rig.found().last(), &gate, Duration::from_millis(100), &reach), Places::default());
+    assert_eq!(places_after(&rig.intake, rig.found().last(), &gate, Duration::from_millis(100), &reach), Some(Places::default()));
     hangs.release();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!((rig.settings(), tree(rig.cloud.path())), before, "when it does return it has set nothing and written no note");
     assert!(rig.step(rig.found().last()).backup.is_some(), "a drive that answers is looked at");
+}
+
+#[test]
+fn a_drive_that_does_not_answer_is_no_reason_to_say_choose_a_place_to_one_who_has_one() {
+    let rig = Rig::new(3);
+    let mine = rig.cloud.path().join("mine");
+    fs::create_dir(&mine).expect("makes");
+    rig.intake.choose(Which::Backup, &mine).expect("chosen");
+    let (hangs, gate) = (Arc::new(Hangs::default()), Gate::default());
+    let reach: Arc<dyn Reach> = Arc::new(Waits(Arc::clone(&hangs), rig.disk()));
+    let before = rig.settings();
+    assert_eq!(places_after(&rig.intake, rig.found().last(), &gate, Duration::from_millis(100), &reach), None, "whether it is reached is not known: nothing is said");
+    hangs.release();
+    assert_eq!(rig.settings(), before);
 }
 
 #[test]
@@ -297,7 +461,7 @@ fn the_step_itself_makes_renames_and_removes_nothing_but_the_notes_that_keep_two
 }
 
 #[test]
-fn twelve_files_an_older_one_restored_twelve_more_backups_and_the_used_and_the_newest_unchosen_are_still_there() {
+fn after_twelve_backups_ten_files_remain_an_older_one_is_restored_twelve_more_are_made_and_the_used_and_the_newest_unchosen_are_still_there() {
     let rig = Rig::new(12);
     let found = rig.found();
     let (used, newest) = (&found[5], &found[0]);
@@ -337,7 +501,7 @@ fn a_note_that_is_there_already_is_not_written_again_and_the_other_file_is_marke
 }
 
 #[test]
-fn a_backup_of_another_sheet_sets_the_places_marks_nothing_and_thins_nothing_of_its_own() {
+fn a_backup_of_another_sheet_sets_the_places_marks_nothing_and_the_next_backup_lands_in_this_sheets_own_folder() {
     let rig = Rig::new(1);
     let other = Rig::new(0);
     let place = rig.backup();
@@ -346,11 +510,18 @@ fn a_backup_of_another_sheet_sets_the_places_marks_nothing_and_thins_nothing_of_
     other.home.pass(10);
     elsewhere.backup_now();
     assert!(elsewhere.turn_backup());
+    let theirs_folder = place.join(format!("HARVEST backup {}", other.home.id.sheet()));
+    let theirs = |folder: &Path| -> BTreeMap<PathBuf, Vec<u8>> { fs::read_dir(folder).expect("lists").map(|e| e.expect("entry").path()).filter(|p| p.is_file()).map(|p| (p.clone(), fs::read(p).expect("reads"))).collect() };
+    let before = theirs(&theirs_folder);
+    assert!(!before.is_empty());
     let found = Backup::find(&place).expect("finds");
-    let theirs = found.iter().find(|f| f.sheet == other.home.id.sheet()).expect("the other sheet's file");
-    rig.step(Some(theirs));
+    let used = found.iter().find(|f| f.sheet == other.home.id.sheet()).expect("the other sheet's file");
+    rig.step(Some(used));
     assert!(rig.settings().backup.is_some());
-    assert_eq!(rig.notes().len(), 0, "its own folder is not the one used");
+    assert_eq!((rig.notes().len(), theirs(&theirs_folder)), (0, before.clone()), "no note in either folder: the other sheet's is not ours to mark");
+    rig.back_up(1);
+    assert_eq!(rig.records().len(), 2, "the next backup lands in this sheet's own folder");
+    assert_eq!(theirs(&theirs_folder), before, "and the other sheet's files are as they were");
 }
 
 #[test]
@@ -359,7 +530,7 @@ fn the_places_and_the_finished_first_steps_are_there_after_a_restart() {
     fs::create_dir(rig.papers()).expect("makes");
     rig.intake.first_after_restore();
     rig.step(rig.found().first());
-    let Rig { home, intake, cloud } = rig;
+    let Rig { home, intake, cloud, .. } = rig;
     drop(intake);
     let again = open(&home);
     assert_eq!(again.settings().backup.as_deref(), Some(BACKUP_LABEL));
@@ -367,4 +538,10 @@ fn the_places_and_the_finished_first_steps_are_there_after_a_restart() {
     assert_eq!(again.first_step(), 0);
     let kept = settings::load(&home.docs).expect("settings");
     assert_eq!((kept.backup, kept.watched, kept.first), (Some(canonical(&cloud.path().join("My Drive").join("HARVEST backup"))), Some(canonical(&cloud.path().join("My Drive").join("HARVEST papers"))), Some(0)));
+}
+
+#[test]
+fn the_top_of_a_drive_has_a_name_for_the_page() {
+    assert_eq!(engine::label(Path::new("/")), "Whole drive");
+    assert_eq!(engine::label(Path::new("/Drive/My Drive")), "Drive \u{203a} My Drive");
 }

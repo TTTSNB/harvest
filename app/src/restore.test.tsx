@@ -137,6 +137,15 @@ describe('the words', () => {
     expect(page()).not.toContain('HARVEST reads new papers');
   });
 
+  it('goes by whether a place is named, not by what the name looks like', async () => {
+    const answer = { ...contract.restored, restored: { ...contract.restored.restored, places: { backup: '', papers: '' } } };
+    await toWords({ restore: () => answer, intake_status: () => new Promise(() => {}) });
+    await submit();
+    await heading(/^Overview/);
+    expect(page()).not.toContain('Choose a place for the backup in Settings.');
+    expect(page()).toContain('HARVEST reads new papers from');
+  });
+
   it('says nothing of places when the answer holds none', async () => {
     const { places: _, ...report } = contract.restored.restored;
     await toWords({ restore: () => ({ ...contract.restored, restored: report }), intake_status: () => new Promise(() => {}) });

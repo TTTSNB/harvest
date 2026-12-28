@@ -136,6 +136,15 @@ pub struct RestorePlan {
     pub sheet: String,
 }
 
+/// Backups that wait: until a time, for a restore that has not yet marked the files it stands on, or until he chooses the place again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Hold {
+    #[default]
+    Free,
+    Until(Instant),
+    Run,
+}
+
 /// What "Use my Google Drive" asks of the settings, taken at once.
 #[derive(Debug, Clone)]
 pub struct DrivePlan {
@@ -164,6 +173,8 @@ pub fn label(path: &Path) -> String {
     let names: Vec<String> = path.components()
         .filter_map(|c| if let Component::Normal(name) = c { Some(name.to_string_lossy().into_owned()) } else { None })
         .collect();
+    // The top of a drive has no name of its own.
+    if names.is_empty() { return "Whole drive".to_owned(); }
     names[names.len().saturating_sub(2)..].join(" \u{203a} ")
 }
 
@@ -266,6 +277,8 @@ pub struct Intake {
     /// An export is running: an update waits for it (W3-export section 10).
     exporting: AtomicBool,
     pub(super) resting: AtomicBool,
+    /// Whether backups wait, for a restore that is not yet in order.
+    backup_hold: Mutex<Hold>,
     closed: AtomicBool,
     /// A restore ended the first steps on this run, and the end could not be kept.
     first_held: AtomicBool,
@@ -287,7 +300,7 @@ impl Intake {
             ahead: Mutex::default(), turning: AtomicUsize::new(0), hurt: AtomicBool::new(false), aside: AtomicBool::new(false),
             counts: Mutex::default(), inbox_waits: Mutex::default(), inbox_next: Mutex::new(0), watched_waits: Mutex::default(),
             watched: Mutex::default(), handled: Mutex::default(), reader: Mutex::default(), backups: Backups::new(id), emptying: Emptying::default(),
-            questions: Questions::default(), busy: AtomicUsize::new(0), exporting: AtomicBool::new(false), resting: AtomicBool::new(false), closed: AtomicBool::new(false), first_held: AtomicBool::new(false),
+            questions: Questions::default(), busy: AtomicUsize::new(0), exporting: AtomicBool::new(false), resting: AtomicBool::new(false), backup_hold: Mutex::default(), closed: AtomicBool::new(false), first_held: AtomicBool::new(false),
             wake: (Mutex::new(0), Condvar::new()),
         });
         // Before anything can be written over them.
@@ -903,7 +916,10 @@ impl Intake {
             // A backup folder chosen in Settings ends the first steps (W5-first-start 5.2).
             Which::Backup => self.change_then(
                 |s| (s.backup, s.good, s.next, s.first) = (Some(found), None, String::new(), Some(0)),
-                || self.backups.forget(),
+                || {
+                    self.backups.forget();
+                    self.lift_backups();
+                },
             ),
             Which::Exports => self.change(|s| s.exports = Some(found)),
         }
@@ -1007,6 +1023,38 @@ impl Intake {
         )?;
         if refused.get() { Err(Code::WrongState) } else { Ok(()) }
     }
+    /// No backup is made until `release_backups`, or `until`, whichever is first.
+    pub fn hold_backups(&self, until: Instant) {
+        let mut hold = locked(&self.backup_hold);
+        if *hold != Hold::Run { *hold = Hold::Until(until); }
+    }
+    /// No backup is made until he chooses the backup place again: the files a restore stands on could not be kept.
+    pub fn hold_backups_run(&self) { *locked(&self.backup_hold) = Hold::Run; }
+    /// The hold of a restore is over; one that holds for the run is not.
+    pub fn release_backups(&self) {
+        let mut hold = locked(&self.backup_hold);
+        if matches!(*hold, Hold::Until(_)) { *hold = Hold::Free; }
+        drop(hold);
+        self.nudge();
+    }
+    /// He chose the place again: backups that were held for the run go on.
+    fn lift_backups(&self) {
+        let mut hold = locked(&self.backup_hold);
+        if *hold == Hold::Run { *hold = Hold::Free; }
+    }
+    /// Whether backups wait.
+    pub(super) fn backups_held(&self) -> bool {
+        let mut hold = locked(&self.backup_hold);
+        match *hold {
+            Hold::Free => false,
+            Hold::Run => true,
+            Hold::Until(until) if Instant::now() < until => true,
+            Hold::Until(_) => {
+                *hold = Hold::Free;
+                false
+            }
+        }
+    }
     /// What the places after a restore are made of, taken at once.
     pub fn restore_plan(&self) -> RestorePlan {
         let s = locked(&self.settings).clone();
@@ -1032,7 +1080,10 @@ impl Intake {
             },
             || if !refused.get() {
                 if new_papers { self.drop_watched(); }
-                if new_backup { self.backups.forget(); }
+                if new_backup {
+                    self.backups.forget();
+                    self.lift_backups();
+                }
             },
         )?;
         if refused.get() { Err(Code::WrongState) } else { Ok(()) }

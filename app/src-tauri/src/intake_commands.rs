@@ -15,27 +15,54 @@ use crate::{
     worker::Worker,
 };
 use serde::Serialize;
-use std::{path::PathBuf, sync::{Arc, OnceLock}, time::{SystemTime, UNIX_EPOCH}};
+use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc, OnceLock}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use tauri::{App, Manager, State, WebviewWindow};
 
 /// The intake of the records, once they are open.
 pub type Open = Arc<OnceLock<Arc<Intake>>>;
 
+/// Set while a restore runs: the intake that opens meanwhile holds its backups until the restore has put its places in order,
+/// so that no backup thins the files the restore stands on before they are marked (W5-first-start 10 A).
+#[derive(Clone, Default)]
+pub struct RestoreHold(Arc<AtomicBool>);
+
+/// Lets the hold go when the restore command ends, whatever way it ends.
+pub struct Holding(Arc<AtomicBool>);
+impl Drop for Holding {
+    fn drop(&mut self) { self.0.store(false, Ordering::SeqCst); }
+}
+
+impl RestoreHold {
+    pub fn hold(&self) -> Holding {
+        self.0.store(true, Ordering::SeqCst);
+        Holding(Arc::clone(&self.0))
+    }
+}
+
+/// However it ends, a hold is let go of after this: the restore's own release is the end of it, this is for the one that fails.
+const HOLD: Duration = Duration::from_secs(60);
+
+/// An intake that opens while a restore runs holds its backups.
+fn hold_if_restoring(intake: &Intake, hold: &AtomicBool) {
+    if hold.load(Ordering::SeqCst) { intake.hold_backups(Instant::now() + HOLD); }
+}
+
 /// Starts intake when the records open.
-pub fn at_open(app: &App, worker: &Worker, open: &Open, records: PathBuf) -> tauri::Result<()> {
+pub fn at_open(app: &App, worker: &Worker, open: &Open, hold: &RestoreHold, records: PathBuf) -> tauri::Result<()> {
     let library = app.path().resource_dir()?.join(if cfg!(windows) { "pdfium.dll" } else { "libpdfium.dylib" });
     // The rule of the exports: Documents, unless that lies in OneDrive. Where Documents is now, whatever the
     // rule says, tells intake whether Windows has moved it since the inbox was made.
     let roots = Roots { documents: app.path().document_dir().ok(), home: app.path().home_dir().ok() };
     let inbox = files::default_inbox(&Pc, &roots);
     let documents_inbox = roots.documents.map(|documents| documents.join(files::inbox_name()));
-    let (books, open) = (worker.clone(), Arc::clone(open));
+    let (books, open, hold) = (worker.clone(), Arc::clone(open), Arc::clone(&hold.0));
     worker.on_open(move |docs, id| {
         let clock = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
         let shared = Shared::new(docs, Desk::new(Box::new(books.clone())), Box::new(clock));
         let intake = Intake::open(Arc::new(shared), &records, id, inbox.as_deref(), Box::new(Pdfium::load(&library)), engine::on_disk());
         intake.set_bin(Box::new(recycle::OsBin));
         if let Some(path) = documents_inbox.clone() { intake.set_documents_inbox(path); }
+        hold_if_restoring(&intake, &hold);
         if open.set(Arc::clone(&intake)).is_ok() {
             intake.spawn();
         }
@@ -195,4 +222,32 @@ pub async fn check_backup(open: State<'_, Open>) -> Result<Status, ()> {
         intake.check_backup();
         intake.status()
     }).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::intake::{fixture::Home, read::Pdfium};
+
+    #[test]
+    fn an_intake_that_opens_during_a_restore_holds_its_backups_until_the_restore_lets_go() {
+        let home = Home::new();
+        let open = |home: &Home| Intake::open(Arc::new(home.shared()), &home.dir.path().join("records"), home.id, Some(&home.inbox()), Box::new(Pdfium::load(std::path::Path::new("nowhere"))), engine::on_disk());
+        let (hold, folder) = (RestoreHold::default(), home.dir.path().join("stick"));
+        std::fs::create_dir(&folder).expect("makes");
+        open(&home).choose(Which::Backup, &folder).expect("chosen");
+        let holding = hold.hold();
+        let during = open(&home);
+        hold_if_restoring(&during, &hold.0);
+        during.backup_now();
+        assert!(!during.turn_backup(), "a restore is running: the turn that spawn starts makes no backup");
+        drop(holding);
+        let after = open(&home);
+        hold_if_restoring(&after, &hold.0);
+        after.backup_now();
+        assert!(after.turn_backup(), "the command ended, whatever way: an intake that opens later is not held");
+        during.release_backups();
+        during.backup_now();
+        assert!(during.turn_backup(), "and the one that was held goes on once released");
+    }
 }

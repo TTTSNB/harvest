@@ -100,7 +100,8 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     let probe_folder = dir.clone();
     let worker = worker::Worker::spawn(move || worker::Session::new(dir, Box::new(os_store::OsStore), commands::build()));
     let open = intake_commands::Open::default();
-    intake_commands::at_open(app, &worker, &open, records)?;
+    let hold = intake_commands::RestoreHold::default();
+    intake_commands::at_open(app, &worker, &open, &hold, records)?;
     // Before there is a web view. Only the updater releases the worker: unproved, only its judge.
     let updater = updates_app::make(app, &worker, &open, installing)?;
     if !updater.at_start() {
@@ -129,7 +130,9 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     app.manage(updater);
     app.manage(worker);
     app.manage(open);
-    app.manage(Arc::new(first::Drive::new(Arc::new(first::windows::Pc))));
+    let drive = Arc::new(first::Drive::new(Arc::new(first::windows::Pc)));
+    app.manage(commands::Restorer { hold, drive: Arc::clone(&drive) });
+    app.manage(drive);
     app.manage(Arc::<worker::restoring::Steps>::default());
     open_window(app)
 }

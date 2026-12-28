@@ -1,6 +1,6 @@
 //! The commands the page calls: thin wrappers over the worker functions. Nothing typed or shown
 //! is logged.
-use crate::{first_commands, intake::engine::Intake, intake_commands::{with, Open}, report};
+use crate::{first::Drive, first_commands, intake::engine::Intake, intake_commands::{with, Open, RestoreHold}, report};
 use crate::worker::{restoring::{RestoreAnswer, Step, Steps}, Answer, AppState, Build, Code, Refusal, Screen, Session, System, Worker};
 use harvest_core::{backup::Found, vault::Side};
 use std::sync::{Arc, OnceLock};
@@ -82,63 +82,70 @@ pub async fn recover(window: WebviewWindow, worker: State<'_, Worker>, typed: St
 }
 
 /// A restore step on the worker; what opens or stays is protected as after any form.
-async fn restoring(window: WebviewWindow, worker: &Worker, open: &Open, job: impl FnOnce(&mut Session) -> RestoreAnswer + Send + 'static) -> RestoreAnswer {
+async fn restoring(window: WebviewWindow, worker: &Worker, open: &Open, restorer: &Restorer, job: impl FnOnce(&mut Session) -> RestoreAnswer + Send + 'static) -> RestoreAnswer {
+    // The intake that opens meanwhile holds its backups until the places are in order (10 A).
+    let _holding = restorer.hold.hold();
     let (answer, used) = worker.ask(move |s| (job(s), s.take_used())).await.unwrap_or_else(|| (RestoreAnswer::State(lost()), None));
     if let RestoreAnswer::State(state) = &answer {
         protect(&window, state, Asked::Form);
     }
-    restored(open, answer, used).await
+    restored(open, &restorer.drive, answer, used).await
 }
 
+/// What the commands of a restore share: the hold of the backups, and Google's drive.
+pub struct Restorer { pub hold: RestoreHold, pub drive: Arc<Drive> }
+
 /// The answer of a restore step, once the first steps are finished and the places are back if it restored records.
-async fn restored(open: &Open, answer: RestoreAnswer, used: Option<Found>) -> RestoreAnswer {
-    let held = answer.clone();
-    with(open, move |intake| restored_first(intake, held, used.as_ref())).await.unwrap_or(answer)
+async fn restored(open: &Open, drive: &Arc<Drive>, answer: RestoreAnswer, used: Option<Found>) -> RestoreAnswer {
+    let (held, drive) = (answer.clone(), Arc::clone(drive));
+    with(open, move |intake| restored_first(intake, &drive, held, used.as_ref())).await.unwrap_or(answer)
 }
 
 /// After a restore the first steps are finished, whatever the records said: HARVEST makes no folder there (W5-first-start 5.2).
 /// The places that can be known from the backup he used come back in one change, and the page is told which (10 A). Any other
 /// answer leaves everything as it is.
-fn restored_first(intake: &Intake, mut answer: RestoreAnswer, used: Option<&Found>) -> RestoreAnswer {
+fn restored_first(intake: &Intake, drive: &Arc<Drive>, mut answer: RestoreAnswer, used: Option<&Found>) -> RestoreAnswer {
     if let RestoreAnswer::State(AppState { restored: Some(report), .. }) = &mut answer {
         intake.first_after_restore();
-        report.places = Some(first_commands::restore_places(intake, used));
+        report.places = first_commands::restore_places(intake, drive, used);
+    } else {
+        intake.release_backups();
     }
     answer
 }
 
 #[tauri::command]
-pub async fn restore_look(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>) -> Result<RestoreAnswer, ()> {
+pub async fn restore_look(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>, restorer: State<'_, Restorer>) -> Result<RestoreAnswer, ()> {
     let chosen = rfd::AsyncFileDialog::new().set_parent(&window).pick_folder().await;
     let Some(chosen) = chosen else { return Ok(RestoreAnswer::Refused(Refusal { code: Code::NothingChosen, at: None })) };
     // The words are typed next.
     let _ = window.set_content_protected(true);
     let place = chosen.path().to_path_buf();
-    Ok(restoring(window, &worker, &open, move |s| s.restore_look(&place)).await)
+    Ok(restoring(window, &worker, &open, &restorer, move |s| s.restore_look(&place)).await)
 }
 
 #[tauri::command]
-pub async fn restore(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>, steps: State<'_, Arc<Steps>>, made: i64, typed: String) -> Result<RestoreAnswer, ()> {
+pub async fn restore(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>, restorer: State<'_, Restorer>, steps: State<'_, Arc<Steps>>, made: i64, typed: String) -> Result<RestoreAnswer, ()> {
     let (typed, steps) = (Zeroizing::new(typed), Arc::clone(&steps));
-    Ok(restoring(window, &worker, &open, move |s| s.restore(made, &typed, &steps)).await)
+    Ok(restoring(window, &worker, &open, &restorer, move |s| s.restore(made, &typed, &steps)).await)
 }
 
 /// `side`: `backup` or `here`.
 #[tauri::command]
-pub async fn restore_side(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>, steps: State<'_, Arc<Steps>>, side: String) -> Result<RestoreAnswer, ()> {
+pub async fn restore_side(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>, restorer: State<'_, Restorer>, steps: State<'_, Arc<Steps>>, side: String) -> Result<RestoreAnswer, ()> {
     let side = match side.as_str() {
         "backup" => Side::Backup,
         "here" => Side::Here,
         _ => return Ok(RestoreAnswer::Refused(Refusal { code: Code::WrongState, at: None })),
     };
     let steps = Arc::clone(&steps);
-    Ok(restoring(window, &worker, &open, move |s| s.restore_side(side, &steps)).await)
+    Ok(restoring(window, &worker, &open, &restorer, move |s| s.restore_side(side, &steps)).await)
 }
 
 #[tauri::command]
-pub async fn restore_again(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>, steps: State<'_, Arc<Steps>>, without: bool) -> Result<RestoreAnswer, ()> {
+pub async fn restore_again(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>, restorer: State<'_, Restorer>, steps: State<'_, Arc<Steps>>, without: bool) -> Result<RestoreAnswer, ()> {
     let steps = Arc::clone(&steps);
-    Ok(restoring(window, &worker, &open, move |s| s.restore_again(without, &steps)).await)
+    Ok(restoring(window, &worker, &open, &restorer, move |s| s.restore_again(without, &steps)).await)
 }
 
 /// Without waiting for the worker, which is restoring.
@@ -174,6 +181,8 @@ mod tests {
     use super::*;
     use crate::{intake::{engine, fixture::Home, read::Pdfium}, worker::restoring::{Places, Report}};
 
+    fn drive() -> Arc<Drive> { Arc::new(Drive::new(Arc::new(crate::first::windows::Pc))) }
+
     #[test]
     fn a_form_never_lifts_the_capture_protection_itself() {
         for words in [Screen::FirstRun, Screen::NeedsCode] {
@@ -196,11 +205,11 @@ mod tests {
         let state = AppState::new(build(), Screen::Open, None, None, Vec::new());
         let refusal = Refusal { code: Code::WrongState, at: None };
         for other in [RestoreAnswer::State(state.clone()), RestoreAnswer::Refused(refusal)] {
-            assert_eq!(restored_first(&intake, other.clone(), None), other, "the answer is as it was");
+            assert_eq!(restored_first(&intake, &drive(), other.clone(), None), other, "the answer is as it was");
             assert_eq!(intake.first_step(), 3, "nothing was restored");
         }
         let done = AppState { restored: Some(Report { used: Some(1), missing: 0, unread: 0, passed_over: Vec::new(), leapt: None, places: None }), ..state };
-        restored_first(&intake, RestoreAnswer::State(done), None);
+        restored_first(&intake, &drive(), RestoreAnswer::State(done), None);
         assert_eq!(intake.first_step(), 0);
         assert_eq!(crate::intake::settings::load(&home.docs).expect("settings").first, Some(0), "kept, not only said");
     }
@@ -220,12 +229,12 @@ mod tests {
         let kept = std::fs::read(&settings).expect("kept");
         std::fs::remove_file(&settings).expect("takes it away");
         std::fs::create_dir(&settings).expect("in its place");
-        assert_eq!(tauri::async_runtime::block_on(restored(&open, done.clone(), None)), said, "the answer is the same, and says that no place is on");
+        assert_eq!(tauri::async_runtime::block_on(restored(&open, &drive(), done.clone(), None)), said, "the answer is the same, and says that no place is on");
         assert_eq!(intake.first_step(), 0, "not led into step 3 when 0 cannot be kept");
         assert!(intake.drive_plan().restored, "and a press would be refused");
         std::fs::remove_dir(&settings).expect("takes it away");
         std::fs::write(&settings, kept).expect("puts it back");
-        assert_eq!(tauri::async_runtime::block_on(restored(&open, done.clone(), None)), said);
+        assert_eq!(tauri::async_runtime::block_on(restored(&open, &drive(), done.clone(), None)), said);
         assert_eq!(crate::intake::settings::load(&home.docs).expect("settings").first, Some(0), "kept when it can be");
     }
 }
