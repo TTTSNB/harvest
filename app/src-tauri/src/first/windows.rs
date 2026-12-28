@@ -4,7 +4,6 @@
 use super::look::{Drive, Google};
 use std::path::Path;
 
-#[allow(dead_code)] // package 4's commands call it
 pub struct Pc;
 
 impl Google for Pc {
@@ -37,7 +36,6 @@ impl Google for Pc {
 }
 
 #[cfg(windows)]
-#[allow(dead_code)] // package 4's commands call it
 mod sys {
     use super::Drive;
     use ::windows::{

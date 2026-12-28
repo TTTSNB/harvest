@@ -35,7 +35,6 @@ enum Stop {
 
 /// The state of Google's app, or `None` when an earlier look has not returned and this one is not allowed.
 /// Every call that touches the drive runs through `gate`, with `limit`; one that does not answer makes the state "not ready".
-#[allow(dead_code)] // package 4's commands call it
 pub fn look(google: &Arc<dyn Google>, gate: &Gate, limit: Duration) -> Option<State> {
     match seek(google, gate, limit) {
         Ok(state) => Some(state),

@@ -10,6 +10,7 @@ mod exporting;
 mod filing;
 mod filing_commands;
 mod first;
+mod first_commands;
 #[cfg(test)]
 mod how_tests;
 mod intake;
@@ -128,6 +129,7 @@ fn start(app: &App, installing: Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     app.manage(updater);
     app.manage(worker);
     app.manage(open);
+    app.manage(Arc::new(first::Drive::new(Arc::new(first::windows::Pc), Arc::new(first::make::Real))));
     app.manage(Arc::<worker::restoring::Steps>::default());
     open_window(app)
 }
@@ -163,6 +165,11 @@ fn main() {
         again_commands::again_start,
         again_commands::again_back,
         again_commands::again_waiting,
+        first_commands::first_view,
+        first_commands::first_at,
+        first_commands::drive_look,
+        first_commands::drive_use,
+        first_commands::google_page,
         intake_commands::intake_status,
         intake_commands::documents,
         intake_commands::add_files,

@@ -3,8 +3,9 @@
 use std::{sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError}, thread, time::{Duration, Instant}};
 
 /// How long looking at Google's drive may take.
-#[allow(dead_code)] // package 4's commands call it
 pub const LOOKING: Duration = Duration::from_secs(5);
+/// How long making the folders in it may take.
+pub const MAKING: Duration = Duration::from_secs(15);
 /// After this a call that never returned no longer keeps the next one away.
 const STALE: Duration = Duration::from_secs(60);
 

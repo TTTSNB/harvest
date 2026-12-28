@@ -132,6 +132,19 @@ fn records_time(name: &str) -> Option<i64> {
     // The one way of writing it: no other spelling, and no 31 February.
     (records_name(time, length.parse().ok()?, head) == name).then_some(time)
 }
+/// The numbers of the sheets that have a backup folder in `place`, sorted: `HARVEST backup 3F9A-C1B2` gives `3F9A-C1B2`.
+/// Reads names only; a place that is not there has none.
+///
+/// # Errors
+/// The place cannot be listed.
+pub fn sheets_in(place: &Path) -> io::Result<Vec<String>> {
+    let mut found: Vec<String> = names(&FILES, place)?.iter()
+        .filter(|name| place.join(name).is_dir())
+        .filter_map(|name| sheet_of(name).map(str::to_owned))
+        .collect();
+    found.sort_unstable();
+    Ok(found)
+}
 /// The sheet number in `HARVEST backup 3F9A-C1B2`.
 fn sheet_of(folder: &str) -> Option<&str> {
     let sheet = folder.strip_prefix("HARVEST backup ")?;
@@ -745,6 +758,19 @@ pub(crate) fn shut(path: &Path, closed: bool) {
 mod tests {
     //! B3: each step of `make` is made to fail, as if the program had stopped there.
     use super::*;
+
+    /// W5-first-start 5.4 step 2: only folders that are named like a sheet's, with the number of the sheet, are told of.
+    #[test]
+    fn the_sheets_in_a_place_are_named_by_their_folders_and_by_nothing_else() {
+        let place = tempfile::tempdir().unwrap();
+        assert_eq!(sheets_in(&place.path().join("gone")).unwrap(), Vec::<String>::new(), "no folder is none");
+        for name in ["HARVEST backup 3F9A-C1B2", "HARVEST backup 1111-1111", "HARVEST backup 3F9AC1B2", "HARVEST backup 3F9A-C1BZ", "HARVEST backup", "Other 3F9A-C1B2"] {
+            std::fs::create_dir(place.path().join(name)).unwrap();
+        }
+        std::fs::write(place.path().join("HARVEST backup 2222-2222"), b"a file").unwrap();
+        assert_eq!(sheets_in(place.path()).unwrap(), ["1111-1111", "3F9A-C1B2"]);
+    }
+
     use crate::model::{store_change, Context, File as Doc, Random};
     use crate::vault::{Pending, SecretStore, StoreError, Vault};
     use crate::journal::DataKey;

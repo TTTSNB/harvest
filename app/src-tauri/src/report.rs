@@ -60,7 +60,7 @@ const CODES: &[&str] = &[
     "blank_workbook", "busy", "by_hand", "closed", "code_checksum", "code_count", "code_word", "copy_failed",
     "could_not_prepare", "counted_elsewhere", "cut_short", "damaged", "damaged_file", "day_not_possible",
     "days_reversed", "disk_full", "document_missing", "documents_missing", "does_not_add_up", "drive_slow",
-    "drive_waiting", "earlier_gone", "empty", "empty_year", "export", "export_check", "export_fault", "export_full",
+    "drive_name_taken", "drive_no_answer", "drive_no_folder", "drive_other_backup", "drive_waiting", "earlier_gone", "empty", "empty_year", "export", "export_check", "export_fault", "export_full",
     "export_gone", "export_moved", "export_overlap", "export_place", "export_synced", "export_too_large", "fault",
     "file_question", "file_unread", "filed", "filed_but_moved", "filed_twice", "folder_missing", "gave_up",
     "gone_back", "google_link", "held", "in_use", "inbox_moved", "installer_blocked", "io", "key_not_saved", "later", "list_ends",

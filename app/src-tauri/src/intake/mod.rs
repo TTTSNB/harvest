@@ -84,6 +84,9 @@ pub enum Code {
     BadName,
     /// Places.
     Watching, Paused, DriveWaiting, DriveSlow,
+    /// Making his two folders in Google Drive (W5-first-start 6): a backup of another sheet is there, a file has the name of a
+    /// folder, the system would not make one, or the drive gave no answer in time.
+    DriveOtherBackup, DriveNameTaken, DriveNoFolder, DriveNoAnswer,
     /// A stored file's row.
     Filed, ToRead, Later, Export, NotReadable,
     /// A statement whose layout was known and that could not be read all through: nothing in it is counted.

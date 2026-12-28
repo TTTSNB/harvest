@@ -123,6 +123,19 @@ pub enum Chosen {
     Asked(&'static str),
 }
 
+/// What "Use my Google Drive" asks of the settings, taken at once.
+#[derive(Debug, Clone)]
+pub struct DrivePlan {
+    /// A backup place is set already.
+    pub backup_set: bool,
+    /// The papers folder he chose in Settings, if any: it stays.
+    pub watched: Option<PathBuf>,
+    /// The records, the inbox and the exports, which no new folder may lie in or around.
+    pub kept: Vec<PathBuf>,
+    /// The number of this PC's recovery sheet.
+    pub sheet: String,
+}
+
 /// Which folder he chooses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -926,11 +939,46 @@ impl Intake {
     }
     /// Where the first steps stand: 3, or 0 for finished. Records that cannot be looked into now count as finished,
     /// so that nobody is led through them again by a failure.
-    #[cfg_attr(not(test), expect(dead_code, reason = "`first_view` of W5-first-start package 4 is its only caller"))]
     pub fn first_step(&self) -> u8 {
         let settings = locked(&self.settings).clone();
         let has_documents = self.shared.desk.his(|m| !m.documents().is_empty());
         has_documents.map_or(0, |has| settings.first_step(has))
+    }
+    /// Writes where the first steps stand: 3 or 0, nothing else.
+    ///
+    /// # Errors
+    /// `wrong_state` for another number; `io` or `disk_full`: nothing was changed.
+    pub fn first_at(&self, step: u8) -> Result<(), Code> {
+        if !matches!(step, 0 | 3) { return Err(Code::WrongState); }
+        self.change(|s| s.first = Some(step)).map(drop)
+    }
+    /// What "Use my Google Drive" asks of the settings, taken at once (W5-first-start 5.4).
+    pub fn drive_plan(&self) -> DrivePlan {
+        let s = locked(&self.settings).clone();
+        let mut kept = vec![self.records.clone()];
+        kept.extend([&s.inbox, &s.exports].into_iter().flatten().cloned());
+        DrivePlan { backup_set: s.backup.is_some(), watched: s.watched, kept, sheet: self.backups.id.sheet() }
+    }
+    /// Sets the places of "Use my Google Drive" in one saved change: the papers folder (none: the one he chose stays) and the
+    /// backup folder, with the first steps at 3. Nothing is changed if the settings cannot be kept, or if a backup place was set meanwhile.
+    ///
+    /// # Errors
+    /// `wrong_state`, `io` or `disk_full`.
+    pub fn use_places(&self, papers: Option<PathBuf>, backup: PathBuf) -> Result<(), Code> {
+        let refused = std::cell::Cell::new(false);
+        let (new_papers, held) = (papers.is_some(), &refused);
+        self.change_then(
+            |s| {
+                if s.backup.is_some() { held.set(true); return; }
+                if papers.is_some() { s.watched = papers; }
+                (s.paused, s.backup, s.good, s.next, s.first) = (false, Some(backup), None, String::new(), Some(3));
+            },
+            || if !refused.get() {
+                if new_papers { self.drop_watched(); }
+                self.backups.forget();
+            },
+        )?;
+        if refused.get() { Err(Code::WrongState) } else { Ok(()) }
     }
     pub fn set_paused(&self, paused: bool) -> Result<SettingsView, Code> {
         self.change(|s| s.paused = paused)
