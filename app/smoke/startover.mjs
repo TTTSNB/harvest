@@ -63,7 +63,10 @@ export async function startOverSteps(env) {
         else await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'detached', timeout: 5000 });
       }
-      await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Overview/ }).click({ timeout: 10_000 });
+      // Step 3.1 has no rail: "Not now" leads to Overview.
+      const notNow = page.getByRole('button', { name: 'Not now', exact: true });
+      if (await notNow.count()) await notNow.click({ timeout: 10_000 });
+      else await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Overview/ }).click({ timeout: 10_000 });
       await page.getByRole('heading', { level: 1, name: /^Overview/ }).waitFor({ timeout: 10_000 });
     } catch {
       await env.killApp().catch(() => {});
@@ -230,6 +233,10 @@ export async function startOverSteps(env) {
       // The start by hand: the exchange goes on from what is on the disk.
       await launch();
       const page = here();
+      // With no backup place set, step 3.1 opens before Overview (docs/specs/W5-first-start.md 5.2).
+      const opened = page.getByRole('heading', { level: 1, name: /^(Overview|Use your Google Drive$)/ });
+      await opened.waitFor({ timeout: 240_000 });
+      if ((await opened.textContent()) === 'Use your Google Drive') await page.getByRole('button', { name: 'Not now', exact: true }).click();
       await page.getByRole('heading', { level: 1, name: /^Overview/ }).waitFor({ timeout: 240_000 });
       const l = await invoke(page, 'again_look');
       const files = (await invoke(page, 'documents')).length;

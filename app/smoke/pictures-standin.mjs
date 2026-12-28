@@ -57,6 +57,7 @@ const status = {
 };
 const base = {
   app_state: { screen: 'open', notices: [], version: '0.1.1', system: 'windows' },
+  first_view: { step: 0 },
   update_state: { ...contract('updates.json')[0], running: '0.1.1', last_check: seconds('2026-01-20') + 300 },
   intake_status: status, documents, questions: [], only_here: null, years: [2025], year, todo, remembered: null, remember: null, answers: [], rules: [],
   settings: { inbox: 'Documents › HARVEST Inbox', inbox_cloud: null, watched: null, paused: false, backup: 'Family stick', empty_inbox: false, code: null },

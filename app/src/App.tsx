@@ -1,11 +1,13 @@
 // What the app says it is doing decides the screen.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as ipc from './ipc';
+import * as first from './firstIpc';
 import { BooksProvider, leftOf, useBook, useBooks, usePastAsks } from './books';
 import { ClickProvider, createFlight, Note, type Flight } from './Click';
 import { KeptProvider, useKeeper, useKept } from './kept';
 import { useAsk, usePoll } from './poll';
 import type { AppState, Code, Refusal } from './ipc';
+import { Drive } from './screens/first/Drive';
 import { Documents, needs } from './screens/Documents';
 import { Export } from './screens/export/Export';
 import { useRun } from './screens/export/run';
@@ -41,6 +43,9 @@ export default function App() {
   const [printed, setPrinted] = useState(false);
   // Above the screens: a command that is still out holds back the next one, also over a problem.
   const [flight] = useState(createFlight);
+  // Where the first steps stand once the records are open: step 3 or finished. Where he went when he left step 3.
+  const [step, setStep] = useState<number | null>(null);
+  const [left, setLeft] = useState<ScreenId | null>(null);
 
   // A call that does not come back at all shows the same screen as a failed read or write.
   const lost = useCallback(() => {
@@ -58,6 +63,16 @@ export default function App() {
     const timer = setInterval(look, 700);
     return () => clearInterval(timer);
   }, [state]);
+
+  // Asked once the records are open, and again if they close and open once more.
+  const opening = state?.screen === 'open';
+  useEffect(() => {
+    if (!opening) {
+      setStep(null);
+      return;
+    }
+    first.firstView().then(({ step }) => setStep(step), () => setStep(0));
+  }, [opening]);
 
   // A start that waits for a held file takes seconds: after a second without an answer, one line says so.
   const slow = useSlow(!state);
@@ -119,17 +134,25 @@ export default function App() {
           </Here>
         );
       case 'open':
+        if (step === null) return null;
+        if (step === 3 && left === null) {
+          return (
+            <Here value="setup">
+              <Drive system={state.system} lost={lost} leave={(to) => setLeft(to)} />
+            </Here>
+          );
+        }
         // Once, and only while the records are open: the app gives what was kept only then.
         return (
           <KeptProvider>
-            <Records state={state} recheck={load} flight={flight} />
+            <Records state={state} recheck={load} flight={flight} initial={left ?? 'overview'} />
           </KeptProvider>
         );
     }
   }
 }
 
-type RecordsProps = { state: AppState; recheck: () => void; flight: Flight };
+type RecordsProps = { state: AppState; recheck: () => void; flight: Flight; initial: ScreenId };
 
 function Records(props: RecordsProps) {
   return (
@@ -145,9 +168,9 @@ const TROUBLE: Code[] = ['sheet_damaged', 'key_not_saved', 'records_fault', 'res
 /** Where he can be and go back to (W3 section 3.5). */
 const WORKING: ScreenId[] = ['review', 'transactions'];
 
-function Open({ state, recheck, flight }: RecordsProps) {
-  // The app opens on Overview; where he stopped is one button further.
-  const [screen, setScreen] = useState<ScreenId>('overview');
+function Open({ state, recheck, flight, initial }: RecordsProps) {
+  // The app opens on Overview; where he stopped is one button further. Out of step 3 it opens where he chose.
+  const [screen, setScreen] = useState<ScreenId>(initial);
   const [detail, setDetail] = useState<string | null>(null);
   // The page of his past workbooks, and the screen he came from.
   const [workbooks, setWorkbooks] = useState<ScreenId | null>(null);

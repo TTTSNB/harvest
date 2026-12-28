@@ -338,6 +338,10 @@ async function putBack(env, { records, away, words, target }) {
       await page.getByRole('heading', { level: 1, name: 'Open your records' }).waitFor();
       await env.type(page, words.join(' '));
       await page.getByRole('button', { name: 'Open my records', exact: true }).click();
+      // With no backup place set, step 3.1 opens before Overview (docs/specs/W5-first-start.md 5.2).
+      const first = page.getByRole('heading', { level: 1, name: /^(Overview, tax year \d{4}|Use your Google Drive)$/ });
+      await first.waitFor();
+      if ((await first.textContent()) === 'Use your Google Drive') await page.getByRole('button', { name: 'Not now', exact: true }).click();
       await page.getByRole('heading', { level: 1, name: /^Overview, tax year \d{4}$/ }).waitFor();
     }
     if (env.app()) await env.close();
