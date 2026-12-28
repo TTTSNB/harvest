@@ -89,6 +89,23 @@ describe('with the places chosen', () => {
     expect(await within(panel('Backup')).findByText(text)).toBeInTheDocument();
   });
 
+  it.each([
+    [{ at: 1_900_000_100, mended: 0, damaged: false }, /^Checked Mar \d+, 2030 at .*\. No fault found\.$/],
+    [{ at: 1_900_000_100, mended: 3, damaged: false }, /^Checked Mar \d+, 2030 at .*\. 3 documents were copied again\. The backup is whole\.$/],
+    [{ at: 1_900_000_100, mended: 1, damaged: false }, /^Checked Mar \d+, 2030 at .*\. 1 document was copied again\. The backup is whole\.$/],
+    [{ at: 1_900_000_100, mended: 0, damaged: true }, /^Checked Mar \d+, 2030 at .*\. The newest copy of your records did not open, an earlier one did\. Press Back up now, then Check backup again\.$/],
+    [{ at: 1_900_000_100, mended: 2, damaged: true }, /^Checked Mar \d+, 2030 at .*\. The newest copy of your records did not open, an earlier one did\. Press Back up now, then Check backup again\.$/],
+  ])('says what the check found: %j', async (checked, text) => {
+    await show(CHOSEN, { intake_status: backup({ checked }) });
+    expect(await within(panel('Backup')).findByText(text)).toBeInTheDocument();
+  });
+
+  it('says nothing of a check that has not been made, or ended in a fault', async () => {
+    await show(CHOSEN, { intake_status: backup({ code: 'records_fault' }) });
+    expect(await within(panel('Backup')).findByText('The check of the backup found a fault. Please tell the person who looks after HARVEST.')).toBeInTheDocument();
+    expect(panel('Backup')).not.toHaveTextContent('Checked');
+  });
+
   it('counts the days without a backup, and says who uploads a backup in Drive', async () => {
     await show({ ...CHOSEN, backup: 'My Drive › HARVEST backups' }, {
       intake_status: backup({ code: 'backup_late', late: true, at: Math.floor(Date.now() / 1000) - 9 * 86_400 - 5 }),

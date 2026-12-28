@@ -5,6 +5,7 @@ use harvest_core::{
     journal::SlotRow,
     slot::StoreId,
 };
+use serde::Serialize;
 use std::{cell::Cell, sync::{atomic::Ordering, Mutex}};
 
 /// After the last change, when nothing is being taken in or read.
@@ -18,6 +19,18 @@ const LATE: i64 = 7 * 86_400;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asked { Backup, Check }
 
+/// What the last check found, when it came to its end without a fault. Held in memory only: after a
+/// restart it is not known, and nothing is said (W5-first-start 5.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Checked {
+    /// When it ended.
+    pub at: i64,
+    /// How many documents it copied again.
+    pub mended: u32,
+    /// A newer copy of the records did not open.
+    pub damaged: bool,
+}
+
 #[derive(Default)]
 struct State {
     asked: Option<Asked>,
@@ -30,6 +43,7 @@ struct State {
     made: i64,
     /// Whether what is backed up is what is here.
     current: bool,
+    checked: Option<Checked>,
 }
 
 pub struct Backups {
@@ -70,10 +84,11 @@ fn code(error: BackupError) -> Code {
 
 impl Backups {
     pub fn new(id: StoreId) -> Backups { Backups { id, state: Mutex::default() } }
-    /// Another place: nothing that was known holds there.
+    /// Another place: nothing that was known holds there, and nothing asked for the old one is made.
     pub fn forget(&self) {
         let mut state = locked(&self.state);
         (state.failed, state.current, state.length, state.tried) = (None, false, None, 0);
+        (state.asked, state.checked) = (None, None);
     }
     /// A backup that did not come to its end.
     pub fn stopped(&self) {
@@ -99,7 +114,7 @@ impl Backups {
             }),
         };
         let missing = u32::try_from(locked(&shared.missing).len()).unwrap_or(u32::MAX);
-        BackupState { label: settings.backup.as_deref().map(label), code, at, late, missing }
+        BackupState { label: settings.backup.as_deref().map(label), code, at, late, missing, checked: state.checked }
     }
 }
 
@@ -141,7 +156,13 @@ impl Intake {
         // With files unread it is not complete.
         if good.unread > 0 { return Err(Code::BackupFailed); }
         let last = LastGood { at: good.at, length: good.length, head: good.head };
-        let _ = self.change(|s| (s.good, s.next) = (Some(last), good.next.clone()));
+        // The place was changed while it was made: it is not the backup of the place that is set now.
+        let held = Cell::new(false);
+        let _ = self.change(|s| {
+            held.set(s.backup.as_deref() == Some(place.as_path()));
+            if held.get() { (s.good, s.next) = (Some(last), good.next.clone()); }
+        });
+        if !held.get() { return Err(Code::BackupFailed); }
         let mut state = locked(&self.backups.state);
         (state.made, state.current, state.failed) = (now, true, None);
         Ok(good)
@@ -184,6 +205,7 @@ impl Intake {
         // Stops too once the list has not been given.
         let go_on = || !self.resting.load(Ordering::SeqCst) && !live.gone.get();
         // The place is his to make; one that is gone is not made again.
+        let (mut checked, mut made) = (None, false);
         let failed = if !place.is_dir() {
             Some(Code::BackupPlaceMissing)
         } else if asked == Asked::Check {
@@ -191,20 +213,26 @@ impl Intake {
                 Ok(found) if !found.findings.is_empty() => Some(Code::RecordsFault),
                 Ok(found) if found.missing > 0 => Some(Code::DocumentsMissing),
                 Ok(found) if found.unread > 0 => Some(Code::BackupFailed),
-                Ok(_) => None,
+                Ok(found) => {
+                    checked = Some(Checked { at: shared.now(), mended: found.mended, damaged: !found.damaged.is_empty() });
+                    None
+                }
                 Err(e) => Some(code(e)),
             }
         } else {
             match backup.make(&records, &shared.docs, &live, &settings.next, now, &go_on) {
+                // With files unread it is not complete: try again.
+                Ok(good) if good.unread > 0 => Some(Code::BackupFailed),
                 Ok(good) => {
-                    // With files unread it is not complete: try again.
-                    if good.unread == 0 {
-                        let last = LastGood { at: good.at, length: good.length, head: good.head };
-                        let _ = self.change(|s| (s.good, s.next) = (Some(last), good.next));
-                        let mut state = locked(&self.backups.state);
-                        (state.made, state.current) = (now, true);
-                    }
-                    (good.unread > 0).then_some(Code::BackupFailed)
+                    let last = LastGood { at: good.at, length: good.length, head: good.head };
+                    // Noted only if the place is still the one it was made in.
+                    let held = Cell::new(false);
+                    let saved = self.change(|s| {
+                        held.set(s.backup.as_deref() == Some(place.as_path()));
+                        if held.get() { (s.good, s.next) = (Some(last), good.next); }
+                    }).is_ok();
+                    made = held.get() && saved;
+                    (held.get() && !saved).then_some(Code::BackupFailed)
                 }
                 Err(e) => Some(code(e)),
             }
@@ -216,8 +244,18 @@ impl Intake {
                 locked(&shared.missing).retain(|d| look.missing.contains(d));
             }
         }
+        // What the end of this turn says belongs to the place it was made in: another place, chosen
+        // meanwhile, has its own state (`forget`). The settings are taken first, as `choose` takes them.
+        let settings = locked(&self.settings);
         let mut state = locked(&self.backups.state);
-        (state.running, state.failed) = (false, failed);
+        state.running = false;
+        if settings.backup.as_deref() == Some(place.as_path()) {
+            (state.failed, state.checked) = (failed, checked);
+            if made { (state.made, state.current) = (now, true); }
+        } else {
+            // What this turn has seen of the length is of the old place: the new one is due at once.
+            (state.length, state.tried, state.current) = (None, 0, false);
+        }
         true
     }
 }

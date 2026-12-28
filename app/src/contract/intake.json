@@ -110,7 +110,12 @@
       "code": "backup_good",
       "at": 1900000000,
       "late": false,
-      "missing": 1
+      "missing": 1,
+      "checked": {
+        "at": 1900000100,
+        "mended": 2,
+        "damaged": true
+      }
     },
     "pause": null
   },

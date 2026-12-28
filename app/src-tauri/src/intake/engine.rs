@@ -2,7 +2,7 @@
 //! settings. A turn is one piece of work; the threads only take turns and wait. No turn holds a
 //! lock that `status` needs while it touches a folder or a file.
 use super::{
-    backups::Backups,
+    backups::{Backups, Checked},
     emptying::Emptying,
     locked,
     places::{self, Look, OnDisk},
@@ -69,7 +69,16 @@ fn last(path: &str) -> String { path.rsplit('/').next().unwrap_or(path).to_owned
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Place { pub label: String, pub state: Code, pub waiting: u32 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct BackupState { pub label: Option<String>, pub code: Code, pub at: Option<i64>, pub late: bool, pub missing: u32 }
+pub struct BackupState {
+    pub label: Option<String>,
+    pub code: Code,
+    pub at: Option<i64>,
+    pub late: bool,
+    pub missing: u32,
+    /// What the last check found, if it ended without a fault and since then nothing has ended it again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<Checked>,
+}
 /// What the page is told once a second. `found`, `stored`, `read` and `repeated` count since the
 /// queue was last empty.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -810,16 +819,26 @@ impl Intake {
             && self.copied_by(kept, settings.watched.as_deref()).is_none()
     }
 
-    /// Changes the settings and keeps them.
+    /// Changes the settings and keeps them: the change is made to a copy, the copy is kept, and only
+    /// then does it take the place of the live settings. If it cannot be kept, nothing has changed.
     pub(super) fn change(&self, change: impl FnOnce(&mut Settings)) -> Result<SettingsView, Code> {
+        self.change_then(change, || {})
+    }
+
+    /// `change`, and `then` runs once the new settings are in place, before anything else can read them:
+    /// what was known of the old places goes only when they are really gone.
+    fn change_then(&self, change: impl FnOnce(&mut Settings), then: impl FnOnce()) -> Result<SettingsView, Code> {
         self.writable_settings()?;
         {
-            let mut settings = locked(&self.settings);
-            change(&mut settings);
-            settings::save(&self.shared.docs, &settings).map_err(|e| match e {
+            let mut live = locked(&self.settings);
+            let mut next = live.clone();
+            change(&mut next);
+            settings::save(&self.shared.docs, &next).map_err(|e| match e {
                 harvest_core::docs::DocError::Full => Code::DiskFull,
                 _ => Code::Io,
             })?;
+            *live = next;
+            then();
         }
         self.nudge();
         Ok(self.settings())
@@ -835,20 +854,23 @@ impl Intake {
         let found = self.place_for(which, chosen)?;
         match which {
             Which::Inbox => {
-                if now.inbox.as_ref() != Some(&found) { locked(&self.shared.seen).folder_mut(Folder::Inbox).clear(); }
-                *locked(&self.inbox_waits) = Waits::default();
-                *locked(&self.inbox_next) = 0;
-                self.save_seen();
-                self.change(|s| s.inbox = Some(found))
+                let new = now.inbox.as_ref() != Some(&found);
+                self.change_then(|s| s.inbox = Some(found), || {
+                    if new { locked(&self.shared.seen).folder_mut(Folder::Inbox).clear(); }
+                    *locked(&self.inbox_waits) = Waits::default();
+                    *locked(&self.inbox_next) = 0;
+                    self.save_seen();
+                })
             }
             Which::Watched => {
-                if now.watched.as_ref() != Some(&found) { self.drop_watched(); }
-                self.change(|s| (s.watched, s.paused) = (Some(found), false))
+                let new = now.watched.as_ref() != Some(&found);
+                self.change_then(|s| (s.watched, s.paused) = (Some(found), false), || if new { self.drop_watched() })
             }
-            Which::Backup => {
-                self.backups.forget();
-                self.change(|s| (s.backup, s.good, s.next) = (Some(found), None, String::new()))
-            }
+            // A backup folder chosen in Settings ends the first steps (W5-first-start 5.2).
+            Which::Backup => self.change_then(
+                |s| (s.backup, s.good, s.next, s.first) = (Some(found), None, String::new(), Some(0)),
+                || self.backups.forget(),
+            ),
             Which::Exports => self.change(|s| s.exports = Some(found)),
         }
     }
@@ -899,9 +921,15 @@ impl Intake {
         self.save_seen();
     }
     pub fn forget_watched(&self) -> Result<SettingsView, Code> {
-        self.writable_settings()?;
-        self.drop_watched();
-        self.change(|s| (s.watched, s.paused) = (None, false))
+        self.change_then(|s| (s.watched, s.paused) = (None, false), || self.drop_watched())
+    }
+    /// Where the first steps stand: 3, or 0 for finished. Records that cannot be looked into now count as finished,
+    /// so that nobody is led through them again by a failure.
+    #[cfg_attr(not(test), expect(dead_code, reason = "`first_view` of W5-first-start package 4 is its only caller"))]
+    pub fn first_step(&self) -> u8 {
+        let settings = locked(&self.settings).clone();
+        let has_documents = self.shared.desk.his(|m| !m.documents().is_empty());
+        has_documents.map_or(0, |has| settings.first_step(has))
     }
     pub fn set_paused(&self, paused: bool) -> Result<SettingsView, Code> {
         self.change(|s| s.paused = paused)
