@@ -262,7 +262,7 @@ Each test names what makes it fail. Step tests are unit tests beside the code, s
 **Order:** H1 and H2 side by side, then H3, H4, H5, H6 one after the other. **Never beside** H1, H3 or H4: `W3-export` A8 and A10 and the workbook branches (`main.rs`, `updates_app.rs`, `intake/settings.rs`); beside H2: anything in `vault.rs`, `backup.rs` or `model/`.
 
 ## 11. What is left, and what is not known
-**For the maintainer:** make a mailbox only for HARVEST, which stays as long as any copy of the program is in use, since a published installer cannot be called back; store it as the secret `HARVEST_HELP_ADDRESS`, and in the environment of `tools/release.py`, before the first release. **For the owner:** nothing.
+**For the maintainer:** choose a mailbox (since 2026-12-28 the maintainer's own, `W4-release`), which stays as long as any copy of the program is in use, since a published installer cannot be called back; store it as the secret `HARVEST_HELP_ADDRESS`, and in the environment of `tools/release.py`, before the first release. **For the owner:** nothing.
 
 **Left out:** noticing a crash; a report with a picture or file (he can attach one himself); starting over for one year or one account; deleting set-aside records or kept backups; a new recovery sheet; the film.
 
