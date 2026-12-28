@@ -20,7 +20,7 @@ pub fn remove_dumps(data: &Path) {
 }
 
 #[cfg(windows)]
-pub use windows_only::{ask_yes_no, build_number, cancel_certificate_errors, environment, exclude_from_crash_reports, stop_reputation_checks, free_space, open_mail, process_started, show_could_not_start, tell};
+pub use windows_only::{ask_yes_no, build_number, cancel_certificate_errors, environment, exclude_from_crash_reports, stop_reputation_checks, free_space, open_google_page, open_mail, process_started, show_could_not_start, tell};
 
 #[cfg(windows)]
 mod windows_only {
@@ -81,6 +81,13 @@ mod windows_only {
         if !url.starts_with("mailto:") || url.contains('\0') {
             return false;
         }
+        shell_open(url)
+    }
+
+    /// Opens the one page of Google that HARVEST knows (`first::GOOGLE_PAGE`) in his browser. It takes no address.
+    pub fn open_google_page() -> bool { shell_open(crate::first::GOOGLE_PAGE) }
+
+    fn shell_open(url: &str) -> bool {
         // SAFETY: the strings live until the call returns, and there is no owner window. COM is set up
         // for this thread because shell extensions may need it, and let go again if it was this call that did.
         unsafe {

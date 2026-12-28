@@ -26,7 +26,7 @@ export type Code =
   // Files and folders.
   | 'empty' | 'too_big' | 'program' | 'archive' | 'own_packet' | 'shortcut' | 'google_link' | 'in_use' | 'disk_full' | 'folder_missing'
   | 'too_many_files' | 'place_overlap' | 'place_unusable' | 'place_synced' | 'inbox_moved' | 'settings_lost' | 'reader_stuck' | 'bad_name'
-  | 'watching' | 'paused' | 'drive_waiting' | 'drive_slow' | 'bin_refused' | 'started'
+  | 'watching' | 'paused' | 'drive_waiting' | 'drive_slow' | 'drive_other_backup' | 'drive_name_taken' | 'drive_no_folder' | 'drive_no_answer' | 'bin_refused' | 'started'
   | 'not_found' | 'unreadable' | 'list_unread' | 'list_lost' | 'part_stopped'
   // A stored file.
   | 'filed' | 'to_read' | 'later' | 'export' | 'not_readable' | 'statement_not_read' | 'does_not_add_up' | 'rule' | 'locked' | 'damaged_file'

@@ -1,6 +1,6 @@
 //! The commands the page calls: thin wrappers over the worker functions. Nothing typed or shown
 //! is logged.
-use crate::{intake_commands::{with, Open}, report};
+use crate::{intake::engine::Intake, intake_commands::{with, Open}, report};
 use crate::worker::{restoring::{RestoreAnswer, Step, Steps}, Answer, AppState, Build, Code, Refusal, Screen, Session, System, Worker};
 use harvest_core::vault::Side;
 use std::sync::{Arc, OnceLock};
@@ -82,46 +82,61 @@ pub async fn recover(window: WebviewWindow, worker: State<'_, Worker>, typed: St
 }
 
 /// A restore step on the worker; what opens or stays is protected as after any form.
-async fn restoring(window: WebviewWindow, worker: &Worker, job: impl FnOnce(&mut Session) -> RestoreAnswer + Send + 'static) -> RestoreAnswer {
+async fn restoring(window: WebviewWindow, worker: &Worker, open: &Open, job: impl FnOnce(&mut Session) -> RestoreAnswer + Send + 'static) -> RestoreAnswer {
     let answer = worker.ask(job).await.unwrap_or_else(|| RestoreAnswer::State(lost()));
     if let RestoreAnswer::State(state) = &answer {
         protect(&window, state, Asked::Form);
     }
+    restored(open, answer).await
+}
+
+/// The answer of a restore step, once the first steps are finished if it restored records.
+async fn restored(open: &Open, answer: RestoreAnswer) -> RestoreAnswer {
+    let held = answer.clone();
+    let _ = with(open, move |intake| restored_first(intake, &held)).await;
     answer
 }
 
+/// After a restore the first steps are finished, whatever the records said: HARVEST makes no folder there, and he chooses them in
+/// Settings as before (W5-first-start 5.2). Any other answer leaves them as they are.
+fn restored_first(intake: &Intake, answer: &RestoreAnswer) {
+    if matches!(answer, RestoreAnswer::State(state) if state.restored.is_some()) {
+        intake.first_after_restore();
+    }
+}
+
 #[tauri::command]
-pub async fn restore_look(window: WebviewWindow, worker: State<'_, Worker>) -> Result<RestoreAnswer, ()> {
+pub async fn restore_look(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>) -> Result<RestoreAnswer, ()> {
     let chosen = rfd::AsyncFileDialog::new().set_parent(&window).pick_folder().await;
     let Some(chosen) = chosen else { return Ok(RestoreAnswer::Refused(Refusal { code: Code::NothingChosen, at: None })) };
     // The words are typed next.
     let _ = window.set_content_protected(true);
     let place = chosen.path().to_path_buf();
-    Ok(restoring(window, &worker, move |s| s.restore_look(&place)).await)
+    Ok(restoring(window, &worker, &open, move |s| s.restore_look(&place)).await)
 }
 
 #[tauri::command]
-pub async fn restore(window: WebviewWindow, worker: State<'_, Worker>, steps: State<'_, Arc<Steps>>, made: i64, typed: String) -> Result<RestoreAnswer, ()> {
+pub async fn restore(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>, steps: State<'_, Arc<Steps>>, made: i64, typed: String) -> Result<RestoreAnswer, ()> {
     let (typed, steps) = (Zeroizing::new(typed), Arc::clone(&steps));
-    Ok(restoring(window, &worker, move |s| s.restore(made, &typed, &steps)).await)
+    Ok(restoring(window, &worker, &open, move |s| s.restore(made, &typed, &steps)).await)
 }
 
 /// `side`: `backup` or `here`.
 #[tauri::command]
-pub async fn restore_side(window: WebviewWindow, worker: State<'_, Worker>, steps: State<'_, Arc<Steps>>, side: String) -> Result<RestoreAnswer, ()> {
+pub async fn restore_side(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>, steps: State<'_, Arc<Steps>>, side: String) -> Result<RestoreAnswer, ()> {
     let side = match side.as_str() {
         "backup" => Side::Backup,
         "here" => Side::Here,
         _ => return Ok(RestoreAnswer::Refused(Refusal { code: Code::WrongState, at: None })),
     };
     let steps = Arc::clone(&steps);
-    Ok(restoring(window, &worker, move |s| s.restore_side(side, &steps)).await)
+    Ok(restoring(window, &worker, &open, move |s| s.restore_side(side, &steps)).await)
 }
 
 #[tauri::command]
-pub async fn restore_again(window: WebviewWindow, worker: State<'_, Worker>, steps: State<'_, Arc<Steps>>, without: bool) -> Result<RestoreAnswer, ()> {
+pub async fn restore_again(window: WebviewWindow, worker: State<'_, Worker>, open: State<'_, Open>, steps: State<'_, Arc<Steps>>, without: bool) -> Result<RestoreAnswer, ()> {
     let steps = Arc::clone(&steps);
-    Ok(restoring(window, &worker, move |s| s.restore_again(without, &steps)).await)
+    Ok(restoring(window, &worker, &open, move |s| s.restore_again(without, &steps)).await)
 }
 
 /// Without waiting for the worker, which is restoring.
@@ -155,6 +170,7 @@ fn system_build() -> Option<u32> { None }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{intake::{engine, fixture::Home, read::Pdfium}, worker::restoring::Report};
 
     #[test]
     fn a_form_never_lifts_the_capture_protection_itself() {
@@ -166,5 +182,47 @@ mod tests {
             assert_eq!(protection(none, Asked::Look), Some(false));
             assert_eq!(protection(none, Asked::Form), None, "the form is still on screen");
         }
+    }
+
+    /// F14: after a restore, also of records without a document, the first steps are finished; any other answer leaves them.
+    #[test]
+    fn f14_a_restore_finishes_the_first_steps() {
+        let home = Home::new();
+        let records = home.dir.path().join("records");
+        let intake = Intake::open(Arc::new(home.shared()), &records, home.id, Some(&home.inbox()), Box::new(Pdfium::load(std::path::Path::new("nowhere"))), engine::on_disk());
+        assert_eq!(intake.first_step(), 3, "records without a document, and no backup place");
+        let state = AppState::new(build(), Screen::Open, None, None, Vec::new());
+        let refusal = Refusal { code: Code::WrongState, at: None };
+        for other in [RestoreAnswer::State(state.clone()), RestoreAnswer::Refused(refusal)] {
+            restored_first(&intake, &other);
+            assert_eq!(intake.first_step(), 3, "nothing was restored");
+        }
+        let done = AppState { restored: Some(Report { used: Some(1), missing: 0, unread: 0, passed_over: Vec::new(), leapt: None }), ..state };
+        restored_first(&intake, &RestoreAnswer::State(done));
+        assert_eq!(intake.first_step(), 0);
+        assert_eq!(crate::intake::settings::load(&home.docs).expect("settings").first, Some(0), "kept, not only said");
+    }
+
+    /// F14, item 6: a restore that finishes the first steps does it before its answer is given, and when that cannot be kept
+    /// the press that makes folders is not offered on this run either.
+    #[test]
+    fn f14_restoring_finishes_the_first_steps_also_when_they_cannot_be_kept() {
+        let home = Home::new();
+        let intake = Intake::open(Arc::new(home.shared()), &home.dir.path().join("records"), home.id, Some(&home.inbox()), Box::new(Pdfium::load(std::path::Path::new("nowhere"))), engine::on_disk());
+        let open: Open = Arc::default();
+        assert!(open.set(Arc::clone(&intake)).is_ok());
+        let state = AppState::new(build(), Screen::Open, None, None, Vec::new());
+        let done = RestoreAnswer::State(AppState { restored: Some(Report { used: Some(1), missing: 0, unread: 0, passed_over: Vec::new(), leapt: None }), ..state });
+        let settings = home.dir.path().join("records").join("settings.sealed");
+        let kept = std::fs::read(&settings).expect("kept");
+        std::fs::remove_file(&settings).expect("takes it away");
+        std::fs::create_dir(&settings).expect("in its place");
+        assert_eq!(tauri::async_runtime::block_on(restored(&open, done.clone())), done, "the answer is the same");
+        assert_eq!(intake.first_step(), 0, "not led into step 3 when 0 cannot be kept");
+        assert!(intake.drive_plan().restored, "and a press would be refused");
+        std::fs::remove_dir(&settings).expect("takes it away");
+        std::fs::write(&settings, kept).expect("puts it back");
+        assert_eq!(tauri::async_runtime::block_on(restored(&open, done.clone())), done);
+        assert_eq!(crate::intake::settings::load(&home.docs).expect("settings").first, Some(0), "kept when it can be");
     }
 }

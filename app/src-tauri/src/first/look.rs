@@ -17,6 +17,7 @@ pub trait Google: Send + Sync {
 
 #[derive(Debug, PartialEq)]
 pub enum State {
+    /// The folder My Drive, by the name the drive shows it with.
     Ready(PathBuf),
     Several,
     NotRecognised,
@@ -35,7 +36,6 @@ enum Stop {
 
 /// The state of Google's app, or `None` when an earlier look has not returned and this one is not allowed.
 /// Every call that touches the drive runs through `gate`, with `limit`; one that does not answer makes the state "not ready".
-#[allow(dead_code)] // package 4's commands call it
 pub fn look(google: &Arc<dyn Google>, gate: &Gate, limit: Duration) -> Option<State> {
     match seek(google, gate, limit) {
         Ok(state) => Some(state),
@@ -65,12 +65,13 @@ fn seek(google: &Arc<dyn Google>, gate: &Gate, limit: Duration) -> Result<State,
         let root = drive.root.clone();
         let Some(names) = ask(google, gate, limit, move |g| g.folders(&root))? else { continue };
         listed = true;
-        if names.iter().filter(|n| MY_DRIVE.iter().any(|known| n.eq_ignore_ascii_case(known))).count() == 1 {
-            counting.push(drive.root);
+        let mut mine = names.iter().filter(|n| MY_DRIVE.iter().any(|known| n.eq_ignore_ascii_case(known)));
+        if let (Some(name), None) = (mine.next(), mine.next()) {
+            counting.push(drive.root.join(name));
         }
     }
     if counting.len() > 1 { return Ok(State::Several); }
-    if let Some(root) = counting.pop() { return Ok(State::Ready(root)); }
+    if let Some(place) = counting.pop() { return Ok(State::Ready(place)); }
     if listed { return Ok(State::NotRecognised); }
     let installed = ask(google, gate, limit, |g| g.installed())?;
     Ok(if installed || running { State::NotReady } else { State::Missing })
@@ -144,6 +145,9 @@ mod tests {
         }
     }
 
+    /// What "ready" holds: the folder My Drive, by the name the drive shows.
+    fn place(root: &str, name: &str) -> PathBuf { Path::new(root).join(name) }
+
     fn seen(pc: &Pc) -> Option<State> { look(&pc.arc(), &Gate::default(), LIMIT) }
 
     #[test]
@@ -151,17 +155,18 @@ mod tests {
         let usb = || ("E:\\", "Google Drive", "FAT32");
         let one_more = |mut pc: Pc, drive, names: Vec<&'static str>| { let root = drive_root(drive); pc.drives.push(drive); pc.roots.push((root, names)); pc };
         let rows: Vec<(&str, Pc, State)> = vec![
-            ("the measured PC", measured(), State::Ready("G:\\".into())),
+            ("the measured PC", measured(), State::Ready(place("G:\\", "My Drive"))),
             ("the process is not there", Pc { running: false, ..measured() }, State::NotReady),
             ("no My Drive", Pc { roots: vec![("G:\\", vec!["Shared drives", "Computers"])], ..measured() }, State::NotRecognised),
             ("two known names", Pc { roots: vec![("G:\\", vec!["My Drive", "my drive"])], ..measured() }, State::NotRecognised),
             ("a file system that is not a FAT", Pc { drives: vec![("G:\\", "Google Drive", "NTFS")], ..measured() }, State::NotReady),
-            ("FAT, the old name", Pc { drives: vec![("G:\\", "Google Drive", "FAT")], ..measured() }, State::Ready("G:\\".into())),
+            ("FAT, the old name", Pc { drives: vec![("G:\\", "Google Drive", "FAT")], ..measured() }, State::Ready(place("G:\\", "My Drive"))),
             ("a stick called Google Drive, no My Drive, the app there", Pc { drives: vec![usb()], roots: vec![("E:\\", vec!["Photos"])], ..measured() }, State::NotRecognised),
             ("the same, the app not there", Pc { drives: vec![usb()], roots: vec![("E:\\", vec!["Photos"])], installed: false, running: false, hold: None }, State::Missing),
             ("a drive called My Google Drive", Pc { drives: vec![("G:\\", "My Google Drive", "FAT32")], ..measured() }, State::NotReady),
             ("two such drives", one_more(measured(), ("H:\\", "Google Drive (2)", "FAT32"), vec!["My Drive"]), State::Several),
-            ("two drives, one without My Drive", one_more(measured(), usb(), vec!["Photos"]), State::Ready("G:\\".into())),
+            ("the name in another case", Pc { roots: vec![("G:\\", vec!["my drive", "Shared drives"])], ..measured() }, State::Ready(place("G:\\", "my drive"))),
+            ("two drives, one without My Drive", one_more(measured(), usb(), vec!["Photos"]), State::Ready(place("G:\\", "My Drive"))),
             ("a drive that does not list", Pc { roots: vec![], ..measured() }, State::NotReady),
             ("no drive, the app installed and running", Pc { drives: vec![], roots: vec![], ..measured() }, State::NotReady),
             ("no drive, the app installed, not running", Pc { drives: vec![], roots: vec![], running: false, ..measured() }, State::NotReady),
@@ -215,7 +220,7 @@ mod tests {
             if answer.is_some() || Instant::now() > ends { break answer; }
             std::thread::sleep(Duration::from_millis(10));
         };
-        assert_eq!(after, Some(State::Ready("G:\\".into())));
+        assert_eq!(after, Some(State::Ready(place("G:\\", "My Drive"))));
 
         // A second hang, and this time the clock goes on.
         let again = Arc::new(Hold::default());
@@ -224,7 +229,7 @@ mod tests {
         seconds.store(59 + 59, Ordering::SeqCst);
         assert_eq!(look(&measured().arc(), &gate, SHORT), None);
         seconds.store(59 + 60, Ordering::SeqCst);
-        assert_eq!(look(&measured().arc(), &gate, LIMIT), Some(State::Ready("G:\\".into())));
+        assert_eq!(look(&measured().arc(), &gate, LIMIT), Some(State::Ready(place("G:\\", "My Drive"))));
         again.release();
     }
 }

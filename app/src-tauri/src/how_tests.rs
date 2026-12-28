@@ -186,6 +186,81 @@ fn never_touches_drive_and_never_sends() {
     for send in ["export_send", "export_mail", "export_upload", "export_copy"] {
         holds(id, &format!("there is a command {send}"), !commands.contains(send));
     }
+    makes_two_folders_and_nothing_else(id);
+}
+
+/// The source of a file of this program without its tests: from the `#[cfg(test)]` that stands before `mod tests`, on.
+fn without_tests(source: &str) -> &str {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut at = 0;
+    for (n, line) in lines.iter().enumerate() {
+        let next = lines[n + 1..].iter().find(|l| !l.trim_start().starts_with("#["));
+        if line.trim() == "#[cfg(test)]" && next.is_some_and(|l| l.trim_start().starts_with("mod tests")) { return &source[..at]; }
+        at += line.len() + 1;
+    }
+    source
+}
+
+/// Every source file of the program but its test files, as `(name below src, source without its tests)`.
+fn program() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, base: &std::path::Path, found: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).expect("src").flatten() {
+            let path = entry.path();
+            let name = path.strip_prefix(base).expect("below").to_string_lossy().replace('\\', "/");
+            if path.is_dir() {
+                walk(&path, base, found);
+            } else if name.ends_with(".rs") && !name.ends_with("tests.rs") && !name.ends_with("fixture.rs") {
+                found.push((name, without_tests(&std::fs::read_to_string(&path).expect("source")).to_owned()));
+            }
+        }
+    }
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = Vec::new();
+    walk(&base, &base, &mut found);
+    found
+}
+
+/// "It makes these two folders only when you press Use my Google Drive." Would fail if a folder were made anywhere that is not listed, if the
+/// code that makes his folders could take, change or remove a file, or if anything but the press could reach it.
+fn makes_two_folders_and_nothing_else(id: Id) {
+    let files = program();
+    assert!(files.len() > 40 && files.iter().any(|(name, _)| name == "first/make.rs"), "the sources were not read");
+    // Where a folder is made, and how often.
+    let allowed = [("intake/engine.rs", 1), ("exporting/files.rs", 1), ("recycle.rs", 1), ("updates.rs", 2), ("first/make.rs", 1)];
+    for (name, source) in &files {
+        let made = source.matches("create_dir").count() + source.matches("DirBuilder").count();
+        let wanted = allowed.iter().find(|(file, _)| file == name).map_or(0, |(_, n)| *n);
+        holds(id, &format!("{name} makes {made} folders, and {wanted} are allowed"), made == wanted);
+    }
+    // The code of the first start touches his Drive for no other purpose.
+    let calls = ["remove_", "rename", "write", "File::create", "create_dir_all"];
+    for (name, source) in files.iter().filter(|(name, _)| name.starts_with("first/")) {
+        for call in calls {
+            holds(id, &format!("{name} holds {call}"), !source.contains(call));
+        }
+        holds(id, &format!("{name} reads the environment"), !source.contains("env::") && !source.contains("var_os"));
+    }
+    let find = |name: &str| files.iter().find(|(file, _)| file == name).map(|(_, source)| source.as_str()).expect(name);
+    let make = find("first/make.rs");
+    holds(id, "it is given anything but the two names", make.contains("Papers => \"HARVEST papers\"") && make.contains("Backup => \"HARVEST backup\"") && make.matches("fs::create_dir(path)").count() == 1);
+    holds(id, "the folders are made by a function that is given a name", make.contains("pub(super) fn prepare(disk: &dyn Disk, place: &Path, plan: &DrivePlan, anyway: bool, stop: &AtomicBool)"));
+    // It reaches no settings and no intake: a call that comes back late can change nothing but an empty folder.
+    for reach in ["Intake", "settings::save", "change("] {
+        holds(id, &format!("first/make.rs holds {reach}"), !make.contains(reach));
+    }
+    let makers: Vec<&str> = files.iter().filter(|(_, source)| source.contains("disk.make(") || source.contains("fn make(&self")).map(|(name, _)| name.as_str()).collect();
+    holds(id, &format!("{makers:?} make a folder through the disk"), makers == ["first/make.rs"]);
+    holds(id, "the disk and the real one are public beyond the first start", make.contains("pub(super) trait Disk") && make.contains("pub(super) struct Real;") && !make.contains("pub trait") && !make.contains("pub struct"));
+    let callers: Vec<&str> = files.iter().filter(|(_, source)| source.contains("make::prepare(")).map(|(name, _)| name.as_str()).collect();
+    holds(id, &format!("{callers:?} call what makes the folders"), callers == ["first/mod.rs"]);
+    holds(id, "something but the press of Use my Google Drive reaches it", find("first/mod.rs").matches("pub fn use_drive(").count() == 1 && find("first_commands.rs").matches("use_drive(").count() == 1);
+    // No stand-in for Google's app is in a release: the one that answers is the one that asks Windows.
+    let stand_ins: Vec<&str> = files.iter().filter(|(_, source)| source.contains("impl Google for")).map(|(name, _)| name.as_str()).collect();
+    holds(id, &format!("{stand_ins:?} stand in for Google's app in a release"), stand_ins == ["first/windows.rs"]);
+    // One address, and the function that opens it is given none.
+    let addresses = files.iter().map(|(_, source)| source.matches("\"https://support.google.com").count()).sum::<usize>();
+    holds(id, "the program holds more or less than one address of Google", addresses == 1);
+    holds(id, "the page of Google is opened with an address that is handed in", include_str!("webview.rs").contains("pub fn open_google_page() -> bool { shell_open(crate::first::GOOGLE_PAGE) }") && find("first_commands.rs").contains("pub async fn google_page() -> Result<Page, ()>"));
 }
 
 /// "Does it delete my files?" Would fail if the inbox were emptied without his tick.

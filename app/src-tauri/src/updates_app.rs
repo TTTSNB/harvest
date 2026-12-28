@@ -235,6 +235,8 @@ const CHANGING: &[&str] = &[
     "export_start",
     "again_start",
     "again_back",
+    "first_at",
+    "drive_use",
 ];
 /// The same, where the page expects a status and nothing else.
 const STATUS_ONLY: &[&str] = &[
@@ -298,6 +300,9 @@ mod tests {
         "restore_step",
         "report_text",
         "report_open",
+        "first_view",
+        "drive_look",
+        "google_page",
         "intake_status",
         "documents",
         "settings",

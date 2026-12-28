@@ -1,0 +1,96 @@
+[
+  "missing",
+  "not_ready",
+  "several",
+  "not_recognised",
+  "ready",
+  "working",
+  {
+    "result": "state",
+    "state": "missing"
+  },
+  {
+    "result": "state",
+    "state": "not_ready"
+  },
+  {
+    "result": "state",
+    "state": "several"
+  },
+  {
+    "result": "state",
+    "state": "not_recognised"
+  },
+  {
+    "result": "state",
+    "state": "ready"
+  },
+  {
+    "result": "state",
+    "state": "working"
+  },
+  {
+    "result": "done"
+  },
+  {
+    "code": "drive_other_backup",
+    "result": "refused"
+  },
+  {
+    "code": "drive_name_taken",
+    "result": "refused"
+  },
+  {
+    "code": "drive_no_folder",
+    "result": "refused"
+  },
+  {
+    "code": "drive_no_answer",
+    "result": "refused"
+  },
+  {
+    "code": "place_overlap",
+    "result": "refused"
+  },
+  {
+    "code": "place_unusable",
+    "result": "refused"
+  },
+  {
+    "code": "disk_full",
+    "result": "refused"
+  },
+  {
+    "code": "io",
+    "result": "refused"
+  },
+  {
+    "code": "wrong_state",
+    "result": "refused"
+  },
+  {
+    "about": "1111-1111",
+    "code": "drive_other_backup",
+    "result": "refused"
+  },
+  {
+    "about": "HARVEST papers",
+    "code": "drive_name_taken",
+    "result": "refused"
+  },
+  {
+    "step": 3
+  },
+  {
+    "step": 0
+  },
+  {
+    "opened": false
+  },
+  {
+    "opened": true
+  },
+  {
+    "code": "wrong_state"
+  }
+]
