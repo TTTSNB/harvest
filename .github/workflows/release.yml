@@ -47,6 +47,9 @@ jobs:
       - name: Proof that this is a release build
         env: { HARVEST_HELP_ADDRESS: "${{ secrets.HARVEST_HELP_ADDRESS }}" }
         run: ./app/smoke/proof.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
+      - name: Microsoft's scanner finds nothing in the installer and the program
+        timeout-minutes: 5
+        run: ./app/smoke/scan.ps1 -Path (Get-Item target/release/bundle/nsis/*-setup.exe).FullName, target/release/harvest.exe
       - name: Name the installer and write its checksum
         run: |
           $built = @(Get-Item target/release/bundle/nsis/*-setup.exe)

@@ -82,6 +82,9 @@ jobs:
           path: ${{ runner.temp }}\smoke-pictures
           if-no-files-found: ignore
           retention-days: 14
+      - name: Microsoft's scanner finds nothing in the installer and the program
+        timeout-minutes: 5
+        run: ./app/smoke/scan.ps1 -Path (Get-Item target/release/bundle/nsis/*-setup.exe).FullName, target/release/harvest.exe
       # Only for code from this repository: no installer of a stranger's code is offered here.
       - name: Gather the installer and its checksum
         if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
