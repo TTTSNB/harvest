@@ -28,11 +28,11 @@ TODAY = ("HARVEST is new and does not have a paid certificate yet.", "Then HARVE
 PROTECTS = (
     ("Run anyway", "Go on only when the person who looks after HARVEST says so", "If you are not sure, stop"),
     ("Keep the file only when that person says so", "If you are not sure, stop"),
-    ("Sit down together with the person who looks after HARVEST", "check that the file is the right one"),
-    ("Print this recovery sheet twice", "HARVEST cannot print it again", "Nobody can replace this sheet",
+    ("Call the person who looks after HARVEST for you", "check that the file is the right one"),
+    ("Print two sheets", "HARVEST cannot print it again", "Nobody can replace this sheet",
      "away from the PC, one of them in another building"),
 )
-CONDITION = "when the person who looks after HARVEST sits beside you."
+CONDITION = "when you are on the phone with the person who looks after HARVEST."
 WARNINGS = ("1. Your browser may warn", "2. Windows may say \"Windows protected your PC\"", "3. Smart App Control may block it")
 
 
@@ -281,13 +281,13 @@ class EachRuleFails(unittest.TestCase):
         for other in ("releases/download/v0.1.0/HARVEST-setup.exe", "releases/latest/download/update.json"):
             self.add("a second download", f'<a href="https://github.com/TTTSNB/harvest/{other}">x</a>')
         self.one("the button comes before", re.search(r'<p class="small when">.*?</p>', self.shown)[0], "")
-        self.one("the button comes before", "sits beside you.", "can be reached.")
+        self.one("the button comes before", "on the phone with the person who looks after HARVEST.", "can be reached.")
 
     def test_what_protects_him(self):
-        for words, less in (("Go on only when the person who looks after HARVEST says so: choose", "Choose"),
+        for words, less in (("Go on only when the person who looks after HARVEST says so: press", "Press"),
                             ("Keep the file only when that person says so. ", ""),
-                            ("Sit down together with", "Call"),
-                            ("Print this recovery sheet twice", "Print this recovery sheet"),
+                            ("Call the person who looks after HARVEST for you", "Ask"),
+                            ("Print two sheets", "Print"),
                             ("HARVEST cannot print it again", "keep it"),
                             (" Nobody can replace this sheet.", ""),
                             ("away from the PC, one of them in another building", "keep them near the PC")):
