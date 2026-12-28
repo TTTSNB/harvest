@@ -230,7 +230,8 @@ function Open({ state, recheck, flight, initial }: RecordsProps) {
   }, [askRows, askQuestions]);
   // The lists are read again only when something has happened to a file. Away from Documents only
   // the number on the rail rests on them, so a long intake does not have them read at every file.
-  const coarse = status && [status.questions, status.backup.missing, status.not_taken.length, status.adding, status.to_read === 0, Math.floor(status.read / 40)];
+  // With nothing left to read, `changes` says it: a single paper is often read between two looks.
+  const coarse = status && [status.questions, status.backup.missing, status.not_taken.length, status.adding, status.to_read === 0 && status.changes, Math.floor(status.read / 40)];
   const happened = !status ? '' : screen === 'documents' ? [coarse, status.stored, status.read, status.to_read, status.repeated].join() : coarse!.join();
   useEffect(reload, [reload, happened]);
   // A file that was read changes the year and the list of work too; the first look changes nothing.

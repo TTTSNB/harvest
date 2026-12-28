@@ -177,6 +177,34 @@ describe('where he stands, and the one next step', () => {
     expect(asked('2031 is not over yet.')).toBeInTheDocument();
   });
 
+  it('takes in one paper after another, each read between two looks at the status', async () => {
+    vi.useFakeTimers();
+    let changes = 1;
+    const { calls } = await overview({}, {
+      intake_status: () => quiet({ found: 1, stored: 1, read: 1, changes }),
+      year: () => year({ papers: true, expenses: `${changes}00.00` }),
+    });
+    expect(screen.getByText('$100.00')).toBeInTheDocument();
+    const looks = () => calls.filter(([command]) => command === 'year').length;
+    const first = looks();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(looks()).toBe(first);
+    for (changes = 2; changes < 4; changes += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(1100));
+      expect(screen.getByText(`$${changes}00.00`)).toBeInTheDocument();
+    }
+  });
+
+  it('does not read its lists again at every file of a long intake', async () => {
+    vi.useFakeTimers();
+    let read = 1;
+    const { calls } = await overview({}, { intake_status: () => quiet({ found: 30, stored: 30, read, to_read: 30 - read, changes: read }) });
+    const looks = () => calls.filter(([command]) => command === 'year').length;
+    const first = looks();
+    for (read = 2; read < 12; read += 1) await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(looks()).toBe(first);
+  });
+
   it('says that files are being read', async () => {
     await overview({ status: quiet({ adding: false, to_read: 4 }), todo: todo({ then: QUESTIONS(1) }) });
     expect(within(here()).getByText('HARVEST is still reading 4 files. This screen fills in as they are read.')).toBeInTheDocument();

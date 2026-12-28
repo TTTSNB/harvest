@@ -89,6 +89,9 @@ pub struct Status {
     pub to_read: u32,
     pub read: u32,
     pub repeated: u32,
+    /// Goes up when a paper was read or its accounts were compared, and never starts again: a paper read between two
+    /// looks of the page leaves every other count as it was.
+    pub changes: u32,
     /// Files of this batch are still to be taken in.
     pub adding: bool,
     pub now: Option<String>,
@@ -185,6 +188,8 @@ pub struct Counts {
     pub to_read: u32,
     pub read: u32,
     pub repeated: u32,
+    /// See `Status::changes`.
+    changes: u32,
     /// Files of the batch done with, taken in or not.
     handled: u32,
     pub questions: u32,
@@ -704,7 +709,12 @@ impl Intake {
             self.recount();
         }
         // The accounts are compared when the queue is empty; his workbooks are asked when nothing is left to read.
-        read || (pending == 0 && self.may_work() && (self.compare_step() || self.past_step()))
+        let done = read || (pending == 0 && self.may_work() && (self.compare_step() || self.past_step()));
+        if done {
+            let mut counts = locked(&self.counts);
+            counts.changes = counts.changes.wrapping_add(1);
+        }
+        done
     }
 
     /// What passes with time: a read that lasts too long is marked.
@@ -744,6 +754,7 @@ impl Intake {
             to_read: counts.to_read,
             read: counts.read,
             repeated: counts.repeated,
+            changes: counts.changes,
             adding: counts.handled < counts.found,
             now: locked(&self.shared.in_hand).clone(),
             not_taken,
