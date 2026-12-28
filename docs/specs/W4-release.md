@@ -244,6 +244,8 @@ The worst first. All with invented papers, on the test PC. Each is under ten min
 
 **Dropped for the first release:** Narrator and high contrast (he uses neither, as far as is known: ask him); a real power cut (6 breaks the program file in the same way); `harvest.exe` held open by another program (trial 5 of `W1-updater`; what he would see is not known, but the way out is "By hand", which 6 tries); mirroring (b: he gets streaming); 400 files at once (g); "Controlled folder access" (off unless somebody turned it on); a packet over 4 GB; Outlook; a full disk while sorting (tests hold it).
 
+**When Microsoft's scanner stops the installer.** Seen on 27 December: one build, on the Windows 11 test PC; the builds before it were let through, `Trojan:Win32/Bearfoos.A!ml`. The ending `!ml` marks a guess of a trained model, which meets new programs without a signature more often; it is not proof of either. `app/smoke/scan.ps1` looks at every build in `app` and `release`. A flagged file is never handed out, and nobody is told to switch the protection off or to make an exception: compare its SHA-256 with that of the build, send it to Microsoft as the maintainer (https://www.microsoft.com/wdsi/filesubmission, "Software developer"), and wait for the answer. The lasting remedy is a signature: by the Store, or by a certificate of the maintainer's.
+
 ## 6. What waits
 | Left out | When |
 |---|---|
