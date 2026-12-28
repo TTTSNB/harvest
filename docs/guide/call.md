@@ -19,7 +19,7 @@ He sets HARVEST up himself, in another city, with the page `site/setup.html`, an
 | 3.1 | He presses **Use my Google Drive**. |
 | 3.2 | "Do you see Google Drive in the Start menu?" No: he presses **Open Google's page**, installs and signs in. HARVEST goes on by itself. |
 | 3.3 | "Does Google Drive ask you to sign in?" He opens it from the Start menu and signs in. |
-| 3.6 | Wait. After a minute he can press **Go on**. |
+| 3.6 | "Wait for 3.7." If he pressed **Go on**: Settings, Backup, **Check backup**. |
 | 3.7 | "Open HARVEST backup on your phone. Is there a folder?" Then: "Press **Check backup**. What does the line say?" |
 | 3.8 | "Read me the sentence under the title." |
 | R.1 to R.5 | New PC: "Which number is on your sheet?" |

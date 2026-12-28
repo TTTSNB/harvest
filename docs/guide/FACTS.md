@@ -20,7 +20,7 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 2 | It gives no tax advice. | `app/src/screens/help/how.json:41` |
 | 2 | It asks you what it cannot tell by itself. | `app/src/messages.ts:125`, `app/src/screens/review/words.ts:3` |
 | 3 | Install, Print two sheets, Google Drive, Check backup, Add papers (the drawing). | `app/src/screens/first/words.ts:22`, `app/src/screens/first/words.ts:54`, `app/src/screens/first/words.ts:90` |
-| 3 | Each screen of HARVEST has a number, such as 2.1: say it when you call. | `app/src/screens/first/words.ts:10`, `app/src/screens/first/words.ts:12`, `app/src/screens/first/words.ts:19` |
+| 3 | Each screen of HARVEST here has a number, such as 2.1. | `app/src/screens/first/words.ts:10`, `app/src/screens/first/words.ts:12`, `app/src/screens/first/words.ts:19` |
 | 3 | In Microsoft Edge, open tttsnb.github.io/harvest/setup.html. Press Download HARVEST. That page shows each window. | `site/setup.html`, part 1, step 1; `docs/specs/W4-release.md` 3 D, step 23 |
 | 3 | Edge warns about the file. The three dots, Keep, the small arrow beside Delete, Keep anyway, Open file. | `site/setup.html`, part 1, steps 2 to 4 (seen on Windows 11 on 2026-12-28) |
 | 3 | Press More info and Run anyway, but only for the file from that page. Press Next three times, and Finish. | `site/setup.html`, part 1, steps 5 and 6 (seen on 2026-12-28) |
@@ -29,7 +29,7 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 3 | Few people have downloaded HARVEST, and it has no paid certificate yet. | `site/index.html`, "Installing it", warning 2 |
 | 3 | HARVEST opens on Welcome. Press Start. | `app/src/screens/first/words.ts:13`, `app/src/screens/first/words.ts:15` |
 | 3 | Press Print two sheets, then Print in the window of Windows. | `app/src/screens/first/words.ts:22`; the window is that of Windows (`docs/specs/W5-first-start.md` 2, step 2) |
-| 3 | Are all eight words on both sheets? Type the two words HARVEST asks for. Press Go on. | `app/src/screens/first/words.ts:30`, `app/src/screens/first/words.ts:31`, `app/src/screens/first/words.ts:33` |
+| 3 | Are all eight words on both sheets? Type the pair of words HARVEST asks for. Press Go on. | `app/src/screens/first/words.ts:30`, `app/src/screens/first/words.ts:31`, `app/src/screens/first/words.ts:33` |
 | 3 | Keep both sheets away from the PC, one of them in another building. | `app/src/screens/first/words.ts:21`, `docs/specs/W4-release.md` 4, step 4 |
 | 3 | Nobody can replace this sheet, and HARVEST cannot print it again. | `app/src/screens/first/words.ts:21` |
 | 3 | Without a sheet, your records end with this PC. If it breaks or is stolen, if Windows is reset or your Windows account is removed, they are gone. | `app/src/messages.ts:37`, `docs/specs/W1-intake.md:182` |
@@ -44,7 +44,7 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 4 | Google Drive missing? Press Open Google’s page, install it and sign in. HARVEST goes on. | `app/src/screens/first/words.ts:63`, `app/src/screens/first/words.ts:64`, `app/src/screens/first/words.ts:65` |
 | 4 | At Your Google Drive is set up, look in HARVEST backup on your phone for a folder. | `app/src/screens/first/words.ts:85`, `app/src/screens/first/words.ts:86` |
 | 4 | Press Check backup. The line says No fault found. Press Go on. | `app/src/screens/first/words.ts:89`, `app/src/screens/first/words.ts:90`, `app/src/messages.ts:910` |
-| 4 | If it says Google Drive is not set up yet (3.8), read the sentence under the title and press the button it names. If a backup is already there, press nothing more and call. | `app/src/screens/first/words.ts:96`, `app/src/screens/first/words.ts:97`; the buttons `app/src/screens/first/words.ts:101`, `app/src/screens/first/words.ts:102` |
+| 4 | If it says Google Drive is not set up yet (3.8), read the sentence under the title and press the button it names. If a backup is already there, press Back and call. | `app/src/screens/first/words.ts:96`, `app/src/screens/first/words.ts:97`; the buttons `app/src/screens/first/words.ts:101`, `app/src/screens/first/words.ts:102` |
 | 4 | Leave Google’s Drive app running. HARVEST backs up a few minutes after a change; Google uploads the copy when the PC is online. Each copy uses Drive storage and opens only with your sheet. | `app/src-tauri/src/intake/backups.rs:12`, `:14`; `app/src/messages.ts:914`; `docs/specs/W1-intake.md` 6 (Where), `docs/specs/W1-intake.md` 4 |
 | 4 | HARVEST makes a folder called HARVEST Inbox. As a rule it is in Documents. | `app/src-tauri/src/exporting/files.rs:255` |
 | 4 | HARVEST papers, for your phone: put a statement in it from your phone, and HARVEST adds it. These files are not locked: whoever can open your Google account can read them. | `app/src/screens/first/words.ts:56` |

@@ -12,6 +12,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
 SPEC = ROOT / "docs/specs/W1-updater.md"
 HOW = ROOT / "app/src/screens/help/how.json"
+# The words of the program that the setup page names: a page with an old name would leave him looking for a button.
+NAMED = {"app/src/screens/first/words.ts": (
+    "Welcome to HARVEST", "Start", "Print two sheets", "I have no printer", "I have written them", "Print again", "Show the words again",
+    "Use your Google Drive", "Use my Google Drive", "Google Drive is not on this PC yet", "Google Drive is not ready yet",
+    "Your Google Drive is set up", "Check backup", "Google Drive is not set up yet", "Use it anyway", "Back"),
+    "app/src/messages.ts": ("I have a backup", "Add documents", "Needs review", "Start sorting", "File under"),
+    "app/src/screens/workbooks/words.ts": ("Your past workbooks", "Which year is it?", "Leave for now")}
 BUTTON = "https://github.com/TTTSNB/harvest/releases/latest/download/HARVEST-setup.exe"
 PRINTED = "guide.pdf"
 SETUP = "setup.html"
@@ -23,8 +30,8 @@ FORBIDDEN = {"script", "iframe", "frame", "object", "embed", "link", "base", "fo
 LOADS = ("src", "srcset", "poster", "background", "data", "ping")
 PROMISE = re.compile(r"\b(soon|coming|upcoming|road ?map|planned|in (the )?future|(next|later|future) (versions?|updates?|releases?)|"
                      r"will (soon|later|then) \w+|we (will|plan)|HARVEST will|yet|for now|one day|some ?day)\b", re.I)
-# Where "yet" is the plain truth of today: there is no certificate, and three screens of HARVEST are called so.
-TODAY = ("HARVEST is new and does not have a paid certificate yet.", "Google Drive is not on this PC yet", "Google Drive is not ready yet", "Google Drive is not set up yet")
+# Where "yet" is the plain truth of today: there is no certificate, and screens and a button of HARVEST are called so.
+TODAY = ("HARVEST is new and does not have a paid certificate yet.", "Google Drive is not on this PC yet", "Google Drive is not ready yet", "Google Drive is not set up yet", "Leave for now")
 # What protects him. Each stands in one paragraph or step, with all its parts.
 PROTECTS = (
     ("Run anyway", "only for the file you downloaded from the setup page", "If you are not sure, stop"),
@@ -35,14 +42,18 @@ PROTECTS = (
 WARNINGS = ("1. Your browser may warn", "2. Windows may say \"Windows protected your PC\"", "3. A virus warning, or Smart App Control")
 # The setup page: he follows it alone, from the first line to the last. Its parts and presses, in this order.
 WAY = ("Part 1. Install HARVEST", "Download HARVEST", "three dots", "small arrow beside Delete", "Keep anyway", "Open file", "More info",
-       "Run anyway", "Next three times", "Finish", "Stop and call in these two cases", "Part 2. Print your recovery sheet", "Press Start",
-       "Print two sheets", "Type them from the paper", "Put both sheets away", "Part 3. Connect your Google Drive", "Use my Google Drive",
-       "Open Google's page", "Install, and at the end Launch", "Google asks you to sign in", "Check backup", "Part 4. Add your first papers", "If something is different")
+       "Run anyway", "Next three times", "Finish", "Stop and call in these three cases", "Part 2. Print your recovery sheet", "Press Start",
+       "Print two sheets", "Type both words of that pair", "Put both sheets away", "Part 3. Connect your Google Drive", "Use my Google Drive",
+       "Open Google's page", "Install, and at the end Launch", "Google asks you to sign in", "Check backup", "No fault found.", "look into the folder HARVEST backup", "Part 4. Add your first papers",
+       "Your past workbooks", "Start sorting", "If something is different")
 GUARDS = (
     "Press Run anyway only for the file you downloaded from this page.",
     "Leave the protection of Windows switched on, and do not try to get around the message.",
     "found a virus or a threat", "Smart App Control blocked it",
     "Nobody can replace this sheet", "read the words to nobody", "Choose your own printer there, not one with PDF in its name",
+    "Do not press Delete.", "Check that it says App: HARVEST-setup.exe.", "At the end press Finish", "Press More info.", "Then press Run anyway.",
+    "the other into a different building", "Take no photo of them", "Then destroy the sheets you printed before.", "check that it names Google LLC",
+    "the Google account that is on your phone", "without opening it in Excel", "Do not press Use it anyway.", "there is no Keep to press",
     "Send nothing before that.",
 )
 
@@ -169,7 +180,15 @@ def setup_faults(html, site):
             out.append(f"a step is gone, or stands in another place: {step}")
         else:
             at = found + len(step)
-    return out + [f"what protects him is gone or cut: {words}" for words in GUARDS if words not in seen]
+    out += [f"what protects him is gone or cut: {words}" for words in GUARDS if words not in seen]
+    if any("hidden" in a or "none" in (a.get("style") or "") for _, a in page.tags):
+        out.append("something on the page is hidden")
+    bold = {plain(b) for b in re.findall(r"<b[^>]*>(.*?)</b>", html)} | set(re.findall(r'"([^"]+)"', seen))
+    for file, names in NAMED.items():
+        source = plain((ROOT / file).read_text(encoding="utf-8")).replace('"', "'")
+        out += [f"{file} no longer says: {name}" for name in names if f"'{name}'" not in source]
+        out += [f"the page does not name: {name}" for name in names if name not in bold]
+    return out
 
 
 def faults(html, site, spec, how, release=False, source=SOURCE):
@@ -229,12 +248,19 @@ class Site(unittest.TestCase):
             self.assertTrue(any(re.search(why, f) for f in found), f"{why!r} not in {found}")
         one("the button", BUTTON, BUTTON.replace("latest/download", "download/v0.1.0"))
         one("a step is gone.*Keep anyway", "Keep anyway", "Keep")
-        one("a step is gone.*sign in", "Google asks you to sign in.")
+        one("a step is gone.*sign in", "Google asks you to sign in")
         one("a step is gone.*Part 2", "Part 2. Print", "Print")
         one("what protects him.*Run anyway", "Press Run anyway only for the file you downloaded from this page.")
         one("what protects him.*PDF", ", not one with PDF in its name,")
         one("what protects him.*protection", "Leave the protection of Windows switched on")
         one("what protects him.*accountant|Send nothing", "Send nothing before that.")
+        one("something on the page is hidden", '<li><p>Edge asks once more', '<li hidden><p>Edge asks once more')
+        one("the page does not name: Start sorting", "<b>Start sorting</b>", "<b>Begin</b>")
+        one("what protects him.*Use it anyway", "Do not press <b>Use it anyway</b>.")
+        for file, name in (("app/src/messages.ts", "Start sorting"),):
+            NAMED[file] += ("No such button",)
+            self.addCleanup(NAMED.__setitem__, file, NAMED[file][:-1])
+            self.assertIn(f"{file} no longer says: No such button", setup_faults(SETUP_HTML, SITE))
         one("says another size", 'width="718"', 'width="700"')
         one("no words for the picture", re.search(r'alt="The first window[^"]*"', SETUP_HTML)[0], 'alt=""')
         one("not in site/", "setup/run.webp", "setup/runs.webp")
