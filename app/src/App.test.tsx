@@ -1,5 +1,5 @@
 // U1 to U4: the screens, driven by the contract files the real types wrote.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import errors from './contract/errors.json';
@@ -49,6 +49,19 @@ const sent = (calls: Call[], command: string) => calls.filter(([c]) => c === com
 const shows = (words: string[]) => words.every((w) => page().toLowerCase().includes(w));
 
 const FIRST_RUN = { app_state: () => state('first_run'), setup_begin: () => setup };
+const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }));
+/** 1.1 to 2.4: no printer, the words written on paper, the field for all eight. */
+const toPaper = async () => {
+  await click('Start');
+  await click('I have no printer');
+  await click('I have written them');
+};
+const ALL = 'All eight words from your paper';
+/** The print window of the system, as it ends. */
+const printSheets = async () => {
+  await click('Print two sheets');
+  await act(async () => window.dispatchEvent(new Event('afterprint')));
+};
 
 describe('U1: each state shows its screen', () => {
   it('has a state of every kind to show', () => {
@@ -60,7 +73,7 @@ describe('U1: each state shows its screen', () => {
     backend(opened({ app_state: () => s, setup_begin: () => setup }));
     start();
     const names = {
-      first_run: 'Print your recovery sheet',
+      first_run: 'Welcome to HARVEST',
       needs_code: 'Open your records',
       open: 'Overview, tax year 2031',
       problem: 'HARVEST could not open',
@@ -136,12 +149,12 @@ describe('U2: codes, wording and wrong answers', () => {
   it.each(forSetup.map((e) => [e.code, e] as const))('keeps the set-up form after %s', async (_, refusal) => {
     backend({ ...FIRST_RUN, setup_finish: () => refusal });
     start();
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    const field = screen.getByLabelText('Type all eight words from your paper');
+    await toPaper();
+    const field = screen.getByLabelText(ALL);
     await userEvent.type(field, 'zebra zoo');
-    await userEvent.click(screen.getByRole('button', { name: 'Finish and open Overview' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Go on' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(CODE_TEXT[refusal.code]!);
-    expect(screen.getByLabelText('Type all eight words from your paper')).toHaveValue('zebra zoo');
+    expect(screen.getByLabelText(ALL)).toHaveValue('zebra zoo');
   });
 
   const forRecovery = (errors as Refusal[]).filter((e) => e.code.startsWith('code_') || e.code === 'wrong_code');
@@ -166,19 +179,19 @@ describe('U2: codes, wording and wrong answers', () => {
       },
     });
     start();
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Finish and open Overview' }));
+    await toPaper();
+    await userEvent.click(screen.getByRole('button', { name: 'Go on' }));
     await heading('Overview, tax year 2031');
   });
 
   it('shows the problem screen when a step answers with one, and Try again leaves it', async () => {
     const calls = backend({ ...FIRST_RUN, setup_finish: () => state('problem', { code: 'io' }), retry: () => state('first_run') });
     start();
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Finish and open Overview' }));
+    await toPaper();
+    await userEvent.click(screen.getByRole('button', { name: 'Go on' }));
     await heading('HARVEST could not open');
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await heading('Print your recovery sheet');
+    await heading('Welcome to HARVEST');
     expect(sent(calls, 'retry')).toHaveLength(1);
   });
 
@@ -212,17 +225,18 @@ describe('U3: the words stay where they belong', () => {
     const lists = [WORDS, ['zebra', 'zero', 'zone', 'zoo', 'wolf', 'wood', 'wool', 'word']];
     backend({ app_state: () => state('first_run'), setup_begin: () => ({ ...setup, words: lists[Math.min(n++, 1)] }) });
     start();
-    await screen.findByRole('button', { name: 'Continue' });
+    await click('Start');
     await waitFor(() => expect(n).toBe(2));
     await waitFor(() => expect(shows(lists[1])).toBe(true));
     expect(shows(['abandon'])).toBe(false);
-    expect(screen.getAllByRole('listitem').filter((li) => li.closest('.words'))).toHaveLength(4);
+    // The sheet twice: the second copy is for the printer only.
+    expect(screen.getAllByRole('listitem').filter((li) => li.closest('.words'))).toHaveLength(8);
   });
 
   it('shows the sheet: title, words, number, date and the warning', async () => {
     backend(FIRST_RUN);
     start();
-    await screen.findByRole('button', { name: 'Continue' });
+    await click('Start');
     for (const pair of ['abandon amount', 'liar amount', 'expire adjust', 'cage coach']) expect(page()).toContain(pair);
     expect(page()).toContain('1111-1111');
     expect(page()).toContain('made Mar 9, 2031');
@@ -236,9 +250,9 @@ describe('U3: the words stay where they belong', () => {
     const stored = vi.spyOn(Storage.prototype, 'setItem');
     backend({ ...FIRST_RUN, setup_finish: () => state('open') });
     start();
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    await userEvent.type(screen.getByLabelText('Type all eight words from your paper'), WORDS.join(' '));
-    await userEvent.click(screen.getByRole('button', { name: 'Finish and open Overview' }));
+    await toPaper();
+    await userEvent.type(screen.getByLabelText(ALL), WORDS.join(' '));
+    await userEvent.click(screen.getByRole('button', { name: 'Go on' }));
     await heading('Overview, tax year 2031');
     for (const word of ['abandon', 'liar', 'expire', 'cage', 'coach']) expect(document.body.innerHTML.toLowerCase()).not.toContain(word);
     expect(stored).not.toHaveBeenCalled();
@@ -276,7 +290,7 @@ describe('U3: the words stay where they belong', () => {
   it('marks both recovery fields as not to be checked or remembered', async () => {
     backend(FIRST_RUN);
     const first = start();
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await toPaper();
     quiet(screen.getByRole('textbox'));
     first.unmount();
     backend({ app_state: () => state('needs_code', { code: 'missing', sheet: '1111-1111' }) });
@@ -288,8 +302,8 @@ describe('U3: the words stay where they belong', () => {
   it('cancels the context menu', async () => {
     backend(FIRST_RUN);
     start();
-    await screen.findByRole('button', { name: 'Continue' });
-    expect(fireEvent.contextMenu(screen.getByRole('button', { name: 'Continue' }))).toBe(false);
+    await screen.findByRole('button', { name: 'Start' });
+    expect(fireEvent.contextMenu(screen.getByRole('button', { name: 'Start' }))).toBe(false);
   });
 
   it('puts no invented figure on Overview', async () => {
@@ -309,9 +323,9 @@ describe('U4: typing the sheet back', () => {
   it('asks for all eight words when nothing was printed', async () => {
     const calls = backend({ ...FIRST_RUN, setup_finish: () => ({ code: 'sheet_wrong' }) });
     start();
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await toPaper();
     expect(shows(['liar', 'expire'])).toBe(false);
-    await userEvent.type(screen.getByLabelText('Type all eight words from your paper'), 'one two{Enter}');
+    await userEvent.type(screen.getByLabelText(ALL), 'one two{Enter}');
     await screen.findByRole('alert');
     expect(sent(calls, 'setup_finish')).toEqual([{ typed: 'one two', printed: false }]);
   });
@@ -321,11 +335,12 @@ describe('U4: typing the sheet back', () => {
     window.print = print;
     const calls = backend({ app_state: () => state('first_run'), setup_begin: () => ({ ...setup, ask }), setup_finish: () => state('open') });
     start();
-    await userEvent.click(await screen.findByRole('button', { name: 'Print recovery sheet' }));
+    await click('Start');
+    await click('Print two sheets');
     expect(print).toHaveBeenCalledTimes(1);
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await userEvent.type(screen.getByLabelText(`To confirm you have the printed sheet, type the ${ordinal} pair`), 'liar amount');
-    await userEvent.click(screen.getByRole('button', { name: 'Finish and open Overview' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Go on' }));
+    await userEvent.type(screen.getByLabelText(`The ${ordinal} pair of words`), 'liar amount');
+    await userEvent.click(screen.getByRole('button', { name: 'Go on' }));
     await heading('Overview, tax year 2031');
     expect(sent(calls, 'setup_finish')).toEqual([{ typed: 'liar amount', printed: true }]);
   });
@@ -333,11 +348,185 @@ describe('U4: typing the sheet back', () => {
   it('shows the same words again and keeps what was typed', async () => {
     backend(FIRST_RUN);
     start();
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await toPaper();
     await userEvent.type(screen.getByRole('textbox'), 'abandon am');
     await userEvent.click(screen.getByRole('button', { name: 'Show the words again' }));
     for (const pair of ['abandon amount', 'liar amount', 'expire adjust', 'cage coach']) expect(page()).toContain(pair);
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await userEvent.click(screen.getByRole('button', { name: 'I have written them' }));
     expect(screen.getByRole('textbox')).toHaveValue('abandon am');
+  });
+});
+
+const PAIRS = ['abandon amount', 'liar amount', 'expire adjust', 'cage coach'];
+const sheets = () => [...document.querySelectorAll('.sheet')];
+const words = () => [...document.querySelectorAll('.words')];
+
+describe('F7: two sheets from one press', () => {
+  it('draws the sheet twice, each copy numbered and with all eight words, and the words nowhere else', async () => {
+    backend(FIRST_RUN);
+    start();
+    await click('Start');
+    expect(sheets()).toHaveLength(2);
+    sheets().forEach((sheet, i) => {
+      expect(sheet.querySelector('.print-only')).toHaveTextContent(`Copy ${i + 1} of 2`);
+      for (const pair of PAIRS) expect(sheet).toHaveTextContent(pair);
+    });
+    // Every element that holds a word of the code is a list of a sheet.
+    for (const element of document.querySelectorAll('body *')) {
+      const own = [...element.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ');
+      if (/abandon|liar|expire|cage|coach/i.test(own)) expect(element.closest('.sheet .words')).not.toBeNull();
+    }
+    expect(words()).toHaveLength(2);
+  });
+
+  it('asks for all eight words when nothing was printed, and for one pair after the print', async () => {
+    const calls = backend({ ...FIRST_RUN, setup_finish: () => ({ code: 'sheet_wrong' }) });
+    start();
+    await toPaper();
+    expect(screen.getByLabelText(ALL)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(ALL), 'one{Enter}');
+    await screen.findByRole('alert');
+    expect(sent(calls, 'setup_finish')).toEqual([{ typed: 'one', printed: false }]);
+  });
+
+  it('has the words on the screen in 2.3 and in none of 1.1, 2.2 and 2.4', async () => {
+    window.print = vi.fn();
+    backend(FIRST_RUN);
+    start();
+    await heading('Welcome to HARVEST');
+    expect(shows(['abandon', 'liar'])).toBe(false);
+    await click('Start');
+    await heading('Print your recovery sheet');
+    await printSheets();
+    await heading('Look at your two sheets');
+    expect(shows(['abandon', 'liar'])).toBe(false);
+    await click('Show the words again');
+    await click('I have no printer');
+    await heading('Write the words on paper');
+    expect(shows(['abandon', 'liar', 'expire', 'cage'])).toBe(true);
+    await click('I have written them');
+    await heading('Type the words from your paper');
+    expect(shows(['abandon', 'liar'])).toBe(false);
+    await click('Show the words again');
+    await heading('Write the words on paper');
+    expect(shows(['abandon', 'liar'])).toBe(true);
+  });
+
+  it('goes to 2.2 when the print window ends, and Go on does when it does not', async () => {
+    window.print = vi.fn();
+    backend(FIRST_RUN);
+    start();
+    await click('Start');
+    await click('Print two sheets');
+    await act(async () => window.dispatchEvent(new Event('afterprint')));
+    await heading('Look at your two sheets');
+    await click('Show the words again');
+    await heading('Print your recovery sheet');
+    // Printed, but the event did not come: Go on leads to 2.2, not to the paper.
+    await click('Go on');
+    await heading('Look at your two sheets');
+    expect(screen.getByLabelText('The third pair of words')).toBeInTheDocument();
+  });
+
+  it('prints again from 2.2: the sheet is shown first, then printed', async () => {
+    const print = vi.fn(() => expect(sheets()).toHaveLength(2));
+    window.print = print;
+    backend(FIRST_RUN);
+    start();
+    await click('Start');
+    await click('Print two sheets');
+    await act(async () => window.dispatchEvent(new Event('afterprint')));
+    await click('Print again');
+    await heading('Print your recovery sheet');
+    expect(print).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not listen for the end of a print window outside the sheet screens', async () => {
+    backend(FIRST_RUN);
+    start();
+    await heading('Welcome to HARVEST');
+    await act(async () => window.dispatchEvent(new Event('afterprint')));
+    await heading('Welcome to HARVEST');
+  });
+
+  it('goes without a printer to the paper, and Go on without a print too', async () => {
+    backend(FIRST_RUN);
+    start();
+    await click('Start');
+    await click('Go on');
+    await heading('Write the words on paper');
+    await click('Print two sheets');
+  });
+});
+
+describe('F8: every number with its title', () => {
+  const TITLES: [string, string][] = [
+    ['1.1', 'Welcome to HARVEST'],
+    ['2.1', 'Print your recovery sheet'],
+    ['2.2', 'Look at your two sheets'],
+    ['2.3', 'Write the words on paper'],
+    ['2.4', 'Type the words from your paper'],
+  ];
+  const said = (number: string) => `On the phone? Say: step ${number}.`;
+  const at = async (number: string, title: string) => {
+    await heading(title);
+    expect(screen.getByText(said(number))).toBeInTheDocument();
+    expect(screen.getAllByText(/^On the phone\? Say: step/)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Report a problem' })).toBeInTheDocument();
+  };
+
+  it('shows each number of step 1 and 2 with its title, and none twice', async () => {
+    window.print = vi.fn();
+    backend(FIRST_RUN);
+    start();
+    await at(...TITLES[0]);
+    await click('Start');
+    await at(...TITLES[1]);
+    await printSheets();
+    await at(...TITLES[2]);
+    await click('Show the words again');
+    await click('I have no printer');
+    await at(...TITLES[3]);
+    await click('I have written them');
+    await at(...TITLES[4]);
+    expect(new Set(TITLES.map(([n]) => n)).size).toBe(5);
+    expect(new Set(TITLES.map(([, t]) => t)).size).toBe(5);
+  });
+
+  it('shows the steps at the side: done, current, and nothing', async () => {
+    backend(FIRST_RUN);
+    start();
+    await heading('Welcome to HARVEST');
+    expect(screen.getByText('FIRST STEPS')).toBeInTheDocument();
+    const entries = () => [...document.querySelectorAll('.step-entry')].map((e) => e.textContent);
+    expect(entries()).toEqual(['1WelcomeCurrent', '2Recovery sheet', '3Google Drive']);
+    expect(document.querySelector('[aria-current="step"]')).toHaveTextContent('Welcome');
+    await click('Start');
+    await heading('Print your recovery sheet');
+    expect(entries()).toEqual(['1WelcomeDone', '2Recovery sheetCurrent', '3Google Drive']);
+    expect(document.querySelector('[aria-current="step"]')).toHaveTextContent('Recovery sheet');
+  });
+
+  it('moves the focus when the number changes and not when only a refusal appears', async () => {
+    backend({ ...FIRST_RUN, setup_finish: () => ({ code: 'sheet_wrong' }) });
+    start();
+    await heading('Welcome to HARVEST');
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus());
+    await click('Start');
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Print your recovery sheet' })).toHaveFocus());
+    await click('I have no printer');
+    await click('I have written them');
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Type the words from your paper' })).toHaveFocus());
+    await userEvent.type(screen.getByLabelText(ALL), 'one{Enter}');
+    await screen.findByRole('alert');
+    expect(screen.getByRole('heading', { name: 'Type the words from your paper' })).not.toHaveFocus();
+  });
+
+  it('says the number of a Mac as it is', async () => {
+    backend({ app_state: () => state('first_run', { system: 'macos' }), setup_begin: () => setup });
+    start();
+    await heading('Welcome to HARVEST');
+    expect(page()).toContain('HARVEST keeps your tax records on this Mac.');
+    expect(page()).not.toContain('this PC');
   });
 });

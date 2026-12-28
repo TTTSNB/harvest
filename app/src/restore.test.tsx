@@ -50,13 +50,13 @@ describe('where restore is offered', () => {
   it('on set-up, which keeps its words for when he comes back', async () => {
     const calls = backend({ app_state: () => state('first_run'), setup_begin: () => setup });
     start();
-    await screen.findByRole('button', { name: 'Continue' });
+    await screen.findByRole('button', { name: 'Start' });
     const before = sent(calls, 'setup_begin').length;
     await userEvent.click(button('I have a backup'));
     await heading('Restore from a backup');
     expect(page().toLowerCase()).not.toContain('abandon');
     await userEvent.click(button('Back'));
-    await heading('Print your recovery sheet');
+    await heading('Welcome to HARVEST');
     expect(sent(calls, 'setup_begin')).toHaveLength(before);
   });
 
@@ -187,4 +187,35 @@ it('asks where things stand when restore is no longer offered', async () => {
   }));
   await submit();
   await heading(/^Overview/);
+});
+
+describe('F8: the numbers of restoring', () => {
+  const said = (number: string) => `On the phone? Say: step ${number}.`;
+  const numbers = () => screen.getAllByText(/^On the phone\? Say: step/).map((e) => e.textContent);
+
+  it('says R.1 at the folder, R.2 at the words, R.3 at the two versions and R.4 at the file', async () => {
+    await begin({ restore: () => PARTED });
+    expect(numbers()).toEqual([said('R.1')]);
+    await userEvent.click(button('Choose the backup folder'));
+    await screen.findByLabelText(FIELD);
+    expect(numbers()).toEqual([said('R.2')]);
+    await submit();
+    await heading('Two versions of your records');
+    expect(numbers()).toEqual([said('R.3')]);
+    expect(screen.getByRole('button', { name: 'Report a problem' })).toBeInTheDocument();
+  });
+
+  it('says R.4 at the file that could not be read', async () => {
+    await toWords({ restore: () => FILE });
+    await submit();
+    await screen.findByText(CODES.file_unread);
+    expect(numbers()).toEqual([said('R.4')]);
+  });
+
+  it('says R.5 while it works', async () => {
+    await toWords({ restore: () => new Promise(() => {}) });
+    await submit();
+    await screen.findByText('12 of 400 documents', undefined, { timeout: 3000 });
+    expect(numbers()).toEqual([said('R.5')]);
+  });
 });

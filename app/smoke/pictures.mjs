@@ -238,22 +238,24 @@ async function launch(exe) {
 
 /** Set-up: the sheet is printed (the print window of the system is stood in for) and one pair of its words is typed back. No picture. */
 async function setUp(page) {
+  await heading(page, 'Welcome to HARVEST');
+  await button(page, 'Start').click();
   await heading(page, 'Print your recovery sheet');
   await page.locator('.sheet .words li').first().waitFor();
-  const pairs = await page.$$eval('.sheet .words li', (lines) => lines.map((line) => line.lastChild.textContent));
+  const pairs = await page.$$eval('.sheet:not(.sheet-copy) .words li', (lines) => lines.map((line) => line.lastChild.textContent));
   secrets.push(...pairs.flatMap((pair) => pair.split(' ')));
   await page.evaluate(() => { window.print = () => {}; });
-  await button(page, 'Print recovery sheet').click();
-  await button(page, 'Continue').click();
+  await button(page, 'Print two sheets').click();
+  await button(page, 'Go on').click();
   const label = await page.locator('label[for=words]').textContent();
-  const ask = ['first', 'second', 'third', 'fourth'].findIndex((n) => label.includes(`the ${n} pair`));
+  const ask = ['first', 'second', 'third', 'fourth'].findIndex((n) => label.includes(`The ${n} pair`));
   assert.ok(ask >= 0, 'after a print one pair is asked for');
   try {
     await page.locator('#words').fill(pairs[ask]);
   } catch {
     throw new Error('could not type into the field');
   }
-  await button(page, 'Finish and open Overview').click();
+  await button(page, 'Go on').click();
   await heading(page, /^Overview, tax year \d{4}$/);
 }
 

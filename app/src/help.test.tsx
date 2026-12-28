@@ -149,14 +149,22 @@ describe('the link', () => {
   it('on Set-up the call holds nothing he typed', async () => {
     const calls = backend({ app_state: () => state('first_run'), setup_begin: () => setup, setup_finish: () => ({ code: 'sheet_wrong' }), ...REPORT });
     start();
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    await userEvent.type(screen.getByLabelText('Type all eight words from your paper'), 'abandon amount liar{Enter}');
+    for (const name of ['Start', 'I have no printer', 'I have written them']) await userEvent.click(await screen.findByRole('button', { name }));
+    await userEvent.type(screen.getByLabelText('All eight words from your paper'), 'abandon amount liar{Enter}');
     await screen.findByRole('alert');
     await userEvent.click(screen.getByRole('button', { name: 'Report this' }));
     await waitFor(() => expect(field().value).toBe(contract.text.text));
     expect(sent(calls, 'report_text')).toEqual([{ about: { screen: 'setup', code: 'sheet_wrong' } }]);
     expect(JSON.stringify(sent(calls, 'report_text'))).not.toMatch(/abandon|liar/);
     expect(field().value).not.toMatch(/abandon|liar/);
+  });
+
+  it('beside the number of a first step, opens the report for Set-up', async () => {
+    const calls = backend({ app_state: () => state('first_run'), setup_begin: () => setup, ...REPORT });
+    start();
+    await userEvent.click(await screen.findByRole('button', { name: 'Report a problem' }));
+    await waitFor(() => expect(field().value).toBe(contract.text.text));
+    expect(sent(calls, 'report_text')).toEqual([{ about: { screen: 'setup' } }]);
   });
 
   it('on Recover the call holds nothing he typed', async () => {

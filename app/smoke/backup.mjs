@@ -265,7 +265,7 @@ export async function backupSteps(env) {
       env.deleteKey(target);
       assert.deepEqual(credentials(), [], 'the key is still in Windows');
       const { page: fresh } = await launch();
-      await fresh.getByRole('heading', { level: 1, name: 'Print your recovery sheet' }).waitFor();
+      await fresh.getByRole('heading', { level: 1, name: 'Welcome to HARVEST' }).waitFor();
       await fresh.getByRole('button', { name: 'I have a backup', exact: true }).click();
       await fresh.getByRole('heading', { level: 1, name: 'Restore from a backup' }).waitFor();
       await fresh.getByRole('button', { name: 'Choose the backup folder', exact: true }).click();
