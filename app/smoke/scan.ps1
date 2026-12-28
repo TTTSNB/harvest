@@ -1,6 +1,7 @@
 # Has Microsoft's own scanner look at the installer and at the program in it. A new, unsigned program can be stopped
 # by a guess of that scanner (seen on 2026-12-27 on a Windows 11 PC); it is better to hear of it here than from the user.
 # It proves little when it is green: the scanner on a PC also asks a service of Microsoft, and can judge otherwise.
+# It asks on the day of the build: the signatures of his day are first seen when he downloads (G2 in docs/measurements/not-yet-seen.md).
 param([Parameter(Mandatory)][string[]]$Path)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false

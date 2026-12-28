@@ -241,6 +241,12 @@ class Site(unittest.TestCase):
     def test_the_setup_page_keeps_every_rule(self):
         self.assertEqual(setup_faults(SETUP_HTML, SITE), [])
 
+    def test_every_gap_named_in_a_comment_is_in_the_list(self):
+        listed = set(re.findall(r"^\| (G\d+) \|", (ROOT / "docs/measurements/not-yet-seen.md").read_text(encoding="utf-8"), re.M))
+        named = {g for c in re.findall(r"<!--(.*?)-->", SETUP_HTML, re.S) for g in re.findall(r"\bG\d+\b", c)}
+        self.assertTrue(named)
+        self.assertEqual(named - listed, set())
+
     def test_each_rule_of_the_setup_page_fails(self):
         def one(why, old, new=""):
             self.assertIn(old, SETUP_HTML)

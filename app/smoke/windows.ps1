@@ -1,6 +1,7 @@
 # The smoke test of the built installer, on a hosted Windows runner. Any failure stops the job.
 # It installs and removes HARVEST and adds a user: run it on a machine that is thrown away.
 # -Cli is `harvest-cli.exe`, for E12 (the totals of the workbook).
+# An ordinary Windows 11 Home PC with an Intel or AMD processor is first seen when he installs (G1 in docs/measurements/not-yet-seen.md).
 param([Parameter(Mandatory)][string]$Installer, [string]$Cli)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true

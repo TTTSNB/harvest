@@ -1,5 +1,6 @@
 // F15 to F17 (docs/specs/W5-first-start.md section 9, package 5): step 3 on the page. Every word is a literal string, and the
-// app is a stand-in that answers what the five commands of `first.json` answer.
+// app is a stand-in that answers what the five commands of `first.json` answer. Google's own installer, sign-in and phone
+// app are first seen when he sets HARVEST up (G4, G5, G6 in docs/measurements/not-yet-seen.md).
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import first from '../../contract/first.json';

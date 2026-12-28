@@ -5,6 +5,7 @@
 // A build without a help address (the ordinary build) shows no address and no "Open my email program": the step then
 // looks for that, and the job gives its build an invented address so that the other half is looked at too.
 // All data is invented.
+// His own mail program is first seen when he sends a report (G8 in docs/measurements/not-yet-seen.md).
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
