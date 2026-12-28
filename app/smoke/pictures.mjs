@@ -256,6 +256,9 @@ async function setUp(page) {
     throw new Error('could not type into the field');
   }
   await button(page, 'Go on').click();
+  // Step 3.1 comes first (docs/specs/W5-first-start.md 5.2); no picture is taken of it either.
+  await heading(page, 'Use your Google Drive');
+  await button(page, 'Not now').click();
   await heading(page, /^Overview, tax year \d{4}$/);
 }
 

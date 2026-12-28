@@ -187,7 +187,7 @@ export function Settings({ system, status, refresh, workbooks, how }: Props) {
   );
 }
 
-function backupText(b: BackupState, system: System): string {
+export function backupText(b: BackupState, system: System): string {
   // Said here of a check, not of a restore.
   if (b.code === 'records_fault') return T.fault;
   // A place is chosen already: there is just no backup yet.

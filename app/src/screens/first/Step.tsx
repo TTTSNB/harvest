@@ -21,7 +21,7 @@ export function Phone({ number, screen }: { number: string; screen: string }) {
   );
 }
 
-type Props = { system: System; number: string; title: string; step: 1 | 2; lead?: string; children: ReactNode };
+type Props = { system: System; number: string; title: string; step: 1 | 2 | 3; lead?: string; children: ReactNode };
 
 export function Step({ system, number, title, step, lead, children }: Props) {
   // Focus goes to the heading when the number changes, and only then.

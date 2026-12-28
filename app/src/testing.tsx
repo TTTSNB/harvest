@@ -31,6 +31,8 @@ export function backend(handlers: Record<string, (args: Args) => unknown>): Call
     // Settings asks what a start over would clear; most tests have records with nothing answered, and a place chosen.
     if (!answer && command === 'again_look') return { sorted: 0, rules: 0, categories: 0, accounts: 0, other: 0, files: 0, taken_out: 0, missing: 0, exported: [], earlier: [] };
     if (!answer && command === 'again_waiting') return false;
+    // The first steps are finished unless a test says it is in step 3.
+    if (!answer && command === 'first_view') return { step: 0 };
     // The app is asked at every start whether an export is going on; most tests have none.
     if (!answer && command === 'export_status') return { done: 0, of: 0, step: 'idle' };
     calls.push([command, (args ?? {}) as Args]);

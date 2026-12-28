@@ -6,7 +6,7 @@ import errors from './contract/errors.json';
 import setup from './contract/setup.json';
 import { CODES } from './messages';
 import type { AppState, Code, Refusal } from './ipc';
-import { STATES, WORDS, backend, opened, start, state, type Call } from './testing';
+import { STATES, STATUS, WORDS, backend, opened, start, state, type Call } from './testing';
 
 const RAIL = [
   ['RECORDS', ['Overview', 'Documents', 'Needs review', 'Transactions']],
@@ -244,6 +244,19 @@ describe('U3: the words stay where they belong', () => {
     expect(screen.queryByRole('button', { name: /copy/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^(skip|back)/i })).not.toBeInTheDocument();
     expect(page()).not.toMatch(/Step \d|of 5/);
+  });
+
+  it('opens step 3.1, not Overview, once the set-up has made the records and no backup place is set', async () => {
+    const calls = backend({ ...FIRST_RUN, setup_finish: () => state('open'), first_view: () => ({ step: 3 }), intake_status: () => STATUS[0] });
+    start();
+    await toPaper();
+    await userEvent.type(screen.getByLabelText(ALL), WORDS.join(' '));
+    await userEvent.click(screen.getByRole('button', { name: 'Go on' }));
+    await heading('Use your Google Drive');
+    expect(sent(calls, 'first_view')).toEqual([{}]);
+    expect(page()).toContain('On the phone? Say: step 3.1.');
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    for (const word of ['abandon', 'liar', 'expire', 'cage', 'coach']) expect(document.body.innerHTML.toLowerCase()).not.toContain(word);
   });
 
   it('removes the words on success and never stores them', async () => {

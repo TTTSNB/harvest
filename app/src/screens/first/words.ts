@@ -1,5 +1,5 @@
-// The words of the first steps that are built so far (docs/specs/W5-first-start.md section 3), written for Windows;
-// `say` makes the Mac's. Step 3 follows with its own screen.
+// The words of the first steps (docs/specs/W5-first-start.md section 3), written for Windows; `say` makes the Mac's.
+// The sentences of codes stand in `messages.ts`.
 export const FW = {
   steps: 'First steps',
   heading: 'FIRST STEPS',
@@ -47,5 +47,61 @@ export const FW = {
     field: 'All eight words from your paper',
     next: 'Go on',
     show: 'Show the words again',
+  },
+  drive: {
+    start: {
+      number: '3.1',
+      title: 'Use your Google Drive',
+      text: 'HARVEST makes two folders in your Google Drive.',
+      papers: 'HARVEST papers: put statements there, also from your phone, and HARVEST adds them. These files are not locked: whoever can open your Google account can read them.',
+      backup: 'HARVEST backup: locked copies of your records. They open only with your recovery sheet. They use your Drive storage.',
+      use: 'Use my Google Drive',
+      notNow: 'Not now',
+    },
+    missing: {
+      number: '3.2',
+      title: 'Google Drive is not on this PC yet',
+      text: "Press the button. Google's page opens in your browser. Download Google Drive there, install it and sign in. If Google asks whether to copy other folders of this PC, HARVEST needs none of them. Then come back here: HARVEST goes on by itself.",
+      open: "Open Google's page",
+      noBrowser: 'Your browser did not open. Type this address there: support.google.com/drive/answer/10838124',
+    },
+    notReady: {
+      number: '3.3',
+      title: 'Google Drive is not ready yet',
+      text: 'Open Google Drive from the Start menu and sign in, if it asks you to. HARVEST goes on by itself when it is ready.',
+      still: 'Still waiting? You can choose the folders yourself, or press Not now and do this another day.',
+      settings: 'Open Settings',
+    },
+    working: {
+      number: '3.6',
+      title: 'Setting up your Google Drive',
+      folders: 'Making the folders.',
+      backup: 'Making the first backup.',
+      byItself: 'The backup goes on by itself.',
+      next: 'Go on',
+    },
+    done: {
+      number: '3.7',
+      title: 'Your Google Drive is set up',
+      text: "Two folders are there: HARVEST papers and HARVEST backup. The first backup is made. Google's app uploads it when you are online. HARVEST cannot see whether it has. Open HARVEST backup on your phone: it should hold a folder.",
+      /** The papers folder was chosen before: only the backup folder was made. */
+      kept: (label: string) => `HARVEST backup is there, and the first backup is made. HARVEST still reads your papers from ${label}.`,
+      next: 'Go on',
+      check: 'Check backup',
+      checking: 'Checking the backup.',
+      damaged: (when: string) => `Checked ${when}. The newest copy of your records did not open, an earlier one did.`,
+      backUp: 'Back up now',
+    },
+    failed: {
+      number: '3.8',
+      title: 'Google Drive is not set up yet',
+      folders: 'The folders are there. The backup is not.',
+      unclear:
+        'HARVEST could not tell which folder is your main Google Drive folder, so it made nothing. Press Open Settings. Under Backup, press Choose a place, make a folder called HARVEST backup in your Google Drive and choose it. Under Google Drive folder, press Choose folder and do the same with HARVEST papers.',
+      settings: 'Open Settings',
+      again: 'Try again',
+      back: 'Back',
+      anyway: 'Use it anyway',
+    },
   },
 };

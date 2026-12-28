@@ -142,6 +142,14 @@ async function close() {
 const heading = (page, name) => page.getByRole('heading', { level: 1, name }).waitFor();
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
+// A start with no backup place opens step 3.1 before anything else (docs/specs/W5-first-start.md 5.2), at every start
+// until a place is set; "Not now" leads on to the screen the start would have opened.
+async function overview(page, name = /^Overview, tax year \d{4}$/) {
+  await heading(page, new RegExp(`${name.source}|^Use your Google Drive$`));
+  if (await page.getByRole('heading', { level: 1, name: 'Use your Google Drive' }).count()) await button(page, 'Not now').click();
+  await heading(page, name);
+}
+
 // A failure in `fill` would quote what it was typing.
 async function type(page, words) {
   try {
@@ -233,8 +241,12 @@ async function firstRun() {
   step('E1 printed, a wrong pair refused');
   await type(page, pairs[ask]);
   await button(page, 'Go on').click();
+  await heading(page, 'Use your Google Drive');
+  assert.equal(await page.locator('.sheet').count(), 0, 'E1: the words are on the page in step 3');
+  await narrow(page, 'step 3.1');
+  await button(page, 'Not now').click();
   await heading(page, /^Overview, tax year \d{4}$/);
-  step('E1 the asked pair opens Overview');
+  step('E1 the asked pair opens step 3.1, and Not now opens Overview');
 
   for (const family of ['Federo', 'Inter', 'IBM Plex Mono']) assert.ok(fonts.includes(family), `E1: ${family} did not load`);
   step('E1 all three fonts loaded');
@@ -247,7 +259,7 @@ async function firstRun() {
   // Tauri tries its address first and says each time that it was refused. The commands of the page's start go out together,
   // so it may say so for each of them; after that it does not try again (held below, once every screen was opened).
   const atStart = warned.length;
-  assert.ok(atStart <= 4, `E1: Tauri said ${atStart} times that its address of commands failed; the commands of the start are fewer`);
+  assert.ok(atStart <= 5, `E1: Tauri said ${atStart} times that its address of commands failed; the commands of the start are fewer`);
   step(`E1 ${requests.length} requests, all to ${origins.join(' and ')}, none sent for a command (${ipcSeen.length} refused by the policy); the console said so ${atStart} time(s)`);
 
   for (const screen of SCREENS) {
@@ -277,7 +289,7 @@ async function secondStart() {
   writeFileSync(dump, 'not a real dump');
 
   const { page } = await launch();
-  await heading(page, /^Overview, tax year \d{4}$/);
+  await overview(page);
   step('E1 closed and started again, it opens with no question');
   assert.ok(!existsSync(dump), 'a dump was left in the report folder');
   step('a dump left behind is removed at start');
@@ -299,7 +311,7 @@ const PDFS = join(import.meta.dirname, '..', '..', 'fixtures', 'synthetic');
 async function intake() {
   const inbox = inboxFolder(powershell);
   await launch();
-  await heading(app.page, /^Overview, tax year \d{4}$/);
+  await overview(app.page);
   await until('the inbox folder', () => existsSync(inbox));
   const pdfs = readdirSync(PDFS).filter((name) => name.endsWith('.pdf'));
   for (const name of pdfs) copyFileSync(join(PDFS, name), join(inbox, name));
@@ -312,7 +324,7 @@ async function intake() {
   await until('the web view to end', () => webViews() === 0);
 
   const { page } = await launch();
-  await heading(page, /^Overview, tax year \d{4}$/);
+  await overview(page);
   await page.getByRole('button', { name: /^Documents/ }).click();
   const table = page.getByRole('table', { name: 'Your documents' });
   await until('20 stored files', async () => (await table.locator('tbody tr').count()) === 20, 180);
@@ -340,7 +352,7 @@ async function lostKey({ words, target }) {
 
   await type(page, words.join(' '));
   await button(page, 'Open my records').click();
-  await heading(page, /^Overview, tax year \d{4}$/);
+  await overview(page);
   assert.deepEqual(credentials(), [target], 'E3: the credential did not return');
   step('E3 the right words open Overview and the credential returns');
   await close();
@@ -407,7 +419,7 @@ async function startSorting(page) {
   // The window of a hosted runner is about 1030 wide; there a question takes the place of the list.
   // The steps go through both side by side; `sizes` looks at the narrow ones.
   await page.setViewportSize({ width: 1280, height: 720 });
-  await heading(page, /^Overview, tax year \d{4}$/);
+  await overview(page);
   const box = page.getByRole('combobox', { name: 'Tax year' });
   if ((await box.inputValue()) !== YEAR) await box.selectOption(YEAR);
   return page;
@@ -712,7 +724,7 @@ async function sorting() {
   await settle();
   await view.addInitScript(houseScript(HOUSE));
   await view.reload();
-  await heading(view, /^Needs review|^Overview|^Transactions/);
+  await overview(view, /^Needs review|^Overview|^Transactions/);
   await look('Speed', `Transactions with ${HOUSE.toLocaleString('en-US')} invented payments: rows, a key in the search, a scroll step`, async () => {
     const found = await measureRegister(view, (line) => console.log(`ok  Speed ${line}`));
     within(found);

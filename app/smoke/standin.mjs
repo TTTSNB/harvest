@@ -20,6 +20,7 @@ const YEAR = 2025;
 // What the page asks when it opens on records with nothing sorted. Anything else is told to the console.
 const answers = {
   app_state: { screen: 'open', notices: [], version: '0.0.0', system: 'windows' },
+  first_view: { step: 0 },
   update_state: { ...contract('updates.json')[0], state: 'off' },
   app_drawn: { ...contract('updates.json')[0], state: 'off' },
   intake_status: { ...contract('intake.json')[0], backup: { ...contract('intake.json')[0].backup, label: 'Backups › Stick' } },

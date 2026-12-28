@@ -78,7 +78,13 @@ async function close({ browser }) {
 }
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
-const overview = (page) => page.getByRole('heading', { level: 1, name: /^Overview/ }).waitFor();
+// A start with no backup place opens step 3.1 first (docs/specs/W5-first-start.md 5.2); "Not now" leads on to Overview.
+const overview = async (page) => {
+  const first = page.getByRole('heading', { level: 1, name: /^(Overview|Use your Google Drive$)/ });
+  await first.waitFor();
+  if ((await first.textContent()) === 'Use your Google Drive') await button(page, 'Not now').click();
+  await page.getByRole('heading', { level: 1, name: /^Overview/ }).waitFor();
+};
 const block = (page) => page.getByRole('region', { name: 'Updates' });
 const settings = (page) => page.getByRole('navigation').getByRole('button', { name: 'Settings' }).click();
 
