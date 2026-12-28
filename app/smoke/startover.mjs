@@ -234,9 +234,9 @@ export async function startOverSteps(env) {
       await launch();
       const page = here();
       // With no backup place set, step 3.1 opens before Overview (docs/specs/W5-first-start.md 5.2).
-      const opened = page.getByRole('heading', { level: 1, name: /^(Overview|Use your Google Drive$)/ });
-      await opened.waitFor({ timeout: 240_000 });
-      if ((await opened.textContent()) === 'Use your Google Drive') await page.getByRole('button', { name: 'Not now', exact: true }).click();
+      const front = page.getByRole('heading', { level: 1, name: /^(Overview|Use your Google Drive$)/ });
+      await front.waitFor({ timeout: 240_000 });
+      if ((await front.textContent()) === 'Use your Google Drive') await page.getByRole('button', { name: 'Not now', exact: true }).click();
       await page.getByRole('heading', { level: 1, name: /^Overview/ }).waitFor({ timeout: 240_000 });
       const l = await invoke(page, 'again_look');
       const files = (await invoke(page, 'documents')).length;
