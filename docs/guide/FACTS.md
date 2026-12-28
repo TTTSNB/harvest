@@ -117,7 +117,7 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 8 | The files in your inbox and the two files of an export are ordinary files. | `docs/specs/W1-intake.md:400`, `app/src/screens/help/how.json:56` |
 | 8 | Its ten purchases add up to the printed 607.68. | the picture `site/pictures/detail.webp`, added up by hand |
 | 9 | You can wait as long as you like. | `app/src/updateMessages.ts:38` |
-| 9 | In Settings, choose the place for the backup and your Drive folder again. | `docs/specs/W1-intake.md:333` |
+| 9 | HARVEST connects the backup and your papers folder again, and says so. If it asks for a place, choose it in Settings. | `docs/specs/W5-first-start.md` 10 A; `messages.ts` `backupOn`, `papersOn`, `backupOff` |
 | 9 | Set Tax year to the old year. | `app/src/messages.ts:281` |
 | 9 | The old files stay as they are. | `app/src-tauri/src/exporting/files.rs:28` |
 | 9 | The line at the bottom says Update ready. Have Google’s Drive running. | `app/src/updateMessages.ts:65`, `app/src/updateMessages.ts:25` |

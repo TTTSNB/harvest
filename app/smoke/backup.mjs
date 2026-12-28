@@ -124,6 +124,7 @@ export function difference(a, b) {
 
 const sealedIn = (folder) => (existsSync(folder) ? readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && f.name.endsWith('.sealed')).map((f) => join(f.parentPath, f.name)) : []);
 const backupFolder = (place) => join(place, readdirSync(place).find((name) => name.startsWith('HARVEST backup')) ?? '(no folder "HARVEST backup" here)');
+const recordsIn = (folder) => readdirSync(folder).filter((name) => /^records .*\.harvest$/.test(name));
 const smallest = (files) => files.map((file) => [file, statSync(file).size]).filter(([, size]) => size > 16).sort((a, b) => a[1] - b[1])[0]?.[0];
 
 /**
@@ -259,12 +260,15 @@ export async function backupSteps(env) {
 
   // B7 and B8: the PC is lost. A backup that is current is made, what the app shows is noted, the records
   // folder is moved away and the key is deleted, and HARVEST is started as on a new PC.
-  const outcome = { before: null, restored: false, paper: null, stored: 0 };
+  const outcome = { before: null, restored: false, paper: null, stored: 0, older: new Map() };
   await soft('B7', 'records moved away and the key deleted, "I have a backup", the eight words: HARVEST opens', async () => {
     try {
       await current();
       outcome.before = await snapshot(here(), figures);
       outcome.stored = storedCount();
+      // The records files the restore is made from, with their bytes: none of them may change or go.
+      for (const name of recordsIn(backupFolder(place))) outcome.older.set(name, sha(join(backupFolder(place), name)));
+      assert.ok(outcome.older.size >= 1, 'the backup folder holds no records file');
       outcome.paper = smallest(sealedIn(store));
       assert.ok(outcome.paper, 'no stored paper to compare');
       await close();
@@ -298,9 +302,34 @@ export async function backupSteps(env) {
     }
   });
 
+  // W5-first-start 10 A: the place of the backup comes back with a restore only when it lies in Google's My Drive. The runner has
+  // none, so here the page says to choose a place and none is set; he sets it by hand, and the backup that follows lies in the same
+  // folder beside the older files. The real Drive case is tried by hand on a PC with Google's app.
+  await soft('B7b', 'after the restore on a PC without Google Drive no place is set and the page says so; set by hand, a backup is made in the same folder and the older files are still there', async () => {
+    assert.ok(outcome.restored && outcome.older.size > 0, 'the restore did not happen');
+    const page = env.app().page;
+    await startSorting(page);
+    await page.getByText('Choose a place for the backup in Settings.', { exact: false }).first().waitFor({ timeout: 10_000 });
+    await openSettings(page);
+    assert.match(await placeText(page), /Not chosen/, `Settings names "${await placeText(page)}": a place was set though no Google Drive is here`);
+    await choosePlace(page, place, window(place));
+    const folder = backupFolder(place);
+    await press(page, 'Back up now');
+    const now = recordsIn(folder);
+    const gone = [...outcome.older.keys()].filter((name) => !now.includes(name));
+    assert.deepEqual(gone, [], `${gone.length} records files of the backup are gone`);
+    const changed = [...outcome.older].filter(([name, hash]) => sha(join(folder, name)) !== hash);
+    assert.equal(changed.length, 0, `${changed.length} records files of the backup changed`);
+    assert.ok(now.length > outcome.older.size, `${now.length} records files, ${outcome.older.size} before: no later backup was made in the same folder`);
+    assert.equal(backupFolder(place), folder, 'a second folder was made');
+    return `no place was set, the page said so; set by hand, ${outcome.older.size} older records files are the same bytes and ${now.length - outcome.older.size} newer lie in the same folder`;
+  });
+
   await soft('B8', 'what came back is the same: totals, every payment\'s filing, the files, one paper byte for byte, the certainty, the key', async () => {
     assert.ok(outcome.restored && outcome.before, 'the restore did not happen');
     const page = env.app().page;
+    // B7b ends in Settings, whatever came of it; `startSorting` begins on Overview.
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Overview/ }).click();
     await startSorting(page);
     const after = await snapshot(page, figures);
     const differs = difference(outcome.before, after);

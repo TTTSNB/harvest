@@ -419,6 +419,29 @@ fn a_kept_backup_is_never_thinned() {
     assert_eq!(Backup::at(place.path(), &pc.id).keep(&gone), Err(BackupError::Records));
 }
 
+#[test]
+fn a_records_file_that_was_found_can_be_kept_again_and_again_but_only_in_a_folder_of_a_sheet() {
+    let mut pc = Pc::new();
+    pc.add();
+    let place = tempfile::tempdir().expect("a place");
+    pc.backup(place.path(), T0);
+    pc.backup(place.path(), T0 + DAY);
+    let found = find(place.path());
+    assert!(found.iter().all(|f| !f.kept));
+    Backup::keep_found(&found[1]).expect("kept");
+    Backup::keep_found(&found[1]).expect("a note that is there is fine");
+    let now = find(place.path());
+    assert_eq!(now.iter().map(|f| f.kept).collect::<Vec<_>>(), [false, true], "only that one, and the note is not a file of its own");
+    // A file that does not lie in the folder of a sheet, or is not there, is refused and nothing is written.
+    let loose = tempfile::tempdir().expect("a folder");
+    std::fs::copy(found[0].path(), loose.path().join(found[0].path().file_name().expect("named"))).expect("copies");
+    let apart = Backup::find(loose.path()).expect("finds");
+    assert_eq!(Backup::keep_found(&apart[0]), Err(BackupError::Records));
+    assert_eq!(std::fs::read_dir(loose.path()).expect("lists").count(), 1);
+    std::fs::remove_file(found[0].path()).expect("goes");
+    assert_eq!(Backup::keep_found(&found[0]), Err(BackupError::Records));
+}
+
 // ---- the walk over the real vault ----
 
 /// Fewer histories, since each restore derives a key: the steps that need the vault itself. In

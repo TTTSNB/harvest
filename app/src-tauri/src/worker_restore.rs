@@ -24,6 +24,14 @@ pub struct Attempt {
 pub enum Why { Damaged, Newer, Faulty }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PassedOver { pub made: i64, pub why: Why }
+/// What is on again after a restore, as Settings names the places: no path.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Places {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub papers: Option<String>,
+}
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Report {
     /// The backup file the records came from; none: the records here were kept.
@@ -34,6 +42,9 @@ pub struct Report {
     /// The number the next new paper gets, when the numbers leapt: said once, quietly.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leapt: Option<u32>,
+    /// What is on again, once the places were looked at; absent until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub places: Option<Places>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -77,6 +88,8 @@ enum Question { Side(Shown), File(Found) }
 pub struct Restoring {
     found: Vec<Found>,
     open: Option<(Question, Attempt)>,
+    /// The backup file the records just restored came from, for the places that come back with them.
+    used: Option<Found>,
 }
 
 fn refusal(code: Code) -> RestoreAnswer { RestoreAnswer::Refused(Refusal { code, at: None }) }
@@ -101,6 +114,9 @@ impl Session {
             Screen::NeedsCode | Screen::Open => false,
         }
     }
+
+    /// The backup file the last restore used, once: what the places that come back are made of.
+    pub fn take_used(&mut self) -> Option<Found> { self.restoring.used.take() }
 
     /// The backups in the folder he picked. Reads names only.
     pub fn restore_look(&mut self, place: &Path) -> RestoreAnswer {
@@ -180,13 +196,14 @@ impl Session {
     }
 
     pub(in crate::worker) fn restored(&mut self, restored: Restored) -> RestoreAnswer {
-        self.restoring = Restoring::default();
+        self.restoring = Restoring { used: restored.used.clone(), ..Restoring::default() };
         let report = Report {
             used: restored.used.as_ref().map(|f| f.made),
             missing: restored.missing,
             unread: restored.unread,
             passed_over: restored.passed_over.iter().map(|(file, passed)| PassedOver { made: file.made, why: why(*passed) }).collect(),
             leapt: restored.leapt,
+            places: None,
         };
         // He has named records: an exchange that was waiting is not carried out on them.
         // (Records he kept here are opened as they are, and the small files are put in order.)

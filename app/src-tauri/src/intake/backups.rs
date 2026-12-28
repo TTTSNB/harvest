@@ -174,6 +174,7 @@ impl Intake {
     }
 
     fn backup_good(&self) -> Result<(harvest_core::backup::Good, PathBuf), Code> {
+        if self.backups_held() { return Err(Code::BackupFailed); }
         let settings = locked(&self.settings).clone();
         let Some(place) = settings.backup.clone() else { return Err(Code::BackupNone) };
         if !place.is_dir() { return Err(Code::BackupPlaceMissing); }
@@ -195,7 +196,7 @@ impl Intake {
     /// Makes or checks a backup if one is due. `false`: nothing was done.
     pub fn turn_backup(&self) -> bool {
         let _turning = Busy::on(&self.turning);
-        if !self.may_work() { return false; }
+        if !self.may_work() || self.backups_held() { return false; }
         let settings = locked(&self.settings).clone();
         let Some(place) = settings.backup.clone() else { return false };
         let shared = &*self.shared;

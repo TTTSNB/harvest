@@ -377,6 +377,12 @@ function Restored({ report, system }: { report: ipc.Report; system: ipc.System }
         <p key={p.made}>{T.passed(moment(p.made), T.why[p.why])}</p>
       ))}
       {report.leapt !== undefined && <p>{T.leapt(report.leapt)}</p>}
+      {report.places && (
+        <>
+          <p>{report.places.backup !== undefined ? T.backupOn(report.places.backup) : T.backupOff}</p>
+          {report.places.papers !== undefined && <p>{T.papersOn(report.places.papers)}</p>}
+        </>
+      )}
     </div>
   );
 }

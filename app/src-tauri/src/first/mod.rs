@@ -79,6 +79,15 @@ impl Drive {
     /// A look that has no answer yet (an earlier one still hangs) is "not ready".
     fn state(&self) -> State { look::look(&self.google, &self.looks, self.limits.looking).unwrap_or(State::NotReady) }
 
+    /// The folder My Drive when Google's app is ready now, as a look finds it; none while a press or another look is at work.
+    pub fn my_drive(&self) -> Option<PathBuf> {
+        let _taken = self.take(LOOKING)?;
+        match self.state() {
+            State::Ready(root) => Some(root),
+            _ => None,
+        }
+    }
+
     /// "Ready" must be seen twice, a moment apart, at the same root, before anything is made.
     fn ready(&self) -> Result<PathBuf, Looked> {
         let root = match self.state() {

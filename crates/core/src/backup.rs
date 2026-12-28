@@ -619,6 +619,21 @@ impl Backup {
         docs::settle(&self.steps.files, &note).map_err(|e| self.failed(&e))
     }
 
+    /// Marks a records file that was found in the folder of a sheet, as `keep` does the one just made. A file that is not in such a
+    /// folder, or is not there, is refused; a note that is there already is fine.
+    ///
+    /// # Errors
+    /// `Records` for a file that is not in the folder of a sheet or not there; `Full` or `Io` if the note could not be written.
+    pub fn keep_found(found: &Found) -> Result<(), BackupError> {
+        let name = found.path.file_name().and_then(|n| n.to_str());
+        let (Some(name), Ok(Some(_)), false) = (name, size(&found.path), found.sheet.is_empty()) else { return Err(BackupError::Records) };
+        let note = found.path.with_file_name(keep_name(name));
+        if note.exists() { return Ok(()); }
+        let failed = |e: io::Error| if matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) { BackupError::Full } else { BackupError::Io };
+        std::fs::write(&note, KEPT_NOTE).map_err(failed)?;
+        docs::settle(&REAL.files, &note).map_err(failed)
+    }
+
     /// Keeps the newest ten records files and the newest of each of the last twelve months.
     fn thin(&self, just_written: &str) -> Result<(), BackupError> {
         let mut found = Backup::find(&self.folder)?;

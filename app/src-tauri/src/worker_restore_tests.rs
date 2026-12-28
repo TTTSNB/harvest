@@ -103,11 +103,16 @@ fn a_new_pc_restores_from_the_folder_he_picks_with_his_words() {
     assert_eq!(code(&new.session.restore(5, &typed, &steps)), Code::WrongState, "no such file");
     assert_eq!(code(&new.session.restore(found[0], "abandon", &steps)), Code::CodeCount);
     assert_eq!(code(&new.session.restore(found[0], "abandon amount liar amount expire adjust cage coach", &steps)), Code::WrongCode);
+    assert!(new.session.take_used().is_none(), "nothing was restored, so no file was used");
     let RestoreAnswer::State(state) = new.session.restore(found[0], &typed, &steps) else { panic!("restores") };
     assert_eq!((state.screen, state.notices.as_slice()), (Screen::Open, [].as_slice()));
     let report = state.restored.expect("says what it did");
     assert_eq!((report.used, report.missing, report.unread, report.passed_over.len()), (Some(found[0]), 0, 0, 0));
     assert_eq!(steps.read(), Step { done: 2, of: 2 });
+    assert_eq!(report.places, None, "the places are looked at on the other side of the worker");
+    let used = new.session.take_used().expect("the file the records came from is kept for the places");
+    assert_eq!((used.made, used.path().parent().and_then(Path::parent)), (found[0], Some(stick.as_path())), "it lies in a folder of the sheet in the place he picked");
+    assert!(new.session.take_used().is_none(), "once");
     assert_eq!(new.session.model().expect("open").queue().len(), 2);
     assert_eq!(new.session.app_state().screen, Screen::Open);
     assert_eq!(code(&new.session.restore_look(&stick)), Code::WrongState, "the records are open");
@@ -365,11 +370,22 @@ fn c1_the_restore_answers_are_in_the_contract_file() {
     let mut state = AppState::new(BUILD, Screen::Open, None, None, vec![Code::RestoredMissing]);
     state.restored = Some(Report {
         used: Some(1_900_000_000), missing: 2, unread: 0, leapt: Some(1_013),
+        places: Some(Places { backup: Some("My Drive \u{203a} HARVEST backup".to_owned()), papers: Some("My Drive \u{203a} HARVEST papers".to_owned()) }),
         passed_over: vec![PassedOver { made: 1_900_000_100, why: Why::Damaged }, PassedOver { made: 1_900_000_200, why: Why::Newer }, PassedOver { made: 1_900_000_300, why: Why::Faulty }],
     });
+    // Only the backup place came back, and none did.
+    let placed = |places: Places| {
+        let mut other = state.clone();
+        other.restored.as_mut().expect("says what it did").places = Some(places);
+        RestoreAnswer::State(other)
+    };
+    let backup_only = placed(Places { backup: Some("My Drive \u{203a} HARVEST backup".to_owned()), papers: None });
+    let none = placed(Places::default());
     contract("restore.json", serde_json::json!({
         "look": RestoreAnswer::Look { sheet: "1111-1111".to_owned(), made: vec![1_900_000_100, 1_900_000_000], kept: vec![1_900_000_000] },
-        "restored": RestoreAnswer::State(state),
+        "restored": RestoreAnswer::State(state.clone()),
+        "restored_backup_only": backup_only,
+        "restored_no_place": none,
         "choose": [
             RestoreAnswer::Choose { code: Code::Parted, here: Some(figures(120, 11, None)), backup: backup() },
             RestoreAnswer::Choose { code: Code::LiveUnread, here: None, backup: backup() },
