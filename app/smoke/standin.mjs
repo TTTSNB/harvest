@@ -43,7 +43,7 @@ const answers = {
   todo: { year: YEAR, app_names: [], first: [], suggested: [], groups: [], then: [], also_changed: [] },
   coverage: {
     year: YEAR, missing: [], list_ends: [], said: [],
-    accounts: Array.from({ length: 8 }, (_, n) => ({ account: `urn:invented:account/${n}`, months: Array(12).fill('covered') })),
+    accounts: Array.from({ length: 8 }, (_, n) => ({ account: `urn:invented:account/${n}`, months: n === 0 ? ['covered', 'part', ...Array(8).fill('gap'), 'not_expected', 'later'] : Array(12).fill('covered') })),
   },
 };
 

@@ -463,7 +463,7 @@ function Mark_({ mark }: { mark: Mark }) {
       </span>
     );
   if (mark === 'not_needed') return <span role="img" aria-label={M.notNeeded} />;
-  return <span className={mark === 'none' ? undefined : mark === 'later' ? 'late' : 'bad'}>{M.mark[mark]}</span>;
+  return <span className={mark === 'none' ? undefined : mark === 'later' ? 'late' : mark === 'gap' ? 'bad gap' : 'bad'}>{M.mark[mark]}</span>;
 }
 
 function Coverage_({ year, cover, names, again }: { year: YearView; cover: Cover; names: (account: string) => string; again: () => void }) {
@@ -539,7 +539,7 @@ function Coverage_({ year, cover, names, again }: { year: YearView; cover: Cover
             <span>
               {mark !== '✓' && (
                 <>
-                  <b className={mark === 'Missing' ? 'bad' : undefined}>{mark}</b>:{' '}
+                  <b className={mark === 'Missing' ? 'bad gap' : undefined}>{mark}</b>:{' '}
                 </>
               )}
               {meaning}
