@@ -111,6 +111,41 @@ describe('the words', () => {
     expect(page()).toContain('New papers are numbered from P1013 on, so that no number is used twice.');
   });
 
+  it('says which places are on again, in plain words and with no path', async () => {
+    await toWords({ restore: () => contract.restored, intake_status: () => new Promise(() => {}) });
+    await submit();
+    await heading(/^Overview/);
+    expect(page()).toContain('Backups go to My Drive \u203a HARVEST backup again.');
+    expect(page()).toContain('HARVEST reads new papers from My Drive \u203a HARVEST papers again.');
+    expect(page()).not.toContain('Choose a place for the backup in Settings.');
+  });
+
+  it('says only the backup place when the papers folder was not there', async () => {
+    await toWords({ restore: () => contract.restored_backup_only, intake_status: () => new Promise(() => {}) });
+    await submit();
+    await heading(/^Overview/);
+    expect(page()).toContain('Backups go to My Drive \u203a HARVEST backup again.');
+    expect(page()).not.toContain('HARVEST reads new papers');
+  });
+
+  it('sends him to Settings when no backup place could be set', async () => {
+    await toWords({ restore: () => contract.restored_no_place, intake_status: () => new Promise(() => {}) });
+    await submit();
+    await heading(/^Overview/);
+    expect(page()).toContain('Choose a place for the backup in Settings.');
+    expect(page()).not.toContain('Backups go to');
+    expect(page()).not.toContain('HARVEST reads new papers');
+  });
+
+  it('says nothing of places when the answer holds none', async () => {
+    const { places: _, ...report } = contract.restored.restored;
+    await toWords({ restore: () => ({ ...contract.restored, restored: report }), intake_status: () => new Promise(() => {}) });
+    await submit();
+    await heading(/^Overview/);
+    expect(page()).not.toContain('Settings.');
+    expect(page()).not.toContain('again.');
+  });
+
   it.each(contract.refused.filter((r) => r.code !== 'nothing_chosen').map((r) => [r.code as Code, r] as const))('keeps the form after %s', async (code, refusal) => {
     await toWords({ restore: () => refusal });
     await submit();

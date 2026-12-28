@@ -83,6 +83,70 @@
           "why": "faulty"
         }
       ],
+      "places": {
+        "backup": "My Drive › HARVEST backup",
+        "papers": "My Drive › HARVEST papers"
+      },
+      "unread": 0,
+      "used": 1900000000
+    },
+    "screen": "open",
+    "system": "windows",
+    "version": "0.0.0"
+  },
+  "restored_backup_only": {
+    "notices": [
+      "restored_missing"
+    ],
+    "restored": {
+      "leapt": 1013,
+      "missing": 2,
+      "passed_over": [
+        {
+          "made": 1900000100,
+          "why": "damaged"
+        },
+        {
+          "made": 1900000200,
+          "why": "newer"
+        },
+        {
+          "made": 1900000300,
+          "why": "faulty"
+        }
+      ],
+      "places": {
+        "backup": "My Drive › HARVEST backup"
+      },
+      "unread": 0,
+      "used": 1900000000
+    },
+    "screen": "open",
+    "system": "windows",
+    "version": "0.0.0"
+  },
+  "restored_no_place": {
+    "notices": [
+      "restored_missing"
+    ],
+    "restored": {
+      "leapt": 1013,
+      "missing": 2,
+      "passed_over": [
+        {
+          "made": 1900000100,
+          "why": "damaged"
+        },
+        {
+          "made": 1900000200,
+          "why": "newer"
+        },
+        {
+          "made": 1900000300,
+          "why": "faulty"
+        }
+      ],
+      "places": {},
       "unread": 0,
       "used": 1900000000
     },

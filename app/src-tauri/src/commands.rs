@@ -1,8 +1,8 @@
 //! The commands the page calls: thin wrappers over the worker functions. Nothing typed or shown
 //! is logged.
-use crate::{intake::engine::Intake, intake_commands::{with, Open}, report};
+use crate::{first_commands, intake::engine::Intake, intake_commands::{with, Open}, report};
 use crate::worker::{restoring::{RestoreAnswer, Step, Steps}, Answer, AppState, Build, Code, Refusal, Screen, Session, System, Worker};
-use harvest_core::vault::Side;
+use harvest_core::{backup::Found, vault::Side};
 use std::sync::{Arc, OnceLock};
 use tauri::{State, WebviewWindow};
 use zeroize::Zeroizing;
@@ -83,26 +83,28 @@ pub async fn recover(window: WebviewWindow, worker: State<'_, Worker>, typed: St
 
 /// A restore step on the worker; what opens or stays is protected as after any form.
 async fn restoring(window: WebviewWindow, worker: &Worker, open: &Open, job: impl FnOnce(&mut Session) -> RestoreAnswer + Send + 'static) -> RestoreAnswer {
-    let answer = worker.ask(job).await.unwrap_or_else(|| RestoreAnswer::State(lost()));
+    let (answer, used) = worker.ask(move |s| (job(s), s.take_used())).await.unwrap_or_else(|| (RestoreAnswer::State(lost()), None));
     if let RestoreAnswer::State(state) = &answer {
         protect(&window, state, Asked::Form);
     }
-    restored(open, answer).await
+    restored(open, answer, used).await
 }
 
-/// The answer of a restore step, once the first steps are finished if it restored records.
-async fn restored(open: &Open, answer: RestoreAnswer) -> RestoreAnswer {
+/// The answer of a restore step, once the first steps are finished and the places are back if it restored records.
+async fn restored(open: &Open, answer: RestoreAnswer, used: Option<Found>) -> RestoreAnswer {
     let held = answer.clone();
-    let _ = with(open, move |intake| restored_first(intake, &held)).await;
-    answer
+    with(open, move |intake| restored_first(intake, held, used.as_ref())).await.unwrap_or(answer)
 }
 
-/// After a restore the first steps are finished, whatever the records said: HARVEST makes no folder there, and he chooses them in
-/// Settings as before (W5-first-start 5.2). Any other answer leaves them as they are.
-fn restored_first(intake: &Intake, answer: &RestoreAnswer) {
-    if matches!(answer, RestoreAnswer::State(state) if state.restored.is_some()) {
+/// After a restore the first steps are finished, whatever the records said: HARVEST makes no folder there (W5-first-start 5.2).
+/// The places that can be known from the backup he used come back in one change, and the page is told which (10 A). Any other
+/// answer leaves everything as it is.
+fn restored_first(intake: &Intake, mut answer: RestoreAnswer, used: Option<&Found>) -> RestoreAnswer {
+    if let RestoreAnswer::State(AppState { restored: Some(report), .. }) = &mut answer {
         intake.first_after_restore();
+        report.places = Some(first_commands::restore_places(intake, used));
     }
+    answer
 }
 
 #[tauri::command]
@@ -170,7 +172,7 @@ fn system_build() -> Option<u32> { None }
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{intake::{engine, fixture::Home, read::Pdfium}, worker::restoring::Report};
+    use crate::{intake::{engine, fixture::Home, read::Pdfium}, worker::restoring::{Places, Report}};
 
     #[test]
     fn a_form_never_lifts_the_capture_protection_itself() {
@@ -194,11 +196,11 @@ mod tests {
         let state = AppState::new(build(), Screen::Open, None, None, Vec::new());
         let refusal = Refusal { code: Code::WrongState, at: None };
         for other in [RestoreAnswer::State(state.clone()), RestoreAnswer::Refused(refusal)] {
-            restored_first(&intake, &other);
+            assert_eq!(restored_first(&intake, other.clone(), None), other, "the answer is as it was");
             assert_eq!(intake.first_step(), 3, "nothing was restored");
         }
-        let done = AppState { restored: Some(Report { used: Some(1), missing: 0, unread: 0, passed_over: Vec::new(), leapt: None }), ..state };
-        restored_first(&intake, &RestoreAnswer::State(done));
+        let done = AppState { restored: Some(Report { used: Some(1), missing: 0, unread: 0, passed_over: Vec::new(), leapt: None, places: None }), ..state };
+        restored_first(&intake, RestoreAnswer::State(done), None);
         assert_eq!(intake.first_step(), 0);
         assert_eq!(crate::intake::settings::load(&home.docs).expect("settings").first, Some(0), "kept, not only said");
     }
@@ -212,17 +214,18 @@ mod tests {
         let open: Open = Arc::default();
         assert!(open.set(Arc::clone(&intake)).is_ok());
         let state = AppState::new(build(), Screen::Open, None, None, Vec::new());
-        let done = RestoreAnswer::State(AppState { restored: Some(Report { used: Some(1), missing: 0, unread: 0, passed_over: Vec::new(), leapt: None }), ..state });
+        let report = |places| RestoreAnswer::State(AppState { restored: Some(Report { used: Some(1), missing: 0, unread: 0, passed_over: Vec::new(), leapt: None, places }), ..state.clone() });
+        let (done, said) = (report(None), report(Some(Places::default())));
         let settings = home.dir.path().join("records").join("settings.sealed");
         let kept = std::fs::read(&settings).expect("kept");
         std::fs::remove_file(&settings).expect("takes it away");
         std::fs::create_dir(&settings).expect("in its place");
-        assert_eq!(tauri::async_runtime::block_on(restored(&open, done.clone())), done, "the answer is the same");
+        assert_eq!(tauri::async_runtime::block_on(restored(&open, done.clone(), None)), said, "the answer is the same, and says that no place is on");
         assert_eq!(intake.first_step(), 0, "not led into step 3 when 0 cannot be kept");
         assert!(intake.drive_plan().restored, "and a press would be refused");
         std::fs::remove_dir(&settings).expect("takes it away");
         std::fs::write(&settings, kept).expect("puts it back");
-        assert_eq!(tauri::async_runtime::block_on(restored(&open, done.clone())), done);
+        assert_eq!(tauri::async_runtime::block_on(restored(&open, done.clone(), None)), said);
         assert_eq!(crate::intake::settings::load(&home.docs).expect("settings").first, Some(0), "kept when it can be");
     }
 }

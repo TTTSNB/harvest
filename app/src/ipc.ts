@@ -56,6 +56,8 @@ export type Report = {
   passed_over: { made: number; why: 'damaged' | 'newer' | 'faulty' }[];
   /** The number the next new paper gets, when the numbers leapt. */
   leapt?: number;
+  /** What is on again, named as Settings names the places; a place that could not be set is absent. */
+  places?: { backup?: string; papers?: string };
 };
 export type Setup = { words: string[]; sheet: string; ask: number };
 export type Refusal = { code: Code; at?: number };
