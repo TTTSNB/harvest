@@ -5,6 +5,7 @@ param([Parameter(Mandatory)][string[]]$Path)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $tool = Get-Item "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue |
+  Where-Object { $_.Directory.Name -match '^\d+(\.\d+){1,3}(-|$)' } |
   Sort-Object { [version]($_.Directory.Name -replace '-.*$') } | Select-Object -Last 1
 if (-not $tool) { $tool = Get-Item "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
 
