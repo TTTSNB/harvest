@@ -13,9 +13,10 @@ use look::{Google, State};
 use make::{Disk, Stopped};
 use std::{sync::{atomic::{AtomicBool, AtomicU8, Ordering}, Arc}, time::{Duration, Instant}};
 
-/// The one page of Google that HARVEST opens: "Use Google Drive for desktop", with the download and the steps.
+/// The one page of Google that HARVEST opens: "Use Google Drive for desktop", with the download and the steps, opened at
+/// its part "Install on Windows": the page is long, and the button stands far down.
 #[cfg(any(windows, test))]
-pub const GOOGLE_PAGE: &str = "https://support.google.com/drive/answer/10838124";
+pub const GOOGLE_PAGE: &str = "https://support.google.com/drive/answer/10838124#windows&zippy=%2Cinstall-on-windows";
 
 /// How long a PC that has just shown its drive is given to fill it, before a second look must say the same.
 const SETTLE: Duration = Duration::from_secs(3);

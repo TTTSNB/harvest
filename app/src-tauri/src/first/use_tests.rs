@@ -483,7 +483,7 @@ fn the_contract_file_is_what_the_real_types_serialise() {
 /// Only the commands the page may call, with the one address; each takes what its name says.
 #[test]
 fn the_one_address_is_google_s_page_and_the_step_is_three_or_nothing() {
-    assert_eq!(super::GOOGLE_PAGE, "https://support.google.com/drive/answer/10838124");
+    assert_eq!(super::GOOGLE_PAGE, "https://support.google.com/drive/answer/10838124#windows&zippy=%2Cinstall-on-windows");
     let rig = Rig::new();
     assert_eq!(rig.intake.first_at(2), Err(Code::WrongState));
     assert_eq!(rig.intake.first_at(3), Ok(()));

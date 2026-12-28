@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Set up HARVEST, step by step</title>
+<meta name="description" content="How to put HARVEST on a Windows PC, print the recovery sheet, connect Google Drive and add the first papers, with a picture of each window.">
+<style>
+@font-face { font-family: Federo; src: url('federo.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: Inter; font-weight: 400; src: url('inter-400.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: Inter; font-weight: 600; src: url('inter-600.woff2') format('woff2'); font-display: swap; }
+:root { color-scheme: light; --ink: #2a1a14; --ink-2: #5a463a; --paper: #f7f2e8; --card: #fffdf8; --rule: #e0d3ba; --gold: #b98f3f; --accent: #14605f; --accent-dark: #0d4544; --rust: #7a2e17; }
+* { box-sizing: border-box; }
+html { scroll-padding-top: 12px; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1.0625rem/1.6 Inter, 'Segoe UI', system-ui, sans-serif; overflow-wrap: break-word; }
+header, main, footer { max-width: 1040px; margin: 0 auto; padding: 0 32px; }
+h1, h2, h3, p, ol, ul, figure { margin: 0; }
+h1, h2, .word, .over { font-family: Federo, Georgia, serif; font-weight: 400; color: var(--rust); }
+h1 { font-size: 2.875rem; line-height: 1.16; margin-bottom: 18px; }
+h1 span { display: block; }
+h2 { font-size: 1.875rem; line-height: 1.25; margin-bottom: 14px; }
+h3 { font-size: 1.0625rem; line-height: 1.5; font-weight: 600; margin-bottom: 4px; }
+b { font-weight: 600; }
+p { max-width: 66ch; }
+p + p { margin-top: 10px; }
+a { color: var(--accent); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 32px; padding-top: 16px; }
+header::after { content: ''; flex-basis: 100%; margin-top: 8px; border-bottom: 3px double var(--gold); }
+.word { font-size: 1.5rem; letter-spacing: .1em; }
+nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
+nav a { font-size: .9375rem; padding: 5px 0; color: var(--ink-2); text-decoration: none; }
+nav a:hover { color: var(--accent); text-decoration: underline; }
+
+.first { display: grid; grid-template-columns: minmax(0, 1fr) 264px; gap: 64px; align-items: center; padding: 36px 0 52px; }
+.over { font-size: 1.1875rem; margin-bottom: 8px; color: var(--ink-2); }
+.first p.lead { font-size: 1.1875rem; line-height: 1.6; }
+.arch { padding: 6px; border: 2px solid var(--gold); border-radius: 140px 140px 8px 8px; }
+.arch img { display: block; width: 100%; height: 424px; object-fit: cover; object-position: 50% 0; border-radius: 132px 132px 4px 4px; }
+.first p.when { text-wrap: balance; margin-top: 24px; color: var(--ink); font-weight: 600; }
+.button { display: inline-block; margin: 12px 0 14px; padding: 15px 32px; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; font-size: 1.25rem; line-height: 1.4; text-decoration: none; }
+.button:hover { background: var(--accent-dark); }
+.small { font-size: .9375rem; line-height: 1.55; color: var(--ink-2); }
+
+section { padding: 48px 0; border-top: 1px solid var(--rule); }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px; list-style: none; padding: 0; margin: 24px 0 28px; }
+.three svg { display: block; width: 52px; height: 52px; margin-bottom: 12px; }
+.three h3 { font: 400 1.375rem/1.3 Federo, Georgia, serif; color: var(--rust); }
+.l { fill: none; stroke: var(--ink); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.f { fill: var(--card); stroke: var(--ink); stroke-width: 1.3; stroke-linejoin: round; }
+.r { fill: none; stroke: var(--rust); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.g { fill: none; stroke: var(--gold); stroke-width: 1.3; }
+.shot { margin-top: 32px; }
+.shot a { display: block; }
+.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--gold); border-radius: 8px; }
+figcaption { margin-top: 10px; font-size: .9375rem; line-height: 1.55; color: var(--ink-2); max-width: 72ch; }
+
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; margin: 22px 0; }
+.card { background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: 22px 26px; }
+.plain { list-style: none; padding: 0; }
+.plain li { position: relative; padding-left: 20px; }
+.plain li + li { margin-top: 10px; }
+.plain li::before { content: ''; position: absolute; left: 0; top: .62em; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); }
+.card h3 { margin-bottom: 10px; }
+
+.steps { list-style: none; padding: 0; counter-reset: s; max-width: 74ch; margin-top: 22px; }
+.steps li { counter-increment: s; position: relative; min-height: 2.125rem; padding: .1875rem 0 0 3.25rem; }
+.steps li + li { margin-top: 16px; }
+.steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 2.125rem; height: 2.125rem; border: 1.5px solid var(--rust); border-radius: 50%; color: var(--rust); font: 400 1.125rem/1.9375rem Federo, Georgia, serif; text-align: center; }
+.sub { margin: 40px 0 0; font: 400 1.375rem/1.35 Federo, Georgia, serif; color: var(--rust); }
+.warn { margin-top: 18px; }
+.warn + .warn { margin-top: 14px; }
+.warn h3 { margin-bottom: 6px; }
+.rows { margin-top: 22px; }
+.rows > div { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 6px 36px; padding: 20px 0; border-top: 1px solid var(--rule); }
+.rows > div:last-child { padding-bottom: 0; }
+#by-hand { border-top: 0; margin-top: 8px; padding: 34px 40px 38px; background: var(--card); border: 1.5px solid var(--rust); border-radius: 8px; }
+#by-hand + section { border-top: 0; }
+.whole { display: inline-block; }
+code { display: inline-block; max-width: 100%; font: .9375rem/1.5 Consolas, 'Courier New', monospace; background: var(--card); border: 1px solid var(--rule); border-radius: 4px; padding: 2px 7px; overflow-wrap: anywhere; }
+#by-hand code { background: var(--paper); }
+footer { padding-top: 20px; padding-bottom: 44px; }
+footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: none; }
+
+@media (max-width: 860px) {
+  .first { grid-template-columns: minmax(0, 1fr) 200px; gap: 36px; }
+  .arch img { height: 330px; }
+  h1 { font-size: 2.375rem; }
+  .three { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .three li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 0 22px; }
+  .rows > div { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  header, main, footer { padding-left: 22px; padding-right: 22px; }
+  nav { gap: 0 20px; }
+  nav a { padding: 8px 0; }
+  .first { grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 24px 0 40px; }
+  .first p.lead { font-size: 1.0625rem; }
+  h1 { font-size: 2rem; margin-bottom: 12px; }
+  h2 { font-size: 1.625rem; }
+  .first p.when { margin-top: 18px; }
+  .button { display: block; text-align: center; margin: 12px 0; }
+  .arch { max-width: 220px; margin: 0 auto; border-radius: 110px 110px 8px 8px; }
+  .arch img { height: 300px; border-radius: 102px 102px 4px 4px; }
+  section { padding: 36px 0; }
+  .two { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .card { padding: 18px 20px; }
+  .steps li { padding-left: 2.875rem; }
+  #by-hand { margin-left: -8px; margin-right: -8px; padding: 24px 18px 26px; }
+}
+@media print {
+  @page { margin: 16mm; }
+  :root { --paper: #fff; --card: #fff; --rule: #bfae8a; }
+  body { font-size: 10.5pt; line-height: 1.45; }
+  header, main, footer { max-width: none; padding-left: 0; padding-right: 0; }
+  nav { display: none; }
+  .first { grid-template-columns: minmax(0, 1fr) 150px; gap: 32px; padding: 14px 0 20px; }
+  .arch img { height: 220px; }
+  .button { color: var(--accent); background: none; border: 1.5px solid var(--accent); padding: 8px 18px; margin: 12px 0 8px; font-size: 12pt; }
+  h1 { font-size: 24pt; }
+  h2 { font-size: 17pt; margin-bottom: 8px; }
+  section { padding: 18px 0; }
+  .three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin: 12px 0; }
+  .three li { display: block; }
+  .two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 12px 0; }
+  .shot { display: inline-block; vertical-align: top; width: 32%; margin-top: 10px; }
+  .shot + .shot { margin-left: 1%; }
+  .shot figcaption { font-size: 8.5pt; line-height: 1.35; }
+  .rows > div { grid-template-columns: 150px minmax(0, 1fr); padding: 10px 0; }
+  .steps li + li { margin-top: 8px; }
+  h2, h3, .sub { break-after: avoid; }
+  li, .card, .shot, .rows > div, #by-hand { break-inside: avoid; }
+  #help-out a[href^='http']::after { content: ' (' attr(href) ')'; font-size: 9pt; overflow-wrap: anywhere; }
+}
+
+/* The setup page: one step below the other, its picture under it. */
+main > h1 { margin-top: 32px; }
+.part { padding: 40px 0 8px; }
+.steps { max-width: none; }
+.steps > li + li { margin-top: 30px; }
+.steps li p + p { margin-top: 8px; }
+.steps ul { margin: 8px 0 0; padding-left: 1.2rem; }
+.pics { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 14px; align-items: flex-start; }
+.see { flex: 0 1 448px; }
+.see.thin { flex-basis: 330px; }
+.see.wide { flex-basis: 640px; }
+.see img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 6px; }
+.note .plain + p { margin-top: 12px; }
+.steps + .small { margin-top: 22px; }
+.pics + .small { margin-top: 14px; }
+.note { margin-top: 22px; padding: 14px 18px; background: var(--card); border: 1px solid var(--rule); border-radius: 8px; max-width: 74ch; }
+.stop { border: 1.5px solid var(--rust); }
+.note h3 { margin-bottom: 4px; }
+.done { margin-top: 26px; padding: 18px 24px; background: var(--card); border: 1.5px solid var(--accent); border-radius: 8px; max-width: 74ch; }
+.done h3 { color: var(--accent); }
+@media print { .steps > li + li { margin-top: 12px; } .see { flex-basis: 230px; } .see.wide { flex-basis: 330px; } .see.thin { flex-basis: 170px; } .pics { margin-top: 6px; } .note, .done { padding: 8px 12px; break-inside: avoid; } .steps > li { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<!-- Checked by tools/test_site.py. The pictures were taken on a Windows 11 PC on 2026-12-28; the marks on them were added. -->
+<header>
+  <div class="word">HARVEST</div>
+  <nav aria-label="On this page">
+    <a href="#install">1. Install</a>
+    <a href="#sheet">2. Recovery sheet</a>
+    <a href="#drive">3. Google Drive</a>
+    <a href="#papers">4. First papers</a>
+    <a href="#stuck">If something is different</a>
+  </nav>
+</header>
+<main>
+  <h1>Set up HARVEST, step by step</h1>
+  <p>Four parts, in this order. Take your time: you can stop after any part and go on another day. The pictures show the windows you will see. A red frame marks what to press.</p>
+  <div class="note">
+    <h3>Have these beside you</h3>
+    <ul class="plain">
+      <li>Your Windows PC, with this page open in <b>Microsoft Edge</b>, the browser in the pictures. In another browser the first warnings look different.</li>
+      <li>Your printer, switched on, with paper in it.</li>
+      <li>The email address and password of your Google account, and the phone that uses the same account.</li>
+      <li>For part 4, on this or another day: your workbooks of past years, your card statements as PDF, and the sign-in for your bank’s website.</li>
+    </ul>
+    <p>Any question on the way? Call the person who sent you this page. In parts 2 and 3 every screen of HARVEST shows a number under its buttons, such as 2.1. Say it, and that person knows what you see. Anywhere else, say the title of the window.</p>
+  </div>
+
+  <section id="install">
+    <h2>Part 1. Install HARVEST</h2>
+    <ol class="steps">
+      <li><p>Press this button on your PC. The file is called <b class="whole">HARVEST-setup.exe</b>.</p>
+        <a class="button" href="https://github.com/TTTSNB/harvest/releases/latest/download/HARVEST-setup.exe">Download HARVEST</a></li>
+      <li><p>At the top right, Edge says that HARVEST-setup.exe “isn’t commonly downloaded”. That is expected: HARVEST is new. Point at the message, press the three dots, and then <b>Keep</b>.</p>
+        <div class="pics"><figure class="see "><img src="pictures/setup/keep.webp" width="1032" height="640" alt="The list of downloads in Edge. Beside the message about HARVEST-setup.exe the three dots are marked, and in the menu below them the word Keep."></figure></div></li>
+      <li><p>Edge asks once more. Do not press Delete. Press the <b>small arrow beside Delete</b>, and then <b>Keep anyway</b>.</p>
+        <div class="pics"><figure class="see thin"><img src="pictures/setup/anyway.webp" width="718" height="876" alt="The window Make sure you trust HARVEST-setup.exe before you open it. The small arrow at the right end of the Delete button is marked."><figcaption>“Keep anyway” appears when you press the arrow.</figcaption></figure></div></li>
+      <li><p>Press <b>Open file</b> under the name HARVEST-setup.exe.</p>
+        <p class="small">Nothing opens? Open the folder <b>Downloads</b> on your PC and double-click <b>HARVEST-setup</b>.</p></li>
+      <li><p>A blue window says <b>Windows protected your PC</b>. Press <b>More info</b>. Check that it says App: HARVEST-setup.exe. Then press <b>Run anyway</b>.</p>
+        <div class="pics"><figure class="see "><img src="pictures/setup/more.webp" width="1066" height="998" alt="The blue window Windows protected your PC. The words More info are marked."><figcaption>First More info</figcaption></figure><figure class="see "><img src="pictures/setup/run.webp" width="1066" height="998" alt="The same window, now with App: HARVEST-setup.exe and Publisher: Unknown publisher. The button Run anyway is marked."><figcaption>then Run anyway</figcaption></figure></div>
+        <p class="small">HARVEST has no paid certificate, so Windows does not know who made it. The message does not mean that Windows found something wrong, and it does not mean that Windows has checked it. Press Run anyway only for the file you downloaded from this page.</p></li>
+      <li><p>The window <b>HARVEST Setup</b> opens. Press <b>Next</b> three times and change nothing. At the end press <b>Finish</b>, and leave both ticks as they are.</p>
+        <div class="pics"><figure class="see "><img src="pictures/setup/next.webp" width="998" height="776" alt="The first window of HARVEST Setup. The button Next is marked."><figcaption>Next, three times</figcaption></figure><figure class="see "><img src="pictures/setup/finish.webp" width="998" height="776" alt="The last window, Completing HARVEST Setup, with ticks at Run HARVEST and Create desktop shortcut. The button Finish is marked."><figcaption>then Finish</figcaption></figure></div></li>
+    </ol>
+    <div class="note stop">
+      <h3>Stop and call in these three cases</h3>
+      <ul class="plain">
+        <li>Windows says that it found a <b>virus</b> or a <b>threat</b>, or it removed the file.</li>
+        <li>Windows says that <b>Smart App Control</b> blocked it.</li>
+        <li>Edge says that the file was <b>blocked</b>, and there is no <b>Keep</b> to press.</li>
+      </ul>
+      <p>Leave the protection of Windows switched on, and do not try to get around the message.</p>
+    </div>
+    <div class="done"><h3>Part 1 is done when</h3><p>HARVEST is open and says “Welcome to HARVEST”. From now on you open it with the HARVEST picture on your desktop.</p></div>
+  </section>
+
+  <section id="sheet">
+    <h2>Part 2. Print your recovery sheet</h2>
+    <p>The sheet has eight words on it. If your PC ever breaks, these words and your backup bring everything back on a new one. Nobody can replace this sheet, not even the person who sent you this page.</p>
+    <ol class="steps">
+      <li><p>Press <b>Start</b>.</p>
+        <div class="pics"><figure class="see wide"><img src="pictures/setup/start.webp" width="1956" height="934" alt="The first screen of HARVEST, Welcome to HARVEST. The button Start is marked. Beside it is the button I have a backup."><figcaption>“I have a backup” is for a new PC, or if HARVEST was on a PC of yours before.</figcaption></figure></div></li>
+      <li><p>Press <b>Print two sheets</b>. The print window of Windows opens. Choose your own printer there, not one with PDF in its name, and press <b>Print</b>. Two pages come out, and HARVEST goes on by itself.</p>
+        <p class="small"><b>No printer today?</b> Press <b>I have no printer</b>. Write all eight words and the sheet number on paper, twice, and press <b>I have written them</b>. HARVEST then asks you to type all eight.</p></li>
+      <li><p>Look at both sheets: are all eight words on each? The words stand in four numbered pairs. HARVEST asks for one pair, for example <b>The third pair of words</b>. Type both words of that pair from the paper and press <b>Go on</b>.</p>
+        <p class="small">A sheet is missing or hard to read? Press <b>Print again</b>. HARVEST says that the words do not match? Press <b>Show the words again</b> and compare.</p></li>
+      <li><p>Put both sheets away now, away from the PC. One goes where your important papers are, the other into a different building. Take no photo of them, and read the words to nobody, also not on the phone.</p></li>
+    </ol>
+    <p class="small">If you close HARVEST in the middle of this part, it shows new words next time. Then destroy the sheets you printed before.</p>
+    <div class="done"><h3>Part 2 is done when</h3><p>HARVEST says “Use your Google Drive”, and both sheets are in their places.</p></div>
+  </section>
+
+  <section id="drive">
+    <h2>Part 3. Connect your Google Drive</h2>
+    <p>HARVEST makes two folders in your Google Drive: <b>HARVEST papers</b>, where you can put statements from your phone, and <b>HARVEST backup</b>, with locked copies of your records.</p>
+    <ol class="steps">
+      <li><p>Press <b>Use my Google Drive</b>.</p></li>
+      <li><p>HARVEST says <b>Google Drive is not on this PC yet</b>. Press <b>Open Google’s page</b>, and there <b>Download for Windows</b>.</p>
+        <p class="small">HARVEST does not say this? Then Google’s program is here already. Go to step 5.</p>
+        <div class="pics"><figure class="see "><img src="pictures/setup/google.webp" width="1000" height="492" alt="The part Install on Windows of the page of Google. The blue button Download for Windows is marked."></figure></div></li>
+      <li><p>At the top right of the browser, press <b>Open file</b> under the name GoogleDriveSetup.exe. In Chrome, press the name itself. If Windows asks whether this app may make changes, check that it names <b>Google LLC</b> and press <b>Yes</b>. Then press <b>Install</b>, and at the end <b>Launch</b>.</p>
+        <div class="pics"><figure class="see "><img src="pictures/setup/install.webp" width="1304" height="720" alt="The window Install Google Drive? The button Install is marked."></figure></div></li>
+      <li><p>Google asks you to sign in, and opens your browser for it. Use <b>the Google account that is on your phone</b>. Google may ask you to confirm on your phone, and may ask whether you downloaded this app from Google. You did, so you can say yes.</p>
+        <p class="small">If Google offers to copy other folders or photos of your PC, you can skip that: HARVEST needs none of them.</p></li>
+      <li><p>Go back to the window of HARVEST. It goes on by itself, makes the two folders and the first backup, and then says <b>Your Google Drive is set up</b>. That can take some minutes. If you see a button <b>Go on</b> before that, leave it and wait.</p></li>
+      <li><p>Press <b>Check backup</b>. It should say <b>No fault found.</b></p>
+        <p class="small">You pressed Go on too early? Open <b>Settings</b> at the left. <b>Check backup</b> is there too, under Backup.</p></li>
+      <li><p>Take your phone, open the Google Drive app, and look into the folder <b>HARVEST backup</b>. There should be a folder in it. If it is still empty, wait some minutes and look again. If there is no HARVEST backup at all, the phone uses another Google account than the PC: call. Then press <b>Go on</b> in HARVEST.</p></li>
+    </ol>
+    <div class="done"><h3>Part 3 is done when</h3><p>HARVEST has said “No fault found.”, and you have seen the backup on your phone. From now on HARVEST makes a backup a few minutes after each change, and Google’s program uploads it. Leave that program running. The backup opens only with one of your two sheets.</p></div>
+  </section>
+
+  <section id="papers">
+    <h2>Part 4. Add your first papers</h2>
+    <p>You do not need everything today. What is missing can come later.</p>
+    <ol class="steps">
+      <li><p><b>Your workbooks of past years come first.</b> HARVEST now shows Overview. Press <b>Add documents</b> at the top and choose the Excel files. Then open <b>Needs review</b> at the left and press <b>Your past workbooks</b>. HARVEST asks <b>Which year is it?</b> for each one. Look the years over and press the button that begins with <b>Save</b>. It then asks what the headings in your workbooks mean today. Answer those you know, and choose <b>Leave for now</b> for the rest. HARVEST learns from them where you filed each shop, and counts no amount in them. An old .xls file: open it in Excel and save it as .xlsx first.</p></li>
+      <li><p><b>Then your card statements,</b> as PDF, with <b>Add documents</b> again.</p></li>
+      <li><p><b>Then the payments of your bank account.</b> On the website of your bank, look for Download or Export beside your payments. Choose <b>CSV</b>, and one whole year at a time. Add the file as you got it, without opening it in Excel. HARVEST asks which account the file is from, and asks you to compare its first and last payment with the website. If nothing is missing, press the button that begins with <b>Yes, it is complete</b>.</p></li>
+      <li><p><b>Say what each account is used for.</b> Open <b>Needs review</b>. For each account choose: only for the business, only personal, both, or someone else’s. Press <b>Save</b>.</p></li>
+      <li><p><b>Sort a few shops.</b> Press <b>Start sorting</b>, choose a shop, choose a category under <b>File under</b>, and press the button that begins with <b>File</b>, such as File 3 payments. Every answer is saved at once. Try <b>Undo</b> too: it takes the answer back.</p></li>
+    </ol>
+    <p class="small">Photos, receipts, tax forms and bank statements as PDF are kept safely, but not read.</p>
+    <div class="note">
+      <h3>Before the first workbook goes to your accountant</h3>
+      <p>Export a year you have finished before, and lay it beside your own workbook of that year. They may differ: the first sheet says what is still open. Then call the person who sent you this page, and look at it together. Send nothing before that.</p>
+    </div>
+    <div class="done"><h3>You are set up</h3><p><a href="guide.pdf">The guide</a> (PDF, ten pages) shows the rest: sorting, exporting and what to do each year. You can print it.</p></div>
+  </section>
+
+  <section id="stuck">
+    <h2>If something is different</h2>
+    <div class="rows">
+      <div><h3>Another browser</h3><p>The words are not the same in every browser. The easiest way is to open this page in Microsoft Edge, which is on every Windows PC.</p></div>
+      <div><h3>“Google Drive is not ready yet”</h3><p>Open Google Drive from the Start menu and sign in. HARVEST goes on by itself.</p></div>
+      <div><h3>“Google Drive is not set up yet”</h3><p>Read the sentence under the title. It says what is in the way, and the button below it is the way on. If it speaks of a backup that is already there, press <b>Back</b>, as it says, and call. Do not press <b>Use it anyway</b>.</p></div>
+      <div><h3>A window that is not on this page</h3><p>Leave it open and call. Say its number, or its title if it has none.</p></div>
+      <div><h3>You closed HARVEST</h3><p>Open it again with the HARVEST picture on your desktop. It goes on where you stopped. Only in the middle of part 2 it begins that part again, with new words.</p></div>
+    </div>
+  </section>
+</main>
+<footer>
+  <p class="small"><a href="index.html">What HARVEST does</a>, what it reads, and where your records are.</p>
+</footer>
+</body>
+</html>

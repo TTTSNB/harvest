@@ -20,18 +20,16 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 2 | It gives no tax advice. | `app/src/screens/help/how.json:41` |
 | 2 | It asks you what it cannot tell by itself. | `app/src/messages.ts:125`, `app/src/screens/review/words.ts:3` |
 | 3 | Install, Print two sheets, Google Drive, Check backup, Add papers (the drawing). | `app/src/screens/first/words.ts:22`, `app/src/screens/first/words.ts:54`, `app/src/screens/first/words.ts:90` |
-| 3 | Every screen of HARVEST has a number, such as 2.1: say it on the phone. | `app/src/screens/first/words.ts:10` (`On the phone? Say: step {number}.`), `app/src/screens/first/words.ts:12`, `app/src/screens/first/words.ts:19` |
-| 3 | Call that person. That person can check that the file is the right one. | `site/index.html`, "Installing it", step 1; `docs/specs/W4-release.md` 4, steps 2 and 3 |
-| 3 | Open the page tttsnb.github.io/harvest and press Download HARVEST. | `docs/specs/W4-release.md` 3 D, step 23, `site/index.html`, the first screen |
-| 3 | If the browser holds the file back, stop and say so. | `docs/specs/W4-release.md` 1.2, "Download page" (that a warning comes; its words are not known), `site/index.html`, warning 1 |
-| 3 | If Windows says Windows protected your PC, read it to that person. Press More info and Run anyway only when that person says so. | `site/index.html`, "Installing it", warning 2, second paragraph |
+| 3 | Each screen of HARVEST here has a number, such as 2.1. | `app/src/screens/first/words.ts:10`, `app/src/screens/first/words.ts:12`, `app/src/screens/first/words.ts:19` |
+| 3 | In Microsoft Edge, open tttsnb.github.io/harvest/setup.html. Press Download HARVEST. That page shows each window. | `site/setup.html`, part 1, step 1; `docs/specs/W4-release.md` 3 D, step 23 |
+| 3 | Edge warns about the file. The three dots, Keep, the small arrow beside Delete, Keep anyway, Open file. | `site/setup.html`, part 1, steps 2 to 4 (seen on Windows 11 on 2026-12-28) |
+| 3 | Press More info and Run anyway, but only for the file from that page. Press Next three times, and Finish. | `site/setup.html`, part 1, steps 5 and 6 (seen on 2026-12-28) |
 | 3 | It does not mean that Windows found something wrong, or that it has checked the file. | `site/index.html`, "Installing it", warning 2, first paragraph |
-| 3 | Then HARVEST cannot be installed on this PC for now. Leave that setting as it is, and say so on the call. | `site/index.html`, "Installing it", warning 3 |
-| 3 | You need no administrator password. | `site/index.html`, "Installing it", step 3, `app/src-tauri/tauri.conf.json:27` |
-| 3 | Windows shows it for programs that few people have downloaded. HARVEST is new and has no paid certificate yet. | `site/index.html`, "Installing it", warning 2 |
+| 3 | Stop and call if Windows finds a virus or threat, or Smart App Control blocks the file. Leave the protection on. | `site/setup.html`, part 1, "Stop and call" ; `docs/specs/W4-release.md` 5 |
+| 3 | Few people have downloaded HARVEST, and it has no paid certificate yet. | `site/index.html`, "Installing it", warning 2 |
 | 3 | HARVEST opens on Welcome. Press Start. | `app/src/screens/first/words.ts:13`, `app/src/screens/first/words.ts:15` |
 | 3 | Press Print two sheets, then Print in the window of Windows. | `app/src/screens/first/words.ts:22`; the window is that of Windows (`docs/specs/W5-first-start.md` 2, step 2) |
-| 3 | Are all eight words on both sheets? Type the two words HARVEST asks for. Press Go on. | `app/src/screens/first/words.ts:30`, `app/src/screens/first/words.ts:31`, `app/src/screens/first/words.ts:33` |
+| 3 | Are all eight words on both sheets? Type the pair of words HARVEST asks for. Press Go on. | `app/src/screens/first/words.ts:30`, `app/src/screens/first/words.ts:31`, `app/src/screens/first/words.ts:33` |
 | 3 | Keep both sheets away from the PC, one of them in another building. | `app/src/screens/first/words.ts:21`, `docs/specs/W4-release.md` 4, step 4 |
 | 3 | Nobody can replace this sheet, and HARVEST cannot print it again. | `app/src/screens/first/words.ts:21` |
 | 3 | Without a sheet, your records end with this PC. If it breaks or is stolen, if Windows is reset or your Windows account is removed, they are gone. | `app/src/messages.ts:37`, `docs/specs/W1-intake.md:182` |
@@ -46,7 +44,7 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 4 | Google Drive missing? Press Open Google’s page, install it and sign in. HARVEST goes on. | `app/src/screens/first/words.ts:63`, `app/src/screens/first/words.ts:64`, `app/src/screens/first/words.ts:65` |
 | 4 | At Your Google Drive is set up, look in HARVEST backup on your phone for a folder. | `app/src/screens/first/words.ts:85`, `app/src/screens/first/words.ts:86` |
 | 4 | Press Check backup. The line says No fault found. Press Go on. | `app/src/screens/first/words.ts:89`, `app/src/screens/first/words.ts:90`, `app/src/messages.ts:910` |
-| 4 | If it says Google Drive is not set up yet (3.8), read the sentence under the title to the person on the phone. Press the button it names. | `app/src/screens/first/words.ts:96`, `app/src/screens/first/words.ts:97`; the buttons `app/src/screens/first/words.ts:101`, `app/src/screens/first/words.ts:102` |
+| 4 | If it says Google Drive is not set up yet (3.8), read the sentence under the title and press the button it names. If a backup is already there, press Back and call. | `app/src/screens/first/words.ts:96`, `app/src/screens/first/words.ts:97`; the buttons `app/src/screens/first/words.ts:101`, `app/src/screens/first/words.ts:102` |
 | 4 | Leave Google’s Drive app running. HARVEST backs up a few minutes after a change; Google uploads the copy when the PC is online. Each copy uses Drive storage and opens only with your sheet. | `app/src-tauri/src/intake/backups.rs:12`, `:14`; `app/src/messages.ts:914`; `docs/specs/W1-intake.md` 6 (Where), `docs/specs/W1-intake.md` 4 |
 | 4 | HARVEST makes a folder called HARVEST Inbox. As a rule it is in Documents. | `app/src-tauri/src/exporting/files.rs:255` |
 | 4 | HARVEST papers, for your phone: put a statement in it from your phone, and HARVEST adds it. These files are not locked: whoever can open your Google account can read them. | `app/src/screens/first/words.ts:56` |
@@ -125,7 +123,7 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 9 | Start over, at the end of Settings, clears all your answers. Your files stay and are read again. | `app/src/screens/settings/againWords.ts:26` |
 | 9 | HARVEST makes a backup, closes and opens again. Go back to these brings your earlier records back. | `app/src/screens/settings/againWords.ts:46`, `app/src/screens/settings/againWords.ts:66`, `app/src/screens/settings/againWords.ts:33` |
 | 9 | Until you have sorted again, a new workbook shows other figures than the one your accountant has. | `app/src/screens/settings/againWords.ts:48` |
-| 9 | Install HARVEST on the new PC, on a call with the person who looks after HARVEST. Do not press Start on the first screen. If you did, say so on the call. | `app/src/screens/first/words.ts:15`, `app/src/screens/first/words.ts:16` (I have a backup is for a new PC); `docs/specs/W5-first-start.md` 6, "Why Back does not lead to I have a backup" |
+| 9 | Install HARVEST on the new PC, as on page 3. Do not press Start on the first screen. If you did, call the person who looks after HARVEST. | `app/src/screens/first/words.ts:15`, `app/src/screens/first/words.ts:16` (I have a backup is for a new PC); `docs/specs/W5-first-start.md` 6, "Why Back does not lead to I have a backup" |
 | 9 | Install Google’s Drive app and sign in with the same account. | `docs/specs/W5-first-start.md` 5.2 (after a restore step 3 does not open); the restore screen asks for the folder: `app/src/messages.ts:939` |
 | 9 | In HARVEST, press I have a backup, then Choose the backup folder, and pick HARVEST backup in your Drive. | `app/src/messages.ts:936`, `app/src/messages.ts:939`; the folder name: `app/src/screens/first/words.ts:57`, `app/src-tauri/src/first/make.rs:16` |
 | 9 | Type the eight words from your old sheet and press Restore. That sheet stays good. | `app/src/messages.ts:936`, `docs/specs/W3-help.md:89`, `docs/specs/W1-intake.md:206` |

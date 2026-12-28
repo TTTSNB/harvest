@@ -122,7 +122,7 @@ Each is one builder, one branch from `main`, tests first, an independent review.
 
 **T11.** *Built.* The ten-page guide in `docs/guide` takes the place of the two sheets planned here: what it is, setting it up, using it, how it works, year after year; "By hand" is on page 10. `FACTS.md` names the source of each sentence; `print.mjs` makes the PDF and says FAULT if a page is too full. The PDF is not in the repository: `pages.yml` prints it to `site/guide.pdf` when the page goes out, and `ci.yml` on a pull request that touches the guide or the page (artifact `guide`). You bring it on paper.
 
-**T12.** *Written.* It asks for one thing, a time for a call. It says what HARVEST does, that he needs a Google account for his Drive, what to have ready (the guide, printed; paper in the printer; his phone), and what the two of you do on the call, in the order of section 4. It says to wait with the download. Its three pictures and two links come from the page, so it goes out only after step 24 (step 25), and before section 4. Hold its sentences against the program once more that day.
+**T12.** *Written, and rewritten 2026-12-28.* It sends him to the setup page (`site/setup.html`), which he follows alone, says what to have ready, names the two warnings he will meet and the one at which he stops, and gives the number to call. Its pictures and links come from the page, so it goes out only after step 24 (step 25). Hold its sentences against the program once more that day.
 
 **T13.** *Done 2026-12-25.* `W3-export`, "Both come before the release": stage A only, stage B with the first update. `PLAN.md` G8: a Windows 11 x64 PC that is not his, in place of a virtual machine; "with real ones" stays open (question 2). G11, D3 and D6: stage B and the reading of tax forms come with updates. `W1-updater` 13: which trials are dropped (section 5), and the virtual machine is the test PC. `W1-intake`: `intake-on-windows.md` was never written, and the logs of the runs of 2026-12-23 and 2026-12-24 do not hold the figures of its table; the spec now says so, and the rows are still to be run or dropped by a decision.
 
@@ -175,7 +175,7 @@ A fresh clone has no address for commits of its own. Before the first commit set
 | 22 | Test PC, first account, HARVEST 0.1.0: Settings, "Check now", read the notes, "Update now" | within a few minutes 0.1.1 opens with its note, the same records, no question. In `%LOCALAPPDATA%\HARVEST Updates` is one program | **he does not get HARVEST until this works.** Mend; 0.1.2 is then his |
 | 23 | GitHub, Settings, Pages, Source: **GitHub Actions**. `gh variable set PAGES_ON --body yes -R TTTSNB/harvest`; `gh workflow run pages.yml -R TTTSNB/harvest` | https://tttsnb.github.io/harvest/ shows the page | `gh run list --workflow pages.yml -R TTTSNB/harvest` |
 | 24 | On the test PC, download from that page and go through every warning (trial 3) | the words are those on the page; the SHA-256 is that of your Mac | correct the page first |
-| 25 | Now send the email (T12): fill in the marked places, open its two links and look at its three pictures, and send it from the address he knows | he answers with a day; then section 4 | a link or picture is dead: step 23, and `python3 tools/test_site.py --release`, which needs the printed guide: first `npm ci --prefix docs/guide --ignore-scripts && node docs/guide/print.mjs site/guide.pdf` |
+| 25 | Now send the email (T12): fill in the marked places, open its two links and look at its three pictures, and send it from the address he knows | he goes through the setup page, and calls when he wants to; section 4 | a link or picture is dead: step 23, and `python3 tools/test_site.py --release`, which needs the printed guide: first `npm ci --prefix docs/guide --ignore-scripts && node docs/guide/print.mjs site/guide.pdf` |
 | 26 | Say "merges are open again" | | |
 
 ### E. Taking back a bad release
@@ -190,10 +190,12 @@ A published version is never deleted: installed copies fetch their own installer
 | Published, he has updated, it opens but is wrong | There is no way back once it has proved itself. Publish the repair as the next version, today. Until then he waits; his records and the backup made before the update are there |
 | The main key may be stolen | `W1-updater` 7, "If a key is lost or stolen" |
 
-## 4. On the call
-He sets HARVEST up himself, in another city; you are on the phone and see nothing of his screen. Each screen has a number (`W5-first-start` 3); he says it, and you ask what is in `W5-first-start` 8. The sheet for you is `docs/guide/call.md`.
+## 4. He sets it up, and you are there when he calls
+**Changed 2026-12-28 by the maintainer:** he follows `site/setup.html` alone, from the download to the first papers, and calls when something is not as written. No Store and no paid certificate for now. What the maintainer used to watch over is held in other places: the setup page stops him at a virus warning, asks for "Check backup" and a look at the phone, and says that the first workbook goes to the accountant only after a call. The day after the email, call him if he has not called, and ask for the four things at the end of `docs/guide/call.md`. The table below is the order of that page, with what you can check if he does call.
 
-**Before the call.** You have: the SHA-256 of the installer on paper; paper; `call.md`; from your Mac, on paper, the *counts* of T6 for his papers (files, statements that count, files not read). He has: the printed guide, a printer with paper, his phone, and the sign-in of his Google account with its second factor. Ask him the day before to have these ready.
+You see nothing of his screen. Each screen has a number (`W5-first-start` 3); he says it, and you ask what is in `W5-first-start` 8. The sheet for you is `docs/guide/call.md`.
+
+**Have ready.** You have: the SHA-256 of the installer on paper; paper; `call.md`; from your Mac, on paper, the *counts* of T6 for his papers (files, statements that count, files not read). He has: the setup page, a printer with paper, his phone, and the sign-in of his Google account with its second factor.
 
 **During it.** Say each step; he does it; you ask what the check says.
 
@@ -201,7 +203,7 @@ He sets HARVEST up himself, in another city; you are on the phone and see nothin
 |---|---|---|---|
 | 1 | | Ask: is a Windows update waiting? Is Smart App Control still off? Right-click Documents, Properties: is it in OneDrive? | with OneDrive: the inbox must be outside it (T8) |
 | 2 | | He opens the download page and downloads. He reads you `Get-FileHash`; you compare it with your paper, **not with the page** | equal. If not: stop, and find out why |
-| 3 | | He reads you each warning. He presses More info and Run anyway only when you say so, and installs | HARVEST in the Start menu; Settings shows the version |
+| 3 | | He goes through the warnings as the setup page shows them, and installs | HARVEST in the Start menu; Settings shows the version |
 | 4 | 1.1 to 2.4 | He presses Start, prints two sheets, types two words back. Ask: "Two sheets in your hand, all eight words on both? Where will each be tonight?" He never reads the words aloud | all eight words readable on both. One goes where his important papers are, one to another building, **neither beside the PC**. No photo |
 | 5 | 3.1 to 3.7 | He presses Use my Google Drive. 3.2 or 3.3: Google's app, installed and signed in by him. 3.6: wait | 3.7. "Open HARVEST backup on your phone: is there a folder?" |
 | 6 | 3.7 | Check backup. "What does the line say?" | `No fault found.` Say that the backup needs the internet and uses his Drive storage |
@@ -216,7 +218,7 @@ He sets HARVEST up himself, in another city; you are on the phone and see nothin
 
 If the hour is short: 1 to 8 and 14 today, the rest next time. If he says 3.8, 3.2 or 3.3 and the table in `call.md` does not help, stop there and look at it on the next call.
 
-**Do not end the call before:** 3.7 is reached; "Check backup" says `No fault found.`; he has seen HARVEST backup with a folder in it on his phone; both sheets are put away. Otherwise do not let him go on alone; if a total he knows is wrong, or the counts of step 8 are not explained, say: "Do not send anything to your accountant yet."
+**He is not finished before:** 3.7 is reached; "Check backup" says `No fault found.`; he has seen HARVEST backup with a folder in it on his phone; both sheets are put away. Otherwise do not let him go on alone; if a total he knows is wrong, or the counts of step 8 are not explained, say: "Do not send anything to your accountant yet."
 
 **After a week,** a call, he reads aloud, no pictures by email:
 - *Status bar:* the day of the last backup, and whether the backup folder can be reached. *Settings:* the version, the last check for updates.
