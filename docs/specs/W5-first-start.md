@@ -153,7 +153,7 @@ One at a time: a flag is taken before the first step and given back also after a
 | `drive_use(anyway)` | 5.4; joins `CHANGING` in `updates_app.rs`, so that it is refused during an update |
 | `google_page` | opens the one address; takes no argument |
 
-**The page of Google:** `https://support.google.com/drive/answer/10838124`, "Use Google Drive for desktop", with the download and the steps. No direct link to the installer: he should see that it comes from Google. `open_mail` stays as it is and still refuses everything but `mailto:`.
+**The page of Google:** `https://support.google.com/drive/answer/10838124#windows&zippy=%2Cinstall-on-windows`, "Use Google Drive for desktop", opened at "Install on Windows", where the button is (tried 2026-12-28 in Edge; without the ending he has to look for it far down). No direct link to the installer: he should see that it comes from Google. `open_mail` stays as it is and still refuses everything but `mailto:`.
 
 ## 6. What can go wrong
 Four new codes of `intake::Code`: `drive_other_backup`, `drive_name_taken`, `drive_no_folder`, `drive_no_answer`. They join the list in `report.rs`, `ipc.ts` and `messages.ts`; the tests there hold the lists equal.

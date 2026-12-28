@@ -1,4 +1,4 @@
-"""The download page, site/index.html, against the rules it has to keep (docs/specs/W4-release.md, T10).
+"""The download page, site/index.html, and the setup page, site/setup.html, against the rules it has to keep (docs/specs/W4-release.md, T10).
 
   python3 tools/test_site.py             in ci: site/guide.pdf is not there yet, but docs/guide/guide.html, which it is printed from
   python3 tools/test_site.py --release   before the page goes out (pages.yml): the printed guide too
@@ -14,6 +14,7 @@ SPEC = ROOT / "docs/specs/W1-updater.md"
 HOW = ROOT / "app/src/screens/help/how.json"
 BUTTON = "https://github.com/TTTSNB/harvest/releases/latest/download/HARVEST-setup.exe"
 PRINTED = "guide.pdf"
+SETUP = "setup.html"
 SOURCE = ROOT / "docs/guide/guide.html"
 # The email loads them from the page's address (W4-release, T12); the page itself does not show them.
 EMAILED = tuple(f"pictures/email/{name}.jpg" for name in ("overview", "detail", "export"))
@@ -22,18 +23,28 @@ FORBIDDEN = {"script", "iframe", "frame", "object", "embed", "link", "base", "fo
 LOADS = ("src", "srcset", "poster", "background", "data", "ping")
 PROMISE = re.compile(r"\b(soon|coming|upcoming|road ?map|planned|in (the )?future|(next|later|future) (versions?|updates?|releases?)|"
                      r"will (soon|later|then) \w+|we (will|plan)|HARVEST will|yet|for now|one day|some ?day)\b", re.I)
-# The two places where "yet" and "for now" are the plain truth of today: there is no certificate.
-TODAY = ("HARVEST is new and does not have a paid certificate yet.", "Then HARVEST cannot be installed on this PC for now.")
+# Where "yet" is the plain truth of today: there is no certificate, and three screens of HARVEST are called so.
+TODAY = ("HARVEST is new and does not have a paid certificate yet.", "Google Drive is not on this PC yet", "Google Drive is not ready yet", "Google Drive is not set up yet")
 # What protects him. Each stands in one paragraph or step, with all its parts.
 PROTECTS = (
-    ("Run anyway", "Go on only when the person who looks after HARVEST says so", "If you are not sure, stop"),
-    ("Keep the file only when that person says so", "If you are not sure, stop"),
-    ("Call the person who looks after HARVEST for you", "check that the file is the right one"),
+    ("Run anyway", "only for the file you downloaded from the setup page", "If you are not sure, stop"),
+    ("found a virus or a threat", "Smart App Control blocked the file, stop", "Leave the protection of Windows switched on", "call the person"),
     ("Print two sheets", "HARVEST cannot print it again", "Nobody can replace this sheet",
      "away from the PC, one of them in another building"),
 )
-CONDITION = "when you are on the phone with the person who looks after HARVEST."
-WARNINGS = ("1. Your browser may warn", "2. Windows may say \"Windows protected your PC\"", "3. Smart App Control may block it")
+WARNINGS = ("1. Your browser may warn", "2. Windows may say \"Windows protected your PC\"", "3. A virus warning, or Smart App Control")
+# The setup page: he follows it alone, from the first line to the last. Its parts and presses, in this order.
+WAY = ("Part 1. Install HARVEST", "Download HARVEST", "three dots", "small arrow beside Delete", "Keep anyway", "Open file", "More info",
+       "Run anyway", "Next three times", "Finish", "Stop and call in these two cases", "Part 2. Print your recovery sheet", "Press Start",
+       "Print two sheets", "Type them from the paper", "Put both sheets away", "Part 3. Connect your Google Drive", "Use my Google Drive",
+       "Open Google's page", "Install, and at the end Launch", "Google asks you to sign in", "Check backup", "Part 4. Add your first papers", "If something is different")
+GUARDS = (
+    "Press Run anyway only for the file you downloaded from this page.",
+    "Leave the protection of Windows switched on, and do not try to get around the message.",
+    "found a virus or a threat", "Smart App Control blocked it",
+    "Nobody can replace this sheet", "read the words to nobody", "Choose your own printer there, not one with PDF in its name",
+    "Send nothing before that.",
+)
 
 
 class Page(HTMLParser):
@@ -89,17 +100,11 @@ def by_hand(spec):
     return [plain(re.sub(r"^>\s*(\d+\.\s+)?", "", line)) for line in found[1].splitlines()] if found else []
 
 
-def faults(html, site, spec, how, release=False, source=SOURCE):
+def common(page, site, button):
+    """What holds for both pages: nothing from elsewhere, everything there, words for every picture, one button."""
     out = []
-    page = Page(html)
-    printed = site / PRINTED
     if not any(a.get("href") == PRINTED for t, a in page.tags if t == "a"):
         out.append("no link to the guide")
-    if not source.is_file():
-        out.append("there is no guide to print")
-    if release and not (printed.is_file() and printed.read_bytes()[:5] == b"%PDF-"):
-        out.append(f"{PRINTED} is not printed: the page cannot go out")
-    out += [f"{name} is not in site/: the email shows it" for name in EMAILED if not (site / name).is_file()]
 
     for tag, attrs in page.tags:
         if tag in FORBIDDEN:
@@ -146,8 +151,36 @@ def faults(html, site, spec, how, release=False, source=SOURCE):
     policy = [a.get("content", "") for t, a in page.tags if t == "meta" and a.get("http-equiv") == "Content-Security-Policy"]
     if len(policy) != 1 or "default-src 'none'" not in policy[0] or "script-src" in policy[0] or "http" in policy[0]:
         out.append("the page no longer forbids everything from outside")
-    if [a.get("href") for t, a in page.tags if t == "a" and a.get("class") == "button"] != [BUTTON]:
-        out.append("the button does not lead to the newest installer")
+    if [a.get("href") for t, a in page.tags if t == "a" and a.get("class") == "button"] != [button]:
+        out.append(f"the button does not lead to {button}")
+    text = plain(" ".join(page.words + [a.get("alt") or "" for _, a in page.tags] + [a.get("content") or "" for t, a in page.tags if t == "meta"]))
+    for words in TODAY:
+        text = text.replace(words, "", 1 if words == TODAY[0] else -1)
+    return out + [f"it speaks of what is not there yet: {m[0]}" for m in PROMISE.finditer(text)]
+
+
+def setup_faults(html, site):
+    """The page he follows alone (site/setup.html)."""
+    page = Page(html)
+    out, seen, at = common(page, site, BUTTON), plain("".join(page.words)), 0
+    for step in WAY:
+        found = seen.find(step, at)
+        if found < 0:
+            out.append(f"a step is gone, or stands in another place: {step}")
+        else:
+            at = found + len(step)
+    return out + [f"what protects him is gone or cut: {words}" for words in GUARDS if words not in seen]
+
+
+def faults(html, site, spec, how, release=False, source=SOURCE):
+    page = Page(html)
+    out = common(page, site, SETUP)
+    printed = site / PRINTED
+    if not source.is_file():
+        out.append("there is no guide to print")
+    if release and not (printed.is_file() and printed.read_bytes()[:5] == b"%PDF-"):
+        out.append(f"{PRINTED} is not printed: the page cannot go out")
+    out += [f"{name} is not in site/: the email shows it" for name in EMAILED if not (site / name).is_file()]
 
     # The two places that say what another file says.
     said, start = [], [i for i, w in enumerate(page.within) if w[1] == "by-hand"]
@@ -172,13 +205,6 @@ def faults(html, site, spec, how, release=False, source=SOURCE):
     at = [seen.find(w) for w in WARNINGS]
     if -1 in at or at != sorted(at):
         out.append("the three warnings are not there, in their order")
-    if not 0 <= seen.find(CONDITION) < seen.find("Download HARVEST", seen.find("Papers go in")):
-        out.append("the button comes before its condition")
-
-    text = plain(" ".join(page.words + [a.get("alt") or "" for _, a in page.tags] + [a.get("content") or "" for t, a in page.tags if t == "meta"]))
-    for words in TODAY:
-        text = text.replace(words, "", 1)
-    out += [f"it speaks of what is not there yet: {m[0]}" for m in PROMISE.finditer(text)]
     return out
 
 
@@ -186,12 +212,35 @@ def local(address):
     return bool(address) and not re.match(r"[a-z][a-z0-9+.-]*:|//|/|\\", address, re.I) and ".." not in address
 
 
-HTML, SPEC_TEXT, HOW_TEXT = (p.read_text(encoding="utf-8") for p in (SITE / "index.html", SPEC, HOW))
+HTML, SETUP_HTML, SPEC_TEXT, HOW_TEXT = (p.read_text(encoding="utf-8") for p in (SITE / "index.html", SITE / SETUP, SPEC, HOW))
 
 
 class Site(unittest.TestCase):
     def test_the_page_keeps_every_rule(self):
         self.assertEqual(faults(HTML, SITE, SPEC_TEXT, HOW_TEXT), [])
+
+    def test_the_setup_page_keeps_every_rule(self):
+        self.assertEqual(setup_faults(SETUP_HTML, SITE), [])
+
+    def test_each_rule_of_the_setup_page_fails(self):
+        def one(why, old, new=""):
+            self.assertIn(old, SETUP_HTML)
+            found = setup_faults(SETUP_HTML.replace(old, new), SITE)
+            self.assertTrue(any(re.search(why, f) for f in found), f"{why!r} not in {found}")
+        one("the button", BUTTON, BUTTON.replace("latest/download", "download/v0.1.0"))
+        one("a step is gone.*Keep anyway", "Keep anyway", "Keep")
+        one("a step is gone.*sign in", "Google asks you to sign in.")
+        one("a step is gone.*Part 2", "Part 2. Print", "Print")
+        one("what protects him.*Run anyway", "Press Run anyway only for the file you downloaded from this page.")
+        one("what protects him.*PDF", ", not one with PDF in its name,")
+        one("what protects him.*protection", "Leave the protection of Windows switched on")
+        one("what protects him.*accountant|Send nothing", "Send nothing before that.")
+        one("says another size", 'width="718"', 'width="700"')
+        one("no words for the picture", re.search(r'alt="The first window[^"]*"', SETUP_HTML)[0], 'alt=""')
+        one("not in site/", "setup/run.webp", "setup/runs.webp")
+        one("not there yet", "</main>", "<p>Photos come soon.</p></main>")
+        one("<script>", "</main>", "<script>1</script></main>")
+        one("a link leads to", "</main>", '<a href="https://example.com">x</a></main>')
 
 
 class EachRuleFails(unittest.TestCase):
@@ -274,19 +323,17 @@ class EachRuleFails(unittest.TestCase):
         self.one("no words for a drawing", ' aria-hidden="true"')
 
     def test_the_button(self):
-        self.one("the button", BUTTON, BUTTON.replace("latest/download", "download/v0.1.0"))
+        self.one("the button", 'class="button" href="setup.html"', f'class="button" href="{BUTTON}"')
 
         for other in ("https://github.com/TTTSNB/harvest-old/releases", "https://github.com/TTTSNB/harvester"):
             self.add("a link leads to", f'<a href="{other}">Download HARVEST</a>')
         for other in ("releases/download/v0.1.0/HARVEST-setup.exe", "releases/latest/download/update.json"):
             self.add("a second download", f'<a href="https://github.com/TTTSNB/harvest/{other}">x</a>')
-        self.one("the button comes before", re.search(r'<p class="small when">.*?</p>', self.shown)[0], "")
-        self.one("the button comes before", "on the phone with the person who looks after HARVEST.", "can be reached.")
 
     def test_what_protects_him(self):
-        for words, less in (("Go on only when the person who looks after HARVEST says so: press", "Press"),
-                            ("Keep the file only when that person says so. ", ""),
-                            ("Call the person who looks after HARVEST for you", "Ask"),
+        for words, less in ((", but only for the file you downloaded from the setup page", ""),
+                            ("Leave the protection of Windows switched on", "Go on"),
+                            ("blocked the file, stop.", "blocked the file."),
                             ("Print two sheets", "Print"),
                             ("HARVEST cannot print it again", "keep it"),
                             (" Nobody can replace this sheet.", ""),
@@ -315,9 +362,9 @@ class EachRuleFails(unittest.TestCase):
 
 if __name__ == "__main__":
     if "--release" in sys.argv:
-        found = faults(HTML, SITE, SPEC_TEXT, HOW_TEXT, release=True)
+        found = faults(HTML, SITE, SPEC_TEXT, HOW_TEXT, release=True) + setup_faults(SETUP_HTML, SITE)
         for fault in found:
             print(f"FAULT {fault}")
-        print(f"the page: {len(found)} faults")
+        print(f"the pages: {len(found)} faults")
         sys.exit(1 if found else 0)
     unittest.main()
