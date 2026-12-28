@@ -1,0 +1,9 @@
+[
+  "The first version of HARVEST for daily use. The program itself is the same as 0.1.1.",
+  "It reads card statements as PDF and lists of payments from a bank, a card or a payment app, in the layouts it knows.",
+  "It learns from your workbooks of past years where you filed each shop.",
+  "It asks you what it cannot tell by itself. Every answer is saved at once and can be taken back.",
+  "It makes a workbook of one year for your accountant, and a packet with all your papers for you.",
+  "It keeps a locked backup in a folder you choose, such as your own Google Drive. Your recovery sheet opens it on a new PC.",
+  "Photos, receipts, tax forms and bank statements as PDF are kept safely, but not read."
+]

@@ -1711,7 +1711,7 @@ dependencies = [
 
 [[package]]
 name = "harvest-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "apple-native-keyring-store",
  "base64 0.23.1",
@@ -1740,7 +1740,7 @@ dependencies = [
 
 [[package]]
 name = "harvest-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "harvest-core",
  "harvest-synth",
@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "harvest-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "argon2",
  "calamine",
@@ -1773,14 +1773,14 @@ dependencies = [
 
 [[package]]
 name = "harvest-synth"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "zip",
 ]
 
 [[package]]
 name = "harvest-update"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "blake2 0.10.6",

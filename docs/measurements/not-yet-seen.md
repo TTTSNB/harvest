@@ -34,7 +34,7 @@ When one is seen, write the day, the version and what was seen in the last colum
 
 | # | What | How | Done |
 |---|---|---|---|
-| C1 | The update from 0.1.1 to 0.1.2, from the real release files | test machine, `docs/specs/W4-release.md` 3 D, step 22 | |
+| C1 | The update from 0.1.1 to 0.1.2, from the real release files | test machine, `docs/specs/W4-release.md` 3 D, step 22 | 0.1.1 is public since 2026-12-28; installed from it, "Check now" reached the real list and found nothing newer. The update itself: not yet |
 | C2 | A restore in a second Windows account with a new sign-in to Google, from the sheet alone. It shows most of G5 and G13 too | `docs/specs/W4-release.md` 5, trial 1 | |
 | C3 | The download from the real page, every step of `site/setup.html` part 1 | test machine, step 24 | |
 | C4 | The network off during a backup and during a check for updates | test machine | |
