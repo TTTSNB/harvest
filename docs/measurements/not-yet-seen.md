@@ -1,6 +1,6 @@
 # What no test has seen yet, and when it will be seen
 
-Written 2026-12-28, for version 0.1.0. "He" is the owner, "you" are the maintainer. He sets HARVEST up alone with `site/setup.html`, so some things happen for the first time on his PC. Each has a number. The same number stands as a comment at the step of `site/setup.html`, and at the test that comes nearest.
+Written 2026-12-28, for the first version. The tag v0.1.0 gave no release: its build stopped at a fault of the workflow, and a number is not used twice. So 0.1.1 goes to the test machine, and 0.1.2 to him. "He" is the owner, "you" are the maintainer. He sets HARVEST up alone with `site/setup.html`, so some things happen for the first time on his PC. Each has a number. The same number stands as a comment at the step of `site/setup.html`, and at the test that comes nearest.
 
 When one is seen, write the day, the version and what was seen in the last column, and take the comments away once it held.
 
@@ -34,7 +34,7 @@ When one is seen, write the day, the version and what was seen in the last colum
 
 | # | What | How | Done |
 |---|---|---|---|
-| C1 | The update from 0.1.0 to 0.1.1, from the real release files | test machine, `docs/specs/W4-release.md` 3 D, step 22 | |
+| C1 | The update from 0.1.1 to 0.1.2, from the real release files | test machine, `docs/specs/W4-release.md` 3 D, step 22 | |
 | C2 | A restore in a second Windows account with a new sign-in to Google, from the sheet alone. It shows most of G5 and G13 too | `docs/specs/W4-release.md` 5, trial 1 | |
 | C3 | The download from the real page, every step of `site/setup.html` part 1 | test machine, step 24 | |
 | C4 | The network off during a backup and during a check for updates | test machine | |
