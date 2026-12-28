@@ -1,7 +1,7 @@
 # What the guide says, and where it is from
 
 For the review, and for each later release: read `guide.html` against these places. A line number is that of the day it was
-written (2026-12-25, branch w4/pictures at 6127414, the program the pictures show); the name of the button or the first words find the place when it has moved. The words under
+written (2026-12-25, branch w4/pictures at 6127414, the program the pictures show); the name of the button or the first words find the place when it has moved. **Pages 3, 4, 5 (the inbox sentence) and 9 were read again on 2026-12-27, branch w5/words, against `app/src/screens/first/words.ts` and `app/src/messages.ts` as they stand there.** The other pages keep their numbers of 2026-12-25. The words under
 "By hand" (page 10) are those of `docs/specs/W1-updater.md` section 10 and `site/index.html`: change all three together.
 
 **To make it again:** `npm ci --prefix docs/guide`; `node docs/guide/pictures.mjs <folder>` makes every picture of the guide, the page and the email from those of the job `pictures` (W4-release, T9); `node docs/guide/print.mjs` prints it to `site/guide.pdf`, which git ignores: `pages.yml` prints it anew when the page goes out.
@@ -19,40 +19,45 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 2 | It never pays or moves money, and it sends nothing to your accountant. | `app/src/screens/help/how.json:41` |
 | 2 | It gives no tax advice. | `app/src/screens/help/how.json:41` |
 | 2 | It asks you what it cannot tell by itself. | `app/src/messages.ts:125`, `app/src/screens/review/words.ts:3` |
-| 3 | That person can check that the file is the right one. | `site/index.html`, "Installing it", step 1 |
+| 3 | Install, Print two sheets, Google Drive, Check backup, Add papers (the drawing). | `app/src/screens/first/words.ts:22`, `app/src/screens/first/words.ts:54`, `app/src/screens/first/words.ts:90` |
+| 3 | Every screen of HARVEST has a number, such as 2.1: say it on the phone. | `app/src/screens/first/words.ts:10` (`On the phone? Say: step {number}.`), `app/src/screens/first/words.ts:12`, `app/src/screens/first/words.ts:19` |
+| 3 | Call that person. That person can check that the file is the right one. | `site/index.html`, "Installing it", step 1; `docs/specs/W4-release.md` 4, steps 2 and 3 |
 | 3 | Open the page tttsnb.github.io/harvest and press Download HARVEST. | `docs/specs/W4-release.md` 3 D, step 23, `site/index.html`, the first screen |
+| 3 | If the browser holds the file back, stop and say so. | `docs/specs/W4-release.md` 1.2, "Download page" (that a warning comes; its words are not known), `site/index.html`, warning 1 |
+| 3 | If Windows says Windows protected your PC, read it to that person. Press More info and Run anyway only when that person says so. | `site/index.html`, "Installing it", warning 2, second paragraph |
+| 3 | It does not mean that Windows found something wrong, or that it has checked the file. | `site/index.html`, "Installing it", warning 2, first paragraph |
+| 3 | Then HARVEST cannot be installed on this PC for now. Leave that setting as it is, and say so on the call. | `site/index.html`, "Installing it", warning 3 |
 | 3 | You need no administrator password. | `site/index.html`, "Installing it", step 3, `app/src-tauri/tauri.conf.json:27` |
-| 3 | If Windows says Windows protected your PC, stop and ask. If that person says yes, choose More info, then Run anyway. | `site/index.html`, "Installing it", warning 2 |
 | 3 | Windows shows it for programs that few people have downloaded. HARVEST is new and has no paid certificate yet. | `site/index.html`, "Installing it", warning 2 |
-| 3 | Type the two words it asks for, from your paper. Press Finish and open Overview. | `app/src/messages.ts:990`, `app/src/messages.ts:992` |
-| 3 | The warning does not mean that Windows found something wrong, or that it has checked the file. | `site/index.html`, "Installing it", warning 2 |
-| 3 | If the browser holds the file back, stop and ask. | `docs/specs/W4-release.md` 1.2, "Download page" (that a warning comes; its words are not known) |
-| 3 | Then HARVEST cannot be installed on this PC for now. | `site/index.html`, "Installing it", warning 3 |
-| 3 | HARVEST shows eight words when you first open it. Press Print recovery sheet, and print it twice. | `app/src/screens/Setup.tsx:1`, `app/src/messages.ts:987`, `app/src/screens/Setup.tsx:97` |
-| 3 | Press Continue. Type the two words it asks for, from your paper. Press Finish and open Overview. | `app/src/messages.ts:988`, `app/src/messages.ts:990`, `app/src/messages.ts:992` |
-| 3 | Keep both sheets away from the PC, one of them in another building. | `app/src/messages.ts:981`, `docs/specs/W4-release.md` 4, step 4 |
-| 3 | Nobody can replace this sheet, and HARVEST cannot print it again. | `app/src/messages.ts:981`, `app/src/screens/Setup.tsx:1`, `docs/specs/W1-intake.md:201` |
+| 3 | HARVEST opens on Welcome. Press Start. | `app/src/screens/first/words.ts:13`, `app/src/screens/first/words.ts:15` |
+| 3 | Press Print two sheets, then Print in the window of Windows. | `app/src/screens/first/words.ts:22`; the window is that of Windows (`docs/specs/W5-first-start.md` 2, step 2) |
+| 3 | Are all eight words on both sheets? Type the two words HARVEST asks for. Press Go on. | `app/src/screens/first/words.ts:30`, `app/src/screens/first/words.ts:31`, `app/src/screens/first/words.ts:33` |
+| 3 | Keep both sheets away from the PC, one of them in another building. | `app/src/screens/first/words.ts:21`, `docs/specs/W4-release.md` 4, step 4 |
+| 3 | Nobody can replace this sheet, and HARVEST cannot print it again. | `app/src/screens/first/words.ts:21` |
 | 3 | Without a sheet, your records end with this PC. If it breaks or is stolen, if Windows is reset or your Windows account is removed, they are gone. | `app/src/messages.ts:37`, `docs/specs/W1-intake.md:182` |
-| 3 | Do not keep the words in a file or a photo. | `app/src/messages.ts:985` |
-| 3 | HARVEST then asks for all eight. | `app/src/screens/Setup.tsx:115`, `app/src/messages.ts:989` |
-| 3 | If you close HARVEST before you finish, it shows new words next time. | `app/src-tauri/src/worker.rs:95`, `app/src-tauri/src/worker.rs:256` |
+| 3 | Press I have no printer. Write all eight words and the sheet number on paper, twice. Press I have written them. | `app/src/screens/first/words.ts:23`, `app/src/screens/first/words.ts:40`, `app/src/screens/first/words.ts:41` |
+| 3 | HARVEST then asks for all eight. | `app/src/screens/first/words.ts:46`, `app/src/screens/first/words.ts:47` |
+| 3 | If you close HARVEST before you finish, it shows new words next time. Then destroy the sheets you printed before. | `app/src/screens/first/words.ts:25`, `app/src-tauri/src/worker.rs:96` |
 | 4 | if Windows has lost your key | `app/src/messages.ts:7` |
 | 4 | all of it back, on a new PC | `app/src/messages.ts:897` |
 | 4 | its copies are locked | `app/src/messages.ts:894` |
 | 4 | alone, opens your | `app/src/messages.ts:980` |
-| 4 | Install Google’s Drive app and sign in. In Drive, make a folder called HARVEST backup, apart from your papers. Under Backup, press Choose a place and pick that folder. | `app/src/messages.ts:897`, `app/src/screens/Settings.tsx:98`, `docs/specs/W4-release.md` 4 |
-| 4 | Press Back up now. The line Last backup shows the day and time. | `app/src/messages.ts:903`, `app/src/messages.ts:117` |
+| 4 | Press Use my Google Drive. HARVEST makes HARVEST papers and HARVEST backup in your Google Drive, and the first backup. | `app/src/screens/first/words.ts:54`, `app/src/screens/first/words.ts:55`, `app/src/screens/first/words.ts:58`, `app/src/screens/first/words.ts:86` |
+| 4 | Google Drive missing? Press Open Google’s page, install it and sign in. HARVEST goes on. | `app/src/screens/first/words.ts:63`, `app/src/screens/first/words.ts:64`, `app/src/screens/first/words.ts:65` |
+| 4 | At Your Google Drive is set up, look in HARVEST backup on your phone for a folder. | `app/src/screens/first/words.ts:85`, `app/src/screens/first/words.ts:86` |
+| 4 | Press Check backup. The line says No fault found. Press Go on. | `app/src/screens/first/words.ts:89`, `app/src/screens/first/words.ts:90`, `app/src/messages.ts:910` |
+| 4 | If it says Google Drive is not set up yet (3.8), read the sentence under the title to the person on the phone. Press the button it names. | `app/src/screens/first/words.ts:96`, `app/src/screens/first/words.ts:97`; the buttons `app/src/screens/first/words.ts:101`, `app/src/screens/first/words.ts:102` |
+| 4 | Leave Google’s Drive app running. HARVEST backs up a few minutes after a change; Google uploads the copy when the PC is online. Each copy uses Drive storage and opens only with your sheet. | `app/src-tauri/src/intake/backups.rs:12`, `:14`; `app/src/messages.ts:914`; `docs/specs/W1-intake.md` 6 (Where), `docs/specs/W1-intake.md` 4 |
 | 4 | HARVEST makes a folder called HARVEST Inbox. As a rule it is in Documents. | `app/src-tauri/src/exporting/files.rs:255` |
+| 4 | HARVEST papers, for your phone: put a statement in it from your phone, and HARVEST adds it. These files are not locked: whoever can open your Google account can read them. | `app/src/screens/first/words.ts:56` |
+| 4 | HARVEST never changes the folder. | `app/src/screens/help/how.json:41` |
 | 4 | Photos are kept, not read. | `app/src/screens/help/how.json:21` |
 | 4 | Lose any one of the three, and you still have your records. Lose the PC together with the backup, or the PC together with every sheet, and they are gone. | `app/src/messages.ts:897`, `app/src/messages.ts:37` |
-| 4 | HARVEST makes a backup a few minutes after a change. | `app/src-tauri/src/intake/backups.rs:11`, `docs/specs/W1-intake.md:197` |
-| 4 | Leave Google’s Drive app running. HARVEST backs up a few minutes after a change, and Google uploads the copy when the PC is online. The copies use your Drive storage. They are encrypted and open only with your sheet. | `app/src/messages.ts:905`, `docs/specs/W1-intake.md` 6 (Where), `docs/specs/W1-intake.md` 4 |
 | 4 | Save a statement there, and HARVEST adds it. The file stays in the inbox. | `app/src/messages.ts:703`, `docs/specs/W1-intake.md:400` |
 | 4 | A statement then goes there once it is read, counted and backed up. | `app/src/messages.ts:914` |
-| 4 | You can skip this. It needs Google’s Drive app. | `app/src/messages.ts:917`, `docs/specs/W1-intake.md:324` |
-| 4 | HARVEST adds what you put in and never changes the folder. | `app/src/messages.ts:916` |
 | 5 | Needs you is about files. | `app/src/screens/Documents.tsx:71` |
 | 5 | Needs review is about payments. | `app/src/screens/review/words.ts:3` |
+| 5 | Save them in the inbox or HARVEST papers. | `app/src/screens/first/words.ts:56`, `app/src/messages.ts:710` (the inbox) |
 | 5 | Drop files or a whole folder on Documents. | `app/src/messages.ts:703` |
 | 5 | Add it as you got it. If you open a list in Excel and save it, HARVEST does not count it. | `app/src/messages.ts:82`, `app/src/messages.ts:858` |
 | 5 | Nothing in it counts | `app/src/screens/help/how.json:26` |
@@ -120,10 +125,9 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 | 9 | Start over, at the end of Settings, clears all your answers. Your files stay and are read again. | `app/src/screens/settings/againWords.ts:26` |
 | 9 | HARVEST makes a backup, closes and opens again. Go back to these brings your earlier records back. | `app/src/screens/settings/againWords.ts:46`, `app/src/screens/settings/againWords.ts:66`, `app/src/screens/settings/againWords.ts:33` |
 | 9 | Until you have sorted again, a new workbook shows other figures than the one your accountant has. | `app/src/screens/settings/againWords.ts:48` |
-| 9 | It shows eight new words. Do not print them, and do not press Continue. | `app/src/screens/Setup.tsx:103`, `app/src-tauri/src/worker_restore.rs:99` |
-| 9 | If you did, Show the words again takes you back. | `app/src/messages.ts:991`, `app/src/screens/Setup.tsx:122` |
-| 9 | If you already pressed Finish and open Overview, stop and call the person who looks after HARVEST. | `app/src-tauri/src/worker_restore.rs:101` (a restore is no longer offered then) |
-| 9 | Install Google’s Drive app and sign in with the same account. Press I have a backup, then Choose the backup folder, and pick HARVEST backup. | `app/src/messages.ts:924`, `app/src/messages.ts:927`, `docs/specs/W4-release.md` 4 |
+| 9 | Install HARVEST on the new PC, on a call with the person who looks after HARVEST. Do not press Start on the first screen. If you did, say so on the call. | `app/src/screens/first/words.ts:15`, `app/src/screens/first/words.ts:16` (I have a backup is for a new PC); `docs/specs/W5-first-start.md` 6, "Why Back does not lead to I have a backup" |
+| 9 | Install Google’s Drive app and sign in with the same account. | `docs/specs/W5-first-start.md` 5.2 (after a restore step 3 does not open); the restore screen asks for the folder: `app/src/messages.ts:939` |
+| 9 | In HARVEST, press I have a backup, then Choose the backup folder, and pick HARVEST backup in your Drive. | `app/src/messages.ts:936`, `app/src/messages.ts:939`; the folder name: `app/src/screens/first/words.ts:57`, `app/src-tauri/src/first/make.rs:16` |
 | 9 | Type the eight words from your old sheet and press Restore. That sheet stays good. | `app/src/messages.ts:936`, `docs/specs/W3-help.md:89`, `docs/specs/W1-intake.md:206` |
 | 9 | If you read HARVEST is opening your records, wait. | branch w4/open, `app/src/messages.ts:651` (not in w4/pictures) |
 | 10 | Download a fresh copy and add it. If that fails, report it. | `app/src/messages.ts:881` |
@@ -146,9 +150,9 @@ written (2026-12-25, branch w4/pictures at 6127414, the program the pictures sho
 ## Advice of the guide, not a fact of the program
 | Page | The guide says | Why |
 |---|---|---|
+| 3 | Do not keep the words in a file or a photo | the screen says "Do not save it as a file on this PC" (`app/src/messages.ts:991`); the photo is this guide’s advice |
 | 9 | "If a figure had to change, change it in HARVEST too and export again." | keeps the records equal to what was handed in; nothing in the program asks for it |
 | 9 | Once a year, in the month he writes down, press **Check backup** and look for both sheets | the program has the button, not the date |
-| 3 | Print the sheet twice, one of them in another building | decided for this guide; the set-up screen will say the same (branch w4/words) |
 | 10 | Until a lost sheet is dealt with, export each year and keep both files | an export is two ordinary files that need no sheet |
 | 2 | On the bank's website, look for Download or Export, choose CSV and the whole year | to help you look; the program does not know what a bank calls it |
 | 7 | Past workbooks first, before you sort | the program takes them at any time; the first visit goes in this order (`docs/specs/W4-release.md` 4, step 6), so that suggestions are there when you sort |

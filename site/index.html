@@ -153,7 +153,8 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
       <p class="over">HARVEST for Windows</p>
       <h1>Papers go in. <span>A workbook comes out.</span></h1>
       <p class="lead">HARVEST is a program on your Windows PC, for a small rental business. It reads your card statements and your bank’s lists of payments. It asks you what it cannot tell by itself. Then it gets your year ready for your accountant.</p>
-      <p class="small when">Press this on your Windows PC, when the person who looks after HARVEST sits beside you.</p>
+      <!-- The way HARVEST reaches the PC: this line, the button, "Installing it" steps 1 to 3 and the three warnings. Change them together. -->
+      <p class="small when">Press this on your Windows PC, when you are on the phone with the person who looks after HARVEST.</p>
       <a class="button" href="https://github.com/TTTSNB/harvest/releases/latest/download/HARVEST-setup.exe">Download HARVEST</a>
       <p class="small">On a phone you can read this page, but you cannot install HARVEST there.</p>
     </div>
@@ -214,20 +215,22 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
   <section id="install">
     <h2>Installing it</h2>
     <ol class="steps">
-      <li>Sit down together with the person who looks after HARVEST for you. That person can check that the file is the right one.</li>
+      <li>Call the person who looks after HARVEST for you, and keep the phone beside you. That person can check that the file is the right one.</li>
       <li>On your PC, press <b>Download HARVEST</b> at the top of this page. The file is called <b class="whole">HARVEST-setup.exe</b>.</li>
       <li>Open the downloaded file. You need no administrator password.</li>
-      <li>HARVEST shows eight words when you first open it. Print this recovery sheet twice: HARVEST cannot print it again. Keep both sheets away from the PC, one of them in another building. Nobody can replace this sheet.</li>
+      <li>HARVEST opens on a welcome screen. Press <b>Start</b>. HARVEST shows eight words and prints this recovery sheet twice, when you press <b>Print two sheets</b>: HARVEST cannot print it again. Keep both sheets away from the PC, one of them in another building. Nobody can replace this sheet.</li>
+      <li>HARVEST then leads you to your Google Drive. Press <b>Use my Google Drive</b>: HARVEST makes the folders <b>HARVEST papers</b> and <b>HARVEST backup</b> there, and the first backup. If Google’s Drive app is not on your PC, HARVEST takes you to Google’s page for it.</li>
     </ol>
+    <p class="small">Every screen of HARVEST shows a number, such as 2.1. Say it on the phone: that person then knows which screen you see.</p>
     <h3 class="sub">Warnings you may see, in this order</h3>
     <div class="card warn">
       <h3>1. Your browser may warn you about the file</h3>
-      <p>It may hold the file back, or ask if you want to keep it. The words are not the same in every browser. Read them together with the person who looks after HARVEST. Keep the file only when that person says so. If you are not sure, stop.</p>
+      <p>It may hold the file back, or ask if you want to keep it. The words are not the same in every browser. Read them to the person who looks after HARVEST, on the phone. Keep the file only when that person says so. If you are not sure, stop.</p>
     </div>
     <div class="card warn">
       <h3>2. Windows may say “Windows protected your PC”</h3>
       <p>Windows shows this for programs that few people have downloaded. HARVEST is new and does not have a paid certificate yet. The message does not mean that Windows found something wrong, and it does not mean that Windows has checked it.</p>
-      <p>Go on only when the person who looks after HARVEST says so: choose <b>More info</b>, then <b>Run anyway</b>. If you are not sure, stop and ask them.</p>
+      <p>Read what Windows shows to the person who looks after HARVEST, on the phone. Go on only when the person who looks after HARVEST says so: press <b>More info</b>, then <b>Run anyway</b>. If you are not sure, stop and ask them.</p>
     </div>
     <div class="card warn">
       <h3>3. Smart App Control may block it</h3>
@@ -239,7 +242,7 @@ footer p { padding-top: 16px; border-top: 3px double var(--gold); max-width: non
     <h2>Your records</h2>
     <div class="rows">
       <div><h3>Where they are</h3>
-        <p>On your PC, and in a backup folder in your own Google Drive, apart from the folder with your papers. The backup needs the internet to reach Drive, and it uses your Drive storage. Install Google’s Drive app first.</p></div>
+        <p>On your PC, and in a folder called HARVEST backup in your own Google Drive, apart from the folder with your papers. HARVEST makes both folders when you press Use my Google Drive. The backup needs the internet to reach Drive, and it uses your Drive storage.</p></div>
       <div><h3>Who can open them</h3>
         <div><p>Your records are encrypted: nobody can read them without the key. On your PC, Windows keeps the key for you, and HARVEST opens with your Windows sign-in. Anywhere else, nobody can open the backup without your recovery sheet.</p>
         <p>The files in your inbox folder and the two files of an export are ordinary files. Anyone at your PC can open them.</p></div></div>
