@@ -37,6 +37,7 @@ impl Google for Pc {
 }
 
 #[cfg(windows)]
+#[allow(dead_code)] // package 4's commands call it
 mod sys {
     use super::Drive;
     use ::windows::{
