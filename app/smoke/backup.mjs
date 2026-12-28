@@ -328,6 +328,8 @@ export async function backupSteps(env) {
   await soft('B8', 'what came back is the same: totals, every payment\'s filing, the files, one paper byte for byte, the certainty, the key', async () => {
     assert.ok(outcome.restored && outcome.before, 'the restore did not happen');
     const page = env.app().page;
+    // B7b ends in Settings, whatever came of it; `startSorting` begins on Overview.
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Overview/ }).click();
     await startSorting(page);
     const after = await snapshot(page, figures);
     const differs = difference(outcome.before, after);
